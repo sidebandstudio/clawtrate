@@ -2,15 +2,20 @@
 // the engine kept on the card's line from that press and its answer, never what the routines say
 // now. A card no press was taken on stays a card to check and change; a card with a receipt stays
 // one under a later proposal; and a routine is called deleted only once its own read says so,
-// never because a list left it out. A paused brief is said paused, and an engine from before
-// receipts is offered no press at all. The page is a viewer of a web host on an engine of this
-// file's own (own-engine.ts), whose scripted agent proposes when asked.
+// never because a list left it out. A new brief's card reads no routines: a Turn on the engine
+// refuses, the chat having a brief made elsewhere, says so in its place. Each card's press is its
+// own write, and a change proposed for one brief never writes another. A paused brief is said
+// paused, and an engine from before receipts is offered no press at all. The page is a viewer of a
+// web host on an engine of this file's own (own-engine.ts), whose scripted agent proposes when
+// asked.
 
 import { expect, test, type Page } from "@playwright/test";
 import { PROPOSE_AGAIN, PROPOSE_ASK } from "../apps/desktop/src/engine/scripted-agents.ts";
 import type {
   BotRoutines,
+  BridgeClientMessage,
   BridgeServerMessage,
+  ProposalPress,
   Routine,
   RoutineWrite,
 } from "../packages/core/src/index.ts";
@@ -121,21 +126,19 @@ test("#3807: an edit of the brief from elsewhere never stands as the card's rece
   ]);
 });
 
-test("#3807: a Turn on that lost to a brief made elsewhere says nothing was turned on, and the card becomes a change to that brief", async ({
+test("#3890: a new brief's card reads no routines, and a Turn on for a chat given a brief elsewhere is refused in the card's place", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Pipistrelle");
   const chat = await seedTask(url(), botId, "Mornings");
-  // The press's first read of the bot's routines waits until another app has made a 10:00 brief.
-  let armed = false;
-  let release: (() => void) | undefined;
+  const reads: string[] = [];
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
-      const sent = JSON.parse(String(message)) as { command?: { type?: string } };
-      if (armed && release === undefined && sent.command?.type === "readBotRoutines")
-        release = () => server.send(message);
-      else server.send(message);
+      const { command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type === "readBotRoutines" || command.type === "readRoutine")
+        reads.push(command.type);
+      server.send(message);
     });
   });
   await openTask(page, url(), "Pipistrelle", "Mornings");
@@ -143,30 +146,153 @@ test("#3807: a Turn on that lost to a brief made elsewhere says nothing was turn
   const proposal = page.getByTestId("transcript").getByTestId("proposal");
   const card = proposal.getByTestId("repeat-card");
   await expect(card.getByLabel("Time", { exact: true })).toHaveValue("08:00");
-  armed = true;
-  await card.getByRole("button", { name: "Turn on" }).click();
-  await expect.poll(() => release !== undefined).toBe(true);
+  // Another app makes a 10:00 brief in the chat: the card is still the new brief it proposed.
   const other = await briefIn(botId, chat, "0 10 * * 1-5");
-  release!();
-  // No receipt and no new words: the card again, now a change to the brief that won.
-  await expect(card.getByRole("heading", { name: "Change this brief" })).toBeVisible();
-  await expect(card.getByTestId("proposal-now")).toContainText(
-    "Pipistrelle sends this brief weekdays at 10:00 AM New York.",
+  await expect.poll(async () => (await routinesOf(botId)).length).toBe(1);
+  await expect(card.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
+  await card.getByRole("button", { name: "Turn on" }).click();
+  // The engine's answer to the press says what comes next: refused, in the card's place.
+  await expect(proposal).toHaveText(
+    "Couldn't turn it on. That chat already has a brief routine. Change it in Routines.",
   );
-  await expect(card.getByLabel("Time", { exact: true })).toHaveValue("08:00");
-  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(proposal.getByRole("button")).toHaveCount(0);
   await expect(proposal.getByTestId("proposal-turned-on")).toHaveCount(0);
+  expect(reads).toEqual([]);
   expect(await routinesOf(botId)).toMatchObject([
     { id: other.id, schedule: { expr: "0 10 * * 1-5" } },
   ]);
-  // Saved from the card, that write is its receipt.
-  await card.getByRole("button", { name: "Save change" }).click();
-  await expect(proposal.getByTestId("proposal-changed")).toHaveText(
-    "Changed to weekdays at 8:00 AM New York.",
+});
+
+test("#3890: each card's Turn on is its own write: a later card never sends an earlier card's unanswered press", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Mallow");
+  await seedTask(url(), botId, "Mornings");
+  let first: { message: string; id: string } | null = null;
+  let second: string | null = null;
+  const commands: Array<{ id: string; proposal: string; expr: string }> = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as BridgeClientMessage;
+      if (request.command.type !== "createBriefRoutine") return server.send(message);
+      commands.push({
+        id: request.command.commandId!,
+        proposal: request.command.proposal!.proposalId,
+        expr: request.command.input.schedule.expr!,
+      });
+      // The first card's Turn on: its answer lost, and the create held back.
+      if (first === null) {
+        first = { message: String(message), id: request.id };
+        return ws.send(
+          JSON.stringify({
+            type: "result",
+            id: request.id,
+            ok: true,
+            value: { status: "unknown", error: "The engine didn't answer." },
+          }),
+        );
+      }
+      // The second card's: the first reaches the engine just ahead of it.
+      if (second === null && commands.length === 2) {
+        second = String(message);
+        return server.send(first.message);
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const answer = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answer.type === "result" && answer.id === first?.id && second !== null) {
+        server.send(second);
+        return;
+      }
+      ws.send(message);
+    });
+  });
+  await openTask(page, url(), "Mallow", "Mornings");
+  const transcript = page.getByTestId("transcript");
+  const proposals = transcript.getByTestId("proposal");
+  await send(page, PROPOSE_ASK);
+  await proposals.last().getByRole("button", { name: "Turn on" }).click();
+  await expect(proposals.last().getByRole("alert")).toHaveText(
+    "Not confirmed. The engine didn't answer.",
   );
-  expect(await routinesOf(botId)).toMatchObject([
-    { id: other.id, schedule: { expr: "0 8 * * 1-5" } },
+  await send(page, PROPOSE_AGAIN);
+  const latest = proposals.last();
+  await expect(latest.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
+  await expect(latest.getByLabel("Time", { exact: true })).toHaveValue("08:30");
+  await latest.getByRole("button", { name: "Turn on" }).click();
+  // The first card's own write is its receipt; the second card's own write is refused.
+  await expect(proposals.first()).toHaveText("Turned on for weekdays at 8:00 AM New York.");
+  await expect(latest).toHaveText(
+    "Couldn't turn it on. That chat already has a brief routine. Change it in Routines.",
+  );
+  expect(commands.map((each) => each.expr)).toEqual(["0 8 * * 1-5", "30 8 * * 1-5"]);
+  expect(new Set(commands.map((each) => each.proposal)).size).toBe(2);
+  expect(new Set(commands.map((each) => each.id)).size).toBe(2);
+  expect(await routinesOf(botId)).toMatchObject([{ schedule: { expr: "0 8 * * 1-5" } }]);
+  // A change proposed now saves from its own card, with its own receipt.
+  await send(page, PROPOSE_AGAIN);
+  const change = transcript.getByTestId("repeat-card");
+  await expect(change.getByRole("heading", { name: "Change this brief" })).toBeVisible();
+  await change.getByRole("button", { name: "Save change" }).click();
+  await expect(proposals).toHaveText([
+    "Turned on for weekdays at 8:00 AM New York.",
+    "Mallow proposed weekdays at 8:30 AM New York.",
+    "Changed to weekdays at 8:30 AM New York.",
   ]);
+  expect(await routinesOf(botId)).toMatchObject([{ schedule: { expr: "30 8 * * 1-5" } }]);
+});
+
+test("#3890: a change proposed for a brief since deleted is refused for its replacement in the same chat", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Celandine");
+  const chat = await seedTask(url(), botId, "Mornings");
+  const original = await briefIn(botId, chat);
+  // The card's Save change is held: what it sent is kept here, and never reaches the engine.
+  const observed: ProposalPress[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as BridgeClientMessage;
+      if (request.command.type === "updateBriefRoutine" && request.command.proposal) {
+        observed.push(request.command.proposal);
+        return;
+      }
+      server.send(message);
+    });
+  });
+  await openTask(page, url(), "Celandine", "Mornings");
+  await send(page, PROPOSE_AGAIN);
+  await page.getByTestId("proposal").getByRole("button", { name: "Save change" }).click();
+  await expect.poll(() => observed.length).toBe(1);
+  const removed = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
+    type: "removeRoutine",
+    id: original.id,
+    stamp,
+    listedOn: state.connection.hello,
+  }));
+  expect(removed.status).toBe("removed");
+  const replacement = await briefIn(botId, chat);
+  expect(replacement.id).not.toBe(original.id);
+  await expect(page.getByTestId("proposal-gone")).toBeVisible();
+  // The press, sent for the replacement with its own guard: refused whole.
+  const result = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "updateBriefRoutine",
+    id: replacement.id,
+    ifChange: replacement.change,
+    edit: { schedule: { ...replacement.schedule, expr: "30 8 * * 1-5" } },
+    proposal: observed[0],
+    stamp,
+  }));
+  expect(result.status).toBe("refused");
+  expect(
+    await seedCommand(url(), (stamp) => ({ type: "readRoutine", id: replacement.id, stamp })),
+  ).toMatchObject({ change: replacement.change, schedule: { expr: "0 8 * * 1-5" } });
+  await page.reload();
+  await expect(page.getByTestId("proposal-gone")).toHaveText("The brief this changes was deleted.");
+  await expect(page.getByTestId("proposal-changed")).toHaveCount(0);
 });
 
 test("#3807: a card's receipt stays under a later proposal and its save, on every app on the engine", async ({
@@ -319,14 +445,21 @@ test("#3890: a change proposed to a paused brief says it is paused and names no 
   ]);
 });
 
-test("#3890: on an engine from before receipts, a proposal offers no press and asks for the update", async ({
+test("#3890: on an engine from before receipts, a proposal offers no press, reads no routine and asks for the update", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Seablite");
   await seedTask(url(), botId, "Mornings");
   // The page is told the engine's welcome as one from before receipts says it: without them.
+  const reads: string[] = [];
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type === "readBotRoutines" || command.type === "readRoutine")
+        reads.push(command.type);
+      server.send(message);
+    });
     server.onMessage((message) => {
       const data = JSON.parse(String(message)) as BridgeServerMessage;
       const connection =
@@ -349,5 +482,6 @@ test("#3890: on an engine from before receipts, a proposal offers no press and a
     "Seablite proposed weekdays at 8:00 AM New York.Update the engine to turn this on from chat.",
   );
   await expect(proposal.getByRole("button")).toHaveCount(0);
+  expect(reads).toEqual([]);
   expect(await routinesOf(botId)).toEqual([]);
 });

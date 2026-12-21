@@ -70,7 +70,8 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   /** The live line of the brief routine: only ever under the brief. */
   const live = transcript.getByText(/ sends this brief /);
 
-  // The preview: the bot, the days, the time, the next run, what it reads, a quiet day and where.
+  // The preview: the bot, the days, the time, what it reads, a quiet day and where. It names no
+  // first brief: only the engine works out when that is, once the routine is made.
   await send(page, PROPOSE_ASK);
   const card = transcript.getByTestId("proposal").getByTestId("repeat-card");
   await expect(card.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
@@ -89,8 +90,8 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
     "A short brief says so. If it can't run, this chat says why instead.",
   );
   await expect(card.getByText("This chat", { exact: true })).toBeVisible();
-  await expect(card.getByTestId("repeat-first")).toContainText(
-    /^First brief .+ at 8:00 AM New York, from Fenwick to this chat and your phone\.$/,
+  await expect(card.getByTestId("repeat-first")).toHaveText(
+    "From Fenwick to this chat and your phone.",
   );
   // It never takes the keys from the composer, and the offer under the brief stands aside for it.
   await expect(page.getByTestId("composer-input")).toBeFocused();
@@ -98,7 +99,10 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
 
   // Change the time, then cancel: nothing is scheduled.
   await card.getByLabel("Time", { exact: true }).fill("07:45");
-  await expect(card.getByTestId("repeat-first")).toContainText("at 7:45 AM New York");
+  await expect(card.getByLabel("Time", { exact: true })).toHaveValue("07:45");
+  await expect(card.getByTestId("repeat-first")).toHaveText(
+    "From Fenwick to this chat and your phone.",
+  );
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(transcript.getByTestId("proposal-cancelled")).toHaveText(
     "Cancelled. Nothing was set up.",
@@ -151,7 +155,9 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
     "Fenwick sends this brief weekdays at 8:00 AM New York.",
   );
   await expect(change.getByLabel("Time", { exact: true })).toHaveValue("08:30");
-  await expect(change.getByTestId("repeat-first")).toContainText("at 8:30 AM New York");
+  await expect(change.getByTestId("repeat-first")).toHaveText(
+    "From Fenwick to this chat and your phone.",
+  );
   await change.getByRole("button", { name: "Save change" }).click();
   await expect(transcript.getByTestId("proposal-changed")).toHaveText(
     "Changed to weekdays at 8:30 AM New York.",
@@ -254,4 +260,29 @@ test("#3807: Turn on again after a lost answer makes no second schedule", async 
   );
   expect(ids).toEqual([ids[0], ids[0]]);
   expect(await routinesOf(botId)).toHaveLength(1);
+});
+
+// Sundays at 2:30 AM, from 1:00 AM on the Sunday the clocks spring forward: the engine's own next
+// run is 3:30 AM that day. Before Turn on, the card names no first brief, only where it goes.
+test("#3890: before Turn on, a proposal names no first brief of its own, on a spring-forward Sunday too", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Chicory");
+  await seedTask(url(), botId, "Mornings");
+  await openTask(page, url(), "Chicory", "Mornings");
+  await page.clock.setFixedTime(Date.parse("2027-03-14T06:00:00Z"));
+  await send(page, PROPOSE_ASK);
+  const card = page.getByTestId("transcript").getByTestId("proposal").getByTestId("repeat-card");
+  for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Sunday"])
+    await card.getByRole("button", { name: day, exact: true }).click();
+  await card.getByLabel("Time", { exact: true }).fill("02:30");
+  await expect(card.getByLabel("Time", { exact: true })).toHaveValue("02:30");
+  await expect(card.getByTestId("repeat-first")).toHaveText(
+    "From Chicory to this chat and your phone.",
+  );
+  await card.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByTestId("proposal-turned-on")).toHaveText(
+    "Turned on for Sunday at 2:30 AM New York.",
+  );
+  expect(await routinesOf(botId)).toMatchObject([{ schedule: { expr: "30 2 * * 0", tz: NY } }]);
 });

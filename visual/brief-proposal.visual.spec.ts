@@ -1,7 +1,7 @@
 // A brief on a schedule a bot proposed in chat (#3807), on the fixture's briefs (`briefs=on`): the
 // card that previews it, the card changed, the receipt once it is on, a change the bot proposed to
 // the brief routine and its receipt once saved, an earlier card's receipt under a later proposal, a
-// card for a new brief once the chat has one made elsewhere, a change to a paused brief, the line
+// new brief's Turn on refused once the chat has one made elsewhere, a change to a paused brief, the line
 // an engine from before receipts shows, a receipt saved in a time zone named another way, and the
 // brief's two kinds of day after: one with nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
 // state, after its last brief. While a new brief stands proposed, the offer to repeat the brief
@@ -34,7 +34,7 @@ const STATES = [
   "failed",
   "quiet",
   "earlier",
-  "raced",
+  "taken",
   "paused",
   "update",
   "alias",
@@ -67,6 +67,12 @@ async function open(page: Page, theme: Theme, state: State) {
   await load(page, theme);
   await put(page, state);
   if (state === "editing") await edit(page);
+  // Turned on with a brief already in the chat: the engine refuses it.
+  if (state === "taken") {
+    await page.getByTestId("proposal").getByRole("button", { name: "Turn on" }).click();
+    await run(page, 400);
+    await expect(page.getByTestId("proposal-taken")).toBeVisible();
+  }
 }
 
 /**
@@ -213,8 +219,8 @@ async function put(page: Page, state: State) {
                 change: "edit-1",
               },
             ];
-          // Made elsewhere for 10:00 while this card's Turn on went: the card is a change to it.
-          if (state === "raced")
+          // Made elsewhere for 10:00 after this card came: its Turn on is refused.
+          if (state === "taken")
             return [
               {
                 ...each,
@@ -284,7 +290,8 @@ async function edit(page: Page) {
   await card.getByLabel("Time", { exact: true }).fill("07:45");
   await card.getByRole("button", { name: "Saturday" }).click();
   await card.getByLabel("Time zone").selectOption("Pacific/Port_Moresby");
-  await expect(card.getByTestId("repeat-first")).toContainText("at 7:45 AM Port Moresby");
+  await expect(card.getByLabel("Time", { exact: true })).toHaveValue("07:45");
+  await expect(card.getByLabel("Time zone")).toHaveValue("Pacific/Port_Moresby");
   await run(page, 400);
 }
 
@@ -326,7 +333,7 @@ async function still(page: Page, name: string) {
 }
 
 test.describe("#3807: a brief proposed in chat", () => {
-  test("#3807: the preview shows the bot, the days, the time, the next brief, what it reads, a quiet day and where it goes", async ({
+  test("#3890: the preview shows the bot, the days, the time, what it reads, a quiet day and where it goes, and names no first brief", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 1100 });
@@ -338,7 +345,7 @@ test.describe("#3807: a brief proposed in chat", () => {
     await expect(card.getByRole("button", { name: "Cancel" })).toBeEnabled();
     await expect(card.getByRole("button", { name: "Turn on" })).toBeEnabled();
     await expect(card.getByTestId("repeat-first")).toHaveText(
-      "First brief tomorrow at 8:00 AM New York, from Marlow to this chat and your phone.",
+      "From Marlow to this chat and your phone.",
     );
   });
 
@@ -404,17 +411,17 @@ test.describe("#3807: a brief proposed in chat", () => {
       expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
       await edit(page);
       expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
-      // With no day chosen its last line is one sentence; a day chosen again, it grows back to two.
+      // With no day chosen its last line says so; a day chosen again, the card is as it was.
       const height = () => card.evaluate((element) => element.getBoundingClientRect().height);
+      const full = await height();
       for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])
         await card.getByRole("button", { name: day }).click();
       await expect(card.getByTestId("repeat-first")).toHaveText("Choose at least one day.");
       await run(page, 400);
-      const short = await height();
       expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
       await card.getByRole("button", { name: "Monday" }).click();
       await run(page, 400);
-      expect(await height()).toBeGreaterThan(short);
+      expect(await height()).toBe(full);
       expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
     });
 
@@ -430,7 +437,7 @@ test.describe("#3807: a brief proposed in chat", () => {
     await expect(card.getByRole("button", { name: "Turn off" })).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Save change" })).toBeEnabled();
     await expect(card.getByTestId("repeat-first")).toHaveText(
-      "Next brief tomorrow at 8:30 AM New York, from Marlow to this chat and your phone.",
+      "From Marlow to this chat and your phone.",
     );
   });
 

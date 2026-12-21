@@ -1,9 +1,11 @@
 // A bot's proposal of a brief on a schedule (`engineLine` `brief-proposed`), drawn as a card to
 // check, change and turn on, or to cancel. Nothing is scheduled until the person presses: Turn on
-// is the Repeat card's own create, with its held attempt, so a press again after a lost answer is
-// the same create; Save change is the routine's own guarded edit. Each press shows the engine what
-// the card showed, and the write the engine takes keeps that on the card's line as its receipt: what
-// the card says after is that receipt, the same on every app on the engine, never the routines now.
+// is one create, under a command id of this card's own press, so a press again after a lost answer
+// is the same create; Save change is the routine's own guarded edit. Each press shows the engine
+// what the card showed, and the write the engine takes keeps that on the card's line as its
+// receipt: what the card says after is that receipt, the same on every app on the engine, never the
+// routines now. A new brief's card reads no routines: the engine's answer to its press says what
+// comes next.
 import {
   BRIEF_READS,
   gatewayStamp,
@@ -18,10 +20,8 @@ import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { viewerZone, zoneCity } from "../routines/schedule.ts";
 import {
   briefHere,
-  chatCreates,
   changesFrom,
   choiceOf,
-  createBrief,
   errorText,
   newRoutine,
   OnLine,
@@ -30,8 +30,6 @@ import {
   useHourClock,
   writeNote,
   type Choice,
-  type CreateAnswer,
-  type Creation,
 } from "./Repeat.tsx";
 import {
   cancelProposal,
@@ -85,6 +83,24 @@ export function proposedWords({
           : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   return `${when} at ${clock} ${zoneCity(timeZone)}`;
 }
+
+/** The engine's refusal of a Turn on for a chat that already has a brief routine. */
+const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
+
+/**
+ * The command id of a Turn on: the proposal's own, and what the press showed. A press again with
+ * the same choice is the same create; another card's press, or another choice, is never it.
+ */
+const turnOnId = (press: ProposalPress, phone: boolean) =>
+  [
+    "proposal",
+    press.proposalId,
+    "turn-on",
+    press.days.join(""),
+    press.time,
+    press.timeZone,
+    phone ? "phone" : "chat",
+  ].join(":");
 
 /** What is said on a day with nothing new, and on a day the brief can't be written. */
 export const QUIET_WORDS = "A short brief says so. If it can't run, this chat says why instead.";
@@ -163,41 +179,34 @@ function ProposalHere({
   const [note, setNote] = useState<string | null>(null);
   // A press the engine took: the card waits for the receipt that write left on it.
   const [pressTaken, setTaken] = useState(false);
+  // A Turn on the engine refused, the chat already having a brief routine.
+  const [refused, setRefused] = useState(false);
   const pressing = useRef(false);
   const { routines, revision } = state.routines;
   const stamp = () => gatewayStamp(env.connection);
 
-  // Which brief this chat has comes only from a read: the routine a change names, by its id; else
-  // the bot's routines, for one kept in this chat (made since a new one was proposed: the card is
-  // then a change to it). The shared list is capped, so it never says which brief this is, nor
-  // that one was deleted. A new list, or a press answered, only reads again: each answer newer
-  // than the last one kept stands, so a list that changes meanwhile never holds the card back.
+  // A change reads the brief it names, by its id, and only that: the shared list is capped, so it
+  // never says which brief this is, nor that one was deleted. A new list, or a save answered, only
+  // reads again: each answer newer than the last one kept stands, so a list that changes meanwhile
+  // never holds the card back. A new brief reads nothing.
   const [answered, setAnswered] = useState(0);
   const named = line.routineId;
-  const identity = JSON.stringify([stamp(), line.botId, named, env.taskKey]);
+  const identity = JSON.stringify([stamp(), named, env.taskKey]);
   const [read, setRead] = useState<{ identity: string; routine: Routine | null } | null>(null);
   const asked = useRef(0);
   const newest = useRef(0);
-  const readKey = env.connected
-    ? JSON.stringify([identity, revision, env.connection.hello, answered])
-    : null;
+  const readKey =
+    named !== null && env.connected && env.connection.proposalReceipts === true
+      ? JSON.stringify([identity, revision, env.connection.hello, answered])
+      : null;
   useEffect(() => {
-    if (readKey === null) return;
+    if (readKey === null || named === null) return;
     const order = ++asked.current;
-    const reading = async (): Promise<Routine | null> => {
-      if (named !== null) {
-        const one = await env.invoke({ type: "readRoutine", id: named, stamp: stamp() });
-        return one && briefHere(one, named, env.taskKey) ? one : null;
-      }
-      const all = await env.invoke({ type: "readBotRoutines", botId: line.botId });
-      const here = all.routines.filter((each) => briefHere(each, null, env.taskKey));
-      return here.find((each) => each.enabled) ?? here[0] ?? null;
-    };
-    reading().then(
-      (routine) => {
+    env.invoke({ type: "readRoutine", id: named, stamp: stamp() }).then(
+      (one) => {
         if (order < newest.current) return;
         newest.current = order;
-        setRead({ identity, routine });
+        setRead({ identity, routine: one && briefHere(one, named, env.taskKey) ? one : null });
       },
       () => undefined,
     );
@@ -206,7 +215,7 @@ function ProposalHere({
   }, [readKey]);
   const shown = read?.identity === identity ? read : null;
   const routine = shown?.routine ?? null;
-  const change = routine !== null;
+  const change = named !== null;
 
   if (closed)
     return (
@@ -226,8 +235,15 @@ function ProposalHere({
         <Said id="proposal-update">Update the engine to turn this on from chat.</Said>
       </Wrap>
     );
-  // Nothing is drawn until a read says which brief this chat has: the card starts from it.
-  if (shown === null) return null;
+  // Refused: the chat has a brief routine already, made elsewhere. Nothing here turns it on.
+  if (refused)
+    return (
+      <Wrap>
+        <Said id="proposal-taken">{`Couldn't turn it on. ${CHAT_HAS_BRIEF} Change it in Routines.`}</Said>
+      </Wrap>
+    );
+  // A change is drawn once its read says what the brief is: the card starts from it.
+  if (change && shown === null) return null;
   // A change to a routine its own read says is gone, or to one whose schedule the card can't hold.
   if (named !== null && routine === null)
     return (
@@ -247,7 +263,7 @@ function ProposalHere({
     !env.connection.briefRoutines ||
     !env.connection.canAdmin ||
     messageId === undefined ||
-    (change && !routine.change)
+    (routine !== null && !routine.change)
   )
     return (
       <Wrap>
@@ -278,52 +294,31 @@ function ProposalHere({
     timeZone: choice.tz === "auto" ? viewerZone() : choice.tz,
   });
 
-  /** Turn on: the Repeat card's create, its attempt held for this chat and bot. */
+  /**
+   * Turn on: one create, and only the engine's answer to it says what the card shows next. Made:
+   * the receipt that write left on this card. Refused for a brief routine already in the chat: that
+   * refusal, in the card's place.
+   */
   const turnOn = async (choice: Choice) => {
     if (!hold()) return;
+    const press = pressOf(choice);
+    let result: RoutineWrite;
     try {
-      const chat = chatCreates(bridge, JSON.stringify([env.connection.gatewayId, env.taskKey]));
-      const pending = chat.bots.get(line.botId);
-      // Join an attempt still under way: only its owner may send another command id.
-      if (pending?.running) return void (await pending.running);
-      const entry: Creation = { opening: null };
-      if (pending?.commandId && env.connection.gatewayId !== null)
-        entry.commandId = pending.commandId;
-      chat.bots.set(line.botId, entry);
-      const owns = () => chat.bots.get(line.botId) === entry;
-      const input = newRoutine(choice, name, env.taskKey, Date.now());
-      // What a read shows of this chat's routines is the record's to say here: nothing is kept.
-      const attempt = createBrief(
-        env,
-        entry,
-        owns,
-        line.routineId,
-        choice,
-        input,
-        name,
-        () => {},
-        () => 0,
-        pressOf(choice),
-      )
-        // The rest of what is said comes from the record.
-        .catch((error): CreateAnswer => ({
-          error: `Couldn't turn it on: ${errorText(error)}`,
-          retry: true,
-        }));
-      entry.running = attempt.then(() => undefined);
-      const answer = await attempt;
-      if (!owns()) return;
-      delete entry.running;
-      // A lost answer keeps its command id, so a press again is the same create.
-      if (!("retry" in answer && answer.retry && entry.commandId)) chat.bots.delete(line.botId);
-      // Made: its receipt is on this card. Another brief already here: read again, the card is a
-      // change to it.
-      if ("made" in answer) setTaken(true);
-      else if ("error" in answer) setNote(answer.error);
-      setAnswered((count) => count + 1);
+      result = await env.invoke({
+        type: "createBriefRoutine",
+        input: newRoutine(choice, name, env.taskKey, Date.now()),
+        commandId: turnOnId(press, choice.phone),
+        proposal: press,
+        stamp: stamp(),
+      });
+    } catch (error) {
+      result = { status: "unknown", error: errorText(error) };
     } finally {
       letGo();
     }
+    if (result.status === "saved") return setTaken(true);
+    if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) return setRefused(true);
+    setNote(writeNote("turn it on", result));
   };
 
   /** Save change: only what changes, held to the routine as the card shows it. */

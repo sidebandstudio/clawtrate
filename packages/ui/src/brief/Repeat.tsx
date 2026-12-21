@@ -11,7 +11,6 @@ import {
   type ClawtrateBridge,
   type GatewayStamp,
   type NewBriefRoutine,
-  type ProposalPress,
   type Routine,
   type RoutineBrief,
   type RoutineFailure,
@@ -79,14 +78,14 @@ export type Choice = { botId: string; days: number[]; time: string; tz: string; 
 type Editor = { routine: Routine; stamp: GatewayStamp };
 type OpenCard = { creating: true } | Editor | null;
 
-export type CreateAnswer =
+type CreateAnswer =
   | { made: Routine; change: string | null; back?: BriefRoutineEdit }
   // `under`: what is said under the line once the card is gone, unless the record shows it on as
   // the press `asked`, on the routine `id` its write addressed when it named one.
   | { error: string; under?: string; asked?: Choice; id?: string; close?: boolean; retry?: boolean }
   | { listed: true; retry?: boolean };
 
-export type Creation = {
+type Creation = {
   opening: OpenCard;
   commandId?: string;
   running?: Promise<void>;
@@ -97,7 +96,7 @@ export type Creation = {
 // request and its answer with the viewer until this chat can show the result.
 type ChatCreates = { bots: Map<string, Creation>; notify?: () => void };
 const creates = new WeakMap<ClawtrateBridge, Map<string, ChatCreates>>();
-export function chatCreates(bridge: ClawtrateBridge, key: string) {
+function chatCreates(bridge: ClawtrateBridge, key: string) {
   let chats = creates.get(bridge);
   if (!chats) {
     chats = new Map();
@@ -325,20 +324,17 @@ export function afterAbsence<T extends { botId: string | null; at: number }>(
 /**
  * Resolve a single press independently of the message the person pressed it under. `seen` hears of
  * each routine list a read gives and each routine an answer proves, as the chat may not list them.
- * `press`: a Turn on from a proposal's card, sent with the create for the receipt the engine keeps
- * on that card. Its create is the card's one write: a replay that finds it made changes nothing.
  */
-export async function createBrief(
+async function createBrief(
   env: CardEnv,
   entry: Creation,
   owns: () => boolean,
-  routineId: string | null,
+  brief: RoutineBrief,
   choice: Choice,
   input: NewBriefRoutine,
   name: string,
   seen: Seen,
   mark: () => number,
-  press?: ProposalPress,
 ): Promise<CreateAnswer> {
   // The desktop host can reattach to the same engine on another port.
   // Keep the command id, but take the stamp from this press.
@@ -371,7 +367,7 @@ export async function createBrief(
       await refresh();
       return { listed: true, retry: true };
     }
-    if (!made.enabled || !repeats(made) || press) {
+    if (!made.enabled || !repeats(made)) {
       await refresh();
       return { made, change: null };
     }
@@ -416,7 +412,7 @@ export async function createBrief(
         retry: true,
         // The original create can be drawn here now. Its line takes the card's place, so the
         // error goes where it stays in view, even when only the phone choice was to change.
-        ...(briefHere(made, routineId, env.taskKey) ? { close: true } : {}),
+        ...(briefHere(made, brief.routineId, env.taskKey) ? { close: true } : {}),
       };
     await refresh();
     return { made: result.routine, change: result.change ?? null, back };
@@ -432,7 +428,8 @@ export async function createBrief(
     } else {
       // A brief routine here, even one the chat's list leaves out, is the chat's already.
       const existing =
-        goesThere(before, input) ?? before.find((each) => briefHere(each, routineId, env.taskKey));
+        goesThere(before, input) ??
+        before.find((each) => briefHere(each, brief.routineId, env.taskKey));
       if (existing) return occupied(existing);
     }
   }
@@ -442,13 +439,7 @@ export async function createBrief(
   const send = async (commandId: string): Promise<RoutineWrite> => {
     entry.commandId = commandId;
     try {
-      return await env.invoke({
-        type: "createBriefRoutine",
-        input,
-        commandId,
-        ...(press === undefined ? {} : { proposal: press }),
-        stamp,
-      });
+      return await env.invoke({ type: "createBriefRoutine", input, commandId, stamp });
     } catch (error) {
       return { status: "unknown", error: errorText(error) };
     }
@@ -480,7 +471,7 @@ export async function createBrief(
   // identify the routine to show, but never proves who created it.
   const existing =
     goesThere(after ?? [], input) ??
-    (unknown && after?.find((each) => briefHere(each, routineId, env.taskKey)));
+    (unknown && after?.find((each) => briefHere(each, brief.routineId, env.taskKey)));
   if (existing) return occupied(existing, keep);
   if (unknown && after) await refresh();
   return {
@@ -733,12 +724,13 @@ export function RepeatCard({
   const draft = draftFor(choice, now);
   const tz = zoneOf(draft);
   const changes = editing && changesFrom(editing, choice, now);
-  const first =
-    editing && !changes?.schedule
-      ? editing.nextRunAt
-      : choice.days.length
-        ? nextRuns(draft, now)[0]
-        : undefined;
+  // The routine's next run as the engine recorded it, while the schedule stays as it is.
+  const recorded = editing !== null && !changes?.schedule;
+  const first = recorded
+    ? editing.nextRunAt
+    : choice.days.length
+      ? nextRuns(draft, now)[0]
+      : undefined;
   const away = !env.connected;
   const botName = bots.find((each) => each.id === choice.botId)?.name ?? "This bot";
   // This chat only for the brief's own bot: another bot's briefs go to that bot's chat.
@@ -881,7 +873,8 @@ export function RepeatCard({
       </div>
       {proposal?.rows}
       <footer className="rrepeat-foot">
-        {/* A paused brief sends nothing, so it names no next brief. */}
+        {/* A paused brief sends nothing, so it names no next brief. A proposal names only the time
+            the engine recorded: before its write, only where the brief goes. */}
         <p className="rrepeat-first" role={note ? "alert" : undefined} data-testid="repeat-first">
           {note ? (
             <span className="rrepeat-note">{note}</span>
@@ -889,7 +882,9 @@ export function RepeatCard({
             "Choose at least one day."
           ) : checking ? (
             "Checking this brief…"
-          ) : first === null || (editing && !editing.enabled) ? null : (
+          ) : first === null || (editing && !editing.enabled) ? null : proposal && !recorded ? (
+            `From ${botName} to ${where}.`
+          ) : (
             <>
               {editing ? "Next brief " : "First brief "}
               <b>
@@ -1431,17 +1426,7 @@ function RepeatHere({
       const name = env.bots.find((each) => each.id === choice.botId)?.name ?? bot.name;
       const task = choice.botId === bot.id && ownChat ? env.taskKey : null;
       const input = newRoutine(choice, name, task, Date.now());
-      entry.running = createBrief(
-        env,
-        entry,
-        owns,
-        brief.routineId,
-        choice,
-        input,
-        name,
-        seen,
-        mark,
-      )
+      entry.running = createBrief(env, entry, owns, brief, choice, input, name, seen, mark)
         .catch((error): CreateAnswer => ({
           error: `Couldn't turn it on: ${errorText(error)}`,
           retry: true,
