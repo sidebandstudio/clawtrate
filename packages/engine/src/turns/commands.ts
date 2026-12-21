@@ -1727,6 +1727,7 @@ const RUNNER: Record<string, Decider> = {
 function requeued(state: StateView, message: Message, newId: () => string, givenBefore: boolean) {
   // The message shows as not run rather than staying steered.
   const unrunnable =
+    (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
     whyTaskNotRunnable(state, message) ??
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;

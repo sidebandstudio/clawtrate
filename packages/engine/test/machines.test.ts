@@ -47,7 +47,8 @@ import {
   type WorkClock,
 } from "../src/work.ts";
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
-import { testRecord } from "./helpers.ts";
+import { ARCHIVED } from "../src/turns/commands.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const NAME = "Spare laptop";
@@ -998,6 +999,45 @@ describe("what the machine keeps for itself", () => {
     await expect(opens[0]).rejects.toThrow("Couldn't start.");
     void running.open(asked).catch(() => {});
     await vi.waitFor(() => expect(waits).toHaveLength(MAX_SESSIONS + 1));
+  });
+
+  it("#2531: the last session slot is taken before its program starts opening", async () => {
+    const work = await joined(await home());
+    const program = new ScriptedAgent({ turns: [] });
+    const running = working(work, { agents: new Map([["codex", program]]) });
+    for (let i = 1; i < MAX_SESSIONS; i++) await running.open(asked);
+    const open = program.openSession.bind(program);
+    vi.spyOn(program, "openSession").mockImplementationOnce(async (input) => {
+      await expect(running.open(asked)).rejects.toThrow(TOO_MANY_SESSIONS);
+      return open(input);
+    });
+    await running.open(asked);
+    expect(program.opened).toHaveLength(MAX_SESSIONS);
+  });
+
+  it("#2531: a restart fails an unhanded steer in an archived machine task", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'machine-1', subscription = 'codex' WHERE id = 'bot-1'");
+    db.close();
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const turnId = commit("message.send", { taskId, text: "First" }).events[0]!.payload.startsTurn;
+    commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+    const [id] = commit("message.send", { taskId, text: "Steered" }).receipt.made;
+    const message = () => record.view((state) => state.message(id!));
+    expect(message()?.status).toBe("steered");
+    commit("task.archive", { taskId, stop: true });
+    commit("turns.recover", { remoteTurns: true });
+    expect(message()?.text).toBe("Steered");
+    expect(record.view((state) => state.turnOfMessage(id!))).toMatchObject({
+      status: "failed",
+      handed: false,
+      failureMessage: ARCHIVED,
+    });
   });
 
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
