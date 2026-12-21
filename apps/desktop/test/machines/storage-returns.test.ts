@@ -365,6 +365,101 @@ function refusedSocket(): EngineSocket {
   return socket as unknown as EngineSocket;
 }
 
+/**
+ * Sockets to `url`, each told apart by the credential its hello carries. A session in `refuse` is
+ * turned away as an engine refuses one it can't read; one in `answer` hears its welcome name that
+ * engine id instead; `drop` ends a session's socket, as a dropped connection does.
+ */
+function relay(url: string) {
+  const refuse = new Set<string>();
+  const answer = new Map<string, string>();
+  const live = new Map<string, WebSocket>();
+  const open = (dial: string): EngineSocket => {
+    const real = new WebSocket(dial);
+    if (dial !== url) return real as unknown as EngineSocket;
+    let credential = "";
+    let refused = false;
+    const outer = {
+      get readyState() {
+        return refused ? 3 : real.readyState;
+      },
+      onopen: null as (() => void) | null,
+      onmessage: null as ((event: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      send(data: string) {
+        const frame = JSON.parse(data) as { t?: string; credential?: string };
+        if (frame.t === "hello") {
+          credential = frame.credential ?? "";
+          live.set(credential, real);
+          if (refuse.has(credential)) {
+            refused = true;
+            real.close();
+            queueMicrotask(() => {
+              outer.onmessage?.({ data: JSON.stringify({ t: "refused", reason: "malformed" }) });
+              outer.onclose?.();
+            });
+            return;
+          }
+        }
+        real.send(data);
+      },
+      close: (code?: number) => real.close(code),
+    };
+    real.onopen = () => outer.onopen?.();
+    real.onmessage = (event) => {
+      let data = String(event.data);
+      const engineId = answer.get(credential);
+      const frame = JSON.parse(data) as { t?: string };
+      if (engineId !== undefined && frame.t === "welcome")
+        data = JSON.stringify({ ...frame, engineId });
+      outer.onmessage?.({ data });
+    };
+    real.onclose = () => {
+      if (!refused) outer.onclose?.();
+    };
+    real.onerror = () => outer.onerror?.();
+    return outer as unknown as EngineSocket;
+  };
+  return { open, refuse, answer, drop: (credential: string) => live.get(credential)?.close() };
+}
+
+/** Each computer the profile keeps, the first and then the others. */
+const recordsOf = (kept: Profile) => {
+  const saved = onDisk(kept.computer);
+  if (saved === null) return [];
+  const { others = [], ...first } = saved;
+  return [first, ...others];
+};
+
+/** The code homes a launch shows once every one of them is let in. */
+const codeHomesOnce = (runtime: Awaited<ReturnType<typeof launch>>["runtime"]) =>
+  until(runtime.client.store, (state) => {
+    const code = (state.botHomes ?? []).filter((home) => home.kind === "code");
+    return code.length > 0 && code.every((home) => home.connected) && code;
+  });
+
+/**
+ * A computer paired by code, kept as a build before engine ids kept it, then a launch that
+ * couldn't use secure storage and paired it again once secure storage answered. Both are kept.
+ */
+async function olderAndNewer(kept: Profile, a: Awaited<ReturnType<typeof computerWith>>) {
+  const ssh = boxTransport(await engineBox()).transport;
+  const first = await launch(kept, ssh);
+  expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+  await homesOnce(first.runtime, ["here", "code"]);
+  await first.quit();
+  const older = await asOlderBuild(kept);
+  kept.state.available = false;
+  const second = await launch(kept, ssh);
+  kept.state.available = true;
+  expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+  await second.quit();
+  const newer = recordsOf(kept).find((each) => each.device.id !== older.device.id)!;
+  expect(newer).toMatchObject({ engineId: a.id, current: true });
+  return { ssh, older, newer };
+}
+
 /** Rewrites the profile's computers as a build before engine ids kept them: its first alone. */
 async function asOlderBuild(kept: Profile) {
   const { others: _, engineId: __, ...first } = onDisk(kept.computer)!;
@@ -562,4 +657,107 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     expect(onDisk(kept.computer)?.others).toBeUndefined();
     expect(onDisk(kept.computer)?.device.id).not.toBe(older.device.id);
   }, 30_000);
+  it("#3872: a computer kept before engines had ids stays the older one through a launch where only it was let in", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const { ssh, older, newer } = await olderAndNewer(kept, a);
+
+    // The newer pairing is turned away for one launch; the older one is let in, and is saved.
+    const turnedAway = relay(a.url);
+    turnedAway.refuse.add(newer.device.token);
+    const third = await launch(kept, ssh, turnedAway.open);
+    await until(third.runtime.client.store, (state) =>
+      (state.botHomes ?? []).some((home) => home.kind === "code" && home.connected),
+    );
+    await third.quit();
+    // It doesn't yet say which engine it is: the next launch still knows it is the older one.
+    const saved = recordsOf(kept);
+    expect(saved.find((each) => each.device.id === older.device.id)?.engineId).toBeUndefined();
+    expect(saved.find((each) => each.device.id === newer.device.id)).toMatchObject({
+      engineId: a.id,
+      current: true,
+    });
+    expect(await a.devices()).toBe(2);
+
+    // Both let in: the older one is let go there, and the newer one stays, in use.
+    const fourth = await launch(kept, ssh);
+    expect((await codeHomesOnce(fourth.runtime)).map((home) => home.gatewayId)).toEqual([a.id]);
+    expect(fourth.runtime.client.state.connection.otherComputer?.current).toBe(true);
+    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(await a.devices()).toBe(1);
+    await fourth.quit();
+    expect(recordsOf(kept)).toEqual([{ ...newer, name: expect.any(String) }]);
+
+    const fifth = await launch(kept, ssh);
+    expect([...fifth.runtime.pairings().values()]).toEqual([newer.device.id]);
+    expect((await codeHomesOnce(fifth.runtime)).map((home) => home.gatewayId)).toEqual([a.id]);
+  }, 40_000);
+
+  it("#3872: the newer pairing let in later in the same launch lets the older one go then", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const { ssh, older, newer } = await olderAndNewer(kept, a);
+    const later = relay(a.url);
+    later.refuse.add(newer.device.token);
+    const third = await launch(kept, ssh, later.open);
+    await until(third.runtime.client.store, (state) =>
+      (state.botHomes ?? []).some((home) => home.kind === "code" && home.connected),
+    );
+    later.refuse.clear();
+    const home = [...third.runtime.pairings()].find(([, device]) => device === newer.device.id)![0];
+    await third.runtime.retryBotHome(home);
+    expect((await codeHomesOnce(third.runtime)).map((each) => each.gatewayId)).toEqual([a.id]);
+    expect([...third.runtime.pairings().values()]).toEqual([newer.device.id]);
+    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(await a.devices()).toBe(1);
+    await third.quit();
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(recordsOf(kept).some((each) => each.device.id === older.device.id)).toBe(false);
+  }, 40_000);
+
+  it("#3872: an older record of another engine stays its own computer and keeps the id it learns", async () => {
+    const [a, b] = await Promise.all([computerWith("Ada"), computerWith("Bea")]);
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+    const older = await asOlderBuild(kept);
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    kept.state.available = true;
+    expect(await second.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    const homes = await homesOnce(third.runtime, ["here", "code", "code"]);
+    const engines = homes.filter((each) => each.kind === "code").map((each) => each.gatewayId);
+    expect(engines.sort()).toEqual([a.id, b.id].sort());
+    await third.quit();
+    expect(recordsOf(kept).find((each) => each.device.id === older.device.id)?.engineId).toBe(a.id);
+    expect([await a.devices(), await b.devices()]).toEqual([1, 1]);
+  }, 40_000);
+
+  it("#3872: once the older record's engine is known, another engine answering for it is turned away", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const { ssh, older, newer } = await olderAndNewer(kept, a);
+    const swapped = relay(a.url);
+    swapped.refuse.add(newer.device.token);
+    const third = await launch(kept, ssh, swapped.open);
+    await until(third.runtime.client.store, (state) =>
+      (state.botHomes ?? []).some((home) => home.kind === "code" && home.connected),
+    );
+    // Its connection drops, and another engine answers in its place.
+    swapped.answer.set(older.device.token, "another-engine");
+    swapped.drop(older.device.token);
+    await until(third.runtime.client.store, () =>
+      [...third.runtime.pairings().values()].every((device) => device !== older.device.id),
+    );
+    await third.quit();
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+  }, 40_000);
 });

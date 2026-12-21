@@ -285,11 +285,19 @@ export async function withOtherComputer(
     const records = [...remotes.values()].filter((remote) => !ended(remote));
     const first = last && records.includes(last) ? last : records[0];
     if (!first) return kept$.save(null);
+    // One kept before engines had ids keeps its engine's id here only while a newer pairing of
+    // that engine is kept too: saved without it, the next launch still knows which is older.
+    const keptOf = ({ kept, older }: Remote) => {
+      if (!older || !records.some((each) => !each.older && each.kept.engineId === kept.engineId))
+        return kept;
+      const { engineId: _, ...rest } = kept;
+      return rest;
+    };
     const others = records
       .filter((each) => each !== first)
-      .map(({ kept }) => ({ ...kept, current: false }));
+      .map((each) => ({ ...keptOf(each), current: false }));
     return kept$.save({
-      ...first.kept,
+      ...keptOf(first),
       current: first === focused,
       ...(others.length && { others }),
     });
