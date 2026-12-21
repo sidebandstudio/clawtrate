@@ -106,7 +106,7 @@ test("F-563: a message found in a task the list doesn't hold opens in its own co
   const { palette, hit } = await searchHit(page, "transcode", "Old transcode settings");
   await hit.click();
   await expect(palette).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toContainText(
+  await expect(page.locator(".transcript [data-found]")).toContainText(
     "The transcode settings from last year are in the old notes folder.",
   );
 });
@@ -133,7 +133,7 @@ test("F-563: a message found before its task left the list still opens in its ow
   });
   await hit.click();
   await expect(palette).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toContainText(
+  await expect(page.locator(".transcript [data-found]")).toContainText(
     "Yes, clear the transcode cache.",
   );
 });
