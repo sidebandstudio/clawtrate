@@ -7,7 +7,8 @@
 // the site's build imports it, so the site never serves a feed the app would refuse.
 
 import { createPublicKey, verify } from "node:crypto";
-import { MAX_FEED_BYTES } from "@clawtrate/engine/desktop-transfer";
+// The Site and Windows beta workflows run this reader without installing packages.
+import { MAX_FEED_BYTES } from "../../../../../packages/engine/src/desktop-transfer.ts";
 import { APP_ID } from "../identity.ts";
 
 /** The only file a Windows feed names. */
