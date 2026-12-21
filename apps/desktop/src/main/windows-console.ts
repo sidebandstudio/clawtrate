@@ -4,7 +4,7 @@
 // Electron leaves the console alone only when ELECTRON_NO_ATTACH_CONSOLE is already set as it
 // starts, which the app can't do for itself, so a launch that finds itself attached starts the app
 // again with it set, apart from the console, and leaves.
-import { spawn as nodeSpawn } from "node:child_process";
+import type { App } from "electron";
 import { isatty } from "node:tty";
 
 /** The variable Electron reads before the app's code runs: set, the app attaches to no console. */
@@ -33,23 +33,16 @@ export function leavesConsole(
 }
 
 /**
- * Starts the app again with the same arguments, apart from this process and its console: detached,
- * so it outlives this one, with no standard streams, and told not to attach. True once it started;
- * false when it could not, and this launch carries on as it is.
+ * Starts the app again, told not to attach, and exits. Electron's relauncher waits for this process
+ * to end, then starts the same executable with the same arguments in the same folder, and passes it
+ * none of this process's handles, so nothing of the copy keeps the console open. Called before
+ * Electron's message loop exists, `exit` ends this process at once.
  */
-export function startApart(
-  execPath: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  spawn: typeof nodeSpawn = nodeSpawn,
-): boolean {
-  const child = spawn(execPath, [...args], {
-    env: { ...env, [NO_ATTACH]: "1" },
-    detached: true,
-    stdio: "ignore",
-  });
-  // A start that failed is also reported a tick later, which must not end this launch.
-  child.on("error", () => {});
-  child.unref();
-  return child.pid !== undefined;
+export function leaveConsole(
+  env: Record<string, string | undefined>,
+  app: Pick<App, "relaunch" | "exit">,
+): void {
+  env[NO_ATTACH] = "1";
+  app.relaunch();
+  app.exit(0);
 }

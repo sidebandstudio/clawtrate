@@ -134,15 +134,11 @@ import {
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
 import { desktopStartup, privateDataFolder } from "../setup/startup.ts";
 import { accountHome } from "../setup/world.ts";
-import { leavesConsole, startApart } from "./windows-console.ts";
+import { leaveConsole, leavesConsole } from "./windows-console.ts";
 
 // Started from a console on Windows, the app hands its launch to a copy the console can't close.
 // This runs before Electron's message loop exists, so the exit is immediate and nothing below runs.
-if (
-  leavesConsole(process.platform, app.isPackaged, process.env) &&
-  startApart(process.execPath, process.argv.slice(1), process.env)
-)
-  app.exit(0);
+if (leavesConsole(process.platform, app.isPackaged, process.env)) leaveConsole(process.env, app);
 
 app.setName("Clawtrate");
 // On Windows, the taskbar button belongs to the installer's shortcuts from the first window.

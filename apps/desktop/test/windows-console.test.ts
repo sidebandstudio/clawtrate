@@ -1,10 +1,8 @@
 // A packaged Windows app that Electron attached to a console starts again apart from it (#312). The
 // packaged launch check (e2e-packaged/console-close.spec.ts) closes a real console; these are the
-// decision and the start, with a stand-in for spawn.
-import { EventEmitter } from "node:events";
-import type { spawn } from "node:child_process";
+// decision and the order of the calls, with a stand-in for Electron's app.
 import { expect, it } from "vitest";
-import { leavesConsole, NO_ATTACH, startApart } from "../src/main/windows-console.ts";
+import { leaveConsole, leavesConsole, NO_ATTACH } from "../src/main/windows-console.ts";
 
 const both = () => true;
 
@@ -28,37 +26,17 @@ it("#312: a launch that already left, or that asked for Electron's logging, stay
   );
 });
 
-/** A stand-in for spawn that records its call and returns a child with `pid`. */
-function recording(pid: number | undefined) {
-  const calls: Parameters<typeof spawn>[] = [];
-  const child = Object.assign(new EventEmitter(), { pid, unrefs: 0, unref: () => child.unrefs++ });
-  const start = ((...args: Parameters<typeof spawn>) => {
-    calls.push(args);
-    return child;
-  }) as unknown as typeof spawn;
-  return { calls, child, start };
-}
-
-it("#312: the copy gets the same arguments and environment, detached, with no streams and told not to attach", () => {
-  const { calls, child, start } = recording(4242);
-  const args = ["--user-data-dir=C:\\a folder\\data", "clawtrate://chat/1"];
-  const env = { PATH: "C:\\Windows", USERPROFILE: "C:\\Users\\someone" };
-  expect(startApart("C:\\Apps\\Clawtrate\\Clawtrate.exe", args, env, start)).toBe(true);
+it("#312: the variable is set before the relaunch, which comes before the exit", () => {
+  const env: Record<string, string | undefined> = { PATH: "C:\\Windows" };
+  const calls: unknown[] = [];
+  leaveConsole(env, {
+    relaunch: (...args: unknown[]) => void calls.push(["relaunch", args, env[NO_ATTACH]]),
+    exit: (code?: number) => void calls.push(["exit", code]),
+  });
+  // No arguments: the copy gets this launch's own, in its own folder.
   expect(calls).toEqual([
-    [
-      "C:\\Apps\\Clawtrate\\Clawtrate.exe",
-      args,
-      { env: { ...env, [NO_ATTACH]: "1" }, detached: true, stdio: "ignore" },
-    ],
+    ["relaunch", [], "1"],
+    ["exit", 0],
   ]);
-  // Its window shows: nothing asks Windows to hide it.
-  expect(calls[0]![2]).not.toHaveProperty("windowsHide");
-  expect(env).not.toHaveProperty(NO_ATTACH);
-  expect(child.unrefs).toBe(1);
-});
-
-it("#312: a copy that could not start leaves this launch running, and its error event is caught", () => {
-  const { child, start } = recording(undefined);
-  expect(startApart("C:\\missing.exe", [], {}, start)).toBe(false);
-  expect(() => child.emit("error", new Error("spawn C:\\missing.exe ENOENT"))).not.toThrow();
+  expect(env).toEqual({ PATH: "C:\\Windows", [NO_ATTACH]: "1" });
 });
