@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
+import { CHAT_LINK_SCHEME } from "../../../packages/core/src/chat-link.ts";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
 import { buildConnections } from "./connections.ts";
@@ -163,6 +164,9 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
       extendInfo: { ...USAGE_STRINGS },
       notarize: signMac && notarizeWith(env) !== null,
+      // Clawtrate's links, in Info.plist: macOS hands each to the app as `open-url`. The Windows
+      // installer registers the scheme itself (installer.nsh).
+      protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }],
     },
     dmg: { writeUpdateInfo: false },
     win: {
@@ -174,7 +178,8 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       perMachine: false,
       allowToChangeInstallationDirectory: true,
       differentialPackage: false,
-      // The uninstaller also removes the copy of the installer kept for an updater.
+      // The installer registers Clawtrate's links; the uninstaller removes them and the copy of the
+      // installer kept for an updater.
       include: "packaging/installer.nsh",
     },
   };

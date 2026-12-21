@@ -39,6 +39,22 @@ describe("packaging configuration", () => {
     expect(script).toContain('RMDir "$LOCALAPPDATA\\${CLAWTRATE_UPDATER_DIR}"');
   });
 
+  it("#103: registers Clawtrate's links on macOS and Windows, opening the app with the command it reads", () => {
+    const config = builderConfig({}, "45.3.2");
+    expect(config.mac?.protocols).toEqual([{ name: "Clawtrate link", schemes: ["clawtrate"] }]);
+    const script = readFileSync(join(APP, config.nsis!.include!), "utf8");
+    const command = String.raw`'"$appExe" -- "%1"'`;
+    expect(script).toMatch(/!macro customInstall[\s\S]*!macroend/);
+    expect(script).toContain(String.raw`"Software\Classes\clawtrate" "URL Protocol" ""`);
+    expect(script).toContain(
+      String.raw`"Software\Classes\clawtrate\shell\open\command" "" ` + command,
+    );
+    // The uninstaller removes the key only while it still opens this install's app.
+    expect(script).toMatch(
+      /\$clawtrateLinkCommand == '"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}" -- "%1"'\s+DeleteRegKey SHELL_CONTEXT "Software\\Classes\\clawtrate"/,
+    );
+  });
+
   it("validates an output override before packaging on either platform", () => {
     const output = (path: string) =>
       builderConfig({ CLAWTRATE_PACKAGE_OUTPUT: path }, "45.3.2").directories?.output;
