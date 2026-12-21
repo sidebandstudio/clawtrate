@@ -472,7 +472,23 @@ export function visualShards(site: boolean, spec: string, light: string) {
   return Array.from({ length }, (_, i) => i + 1);
 }
 
+type Units = { shards: number[]; paths: string[]; exclude?: string[] };
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
+
+const CLIENT_UNITS = {
+  shards: [1, 2, 3, 4, 5],
+  paths: [
+    "test/**/*.test.ts",
+    "apps/*/test/**/*.test.ts",
+    "packages/ui/test/**/*.test.ts",
+    "packages/engine-client/test/**/*.test.ts",
+    "packages/engine/test/google.test.ts",
+    "packages/engine/test/google-tools.test.ts",
+    "packages/engine/test/restart-review.test.ts",
+    "tools/credits/test/**/*.test.ts",
+    "tools/brand/test/**/*.test.ts",
+  ],
+};
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 export const PHONE_TEST_PROJECTS = new Set([
@@ -501,7 +517,7 @@ const unitEntries = (files: readonly string[]) =>
   files.length <= 8 &&
   files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
 
-export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
+export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync): Units {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
@@ -533,20 +549,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
     };
 
   if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
-    return {
-      shards: [1, 2, 3, 4, 5],
-      paths: [
-        "test/**/*.test.ts",
-        "apps/*/test/**/*.test.ts",
-        "packages/ui/test/**/*.test.ts",
-        "packages/engine-client/test/**/*.test.ts",
-        "packages/engine/test/google.test.ts",
-        "packages/engine/test/google-tools.test.ts",
-        "packages/engine/test/restart-review.test.ts",
-        "tools/credits/test/**/*.test.ts",
-        "tools/brand/test/**/*.test.ts",
-      ],
-    };
+    return CLIENT_UNITS;
 
   const paths = new Set<string>();
   let phone = false;
@@ -585,6 +588,8 @@ export interface Decision {
   why: Record<keyof Plan, string>;
   /** Main still needs the light scenes omitted by the queue on this commit. */
   remainingLight?: boolean;
+  /** The queue ran the fixed client selection. Main still runs everything else. */
+  remainingUnits?: Units;
 }
 
 const OUTPUTS: (keyof Plan)[] = ["code", ...new Set(Object.values(SWITCHES))];
@@ -729,15 +734,17 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const { files } = run;
   const exists = inventory && ((path: string) => inventory.has(path));
   const spec = browserSpec(run, exists);
-  const units = unitJobs(run, exists);
+  const units = decided.remainingUnits ?? unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
     console.log(
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
-  if (decided.plan.test)
-    console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
+  if (decided.plan.test) {
+    const scope = units.exclude ? `All except ${units.exclude.join(", ")}` : units.paths.join(", ");
+    console.log(`Unit jobs: ${units.shards.length}. ${scope || "All tests"}`);
+  }
   const site = siteOnly(files);
   const light = site || spec ? "" : decided.remainingLight ? "twins" : visualLight(run, exists);
   if (spec) console.log(`Browser checks: ${spec} only`);
@@ -750,8 +757,8 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
-/** Only complete suites can replace a main job. The visual job stays on to
- * run the other half of the filter. Assume even deleted specs still exist. */
+/** Only complete suites can replace a main job. For the two fixed filters,
+ * main runs the other half. Assume even deleted test entries still exist. */
 export function queueCandidates(
   { event, files }: Run,
   selected: Plan,
@@ -759,10 +766,12 @@ export function queueCandidates(
 ) {
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
+  const units = unitJobs(queued, () => true);
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
+    if (job === "client") return selected.test && units === CLIENT_UNITS;
     if (!selected[job]) return false;
-    if (job === "test") return unitJobs(queued, () => true).paths.length === 0;
+    if (job === "test") return units.paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
     if (job === "visual")
       return (
@@ -780,7 +789,10 @@ export function useQueueChecks(
   url: string,
 ) {
   for (const job of wanted) {
-    if (job === "visual") {
+    if (job === "client") {
+      decided.remainingUnits = { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths };
+      decided.why.test = `tests outside the client selection in ${url}`;
+    } else if (job === "visual") {
       decided.remainingLight = true;
       decided.why.visual = `light scenes omitted from ${url}`;
     } else {
@@ -908,7 +920,8 @@ async function main(args: string[]): Promise<void> {
     env.GITHUB_OUTPUT!,
     `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
       `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
-      `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+      `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n` +
+      `unit-exclude=${units.exclude?.join(",") ?? ""}\n`,
   );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);

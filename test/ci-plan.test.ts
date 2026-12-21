@@ -603,6 +603,9 @@ describe("what the skipped jobs run", () => {
     const run = { event: "pull_request" as const, files };
     const units = unitJobs(run);
     expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    // Main can exclude these exact patterns only because the queue includes every match.
+    expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
     const host = "apps/desktop/src/host/google.ts";
     expect(unitJobs({ ...run, files: [host] })).toEqual(units);
     expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
@@ -998,7 +1001,10 @@ describe("ci.yml", () => {
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
     expect(workflow.jobs.test).toMatchObject({
       strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
-      env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
+      env: {
+        CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}",
+        CLAWTRATE_TEST_EXCLUDE: "${{ needs.changes.outputs.unit-exclude }}",
+      },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
