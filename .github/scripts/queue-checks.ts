@@ -13,6 +13,7 @@ export const QUEUE_JOBS = {
   ...NATIVE_JOBS,
   older: ["older-clients"],
   test: shards("test", 8),
+  client: shards("test", 5),
   "e2e-engine": shards("e2e-engine", 6),
   visual: shards("visual-linux", 16),
 };
@@ -23,11 +24,11 @@ const SHA = /^[0-9a-f]{40}$/;
 export const OLDER_STEP =
   'Run bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
 
-function testStep(name: string) {
+function testStep(name: string, units: readonly string[]) {
   if (name === "older-clients") return OLDER_STEP;
   if (QUEUE_JOBS["e2e-engine"].includes(name)) return "Run pnpm e2e:engine";
-  const unit = QUEUE_JOBS.test.indexOf(name);
-  if (unit >= 0) return `Run pnpm test --shard=${unit + 1}/${QUEUE_JOBS.test.length}`;
+  const unit = units.indexOf(name);
+  if (unit >= 0) return `Run pnpm test --shard=${unit + 1}/${units.length}`;
   const visual = QUEUE_JOBS.visual.indexOf(name);
   if (visual >= 0)
     return `Run pnpm visual --reporter=list,github (twinless ${visual + 1}/${QUEUE_JOBS.visual.length})`;
@@ -98,6 +99,12 @@ export async function passedQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
+    const units = wanted.includes("client") ? QUEUE_JOBS.client : QUEUE_JOBS.test;
+    if (
+      (wanted.includes("client") || wanted.includes("test")) &&
+      jobs.filter((job) => job.name.startsWith("test (")).length !== units.length
+    )
+      return;
     const names = ["changes", "check", ...wanted.flatMap((key) => [...QUEUE_JOBS[key]])];
     for (const name of names) {
       const matches = jobs.filter((job) => job.name === name);
@@ -113,7 +120,7 @@ export async function passedQueueRun(
         return;
       // The job can pass even if a step was skipped. Verify the command on
       // every shard. The visual step also records its selection and shard.
-      const step = testStep(name);
+      const step = testStep(name, units);
       if (step) {
         const { steps } = job;
         if (!Array.isArray(steps)) return;
