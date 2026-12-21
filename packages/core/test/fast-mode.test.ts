@@ -10,6 +10,7 @@ import {
   taskFastWords,
 } from "../src/index.ts";
 import { mapSessionRow } from "../src/mapping.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 
 const row = (over: Record<string, unknown>) => ({
   key: "agent:otto:dashboard:1",
@@ -75,6 +76,19 @@ describe("where a task's speed comes from, as its session row says", () => {
 });
 
 describe("what a switch writes: what was pressed, once", () => {
+  it("the task's switch crosses the bridge as true or false and nothing else", () => {
+    const task = { key: "agent:otto:dashboard:1", botId: "otto", sessionId: "s1" };
+    const command = { type: "setTaskModel", task, stamp: { gatewayId: "gateway-a", target: 1 } };
+    expect(parseBridgeCommand({ ...command, patch: { fastMode: false } })).toMatchObject({
+      patch: { fastMode: false },
+    });
+    // Nothing clears a task's own speed, and no other value is written.
+    for (const fastMode of [null, "ultrafast"])
+      expect(() => parseBridgeCommand({ ...command, patch: { fastMode } })).toThrow(
+        "invalid fast mode",
+      );
+  });
+
   it("a model the gateway confirms it does nothing for says so; unknown says nothing", () => {
     expect(
       readCatalog({

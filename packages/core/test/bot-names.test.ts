@@ -8,9 +8,12 @@
 import { describe, expect, it } from "vitest";
 import {
   canUndoName,
+  identityName,
   judgeRename,
+  MAX_BOT_NAME_CHARS,
   nameWritten,
   namesInText,
+  plainName,
   runTag,
   UNDO_WINDOW_MS,
   type RunFacts,
@@ -153,6 +156,13 @@ describe("F-552: the record of changes", () => {
 });
 
 describe("F-552: a bot that takes a name is renamed, with Undo", () => {
+  it("F-552: names are read as the gateway reads them, and made plain and bounded as a rename saves them", () => {
+    expect(identityName("- **Name:** Johnny\n- Name: (pick something you like)\n")).toBe("Johnny");
+    const rlo = String.fromCharCode(0x202e);
+    expect(plainName(`  <b>Jo</b>${String.fromCharCode(0)}\n${rlo}X  `)).toBe("<b>Jo</b> X");
+    expect(Array.from(plainName("y".repeat(10_000))!)).toHaveLength(MAX_BOT_NAME_CHARS);
+  });
+
   it("F-552: what a write puts on the Name line, by tool", () => {
     const own = (toolName: string, args: unknown, ok = true): RunStepFacts => ({
       toolName,
