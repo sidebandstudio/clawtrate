@@ -38,6 +38,8 @@ On pushes to `main` and on pull requests, `macos` runs only for changes to a fil
 
 The `check` job is the single required status check on `main`. It waits for every planned job and passes when each job succeeded or was skipped because `.github/scripts/ci-plan.ts` said it was not needed. It fails if `changes` failed or if any planned job failed, timed out or was cancelled.
 
+The [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main) runs `check` again on a temporary commit with the latest `main` and the changes ahead of yours. A branch behind `main` can enter the queue. Updating it just to catch up restarts CI. If an entry leaves the queue, check for conflicts and read the failed job on the queue commit before pushing a fix.
+
 `pnpm test:desktop-updates` runs the desktop update flow on macOS and Windows. It builds a temporary Electron app with a loopback feed, launches it with a fresh profile, and checks the renderer through the real preload and main process. It runs independently of packaging.
 
 ## Fixture mode and the visual tests
