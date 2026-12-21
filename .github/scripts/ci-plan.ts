@@ -490,6 +490,41 @@ const CLIENT_UNITS = {
   ],
 };
 
+const HOME_GUARD = "apps/desktop/test/no-home-paths.test.ts";
+const PHONE_WORKSPACE_TESTS = [
+  HOME_GUARD,
+  "apps/mobile/test/**/*.test.ts",
+  "packages/ui/test/appearance-paint.test.ts",
+  "packages/ui/test/turn-error-row.test.ts",
+  "tools/credits/test/credits.test.ts",
+];
+// These repository tests launch Playwright to inspect desktop scenes and pictures.
+const DESKTOP_SCENES = ["test/visual-light.test.ts", "test/visual-pictures.test.ts"];
+const PHONE_UNITS = {
+  shards: [1, 2, 3],
+  paths: [
+    ...PHONE_WORKSPACE_TESTS,
+    "test/**/*.test.ts",
+    ...DESKTOP_SCENES.map((file) => "!" + file),
+  ],
+};
+
+// Vitest can't undo an exclusion with a negated glob. Select the two remaining
+// repository tests explicitly and exclude only the workspaces the queue ran.
+const REMAINING_UNITS = {
+  client: { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths },
+  phone: {
+    shards: [1, 2, 3, 4, 5, 6],
+    paths: [
+      "packages/*/test/**/*.test.ts",
+      "tools/*/test/**/*.test.ts",
+      "apps/*/test/**/*.test.ts",
+      ...DESKTOP_SCENES,
+    ],
+    exclude: PHONE_WORKSPACE_TESTS,
+  },
+};
+
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 export const PHONE_TEST_PROJECTS = new Set([
   "apps/mobile/tsconfig.node.json",
@@ -532,7 +567,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
       "test/no-machine-openclaw.test.ts",
       "test/parity.test.ts",
       "test/run-temp.test.ts",
-      "apps/desktop/test/no-home-paths.test.ts",
+      HOME_GUARD,
       "tools/credits/test/credits.test.ts",
       // The Linux job lists the Simulator suite. The iOS workflow runs it.
       ...files.map((file) => (file === SIMULATOR_SUITE ? "test/ios-jobs.test.ts" : file)),
@@ -545,7 +580,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
-      paths: ["test/**/*.test.ts", "apps/desktop/test/no-home-paths.test.ts"],
+      paths: ["test/**/*.test.ts", HOME_GUARD],
     };
 
   if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
@@ -562,24 +597,13 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   }
 
   // The home directory guard reads every tracked file, including documentation.
-  paths.add("apps/desktop/test/no-home-paths.test.ts");
+  paths.add(HOME_GUARD);
   if (!phone) return { shards: [1], paths: [...paths] };
 
-  // Keep the repository rules, checks that walk app sources and the UI tests
-  // that import phone code. ci-plan.test.ts follows imports from every omitted test.
-  for (const path of [
-    "apps/mobile/test/**/*.test.ts",
-    "test/**/*.test.ts",
-    // These launch Playwright to inspect the desktop fixture and its scenes.
-    // The import checks in ci-plan.test.ts also cover the files they load.
-    "!test/visual-light.test.ts",
-    "!test/visual-pictures.test.ts",
-    "packages/ui/test/appearance-paint.test.ts",
-    "packages/ui/test/turn-error-row.test.ts",
-    "tools/credits/test/credits.test.ts",
-  ])
-    paths.add(path);
-  return { shards: [1, 2, 3], paths: [...paths] };
+  // Only the fixed selection can replace part of the unit run on main.
+  if (paths.size === 1) return PHONE_UNITS;
+  for (const path of PHONE_UNITS.paths) paths.add(path);
+  return { shards: PHONE_UNITS.shards, paths: [...paths] };
 }
 
 export interface Decision {
@@ -588,7 +612,7 @@ export interface Decision {
   why: Record<keyof Plan, string>;
   /** Main still needs the light scenes omitted by the queue on this commit. */
   remainingLight?: boolean;
-  /** The queue ran the fixed client selection. Main still runs everything else. */
+  /** The queue ran a fixed unit selection. Main still runs everything else. */
   remainingUnits?: Units;
 }
 
@@ -742,8 +766,9 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
   if (decided.plan.test) {
-    const scope = units.exclude ? `All except ${units.exclude.join(", ")}` : units.paths.join(", ");
-    console.log(`Unit jobs: ${units.shards.length}. ${scope || "All tests"}`);
+    const scope = units.paths.join(", ") || "All tests";
+    const except = units.exclude ? ` except ${units.exclude.join(", ")}` : "";
+    console.log(`Unit jobs: ${units.shards.length}. ${scope}${except}`);
   }
   const site = siteOnly(files);
   const light = site || spec ? "" : decided.remainingLight ? "twins" : visualLight(run, exists);
@@ -757,7 +782,7 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
-/** Only complete suites can replace a main job. For the two fixed filters,
+/** Only complete suites can replace a main job. For fixed filters,
  * main runs the other half. Assume even deleted test entries still exist. */
 export function queueCandidates(
   { event, files }: Run,
@@ -770,6 +795,7 @@ export function queueCandidates(
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
     if (job === "client") return selected.test && units === CLIENT_UNITS;
+    if (job === "phone") return selected.test && units === PHONE_UNITS;
     if (!selected[job]) return false;
     if (job === "test") return units.paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
@@ -789,9 +815,9 @@ export function useQueueChecks(
   url: string,
 ) {
   for (const job of wanted) {
-    if (job === "client") {
-      decided.remainingUnits = { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths };
-      decided.why.test = `tests outside the client selection in ${url}`;
+    if (job === "client" || job === "phone") {
+      decided.remainingUnits = REMAINING_UNITS[job];
+      decided.why.test = `tests outside the ${job} selection in ${url}`;
     } else if (job === "visual") {
       decided.remainingLight = true;
       decided.why.visual = `light scenes omitted from ${url}`;
