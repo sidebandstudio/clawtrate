@@ -19,7 +19,7 @@ import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
-import { answeredAs } from "./answers.ts";
+import { answeredAs, answerFromBoth, watchAnswer } from "./answers.ts";
 
 let own: GapsEngine;
 test.beforeAll(async () => {
@@ -111,46 +111,6 @@ async function showCommands(page: Page): Promise<void> {
   await expect(settings).toHaveCount(0);
 }
 
-/** The host's result for one command a page sent on its bridge. */
-type Result = { ok: boolean; error?: string };
-
-/**
- * The page's bridge socket, tapped before it opens: each answer to a question it sends, with the
- * host's result once it comes, and a hold on everything the host says to the page, so a window
- * doesn't learn of another's answer before it has pressed.
- */
-async function tapBridge(page: Page) {
-  const answers: { id: string; result?: Result }[] = [];
-  let holding = false;
-  let held: (() => void)[] = [];
-  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message) => {
-      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
-      if (request.command?.type === "answerQuestion") answers.push({ id: request.id });
-      server.send(message);
-    });
-    server.onMessage((message) => {
-      const response = JSON.parse(String(message)) as Result & { type: string; id?: string };
-      const answer = answers.find((each) => each.id === response.id);
-      if (response.type === "result" && answer !== undefined)
-        answer.result = { ok: response.ok, ...(response.ok ? {} : { error: response.error }) };
-      if (holding) held.push(() => ws.send(message));
-      else ws.send(message);
-    });
-  });
-  return {
-    answers,
-    hold: () => void (holding = true),
-    /** What was held goes to the page, in order, and the host speaks to it freely again. */
-    letGo() {
-      for (const send of held) send();
-      held = [];
-      holding = false;
-    },
-  };
-}
-
 test("F-099: a run stuck on a tool call that never returns reaches stopped within 30 seconds of Stop, and the call is ended", async ({
   page,
 }) => {
@@ -201,7 +161,6 @@ test("F-099: a run stuck on a tool call that never returns reaches stopped withi
 test("F-672: a question the bot can't go on without stays open past its wait, keeps its task waiting, keeps waiting after a message that doesn't answer it, takes one late answer from two windows, and a dismissed one no longer waits", async ({
   page,
 }) => {
-  const mine = await tapBridge(page);
   const { botId, key } = await botWithTask(page, "Greenshank", "Needs me");
   /** The task's status on the engine, as its bot's list there has it. */
   const status = (task: string) =>
@@ -224,6 +183,7 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   expect(await status(key)).toBe("waiting");
   // Opened again from nothing: drawn from the engine's record, still open, still waiting.
+  const mine = await watchAnswer(page, "Lake loop");
   await page.reload();
   await botRow(page, "Greenshank").click();
   await taskRow(page, "Greenshank", "Needs me").click();
@@ -254,34 +214,15 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   // A second window shows the same open card.
   const other = await page.context().newPage();
-  const yours = await tapBridge(other);
+  const yours = await watchAnswer(other, "Ridge trail");
   await openTask(other, "Greenshank", "Needs me");
   const theirs = other.getByTestId("question-card");
   await expect(theirs).toHaveAttribute("data-state", "pending");
   const turns = own.turns.length;
-  // Both press before either hears from the host: each sends its answer, and the engine takes one
-  // and refuses the other.
-  mine.hold();
-  yours.hold();
-  await card.getByRole("radio", { name: /Lake loop/ }).click();
-  await theirs.getByRole("radio", { name: /Ridge trail/ }).click();
-  await expect.poll(() => [mine.answers.length, yours.answers.length]).toEqual([1, 1]);
-  await expect
-    .poll(() => [mine.answers[0]!.result !== undefined, yours.answers[0]!.result !== undefined])
-    .toEqual([true, true]);
-  mine.letGo();
-  yours.letGo();
-  const results = [mine.answers[0]!.result!, yours.answers[0]!.result!];
-  expect(results.filter((result) => result.ok)).toHaveLength(1);
-  expect(results.filter((result) => !result.ok)).toEqual([
-    { ok: false, error: "That question is no longer open." },
-  ]);
-  const answered =
-    /^Answer to "Which route should I plan for Saturday\?": (Lake loop|Ridge trail)$/;
+  const choice = await answerFromBoth(mine, yours);
   await expect.poll(() => own.turns.length).toBe(turns + 1);
-  const late = own.turns.at(-1)!.text;
-  expect(late).toMatch(answered);
-  const choice = answered.exec(late)![1]!;
+  const late = `Answer to "${NEEDED.question}": ${choice}`;
+  expect(own.turns.at(-1)!.text).toBe(late);
   // Both windows see it settled: the card gone, the one answer the person's own message in their
   // words under its question, and the bot's reply to it once.
   for (const on of [page, other]) {
