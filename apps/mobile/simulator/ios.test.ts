@@ -8490,7 +8490,9 @@ describe("the iOS app", () => {
         await shoot("engine-effort-choices", "dark");
         await steps("engine-effort-high", [
           tap(high),
-          scrollTo(value("High"), "UP", 60_000),
+          // The row stays in view and changes once the choice is sent. Scrolling before then
+          // passes it by.
+          waitFor(value("High"), 60_000),
           notSee({ id: "profile-effort-error" }),
         ]);
         await until("the engine keeps High effort", async () => (await kept()).effort === "high");
