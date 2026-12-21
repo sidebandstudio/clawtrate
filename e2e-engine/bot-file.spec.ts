@@ -102,7 +102,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
 test("#3632: the four website downloads open for review and add bots with their own jobs", async ({
   page,
 }) => {
-  await seedBot(URL, "Elm");
+  await seedBot(URL, "Redbud");
   await page.goto(URL);
   await expect(page.getByTestId("plus")).toBeVisible();
   for (const slug of ["inbox-triage", "meeting-prep", "research", "daily-brief"]) {
