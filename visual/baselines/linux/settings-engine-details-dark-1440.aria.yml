@@ -22,6 +22,6 @@
   - button "Back to This Mac"
   - heading "Details" [level=3]
   - term: Version
-  - definition: 2026.10.6
+  - definition: 0.1.0
   - status
 - status

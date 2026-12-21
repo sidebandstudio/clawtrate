@@ -75,9 +75,9 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - alert:
-      - paragraph: Otto's turn reached its 50 minute limit
+      - paragraph: Otto's turn reached the time limit
       - button "Dismiss this error"
-      - paragraph: Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off.
+      - paragraph: Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.
       - button "Try again"
     - status
   - button "Attach files"

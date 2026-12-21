@@ -73,9 +73,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -87,7 +85,6 @@
   - tablist "Work":
     - tab "Library"
     - tab "Details" [selected]
-    - tab "Computer"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - heading "Model About this task's model" [level=3]:
@@ -97,8 +94,6 @@
     - definition: dev-1
     - term: How hard it thinks
     - definition: Medium
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode" [disabled]
     - term: Last activity
     - definition: Today 5:36 PM
   - status

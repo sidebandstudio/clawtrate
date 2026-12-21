@@ -10,18 +10,26 @@
     - group "You":
       - paragraph: Plan my week. Keep Thursday clear.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Pip":
       - paragraph: On it. Checking your calendar first.
     - toolbar "Actions for Pip's message":
+      - button "Add a reaction to Pip's message"
+      - button "Reply in a thread to Pip's message"
       - button "More for Pip's message"
     - group "Pip":
       - paragraph: Reading Thursday's notes now. The table is next.
     - toolbar "Actions for Pip's message":
+      - button "Add a reaction to Pip's message"
+      - button "Reply in a thread to Pip's message"
       - button "More for Pip's message"
     - group "Pip":
       - paragraph: Thursday is empty, so I kept it that way.
     - toolbar "Actions for Pip's message":
+      - button "Add a reaction to Pip's message"
+      - button "Reply in a thread to Pip's message"
       - button "More for Pip's message"
     - group "Pip":
       - paragraph: Here is the week, with Thursday kept clear.
@@ -65,12 +73,14 @@
             - cell "Birthday dinner"
             - cell "Plan next week"
     - toolbar "Actions for Pip's message":
+      - button "Add a reaction to Pip's message"
+      - button "Reply in a thread to Pip's message"
       - button "More for Pip's message"
     - group: 2 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
   - status
 - dialog "Search":
   - combobox "Search" [expanded]: transcode cache

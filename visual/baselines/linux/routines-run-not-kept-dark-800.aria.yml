@@ -40,7 +40,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -49,7 +49,7 @@
   - paragraph: Otto · Yesterday 3:30 AM
   - paragraph:
     - strong: This run has no conversation to show.
-  - paragraph: This Mac recorded nothing this run returned.
+  - paragraph: Studio recorded nothing this run returned.
   - strong: Done
   - button "Open chat"
   - status

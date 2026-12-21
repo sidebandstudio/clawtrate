@@ -10,15 +10,20 @@
     - group "You":
       - paragraph: Is a heat pump worth it in a cold, damp town?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group: Thought
     - group "Otto":
       - paragraph: "Usually yes, if two things are true: the house holds its heat, and the unit is sized for your coldest week, not an average one. Damp air makes the unit defrost more often, which costs a little efficiency, not a lot."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - group: Thought
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

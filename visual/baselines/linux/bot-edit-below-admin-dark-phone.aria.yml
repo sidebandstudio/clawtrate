@@ -73,9 +73,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -88,7 +86,6 @@
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"

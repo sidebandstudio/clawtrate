@@ -5,7 +5,7 @@
   - heading "Conversation" [level=4]
   - text: Stop a reply that runs longer than
   - button "About stopping a long reply"
-  - text: For replies started on this device.
+  - text: For every bot, whichever device started the reply.
   - spinbutton "Stop a reply that runs longer than minutes": "50"
   - heading "Notifications" [level=4]
   - text: Notifications on this Mac

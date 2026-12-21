@@ -72,21 +72,21 @@
     - group: Worked 1 action
     - group: Worked 5 actions 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "transcode.log" [level=3]
@@ -100,6 +100,6 @@
     - definition: Today 5:29 PM
     - term: Folder
     - definition: logs
-    - paragraph: transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or saved here.
+    - paragraph: transcode.log is 3.4 MB. Files up to 256 KB are shown here.
   - status
 - status

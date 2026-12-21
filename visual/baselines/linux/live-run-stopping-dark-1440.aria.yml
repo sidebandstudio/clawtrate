@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -131,6 +131,7 @@
     - 'group "Otto, idle: Stopping…."': Stopping…
     - status
   - text: Sends when it's done Then send me a summary.
+  - button "Edit"
   - button "Cancel"
   - button "Attach files"
   - textbox "Queue a message for Otto"

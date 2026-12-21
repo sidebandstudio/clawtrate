@@ -106,6 +106,5 @@
         - button "Send the draft to Sam, Marlow, Wed Nov 18 9:00 AM":
           - time: 9:00 AM
           - strong: Send the draft to Sam
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

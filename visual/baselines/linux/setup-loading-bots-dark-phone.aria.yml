@@ -1,5 +1,6 @@
 - status
-- main:
-  - heading "Clawtrate" [level=1]
-  - paragraph: Your agents, orchestrated.
-  - status: Starting Clawtrate on this PC…
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Loading" [level=1]
+  - status
+- status

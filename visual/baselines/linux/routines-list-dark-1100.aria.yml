@@ -40,7 +40,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -110,6 +110,5 @@
         - button "Inbox tidy-up, Pip, paused, Fridays":
           - time: 4:00 PM
           - text: Inbox tidy-up Pip · Fridays
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

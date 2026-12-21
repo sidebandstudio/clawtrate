@@ -15,11 +15,15 @@
     - group "You":
       - paragraph: the calendar from this morning
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "You":
       - paragraph: the flyer from last month
-    - paragraph: flyer.png 1 KB The gateway no longer keeps this picture.
+    - paragraph: flyer.png 1 KB This Mac no longer keeps this picture.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - paragraph:
       - text: pass.png 1 KB The picture didn't load.
@@ -27,15 +31,19 @@
     - group "You":
       - paragraph: my boarding pass
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - figure: "Loading Your picture: map.png"
     - group "You":
       - paragraph: and the map
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

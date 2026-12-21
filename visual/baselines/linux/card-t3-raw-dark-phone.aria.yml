@@ -15,7 +15,7 @@
     - /url: https://t3.example.test/projects/backup-scripts/threads/18
     - text: Open thread
   - button "Raw" [expanded]
-  - region "What the gateway sent":
+  - region "What this Mac sent":
     - term: Tool
     - definition:
       - text: t3code__t3_thread_launch

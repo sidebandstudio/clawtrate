@@ -73,20 +73,20 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
   - button "Bot settings"
   - button "Close work panel"
+  - button "Change Otto's picture"
   - heading "Otto" [level=2]
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library"
     - tab "Details" [selected]
-    - tab "Computer"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - term: Model

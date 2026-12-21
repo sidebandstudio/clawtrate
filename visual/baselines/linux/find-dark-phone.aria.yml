@@ -79,8 +79,8 @@
     - group: 2 actions · 1 unknown
     - status
   - button "Jump to latest"
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

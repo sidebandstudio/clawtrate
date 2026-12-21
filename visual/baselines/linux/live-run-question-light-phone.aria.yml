@@ -89,7 +89,7 @@
   - text: Held until you answer Also keep anything from this month.
   - button "Edit"
   - button "Cancel"
-  - text: Otto asked you a question
+  - text: Otto asked a question. Queued messages still run if you stop.
   - button "Review"
   - button "Attach files"
   - textbox "Type your answer, or pick one above"
