@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MAX_DOWNLOAD_BYTES } from "../../../packages/engine/src/desktop-transfer.ts";
 import { releaseFolder } from "../packaging/beta-files.ts";
 import { writeWindowsFeed, type Get, type ReleaseRow } from "../packaging/site-feed.ts";
 import {
@@ -19,7 +20,7 @@ import {
   WINDOWS_SIGNATURE_NAME,
 } from "../packaging/windows-feed.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
-import { windowsFeedFieldsValid } from "../src/main/update/windows-feed.ts";
+import { readWindowsFeed } from "../src/main/update/windows-feed.ts";
 
 function keyPair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -69,7 +70,11 @@ describe("writing and checking the Windows feed", () => {
       },
     });
     // What the app takes from the Windows feed's address.
-    expect(windowsFeedFieldsValid(text)).toBe(true);
+    const signed = Buffer.from(signWindowsFeed(Buffer.from(text), release.privatePem));
+    expect(readWindowsFeed(Buffer.from(text), signed, [release.publicPem])).toEqual({
+      ok: true,
+      text,
+    });
     expect(
       parseFeed(text, new URL(WINDOWS_BETA_FEED_URL), "win-x64", undefined, "nightly"),
     ).toEqual(expect.objectContaining({ ok: true }));
@@ -102,6 +107,23 @@ describe("writing and checking the Windows feed", () => {
       installer: { size: INSTALLER.length, sha512: SHA512 },
     });
     expect(checked.files["win-x64"].url).toBe(address(VERSION));
+  });
+
+  it("#4005: the site accepts an installer at the app's download limit and refuses one byte more", () => {
+    const data = JSON.parse(
+      makeWindowsFeed({ installer: installer(), version: VERSION, releaseDate: RELEASE_DATE }),
+    );
+    function check(size: number) {
+      data.files["win-x64"].size = size;
+      const feed = Buffer.from(JSON.stringify(data));
+      return checkWindowsFeed({
+        feed,
+        signature: Buffer.from(signWindowsFeed(feed, release.privatePem)),
+        keys: [release.publicPem],
+      });
+    }
+    expect(check(MAX_DOWNLOAD_BYTES).files["win-x64"].size).toBe(MAX_DOWNLOAD_BYTES);
+    expect(() => check(MAX_DOWNLOAD_BYTES + 1)).toThrow("download limit");
   });
 
   it("#4005: the check refuses another key, changed bytes, another version and another installer", () => {
