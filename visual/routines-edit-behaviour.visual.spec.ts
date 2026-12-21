@@ -9,7 +9,7 @@ import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fi
 import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
-const READ = "scene=main&routines=on";
+const READ = "scene=main&routines=on&access=read";
 const size = (name: string) => SIZES.find((each) => each.name === name)!;
 const view = (page: Page) => page.getByTestId("routines-view");
 const editor = (page: Page) => page.getByTestId("routine-editor");

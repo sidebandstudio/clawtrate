@@ -196,7 +196,7 @@ test("#3502: Good call and Bad call are one write each, and take back what was g
 test("#3502: without leave to write, Good call and Bad call are shown and can't be pressed", async ({
   page,
 }) => {
-  await open(page, "");
+  await open(page, "&access=read");
   await expect(row(page, "call-subject").getByRole("button", { name: "Good call" })).toBeDisabled();
   await expect(row(page, "call-subject").getByRole("button", { name: "Bad call" })).toBeDisabled();
   // The row still opens: reading needs no leave.

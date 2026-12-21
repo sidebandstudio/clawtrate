@@ -40,7 +40,8 @@ async function openExport(page: Page, query: string) {
 }
 
 async function openImport(page: Page, query: string) {
-  await openFixture(page, `scene=main&${query}`, "dark");
+  // Import a bot file is on the gateway's menu.
+  await openFixture(page, `gateway=on&scene=main&${query}`, "dark");
   // At one pane the gateway's row is on the list.
   await showList(page);
   await page
@@ -232,7 +233,7 @@ test.describe("behaviour", () => {
   test("F-265: below admin, Import a bot… is shown and not offered, with its reason", async ({
     page,
   }) => {
-    await openFixture(page, "scene=main&access=read", "dark");
+    await openFixture(page, "gateway=on&scene=main&access=read", "dark");
     await showList(page);
     await page
       .getByRole("button", { name: /Open the gateway menu\.$/ })

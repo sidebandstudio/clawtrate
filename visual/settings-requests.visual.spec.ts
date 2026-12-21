@@ -43,7 +43,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Change model",
-    scene: "scene=not-run-api-key&access=admin",
+    scene: "gateway=on&scene=not-run-api-key&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,
@@ -57,7 +57,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Change account",
-    scene: "scene=not-run-api-key&access=admin",
+    scene: "gateway=on&scene=not-run-api-key&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,
@@ -73,7 +73,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Connect an account",
-    scene: "scene=not-run-no-account&access=admin",
+    scene: "gateway=on&scene=not-run-no-account&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,

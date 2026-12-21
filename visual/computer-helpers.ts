@@ -4,9 +4,9 @@ import { OTTO_DISK } from "./fixture.ts";
 
 /** Juniper's research task with the Work pane open on Computer. */
 export const COMPUTER =
-  "scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=open&tab=computer";
+  "gateway=on&scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=open&tab=computer";
 /** Otto's disk task on Computer: the machine with a node, and the commands. */
-export const OTTO_COMPUTER = `scene=main&${OTTO_DISK}&panel=open&tab=computer`;
+export const OTTO_COMPUTER = `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=computer`;
 
 export const computerPanel = (page: Page) => page.locator("#work-tabpanel-computer");
 export const fullView = (page: Page) => page.getByTestId("screen-view");

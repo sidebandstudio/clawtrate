@@ -17,7 +17,7 @@ import {
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 // As the desktop app offers them: notifications and Connect a phone.
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed&notify=on&phone=made`;
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin&panel=closed&notify=on&phone=made`;
 
 async function open(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -217,7 +217,7 @@ test.describe("settings sections, how they move and where they open", () => {
   // failed, and the default model on an account with no label.
   for (const [state, query] of [
     ["as it opens", ADMIN],
-    ["offline and trying again", `scene=offline-unreachable&${OTTO_DISK}&access=admin`],
+    ["offline and trying again", `gateway=on&scene=offline-unreachable&${OTTO_DISK}&access=admin`],
     ["with the accounts' read failed", `${ADMIN}&accounts=error`],
     ["with the default model on an unlabeled account", `${ADMIN}&defacct=1&labels=none`],
   ] as const)
@@ -375,7 +375,7 @@ test.describe("settings sections, how they move and where they open", () => {
   test("Accounts on a read-only connection offers no Connect an account and no filled button", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "dark");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "dark");
     const settings = await open(page);
     const body = settings.locator(".b-section-body");
     await expect(body.getByRole("button", { name: /^OpenAI · work,/ })).toBeVisible();

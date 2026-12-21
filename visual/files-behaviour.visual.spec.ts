@@ -24,7 +24,7 @@ test.describe("the pane's tab bar", () => {
   test("F-152: tabs that fit the drawer keep their padding, and nothing fades", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
     await expect(tabs(page)).toHaveText(["Library", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
@@ -38,7 +38,7 @@ test.describe("the pane's tab bar", () => {
   test("F-152: tabs never wrap or shorten; padding narrows first, then the row scrolls with the chosen tab in view and a fade only at a clipped edge", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
     // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
@@ -162,6 +162,7 @@ test.describe("the Files tab", () => {
   test("F-771: Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await listed(page);
     const foot = filesPanel(page).locator(".files-foot");
@@ -453,7 +454,7 @@ test.describe("the Files tab", () => {
   test("F-320: a failed preview shows the error and Try again; a successful retry shows the preview", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded&fileload=failed`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded&fileload=failed`, "light");
     await listed(page);
     await openRow(page, "media-box.md");
     const failed = page.getByTestId("reader-failed");
@@ -468,7 +469,7 @@ test.describe("the Files tab", () => {
   test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Save", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
     await openRow(page, "transcode.log");
     const cannot = page.getByTestId("reader-cannot");
     await expect(cannot.locator("dt")).toHaveText(["Name", "Size", "Modified", "Folder"]);
@@ -494,7 +495,7 @@ test.describe("the Files tab", () => {
   test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Save", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
     await openRow(page, "scan.heic");
     await expect(page.getByTestId("reader-unrendered")).toHaveText(
       "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Save gives the file as it is.",
@@ -506,7 +507,7 @@ test.describe("the Files tab", () => {
   test("F-449: in a repository-backed task a video says the repository sends only text and pictures", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=repo`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=repo`, "light");
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
       "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or saved here.",
@@ -599,7 +600,7 @@ test.describe("the Files tab", () => {
   });
 
   test("F-152: the comparison is labelled by what it is compared against", async ({ page }) => {
-    await openFixture(page, `${FILES}&files=loaded&checkout=1`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded&checkout=1`, "light");
     await openRow(page, "disk-2026-11-16.md");
     await page.getByRole("tab", { name: "Changes" }).click();
     await expect(page.getByTestId("checkout-label")).toHaveText("Compared with main · +10 −0");
@@ -631,9 +632,9 @@ test.describe("the Files tab", () => {
     await filesPanel(page).locator(".file-row", { hasText: "logs" }).first().click();
     await expect(page.getByRole("heading", { name: "logs" })).toBeFocused();
     await expect(filesPanel(page).locator(".files-path")).toContainText(
-      "300 items · Sorted by modified time among the 250 loaded.",
+      "Sorted by modified time among the 250 loaded.",
     );
-    const more = filesPanel(page).getByRole("button", { name: "Show 50 more · 250 of 300" });
+    const more = filesPanel(page).getByRole("button", { name: "Show more" });
     await more.click();
     await expect(filesPanel(page).locator(".file-list .file-row:not(.files-more)")).toHaveCount(
       300,

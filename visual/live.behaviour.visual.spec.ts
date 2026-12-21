@@ -270,7 +270,7 @@ test.describe("sending", () => {
   });
 
   test("F-073: a draft belongs to one gateway as well as one task", async ({ page }) => {
-    await open(page, "composer");
+    await open(page, "composer", "&gateway=on");
     await field(page).fill("Draft on the first gateway");
     await page.evaluate(() => {
       const fixture = (
@@ -435,7 +435,7 @@ test.describe("sending", () => {
   test("F-287: a message written offline is held in the neutral fill and marked to send when reconnected", async ({
     page,
   }) => {
-    await open(page, "offline-send");
+    await open(page, "offline-send", "&gateway=on");
     const held = page.getByTestId("outgoing").filter({ hasText: "Skip the photos folder." });
     await expect(held).toContainText("Sends when reconnected");
     await expect(held.locator(".msg")).toHaveAttribute("data-pending", "held");
@@ -477,7 +477,7 @@ test.describe("sending", () => {
   test("F-074 F-285: files attach as chips; one over the limit is refused before sending and can be removed", async ({
     page,
   }) => {
-    await open(page, "composer");
+    await open(page, "composer", "&gateway=on");
     const input = page.locator('.composer input[type="file"]');
     await input.setInputFiles([
       { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.alloc(1024 * 1024) },
@@ -502,7 +502,7 @@ test.describe("sending", () => {
   test("F-074 F-285: the gateway's own file ceiling, and a message too large as sent, each hold Send with the reason", async ({
     page,
   }) => {
-    await open(page, "composer");
+    await open(page, "composer", "&gateway=on");
     const input = page.locator('.composer input[type="file"]');
     // The fixture's gateway advertises what OpenClaw 2026.10.6 does: files up to 18.6 MB.
     await input.setInputFiles([
@@ -671,7 +671,7 @@ test.describe("the status line", () => {
   test("F-292: on a grant that can answer questions but not decide approvals, Cmd/Ctrl+J goes to the question it can answer", async ({
     page,
   }) => {
-    await open(page, "run-waiting");
+    await open(page, "run-waiting", "&gateway=on");
     // A full pairing the gateway granted questions but neither approvals nor sending; the
     // question came after the approval this device can't decide.
     await page.evaluate(() => {
@@ -741,7 +741,7 @@ test.describe("the status line", () => {
   test("F-292: a form Clawtrate can't answer gets no Needs you, on a grant that answers questions", async ({
     page,
   }) => {
-    await openFixture(page, "scene=question-unanswerable", "light");
+    await openFixture(page, "gateway=on&scene=question-unanswerable", "light");
     const card = page.getByTestId("question-card");
     await expect(card).toHaveAttribute("data-state", "unanswerable");
     // Questions granted, nothing else; older messages above, so the reader can scroll away.
@@ -932,7 +932,7 @@ test.describe("the status line", () => {
     await expect(card.locator(".tag")).toHaveText("Allowed once");
     await expect(card).toHaveAttribute("open", "");
     await card.getByRole("button", { name: "Raw" }).click();
-    const panel = card.getByRole("region", { name: "What the gateway sent" });
+    const panel = card.getByRole("region", { name: "What this Mac sent" });
     await expect(panel).toContainText("What this app sent (exec.approval.resolve)");
     await expect(panel).toContainText('"decision": "allow-once"');
   });
@@ -1337,7 +1337,7 @@ test.describe("Stop", () => {
   test("F-100: a run Clawtrate stopped at its time limit ends with a card naming the limit and who stopped it", async ({
     page,
   }) => {
-    await open(page, "run-turn-limit");
+    await open(page, "run-turn-limit", "&gateway=on");
     const card = page.getByTestId("turn-error");
     await expect(card).toContainText("Otto's turn reached its 50 minute limit");
     await expect(card).toContainText(
@@ -1400,7 +1400,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-097 F-468: Stop withdraws a steer the gateway still holds: it is Not sent, Send sends it again, and the note says nothing may still run", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Skip the photos folder");
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Stop Otto" }).click();
@@ -1438,7 +1438,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-097: a steer whose send timed out and that the gateway did not withdraw keeps the Stop note's warning", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Skip the photos folder");
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Stop Otto" }).click();
@@ -1684,7 +1684,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-468: while a question is pending every message is held, never offered Tell it now, and Edit takes it back without losing the draft", async ({
     page,
   }) => {
-    await open(page, "run-question");
+    await open(page, "run-question", "&gateway=on");
     await expect(page.getByTestId("status-phrase")).toHaveText("Waiting for you");
     // Words alone answer the question (#3746); a file makes them a message, held.
     await page
@@ -1714,7 +1714,7 @@ test.describe("steering, queueing and holding", () => {
   });
 
   test("F-468: Alt+Enter while a question is pending holds the message too", async ({ page }) => {
-    await open(page, "run-question");
+    await open(page, "run-question", "&gateway=on");
     await field(page).fill("Queue this after the turn");
     await page.keyboard.press("Alt+Enter");
     const held = page.getByTestId("shelf-row").filter({ hasText: "Queue this after the turn" });
@@ -1888,7 +1888,7 @@ test.describe("access", () => {
   test("F-456: Request access asks once, shows the host's command and request id, and is never made silently", async ({
     page,
   }) => {
-    await open(page, "main");
+    await open(page, "main", "&gateway=on");
     const bar = page.getByRole("region", { name: "Access" });
     await expect(bar).toContainText(
       "Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.",
@@ -1946,7 +1946,7 @@ test.describe("access", () => {
   test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
     page,
   }) => {
-    await open(page, "read-wait");
+    await open(page, "read-wait", "&gateway=on");
     const note = page.getByTestId("read-only-wait");
     await expect(note).toContainText(
       "Otto is waiting for an approval or an answer. This device can't see it on a read-only connection.",
@@ -2020,7 +2020,7 @@ test.describe("errors and resync", () => {
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await open(page, "run-failed");
+    await open(page, "run-failed", "&gateway=on");
     const card = page.getByTestId("turn-error");
     const raw = card.getByRole("button", { name: "Details" });
     await expect(raw).toHaveAttribute("aria-expanded", "false");
@@ -2048,7 +2048,7 @@ test.describe("errors and resync", () => {
   test("F-301: when the clipboard refuses, Copy request ID selects the request ID in Details, with the failure read", async ({
     page,
   }) => {
-    await open(page, "run-failed");
+    await open(page, "run-failed", "&gateway=on");
     await page.evaluate(() => {
       Object.defineProperty(navigator, "clipboard", {
         value: { writeText: () => Promise.reject(new Error("denied")) },
@@ -2090,7 +2090,7 @@ test.describe("errors and resync", () => {
   test("F-100 F-296: a run stopped at its turn limit says what happened to the other bots' runs it started", async ({
     page,
   }) => {
-    await open(page, "run-turn-limit");
+    await open(page, "run-turn-limit", "&gateway=on");
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -2237,7 +2237,7 @@ test.describe("errors and resync", () => {
   test("F-104: while the connection is lost nothing moves, the status line says what was last seen, and the composer is offline", async ({
     page,
   }) => {
-    await open(page, "offline-send");
+    await open(page, "offline-send", "&gateway=on");
     await expect(page.locator(".app")).toHaveAttribute("data-connection", "lost");
     await expect(page.getByTestId("status-phrase")).toHaveText(
       // The default status line names the kind of work (conversation.md, 7.11).
@@ -2340,7 +2340,7 @@ test.describe("errors and resync", () => {
         connection: { ...state.connection, status: "reconnecting", retryAt: Date.now() + 4000 },
       }));
     });
-    await expect(page.getByTestId("status-strip")).toContainText("Reconnecting");
+    await expect(page.getByTestId("status-strip")).toContainText("Connecting to this Mac");
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -2736,7 +2736,7 @@ test("F-480 #988: the card says its retry and setting belong to the previous gat
 test("F-075 #1175: a failed turn whose gateway was replaced says so, and offers no Try again", async ({
   page,
 }) => {
-  await open(page, "run-failed");
+  await open(page, "run-failed", "&gateway=on");
   const card = page.getByTestId("turn-error");
   await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
   await setRun(page, { retryGatewayChanged: true });
@@ -2864,14 +2864,14 @@ test("F-480 #988: after Put back's week, Turn it back on turns the check on and 
 test("F-480 #988: a message held for its files' gateway says why, and Send goes only where the files can", async ({
   page,
 }) => {
-  await open(page, "not-sent-another-gateway");
+  await open(page, "not-sent-another-gateway", "&gateway=on");
   const kept = page.getByTestId("shelf-row");
   await expect(kept).toContainText(
     "Not sent It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.",
   );
   await expect(kept.getByRole("button", { name: "Send" })).toBeVisible();
   await expect(kept.getByRole("button", { name: "Remove" })).toBeVisible();
-  await open(page, "not-sent-files-unavailable");
+  await open(page, "not-sent-files-unavailable", "&gateway=on");
   const gone = page.getByTestId("shelf-row");
   await expect(gone).toContainText(
     "Not sent Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.",

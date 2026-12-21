@@ -355,7 +355,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What the gateway sent" });
+      return card.getByRole("region", { name: "What this Mac sent" });
     };
     const absent = await raw("old-absent");
     await expect(absent.getByTestId("raw-missing")).toHaveText("ArgumentsArguments weren't kept.");
@@ -398,7 +398,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What the gateway sent" });
+      return card.getByRole("region", { name: "What this Mac sent" });
     };
     // A start with no result: its arguments, and the result said not to be there.
     const start = await raw("start-only");
@@ -755,7 +755,7 @@ test.describe("action cards", () => {
     const timedOut = commands.locator(".fold-rows .step").nth(1);
     await timedOut.locator(":scope > summary").click();
     await timedOut.getByRole("tab", { name: "Raw" }).click();
-    await expect(timedOut.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(timedOut.getByRole("region", { name: "What this Mac sent" })).toContainText(
       "Command timed out after 120 seconds.",
     );
     // A mixed fold: the first problem in row order, its count, and a waiting member waits.
@@ -835,7 +835,7 @@ test.describe("action cards", () => {
       "ENOENT: no such file or directory",
     );
     await rows.nth(1).getByRole("tab", { name: "Raw" }).click();
-    await expect(rows.nth(1).getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(rows.nth(1).getByRole("region", { name: "What this Mac sent" })).toContainText(
       "read",
     );
   });
@@ -864,7 +864,7 @@ test.describe("action cards", () => {
     const raw = command.getByRole("tab", { name: "Raw" });
     await expect(raw).toBeFocused();
     await expect(raw).toHaveAttribute("aria-selected", "true");
-    const panel = command.getByRole("region", { name: "What the gateway sent" });
+    const panel = command.getByRole("region", { name: "What this Mac sent" });
     await expect(panel).toContainText("exec");
     await expect(panel).toContainText("tail -n 2 logs/backup-2026-11-15.log");
     await expect(panel).toContainText("03:25:03 backup: finished ok");
@@ -898,7 +898,7 @@ test.describe("action cards", () => {
     await thought.locator("summary").click();
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeVisible();
     await thought.getByRole("button", { name: "Raw" }).click();
-    await expect(thought.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(thought.getByRole("region", { name: "What this Mac sent" })).toContainText(
       '"type": "thinking"',
     );
   });

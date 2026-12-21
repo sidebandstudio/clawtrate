@@ -224,7 +224,7 @@ for (const size of [WIDE, PHONE])
       await filter.fill("transcode");
       await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([
         /transcode\.log/,
-        /Show 50 more/,
+        /^Show more$/,
       ]);
       await expect(filesPanel(page).getByRole("status")).toHaveText("1 of 250 loaded items");
       await rest(page);
@@ -275,7 +275,7 @@ test.describe("the Work pane's files as they change", () => {
     await inFolder(page, `${FILES}&files=loaded`, "logs");
     const filter = filesPanel(page).getByRole("searchbox", { name: "Filter this folder by name" });
     await filter.fill("nothing-like-this");
-    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([/Show 50 more/]);
+    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([/^Show more$/]);
     // The folder is down to 12 files when it is next read.
     await page.evaluate(() => {
       const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };

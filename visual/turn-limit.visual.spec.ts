@@ -38,9 +38,8 @@ test.describe("the turn time limit", () => {
     const limit = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     // 50 by default: the field shows it, and its explanation (behind its "i", #798) doesn't repeat it.
     await expect(limit).toHaveValue("50");
-    // A stop at the limit is asked of the gateway, and the turn ends with a note naming the limit.
     await expect(limit).toHaveAccessibleDescription(
-      "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.",
+      "At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on this Mac, whichever device started it.",
     );
     await expect(limit).not.toHaveAccessibleDescription(/is stopped so it does not hang/);
     await limit.fill("0");

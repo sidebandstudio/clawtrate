@@ -17,9 +17,9 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const GENERAL = "scene=main&notify=quiet";
 // The gateway's Usage, a bar a window; the engine's Your plan draws the same bar, one a plan.
-const USAGE = "scene=main&plimit=words";
+const USAGE = "gateway=on&scene=main&plimit=words";
 const BUDGET =
-  "scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
+  "gateway=on&scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
 
 async function openGeneral(page: Page, theme: "light" | "dark") {
   await openFixture(page, GENERAL, theme);

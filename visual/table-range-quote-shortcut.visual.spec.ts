@@ -349,7 +349,7 @@ test.describe("table range quote shortcut", () => {
   test("F-636: on a connection that only reads, Ctrl+L on a range quotes nothing", async ({
     page,
   }) => {
-    await open(page, "");
+    await open(page, "&access=read");
     await show(page);
     await selectSourceLines(page);
     await tab(page, "Preview").click();

@@ -163,7 +163,7 @@ test.describe("the sidebar's width, desktop", () => {
     }
     // The fold, Search, New task and Add a bot stack above the bots; Routines, the gateway and
     // Settings below them (on a connection that writes, so New task and + are there too).
-    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-write&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(72);
     const firstBot = (await rail(page).locator(".bot, .pin").first().boundingBox())!;
     let below = 0;
@@ -189,7 +189,7 @@ test.describe("the sidebar's width, desktop", () => {
     page,
   }) => {
     await keepWidth(page, "railWidth", "72");
-    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`);
     // Pip has several tasks: its picture opens its main conversation, and unfolds nothing there's
     // no room for.
     await bot(page, "Pip").click();

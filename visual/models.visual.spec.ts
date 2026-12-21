@@ -17,7 +17,8 @@ import {
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+// Settings → Accounts and its models are an OpenClaw gateway's (`gateway=on`).
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 /** Settings › Accounts › Default model. */
 async function models(page: Page) {
@@ -80,7 +81,11 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&models=held&modelsave=fail`,
     ready: heldFailed,
   },
-  { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
+  {
+    name: "settings-openclaw-read",
+    query: `gateway=on&scene=main&${OTTO_DISK}&access=read`,
+    ready: models,
+  },
   // A bot whose unapplied model removal has no applied binding yet says it is waiting (#1279).
   { name: "settings-openclaw-waiting", query: `${ADMIN}&lock=waiting`, ready: models },
   // A failed accounts load: the heading's words and Try again, never the gateway's sentence (#1292).

@@ -181,7 +181,7 @@ const SCENES: Scene[] = [
   { name: "bot with no tasks", query: "scene=zero-tasks&bot=marlow" },
   {
     name: "gateway menu",
-    query: `scene=main&${OTTO_DISK}`,
+    query: `gateway=on&scene=main&${OTTO_DISK}`,
     prepare: async (page) => {
       const back = page.getByRole("button", { name: "Back to bots" });
       if (await back.isVisible()) await back.click();

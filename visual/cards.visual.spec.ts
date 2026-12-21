@@ -285,7 +285,7 @@ for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
       test(`F-292: Review and ⌘J show the title and focus the first decision of ${scene}`, async ({
         page,
       }) => {
-        await openFixture(page, `scene=${scene}&panel=closed&gatewayName=Home`);
+        await openFixture(page, `gateway=on&scene=${scene}&panel=closed&gatewayName=Home`);
         const card = page.getByTestId(testIdOf(scene));
         const control =
           scene === "approval-plugin"

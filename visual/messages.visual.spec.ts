@@ -2449,7 +2449,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-073 F-067: a reply survives switching tasks until it is sent or cleared", async ({
       page,
     }) => {
-      await open(page, "message-actions&gatewayName=Studio", "dark");
+      await open(page, "message-actions&gateway=on&gatewayName=Studio", "dark");
       const quote = page.getByTestId("reply-quote").first();
       const input = page.getByTestId("thread-input");
       const close = page.getByRole("button", { name: "Close the thread" });

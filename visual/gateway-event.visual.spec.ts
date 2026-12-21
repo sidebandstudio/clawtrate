@@ -120,7 +120,7 @@ for (const size of [WIDE, PHONE]) {
       test("#637: a woken task's system event is the gateway's quiet line with its text one step away, never the person's bubble, and matches its baselines", async ({
         page,
       }) => {
-        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+        await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, theme);
         await woken(page);
         await expect(line(page)).toBeVisible();
         await expect(
@@ -145,7 +145,7 @@ for (const size of [WIDE, PHONE]) {
       test("#1061: the gateway's notice that a task changed is its quiet line on 2026.10.6, its words one step away as the gateway's own, never a bubble, and matches its baselines", async ({
         page,
       }) => {
-        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+        await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, theme);
         await woken(page, mapHistory(noticeRows));
         await expect(line(page)).toBeVisible();
         await expect(

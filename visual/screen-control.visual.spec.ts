@@ -7,7 +7,7 @@ import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
-const SCENE = `scene=actions-no-desktop&${OTTO_DISK}`;
+const SCENE = `gateway=on&scene=actions-no-desktop&${OTTO_DISK}`;
 const LINE = "This gateway can't control its computer's screen yet";
 
 /** The refused call's card, opened from its run's line: commands aren't shown by default. */

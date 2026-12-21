@@ -143,7 +143,7 @@ for (const size of [DESKTOP, PHONE])
       }) => {
         await openFixture(
           page,
-          `scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&gatewayName=Devbox`,
+          `gateway=on&scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&gatewayName=Devbox`,
           theme,
         );
         await expect(page.getByTestId("transcript-turn").first()).toBeVisible();
@@ -156,7 +156,7 @@ for (const size of [DESKTOP, PHONE])
       test("F-525: a gear named Settings opens Settings, and focus comes back to it", async ({
         page,
       }) => {
-        await openFixture(page, "scene=main", theme);
+        await openFixture(page, "gateway=on&scene=main", theme);
         await showList(page);
         const gear = page.getByRole("button", { name: "Settings", exact: true });
         await expect(gear).toBeVisible();
@@ -177,7 +177,7 @@ for (const size of [DESKTOP, PHONE])
       test("F-526: naming the gateway from its menu shows the name over the address", async ({
         page,
       }) => {
-        await openFixture(page, "scene=main", theme);
+        await openFixture(page, "gateway=on&scene=main", theme);
         await showList(page);
         const unnamed = await card(page).getAttribute("aria-label");
         const address = unnamed!.replace(/, connected\. Open the gateway menu\.$/, "");
@@ -381,7 +381,7 @@ test.describe("1440 dark", () => {
   test("F-524: Restart shows the bots going on, and the app reopens on the same conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+    await openFixture(page, "gateway=on&scene=main&updates=ready&buildTrack=nightly", "dark");
     await page.getByTestId("bot").filter({ hasText: "Pip" }).first().click();
     await expect(page.locator(".title-pill-name")).toHaveText("Pip");
     await updateButton(page).click();
@@ -515,7 +515,7 @@ test.describe("1440 dark", () => {
   });
 
   test("F-526: a name given before shows on the card and in the menu", async ({ page }) => {
-    await openFixture(page, "scene=main&gatewayName=Devbox", "dark");
+    await openFixture(page, "gateway=on&scene=main&gatewayName=Devbox", "dark");
     await expect(card(page)).toHaveAccessibleName("Devbox, connected. Open the gateway menu.");
     await card(page).click();
     await expect(page.getByRole("menuitem", { name: "Rename gateway…" })).toBeVisible();
@@ -588,7 +588,7 @@ test.describe("window dragging", () => {
     ],
     [
       "the gateway's rename dialog",
-      "scene=main",
+      "gateway=on&scene=main",
       async (page: Page) => {
         await card(page).click();
         await page.getByRole("menuitem", { name: "Name this gateway…" }).click();
@@ -703,24 +703,9 @@ for (const size of [DESKTOP, PHONE])
       test(`F-748: the engine is behind when the app reports ${updates}`, async ({ page }) => {
         await openFixture(
           page,
-          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${updates}`,
+          `scene=main&engine=on&engineupdate=working&panel=closed&${OTTO_DISK}&updates=${updates}`,
           "dark",
         );
-        await page.evaluate(() => {
-          const { clawtrateFixture } = window as unknown as {
-            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-          };
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            connection: {
-              ...state.connection,
-              engine: true,
-              computer: "Devbox",
-              scopes: ["read", "operate", "manage"],
-              serverVersion: "0.0.9",
-            },
-          }));
-        });
         await showList(page);
         const button = updateButton(page);
         await button.click();

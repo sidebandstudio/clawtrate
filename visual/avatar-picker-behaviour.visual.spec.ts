@@ -215,7 +215,7 @@ test("F-037: on admin the Work pane's picture opens Edit picture; Save sends it 
 });
 
 test("F-037: below admin the Work pane's picture is not a button", async ({ page }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "dark");
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&access=read`, "dark");
   await expect(page.locator(".work-hero .avatar")).toBeVisible();
   await expect(page.getByRole("button", { name: /picture/ })).toHaveCount(0);
 });
@@ -283,7 +283,7 @@ test("F-037: Save waits for a change, says Saving… while the gateway hasn't an
   await expect(dialog).toHaveCount(0);
 });
 
-test("F-037: a refused save says so in fixed words and keeps the changes; an unconfirmed one says the gateway hasn't confirmed it", async ({
+test("F-037: a refused save says so in fixed words and keeps the changes; an unconfirmed one says this Mac hasn't confirmed it", async ({
   page,
 }) => {
   let dialog = await openEdit(page, "&picturesave=refused");
@@ -300,9 +300,7 @@ test("F-037: a refused save says so in fixed words and keeps the changes; an unc
   dialog = await openEdit(page, "&picturesave=unconfirmed");
   await dialog.getByRole("radio", { name: "Shellfolk" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
-    "The gateway hasn't confirmed this picture yet.",
-  );
+  await expect(dialog.getByRole("alert")).toHaveText("This Mac hasn't confirmed this picture yet.");
   await expect(dialog).toBeVisible();
 });
 

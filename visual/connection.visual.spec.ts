@@ -13,7 +13,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
     test("F-002: the desktop step-up shows the approval note with profile help", async ({
       page,
     }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "dark");
+      await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, "dark");
       await page.evaluate(
         (approval) => {
           const fixture = (
@@ -51,7 +51,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
 test("F-003: the app opens, read-only, as soon as the bots have loaded, before the tasks have", async ({
   page,
 }) => {
-  await openFixture(page, "scene=discovering", "light");
+  await openFixture(page, "gateway=on&scene=discovering", "light");
   await expect(page.locator("main.connect")).toBeVisible();
   await page.evaluate(() => {
     const fixture = (
@@ -87,7 +87,7 @@ test("F-003: the app opens, read-only, as soon as the bots have loaded, before t
 test("F-227: Cmd/Ctrl+, opens Settings in the window, which has a Gateway section; Escape goes back to the chats and gives focus back", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`, "light");
   const opener = page.locator(".transcript");
   await opener.focus();
   await page.keyboard.press("ControlOrMeta+,");

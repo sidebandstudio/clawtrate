@@ -173,10 +173,10 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
-  test("F-163 F-325: Allow once goes through the engine: Sending…, then Allowed once, with focus on the resolved line", async ({
+  test("F-163 F-325: Allow once goes through the gateway: Sending…, then Allowed once, with focus on the resolved line", async ({
     page,
   }) => {
-    await openFixture(page, "commands=show&scene=approval-pending", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=approval-pending", "light");
     await recordCommands(page);
     // The gateway's answer is held until the check has seen the decision on its way: that state
     // lasts only until the answer, so a fixed delay is never long enough on a loaded machine.
@@ -549,7 +549,7 @@ test.describe("approval cards", () => {
   test("F-163: Raw shows the request as the gateway sent it; Escape closes it and returns focus to Raw", async ({
     page,
   }) => {
-    await openFixture(page, "commands=show&scene=approval-pending", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=approval-pending", "light");
     const card = approvalCard(page);
     const raw = card.getByRole("button", { name: "Raw" });
     await raw.click();
@@ -572,7 +572,7 @@ test.describe("approval cards", () => {
     const REQUEST =
       "The request record, as the gateway sent it (exec.approval.requested or exec.approval.list)";
     // Settled elsewhere: the gateway's event, and a line that this app sent nothing.
-    await openFixture(page, "commands=show&scene=approval-denied", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=approval-denied", "light");
     let card = approvalCard(page);
     await card.locator("summary").first().click();
     await card.getByRole("button", { name: "Raw" }).click();
@@ -587,7 +587,7 @@ test.describe("approval cards", () => {
     await expect(panel).not.toContainText("did not receive");
 
     // No record of how it ended reached the engine: it says so, and shows nothing in its place.
-    await openFixture(page, "commands=show&scene=approval-expired", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=approval-expired", "light");
     card = approvalCard(page);
     await card.locator("summary").first().click();
     await card.getByRole("button", { name: "Raw" }).click();
@@ -598,7 +598,7 @@ test.describe("approval cards", () => {
     await expect(panel.locator("pre")).toHaveCount(1);
 
     // Decided here: the parameters sent, the gateway's reply and its event.
-    await openFixture(page, "commands=show&scene=approval-pending", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=approval-pending", "light");
     card = approvalCard(page);
     await card.getByRole("button", { name: "Allow once" }).click();
     await expect(card.locator(".tag")).toHaveText("Allowed once");
@@ -618,7 +618,7 @@ test.describe("approval cards", () => {
     await expect(panel).not.toContainText("sent nothing");
 
     // A question answered here: the same, with the answer as sent.
-    await openFixture(page, "commands=show&scene=question-single", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     card = questionCard(page);
     await card.getByRole("radio", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
@@ -635,7 +635,7 @@ test.describe("approval cards", () => {
     await expect(panel.locator("pre").nth(3)).toContainText('"A week"');
 
     // Dismissed elsewhere: its event, and nothing sent from here.
-    await openFixture(page, "commands=show&scene=question-dismissed", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-dismissed", "light");
     card = questionCard(page);
     await card.getByRole("button", { name: "Raw" }).click();
     panel = card.getByRole("region", { name: "What the gateway sent" });
@@ -644,7 +644,7 @@ test.describe("approval cards", () => {
     );
     await expect(panel).toContainText("This app sent nothing to settle it.");
 
-    await openFixture(page, "commands=show&scene=incoming-line", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=incoming-line", "light");
     const line = page.getByTestId("incoming-line");
     await line.locator("summary").click();
     await line.getByRole("button", { name: "Raw" }).click();
@@ -922,25 +922,25 @@ test.describe("question cards", () => {
         const active = document.activeElement as HTMLElement | null;
         return active?.dataset.testid === "question-card" && active.dataset.state !== "pending";
       });
-    await openFixture(page, "commands=show&scene=question-single", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     const field = questionCard(page).getByPlaceholder("Type your own answer");
     await field.fill("Two weeks");
     await field.press("Enter");
     await expect(questionCard(page)).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
 
-    await openFixture(page, "commands=show&scene=question-single", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     await questionCard(page).getByPlaceholder("Type your own answer").fill("Two weeks");
     await questionCard(page).getByRole("button", { name: "Send this answer" }).click();
     await expect(questionCard(page)).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
 
-    await openFixture(page, "commands=show&scene=question-single", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     await questionCard(page).getByRole("button", { name: "Dismiss Otto's question" }).click();
     await expect(questionCard(page)).toHaveAttribute("data-state", "dismissed");
     expect(await settledFocused()).toBe(true);
 
-    await openFixture(page, "commands=show&scene=question-three", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=question-three", "light");
     const card = questionCard(page);
     await card.locator(".question").nth(0).getByRole("radio").first().click();
     await card.locator(".question").nth(1).getByRole("checkbox").first().click();
@@ -1071,7 +1071,7 @@ test.describe("question cards", () => {
     await expect(card.getByRole("textbox")).toHaveCount(0);
     await expect(card.getByRole("button", { name: /Dismiss/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Raw" }).click();
-    await expect(card.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(card.getByRole("region", { name: "What this Mac sent" })).toContainText(
       '"presentation": "form"',
     );
   });
@@ -1763,7 +1763,7 @@ test.describe("Messaged T3 Code cards", () => {
     // The step is now the card: open as the step was, its Raw open, focus on it.
     await expect(step).toHaveCount(0);
     await expect(card).toHaveAttribute("open", "");
-    await expect(card.getByRole("region", { name: "What the gateway sent" })).toBeVisible();
+    await expect(card.getByRole("region", { name: "What this Mac sent" })).toBeVisible();
     await expect(card.locator("summary")).toBeFocused();
   });
 

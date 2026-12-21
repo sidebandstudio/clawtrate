@@ -881,7 +881,7 @@ test.describe("ask about cells behaviour", () => {
     await expect(pill(page)).not.toContainText("One message can quote");
 
     // Where the connection only reads there is no message field, and no action.
-    await open(page);
+    await open(page, "artifact-table&access=read");
     await show(page, "trail-log.csv");
     await cell(page, 1, 1).click();
     await expect(pill(page)).toContainText("1 row, 1 column");

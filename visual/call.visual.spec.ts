@@ -196,7 +196,8 @@ test.describe("Call in the composer", () => {
     page,
   }) => {
     await open(page);
-    await connect(page, { status: "disconnected" });
+    // Its engine coming back: the chat keeps its composer, as one this window saw writable.
+    await connect(page, { status: "reconnecting", retryAt: null });
     await expect(callButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(callButton(page)).not.toHaveAttribute("aria-description");
     await expect(callButton(page)).not.toHaveAttribute("title");

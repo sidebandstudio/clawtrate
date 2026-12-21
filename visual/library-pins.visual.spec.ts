@@ -331,7 +331,7 @@ test.describe("library pins behaviour", () => {
   });
 
   test("a pin sends nothing to the gateway", async ({ page }) => {
-    await open(page);
+    await open(page, "dark", `gateway=on&${SCENE}`);
     await recordCommands(page);
     await pin(page, "media-box.md").click();
     await pin(page, "plan.json").click();

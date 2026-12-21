@@ -30,7 +30,7 @@ const asFile = (value: unknown) => ({
 const HOST = ["attach", "checkBotImport", "importBot"];
 
 async function openImport(page: Page) {
-  await openFixture(page, "scene=main&access=admin", "dark");
+  await openFixture(page, "gateway=on&scene=main&access=admin", "dark");
   // At one pane the gateway's row is on the list.
   await showList(page);
   await page
@@ -108,7 +108,7 @@ for (const size of SHOWN) {
     test("F-265: the file Export writes still reaches the review", async ({ page }) => {
       await openFixture(
         page,
-        "scene=main&bot=pip&panel=open&tab=settings&access=read&exportsave=ok",
+        "gateway=on&scene=main&bot=pip&panel=open&tab=settings&access=read&exportsave=ok",
         "dark",
       );
       await page.getByRole("button", { name: "Export…" }).click();
