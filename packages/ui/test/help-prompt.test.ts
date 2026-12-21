@@ -14,7 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { helpPrompt, systemName, type HelpPromptFacts } from "../src/help-prompt.ts";
 
-const info: HostInfo = { kind: "desktop", version: "0.9.4", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.9.4" };
 const down: ConnectionState = {
   ...initialState.connection,
   status: "reconnecting",

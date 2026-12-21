@@ -7,7 +7,6 @@ import type {
   ConnectionState,
   DiscoveryState,
   GatewayStamp,
-  HostInfo,
   Run,
   Task,
   TaskCall,
@@ -2040,7 +2039,6 @@ export function Conversation({
   refreshNote,
   interactive,
   connection,
-  info,
   online,
   current,
   inert = false,
@@ -2098,7 +2096,6 @@ export function Conversation({
   /** This connection may send, stop and answer (`canWrite`). */
   interactive: boolean;
   connection: ConnectionState;
-  info: HostInfo;
   /** The gateway is connected, so a task without a transcript can load. */
   online: boolean;
   /**
@@ -2266,7 +2263,6 @@ export function Conversation({
   const reconnecting = task
     ? reconnectHold({
         connection,
-        readOnly: info.readOnly === true,
         interactive,
         confirmed: confirmation ?? confirmed,
         transcript,
@@ -2389,7 +2385,7 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !info.readOnly && !connection.fullPairing && !connection.engine;
+  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
@@ -2804,9 +2800,7 @@ export function Conversation({
             <MissingFolder
               botId={bot.id}
               words={folder}
-              onRemove={
-                onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
-              }
+              onRemove={onDeleteBot && connection.canAdmin ? () => onDeleteBot(bot) : null}
             />
           )}
         </ReplyFiles>
@@ -2817,16 +2811,11 @@ export function Conversation({
   const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
   const notes = task && !firstRun && bot && (
     <>
-      <UsageNotes bot={bot} canSet={!info.readOnly} />
+      <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task.isMain === true && (
-        <JobLine
-          bot={bot}
-          connection={connection}
-          readOnly={info.readOnly}
-          firstConversation={firstConversation}
-        />
+        <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}
@@ -3021,7 +3010,7 @@ export function Conversation({
         !interactive &&
         !saved &&
         reconnecting === null &&
-        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

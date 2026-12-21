@@ -1851,25 +1851,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType<C>[C["
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
-  /**
-   * Set when the host was started against the local development gateway.
-   * `cli` is how a command reaches that instance on its machine
-   * (`openclaw --profile <profile>`), for the commands the app shows.
-   */
-  devGateway: { url: string; cli?: string } | null;
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
-  /**
-   * Set when the host pins its connection to the read tier: it never asks for
-   * more access and refuses every command that writes.
-   */
-  readOnly?: boolean;
-  /**
-   * Set when a first pairing over a protected address (`protectedGatewayUrl`) asks for full
-   * control: the packaged Mac app, which keeps credentials in the Keychain. Its address form
-   * shows the consent line above Connect.
-   */
-  fullControl?: boolean;
   /**
    * Set when the host offers setup on its own computer (docs/design/setup.md):
    * the first screen asks where OpenClaw runs. Absent on a host that keeps the

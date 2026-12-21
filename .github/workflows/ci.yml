@@ -144,7 +144,7 @@ jobs:
           path: node_modules/.cache/tsgo
           key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # Pull requests limited to app code, documentation or one browser spec can use fewer runners.
+  # App code, documentation and browser tests can use fewer unit runners.
   # Pushes to main keep the full suite whenever the unit job runs.
   test:
     needs: changes

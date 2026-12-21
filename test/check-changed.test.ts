@@ -56,8 +56,9 @@ function repository() {
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
-    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options) => {
+    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, spec) => {
       calls[name] = options;
+      if (spec) calls.spec = [spec];
       action?.();
     });
     return calls;
@@ -466,21 +467,24 @@ test("#2761: the committed preview and CI see an untouched light record outside 
   expect(requiredPlan(committed)).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
-  expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
+  const values = readFileSync(output, "utf8");
+  expect(values).toContain("visual-light=\n");
+  expect(values).toContain("unit-shards=[1]\n");
 });
 
-for (const [event, file] of [
+for (const [event, ...files] of [
   ["pull_request", "e2e-engine/example.spec.ts"],
   ["merge_group", "visual/example.visual.spec.ts"],
+  ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
 ] as const) {
-  test(`#2761: the committed preview and a sparse ${event} checkout select only ${file}`, () => {
+  test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
     const { cwd, put, git } = repository();
     const base = git("rev-parse", "HEAD").toString().trim();
-    put(file);
-    git("add", file);
+    for (const file of files) put(file);
+    git("add", ...files);
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
     git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
-    expect(existsSync(join(cwd, file))).toBe(false);
+    for (const file of files) expect(existsSync(join(cwd, file))).toBe(false);
 
     const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
     const output = join(cwd, "outputs");
@@ -503,12 +507,14 @@ for (const [event, file] of [
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
     expect(requiredPlan(committed)).toBe(hosted);
-    expect(committed).toContain(`Browser checks: ${file} only`);
+    const spec = files.length === 1 ? files[0] : "";
+    if (spec) expect(committed).toContain(`Browser checks: ${spec} only`);
+    else expect(committed).not.toContain("Browser checks:");
     const values = readFileSync(output, "utf8");
-    expect(values).toContain(`browser-spec=${file}\n`);
-    expect(values).toContain("visual-light=\n");
-    expect(values).toContain(`visual=${file.startsWith("visual/")}\n`);
-    expect(values).toContain(`e2e-engine=${file.startsWith("e2e-engine/")}\n`);
+    expect(values).toContain(`browser-spec=${spec}\n`);
+    if (spec) expect(values).toContain("visual-light=\n");
+    expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
+    expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
     expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
   });
@@ -575,6 +581,33 @@ test("#3953: editing an engine spec checks its bot names against the other shard
   const { put, run } = repository();
   put("e2e-engine/mid-reply.spec.ts");
   expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
+});
+
+test("#2761: a single browser edit collects that spec locally and still runs its unit checks", async () => {
+  for (const [file, config] of [
+    ["visual/message.visual.spec.ts", "playwright.visual.config.ts"],
+    ["e2e-engine/tasks.spec.ts", "playwright.engine.config.ts"],
+  ] as const) {
+    const { put, run } = repository();
+    put(file);
+    const calls = await run();
+    expect(calls.spec).toEqual([file]);
+    expect(calls.playwright).toEqual(["test", "-c", config, "--list", "--forbid-only"]);
+    expect(calls.typecheck).toEqual(["tsconfig.json"]);
+    if (file.startsWith("visual/")) expect(calls.vitest).toBeUndefined();
+    else
+      expect(calls.vitest).toEqual([
+        "run",
+        "./tools/dev-gateway/test/e2e-record.test.ts",
+        "./test/shared-engine-bots.test.ts",
+      ]);
+    expect(await run()).toEqual({});
+    put("visual/fixture.ts");
+    const mixed = await run();
+    expect(mixed.playwright).toBeUndefined();
+    expect(mixed.vitest).toContain("./" + file);
+    expect(mixed.vitest?.[0]).toBe("related");
+  }
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

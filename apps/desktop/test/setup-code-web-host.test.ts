@@ -30,7 +30,7 @@ describe("F-508: the web host refuses all three", () => {
           return store.get();
         },
       } as unknown as WebHostOptions["runtime"]["client"],
-      info: { kind: "web", version: "test", devGateway: null },
+      info: { kind: "web", version: "test" },
       policy: {},
       // Whatever reaches the session is recorded: none of the three may.
       session: (policy) => {

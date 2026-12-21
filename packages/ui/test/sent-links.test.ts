@@ -27,7 +27,7 @@ const KEY = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
 const refuse = () => Promise.reject(new Error("not in this test"));
 const bridge: ClawtrateBridge = {
   desktopUpdates: noDesktopUpdates,
-  info: { kind: "desktop", version: "test", devGateway: null },
+  info: { kind: "desktop", version: "test" },
   getState: () => {
     throw new Error("not in this test");
   },

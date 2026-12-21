@@ -80,7 +80,7 @@ async function host(
         }) as BridgeSession["apply"],
       };
     },
-    info: { kind: "web", version: "test", devGateway: null },
+    info: { kind: "web", version: "test" },
     policy,
   };
   const started = startWebHost({

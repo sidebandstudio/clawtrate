@@ -177,7 +177,7 @@ export function useAskAboutThis({
   const anchorRef = useRef<HTMLSpanElement>(null);
   const writes = useSyncExternalStore(
     useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]),
-    () => canWrite(bridge.getState().connection, bridge.info),
+    () => canWrite(bridge.getState().connection),
   );
 
   const read = useCallback(() => {

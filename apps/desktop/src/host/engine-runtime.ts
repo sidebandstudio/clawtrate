@@ -203,7 +203,6 @@ export async function startEngineRuntime(
       kind: options.kind,
       version: options.version,
       deviceName: options.displayName,
-      devGateway: null,
       engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both

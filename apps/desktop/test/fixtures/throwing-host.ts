@@ -20,7 +20,7 @@ const runtime: WebHostOptions["runtime"] = {
       return store.get();
     },
   } as unknown as WebHostOptions["runtime"]["client"],
-  info: { kind: "web", version: "test", devGateway: null },
+  info: { kind: "web", version: "test" },
   policy: {},
   session: (policy) => ({
     ...createEngineSession(runtime.client as unknown as EngineClient, policy),

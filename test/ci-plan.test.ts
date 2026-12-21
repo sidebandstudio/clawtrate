@@ -302,6 +302,29 @@ describe("the plan", () => {
     expect(pr([...tests, source])).toEqual(pr([source]));
   });
 
+  it("#2761: the engine client's test helpers stay in unit checks and its source keeps both browser suites", () => {
+    const helper = "packages/engine-client/test/engine.ts";
+    const test = "packages/ui/test/search-palette-engine-mounted.test.ts";
+    const source = "packages/engine-client/src/client.ts";
+    const client = unitJobs({ event: "pull_request", files: [test] });
+    for (const event of ["pull_request", "merge_group"]) {
+      const run = { event, files: [helper, test] };
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      expect(unitJobs(run)).toEqual(client);
+      expect(unitJobs({ event, files: [source] })).toEqual(client);
+      expect(
+        unitJobs({
+          event,
+          files: [source, "apps/mobile/tsconfig.node.json", "test/ios-jobs.test.ts"],
+        }),
+      ).toEqual(client);
+      expect(plan({ event, files: [helper, source] }).plan).toMatchObject({
+        visual: true,
+        "e2e-engine": true,
+      });
+    }
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
@@ -369,19 +392,40 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
-  it("#2761: an isolated browser spec keeps the repository, privacy and recovery checks", () => {
+  it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
     const paths = [
       "test/**/*.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/dev-gateway/test/e2e-record.test.ts",
     ];
-    for (const file of ["visual/credits.visual.spec.ts", "e2e-engine/tasks.spec.ts"])
-      expect(unitJobs({ event: "pull_request", files: [file] })).toEqual({ shards: [1], paths });
+    const visual = "visual/credits.visual.spec.ts";
+    const engine = "e2e-engine/tasks.spec.ts";
+    const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const files of [
+        [visual],
+        [engine],
+        [record],
+        [visual, "visual/fixture.ts", record],
+        [engine, "e2e-engine/seed.ts"],
+        [visual, engine],
+      ]) {
+        const run = { event, files };
+        expect(unitJobs(run)).toEqual({ shards: [1], paths });
+        expect(unitJobs(run, (file) => file !== files[0]).shards).toHaveLength(8);
+        if (files.length > 1) expect(browserSpec(run, () => true)).toBe("");
+      }
+      expect(plan({ event, files: [engine, visual] }).plan).toMatchObject({
+        "e2e-engine": true,
+        visual: true,
+      });
+    }
     const selected = paths.map(globMatcher);
     const omitted = tests.filter((file) => !selected.some((match) => match(file)));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
     expect([...imports].filter((file) => file.endsWith(".spec.ts"))).toEqual([]);
+    expect(inside(["visual/**", "e2e-engine/**"], imports)).toEqual([]);
   });
 
   it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
@@ -470,7 +514,9 @@ describe("what the skipped jobs run", () => {
     const inputs = reached(omitted, { packages: true });
     expect(
       [...inputs].filter((file) =>
-        /^(?:apps\/(?:desktop|mobile)|packages\/ui|visual|e2e-engine)\//.test(file),
+        /^(?:apps\/(?:desktop|mobile)|packages\/(?:ui|engine-client)|visual|e2e-engine)\//.test(
+          file,
+        ),
       ),
     ).toEqual([]);
   });
@@ -503,18 +549,32 @@ describe("what the skipped jobs run", () => {
       [phone, "apps/mobile/tsconfig.other.json"],
       ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
       ["packages/ui/src/Composer.tsx", "visual/fixture.ts"],
+      ["visual/fixture.ts", "visual/assets/moving/loop.gif"],
+      ["visual/baselines/linux/home.aria.yml", "visual/durations.json"],
+      ["visual/../outside.ts"],
+      ["e2e-engine/scripts/config.ts"],
       ["packages/ui/tsconfig.test.json"],
       ["packages/ui/src/app.css", "apps/desktop/package.json"],
       ["apps/desktop/src/main/index.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/src/client.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/package.json"],
       ["apps/desktop/test/main.test.ts", "apps/mobile/package.json"],
       ["apps/mobile/package.json"],
       ["apps/mobile/src/config.json"],
       ["apps/mobile/new.ts"],
       ["new/package.ts"],
     ])
-      expect(unitJobs({ event: "pull_request", files })).toEqual(all);
+      expect(unitJobs({ event: "pull_request", files }, () => true)).toEqual(all);
     for (const event of ["push", "schedule", "workflow_dispatch"])
-      for (const file of [phone, "packages/ui/src/Composer.tsx"])
+      for (const file of [
+        phone,
+        "packages/ui/src/Composer.tsx",
+        "packages/engine-client/test/engine.ts",
+        "packages/engine-client/src/client.ts",
+        "visual/fixture.ts",
+        "visual/baselines/linux/credits-open-dark-1440.aria.yml",
+        "e2e-engine/seed.ts",
+      ])
         expect(unitJobs({ event, files: [file] })).toEqual(all);
   });
 

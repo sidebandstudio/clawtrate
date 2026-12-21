@@ -332,6 +332,8 @@ const NO_BROWSER_PATHS = [
   "vitest.older-clients.config.ts",
   // The browser suites import fixtures from these folders, never test entries.
   PACKAGE_TEST,
+  // The engine client's test peers run only under Vitest.
+  "packages/engine-client/test/**/*.ts",
 ];
 
 /**
@@ -423,14 +425,15 @@ export interface Run {
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
 }
 
-const SPEC = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.spec\.ts$/;
+const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
+const BROWSER_RECORD = /^visual\/baselines\/(?:linux|darwin)\/[a-z0-9][a-z0-9._-]*\.aria\.yml$/;
 
 // A single changed spec can run by itself. Renames, deletions, shared inputs
 // and runs on main keep the full suite. Only simple paths reach job outputs.
 export function browserSpec({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
   if ((event !== "pull_request" && event !== "merge_group") || files?.length !== 1) return "";
   const file = files[0]!;
-  return SPEC.test(file) && exists(file) ? file : "";
+  return BROWSER_SOURCE.test(file) && file.endsWith(".spec.ts") && exists(file) ? file : "";
 }
 
 // A PR can leave out a light scene with a dark twin only if the recorded
@@ -451,26 +454,33 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
-const phoneSource = (file: string) =>
-  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
 export const PHONE_TEST_PROJECTS = new Set([
   "apps/mobile/tsconfig.node.json",
   "apps/mobile/tsconfig.render.json",
 ]);
-const desktopSource = (file: string) =>
-  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
+const phoneInput = (file: string) =>
+  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
+  PHONE_TEST_PROJECTS.has(file) ||
+  file === "test/ios-jobs.test.ts";
+const clientSource = (file: string) =>
+  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
+  /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
 const clientInput = (file: string) =>
-  desktopSource(file) ||
-  phoneSource(file) ||
+  clientSource(file) ||
+  phoneInput(file) ||
   /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
 // Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
-export function unitJobs(run: Run, exists?: (path: string) => boolean) {
+export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
-  if (browserSpec(run, exists))
+  // Shared helpers and records need the full browser suite. The unit tests
+  // that can read them are the same ones that read a single spec.
+  if (
+    files.every((file) => (BROWSER_SOURCE.test(file) || BROWSER_RECORD.test(file)) && exists(file))
+  )
     return {
       shards: [1],
       paths: [
@@ -480,7 +490,7 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
       ],
     };
 
-  if (files.some(desktopSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
+  if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
     return {
       shards: [1, 2, 3, 4, 5],
       paths: [
@@ -503,8 +513,7 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!phoneSource(file) && !PHONE_TEST_PROJECTS.has(file) && file !== "test/ios-jobs.test.ts")
-      return FULL_UNITS;
+    if (!phoneInput(file)) return FULL_UNITS;
     phone = true;
   }
 
@@ -688,7 +697,7 @@ function print(run: Run, inventory?: ReadonlySet<string>) {
 function committedPlan(run: Run) {
   const inventory =
     run.files?.some((file) => file.startsWith("visual/baselines/")) ||
-    (run.files?.length === 1 && SPEC.test(run.files[0]!))
+    (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
       ? changed(() => browserFiles(process.cwd()))
       : [];
   return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));

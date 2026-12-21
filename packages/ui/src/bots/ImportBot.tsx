@@ -20,7 +20,6 @@ import {
   type ConnectionState,
   type CopyPlan,
   type ReadStamp,
-  type HostInfo,
   type ImportModelCheck,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -113,11 +112,9 @@ function pictureCheck(url: string): Promise<string | null> {
 
 export function ImportBot({
   connection,
-  info,
   onClose,
 }: {
   connection: ConnectionState;
-  info: HostInfo;
   /** `open`: the new bot to open, when the person chose "Open". */
   onClose: (open: string | null) => void;
 }) {
@@ -160,7 +157,7 @@ export function ImportBot({
       live.current = false;
     };
   }, []);
-  const offer = copyOffer(connection, info);
+  const offer = copyOffer(connection);
   const engine = connection.engine === true;
   const on = engineMachine(connection);
 

@@ -35,7 +35,7 @@ beforeAll(async () => {
         return state.get();
       },
     } as unknown as WebHostOptions["runtime"]["client"],
-    info: { kind: "web", version: "test", devGateway: null },
+    info: { kind: "web", version: "test" },
     policy: { attachments: store },
     session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
@@ -188,7 +188,7 @@ describe(`an upload must arrive within its deadline (UPLOAD_DEADLINE_MS = ${UPLO
     slowHost = startWebHost({
       runtime: {
         client: client as unknown as WebHostOptions["runtime"]["client"],
-        info: { kind: "web", version: "test", devGateway: null },
+        info: { kind: "web", version: "test" },
         policy: { attachments: slowStore },
         session: (policy) => createEngineSession(client, policy),
       },
