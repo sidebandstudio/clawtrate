@@ -9,11 +9,32 @@ import { fileLinkPath, isFileLink, labelHasPath } from "../src/ReplyFiles.tsx";
 import { personalityExcerpt } from "../src/bots/Personality.tsx";
 import { replyPageOf } from "../src/reply-markup.ts";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
+import { codeExcerpt, linesOf } from "../src/work/code-lines.ts";
 
 const draw = (text: string, reply = true) =>
   renderToStaticMarkup(createElement(Markdown, { text, reply }));
 const fence = (language: string, code: string, mark = "~~~") =>
   [mark + language, code, mark].join("\n");
+
+it("#3965: a folded block sends only the first 15 lines for colouring as more lines arrive", () => {
+  const first = "let sample = 2;\n".repeat(14) + "\n";
+  for (const text of [
+    "",
+    "\n",
+    "a\n\n",
+    first,
+    first + "last",
+    first + "\n",
+    first + "x\n".repeat(2200),
+  ]) {
+    const { source, foldedCount } = codeExcerpt(text, false);
+    const lines = linesOf(text);
+    expect(linesOf(source)).toEqual(lines.slice(0, 15));
+    expect(source).toBe(lines.length > 15 ? first : text);
+    expect(foldedCount).toBe(lines.length > 15 ? lines.length : null);
+    expect(codeExcerpt(text, true)).toEqual({ source: text, foldedCount: null });
+  }
+});
 
 describe("#3464: returning to a chat", () => {
   const drawWith = (value: ReturnType<typeof createReplyCache>, text: string, reply = true) =>

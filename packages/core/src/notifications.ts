@@ -77,14 +77,17 @@ export type NoticeTarget = {
   taskKey: string;
   sessionId: string;
   card: "question" | "approval" | null;
+  /**
+   * On the engine, the request a question or an approval is about, by its card's id: each is told
+   * of once, and choosing it brings that very card into view.
+   */
+  requestId?: string;
 };
 
 export type TaskNotice = NoticeTarget & {
   event: NoticeEvent;
   title: string;
   body: string;
-  /** On the engine, the request a question or an approval is about: each is told of once. */
-  requestId?: string;
 };
 
 /** A time of day on this device's wall clock: an hour (0 to 23) and a minute (0 to 59). */

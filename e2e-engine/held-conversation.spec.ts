@@ -391,7 +391,11 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
     await retry.click();
     await expect.poll(() => engine.starts()).toBe(3);
     await expect(strip.filter({ hasText: WAITING })).toHaveCount(0);
-    await send(page, "Say hello again");
+    // The strip goes with the connection. The composer holds the draft until the engine answers
+    // the chat's follow on it (reconnect-hold.ts), and an Enter before that sends nothing.
+    await field(page).fill("Say hello again");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await field(page).press("Enter");
     await expect(said(page, HELLO)).toHaveCount(2);
     expect(engine.exitsHandled()).toBe(2);
     // From the crash to the recovery the strip said it was connecting and never went away between;

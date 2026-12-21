@@ -31,6 +31,7 @@ const row = (message: OutgoingMessage) =>
         taskKey: "agent:otto:disk-space",
         stopping: false,
         asking: true,
+        steers: true,
         engine: true,
         act: () => {},
         onTakenBack: () => {},

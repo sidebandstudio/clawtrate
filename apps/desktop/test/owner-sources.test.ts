@@ -368,8 +368,6 @@ const ALLOWED: Record<string, string> = {
     "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
-  "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
-    "a private host's own origins, set once when it listens: at most three",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":

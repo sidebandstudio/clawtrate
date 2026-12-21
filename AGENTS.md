@@ -106,6 +106,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 ## Pull requests and commits
 
 - One issue, one pull request. Start the body with `Closes #<number>`, or `Part of #<number>` when the issue takes more than one.
+- When asked to merge, use the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub tests the change with the latest `main` and the entries ahead of it. Leave the branch alone when only `main` has moved. Pushing to catch up restarts checks.
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.
