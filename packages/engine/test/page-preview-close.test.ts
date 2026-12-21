@@ -7,8 +7,15 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
 vi.mock("node:fs", () => ({ existsSync: () => true }));
 
-for (const end of ["cancel", "browser exit"] as const) {
-  it(`#3202: a Mac preview closes both pipes and stops its helpers on ${end}`, async ({
+for (const [platform, end] of [
+  ["darwin", "cancel"],
+  ["darwin", "browser exit"],
+  ["linux", "cancel"],
+  ["linux", "browser exit"],
+  ["win32", "cancel"],
+  ["win32", "browser exit"],
+] as const) {
+  it(`#3202: a preview on ${platform} closes its pipes and stops only its own processes on ${end}`, async ({
     onTestFinished,
   }) => {
     spawn.mockClear();
@@ -16,7 +23,8 @@ for (const end of ["cancel", "browser exit"] as const) {
     vi.stubGlobal(
       "process",
       Object.create(process, {
-        platform: { value: "darwin" },
+        platform: { value: platform },
+        getuid: { value: () => 1000 },
         kill: { value: kill },
       }),
     );
@@ -65,8 +73,8 @@ for (const end of ["cancel", "browser exit"] as const) {
     expect(child.killed).toBe(end === "cancel");
     expect(closed).toBe(true);
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(spawn.mock.calls[0]![2]).toMatchObject({ detached: true });
-    expect(kill.mock.calls).toEqual([[-child.pid, "SIGKILL"]]);
+    expect(spawn.mock.calls[0]![2]).toMatchObject({ detached: platform !== "win32" });
+    expect(kill.mock.calls).toEqual(platform === "win32" ? [] : [[-child.pid, "SIGKILL"]]);
   });
 }
 
