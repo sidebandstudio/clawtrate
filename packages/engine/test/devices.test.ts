@@ -201,7 +201,9 @@ describe("device sessions", () => {
       await ask(peer, "call", "connection.understands", { agents: [...KNOWN_AGENTS] }),
     ).toHaveProperty("value");
     for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
-    expect((await me.next()).connections).toEqual([{ ...account, id: connectionId, grants: [] }]);
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, confirmed: false, grants: [] },
+    ]);
     expect(await peer.next()).not.toHaveProperty("connections");
     const grant = { botId: "bot-1", capability: "read", mode: "allow" };
     const command = {
@@ -218,7 +220,7 @@ describe("device sessions", () => {
     me.send(command);
     expect(await me.next()).toMatchObject({ t: "result", ok: true });
     expect((await me.next()).connections).toEqual([
-      { ...account, id: connectionId, grants: [grant] },
+      { ...account, id: connectionId, confirmed: false, grants: [grant] },
     ]);
     expect(await peer.next()).not.toHaveProperty("connections");
     expect(peer.texts.join("")).not.toContain(account.address);
@@ -1027,7 +1029,9 @@ async function removeMaple(allow: boolean, ownerRemoves = false) {
   await worker.drain();
   expect(record.view((s) => s.bot(botId)?.status)).toBe("removed");
   const kept = [{ botId: "bot-1", capability: "read", mode: "allow" }];
-  expect(record.shell().connections).toEqual([{ ...f.account, id: connectionId, grants: kept }]);
+  expect(record.shell().connections).toEqual([
+    { ...f.account, id: connectionId, confirmed: false, grants: kept },
+  ]);
   return { ...f, worker, botId, reviewed, answer, kept };
 }
 

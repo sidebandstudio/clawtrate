@@ -91,7 +91,10 @@ it("#3616: migrates an existing record with its tasks intact and every account g
   expect(after.shell().tasks.map((t) => t.id)).toContain(task);
   expect(after.shell().connections).toEqual([]);
   const { account: added, connectionId } = testConnection(after);
-  expect(after.shell().connections).toEqual([{ ...added, id: connectionId, grants: [] }]);
+  // Not confirmed, and said so: an engine from before sent nothing, meaning confirmed.
+  expect(after.shell().connections).toEqual([
+    { ...added, id: connectionId, confirmed: false, grants: [] },
+  ]);
 });
 
 it("#3616: keeps only the named bot's grants on the named account, including after reopening", () => {
@@ -237,7 +240,9 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
     { ...account, id: idOf(record), connectedBy: expect.any(String) },
     { ...read, connectionId: idOf(record) },
   ]);
-  expect(record.shell().connections).toEqual([{ ...account, id: idOf(record), grants: [read] }]);
+  expect(record.shell().connections).toEqual([
+    { ...account, id: idOf(record), confirmed: false, grants: [read] },
+  ]);
   const logged = {
     ...accessFor(record),
     id: 1,
@@ -570,4 +575,48 @@ it("#3616: an agent change settled from old file work invalidates a pending gran
   expect(record.shell().bots[0]?.agent).toBe("claude");
   expect(grant({ reviewed }).receipt.status).toBe("refused");
   expect(grant().receipt.status).toBe("accepted");
+});
+
+it("#3881 review: Remove takes every grant one bot holds on the account, whatever its value, and says which", () => {
+  const { record, db, commit, grant, grants } = setup();
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
+  grant();
+  grant({ capability: "calendar-read", mode: "ask" });
+  grant({ capability: "send", mode: "ask" });
+  grant({ botId: "maple", mode: "ask" });
+  const remove = (fields: Payload = {}) =>
+    commit("grant.remove", {
+      connectionId: idOf(record),
+      botId: "bot-1",
+      reviewed: record.shell().sequence,
+      ...fields,
+    });
+  // A look from before the last change is refused, and nothing goes.
+  expect(remove({ reviewed: 1 }).receipt.status).toBe("refused");
+  const removed = remove();
+  expect(removed.receipt.status).toBe("accepted");
+  expect([...removed.receipt.made].sort()).toEqual(["calendar-read", "draft", "read", "send"]);
+  expect(grants()).toEqual([{ botId: "maple", capability: "read", mode: "ask" }]);
+  // Nothing left to take: accepted, and it names none.
+  expect(remove().receipt.made).toEqual([]);
+  expect(remove({ extra: 1 }).receipt.status).toBe("refused");
+});
+
+it("#3881 review: the owner's Remove is no use of a bot another bot made, so its making can still be undone", () => {
+  const { record, db, commit, grant } = setup();
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
+  db.exec(`INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth)
+     VALUES ('make-1', 'maple', 'bot-1', 'task-x', 'turn-x', 'message-x', 1)`);
+  const used = () => record.view((state) => state.usedByPerson("maple"));
+  expect(grant({ botId: "maple", mode: "ask" }).receipt.status).toBe("accepted");
+  expect(
+    commit("grant.remove", {
+      connectionId: idOf(record),
+      botId: "maple",
+      reviewed: record.shell().sequence,
+    }).receipt.made,
+  ).toEqual(["read"]);
+  expect(used()).toBe(false);
 });

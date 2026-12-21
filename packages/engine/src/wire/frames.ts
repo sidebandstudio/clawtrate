@@ -1961,6 +1961,8 @@ export interface ConnectionGrant {
   botId: string;
   capability: ConnectionCapability;
   mode: "ask" | "allow";
+  /** Set before the bot last changed agent or was set up again: refused at use until set again. */
+  stale?: true;
 }
 
 export interface ShellConnection {
@@ -1971,6 +1973,11 @@ export interface ShellConnection {
   scopes: ConnectionScope[];
   scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
+  /**
+   * Whether the engine has verified the account's Google identity; until then no bot can use it.
+   * Sent either way. An engine from before sends none, which says nothing of it.
+   */
+  confirmed?: boolean;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
