@@ -273,10 +273,13 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
   }
 }
 
-/** Undefined means run the normal plan. An empty list is an exact repeat. */
-function changedTests(cache: string, key: string, files: string[]): string[] | undefined {
+/** Only a full pass can be reused across test edits. An edit can remove
+ * the last direct import and require discovery for the whole change. */
+function lastPass(cache: string, key: string, files: string[]): string[] | "direct" | undefined {
   try {
-    const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
+    const saved = readFileSync(cache, "utf8");
+    if (saved === `direct\n${key}`) return "direct";
+    const [before, ...prior] = saved.split("\n");
     const [after, ...current] = key.split("\n");
     if (before !== after) return;
     // Removing or renaming a test still requires the normal plan.
@@ -529,10 +532,17 @@ export async function checkChanged(
     return;
   }
   const key = fingerprint(cwd, inputs);
-  const tests = key ? changedTests(cache, key, inputs.files) : undefined;
+  const previous = key ? lastPass(cache, key, inputs.files) : undefined;
   const fresh = args.includes("--fresh");
   const direct = !!key && args.includes("--direct") && !fresh;
-  if (!preview && fresh && tests) rmSync(cache, { force: true });
+  if (direct && previous === "direct") {
+    console.log(
+      "[check:changed] Reusing the direct pass. Omit --direct for the full related checks.",
+    );
+    return;
+  }
+  const tests = previous === "direct" ? undefined : previous;
+  if (!preview && (previous === "direct" || (fresh && tests))) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
       `[check:changed] Reusing the last pass for ${counted(count, "unchanged input")}. Use --fresh to rerun.`,
@@ -552,6 +562,7 @@ export async function checkChanged(
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
   }
   if (!direct) remember(cache, key);
+  else if (!tests) remember(cache, `direct\n${key}`);
 }
 
 if (import.meta.main) await checkChanged(ROOT, process.argv.slice(2));
