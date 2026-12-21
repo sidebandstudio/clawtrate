@@ -199,9 +199,12 @@ function htmlText(html: string): string {
     .replace(/[ \t]+/g, " ");
 }
 
-/** A header value in RFC 2047 encoded words, each within 75 characters, when it is not ASCII. */
+/**
+ * A header value in RFC 2047 encoded words, each within 75 characters, when it is not ASCII or
+ * holds `=?`: written plain, words that look encoded would be read as something else.
+ */
 function encodedHeader(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value)) return value;
+  if (/^[\x20-\x7e]*$/.test(value) && !value.includes("=?")) return value;
   const words: string[] = [];
   let word = "";
   for (const char of value) {
@@ -240,13 +243,6 @@ export function draftMessage({ to, cc = [], subject, body }: DraftInput): string
   return Buffer.from(lines.join("\r\n")).toString("base64url");
 }
 
-/** One file that goes with an email: its name, its type and its bytes. */
-export interface MailFile {
-  name: string;
-  type: string;
-  bytes: Uint8Array;
-}
-
 export interface MailInput {
   from: string;
   to: readonly string[];
@@ -254,24 +250,6 @@ export interface MailInput {
   bcc: readonly string[];
   subject: string;
   body: string;
-  files: readonly MailFile[];
-}
-
-/** Base64 text in lines of 76 characters, as a message body carries it. */
-const lines76 = (bytes: Uint8Array): string[] =>
-  Buffer.from(bytes)
-    .toString("base64")
-    .match(/.{1,76}/g) ?? [];
-
-/** A file's name as a quoted header value: plain ASCII as it is, anything else RFC 2231 encoded. */
-function fileName(name: string): string {
-  const clean = name.replace(/[\r\n"\\]/g, "_");
-  if (/^[\x20-\x7e]*$/.test(clean)) return `filename="${clean}"`;
-  const encoded = encodeURIComponent(clean).replace(
-    /['()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16)}`,
-  );
-  return `filename*=UTF-8''${encoded}`;
 }
 
 /**
@@ -280,49 +258,23 @@ function fileName(name: string): string {
  * is not simple, or when it is to nobody.
  */
 export function mailMessage(input: MailInput): { raw: string; digest: string } | undefined {
-  const { from, to, cc, bcc, subject, body, files } = input;
+  const { from, to, cc, bcc, subject, body } = input;
   const addresses = [...to, ...cc, ...bcc];
   if (!to.length || addresses.length > MAX_ADDRESSES || !addresses.every(mailbox) || !mailbox(from))
     return undefined;
-  const text = lines76(Buffer.from(body.replace(/\r?\n/g, "\r\n")));
-  const textPart = [
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    ...text,
-  ];
-  const head = [
+  const text = Buffer.from(body.replace(/\r?\n/g, "\r\n")).toString("base64");
+  const message = [
     `From: ${from}`,
     `To: ${to.join(", ")}`,
     ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
     ...(bcc.length ? [`Bcc: ${bcc.join(", ")}`] : []),
     `Subject: ${encodedHeader(subject.replace(/[\r\n]+/g, " "))}`,
     "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    ...(text.match(/.{1,76}/g) ?? []),
   ];
-  let message: string[];
-  if (files.length === 0) message = [...head, ...textPart];
-  else {
-    // Made from the message's own content, so the same email is always the same bytes.
-    const parts = createHash("sha256").update(JSON.stringify([head, text]));
-    for (const file of files) parts.update(file.name).update(file.type).update(file.bytes);
-    const boundary = `clawtrate-${parts.digest("hex").slice(0, 32)}`;
-    message = [
-      ...head,
-      `Content-Type: multipart/mixed; boundary="${boundary}"`,
-      "",
-      `--${boundary}`,
-      ...textPart,
-      ...files.flatMap((file) => [
-        `--${boundary}`,
-        `Content-Type: ${file.type}`,
-        "Content-Transfer-Encoding: base64",
-        `Content-Disposition: attachment; ${fileName(file.name)}`,
-        "",
-        ...lines76(file.bytes),
-      ]),
-      `--${boundary}--`,
-    ];
-  }
   const bytes = Buffer.from(message.join("\r\n"));
   return {
     raw: bytes.toString("base64url"),

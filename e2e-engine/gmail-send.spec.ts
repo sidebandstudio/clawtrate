@@ -5,8 +5,6 @@
 // from what the stand-in Gmail took, and from the engine's record once it has stopped.
 
 import { expect, test, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 import { COMPUTER, startAccountsEngine } from "./accounts-engine.ts";
@@ -22,7 +20,6 @@ const EMAIL = {
   bcc: ["keeper@example.com"],
   subject: "Ferry times",
   body: "The ferry leaves at six.",
-  attachments: ["notes.txt"],
 };
 
 const botRow = (page: Page, name: string) =>
@@ -54,7 +51,8 @@ async function withAccount() {
       : undefined,
   );
   google.fake.address = DESK;
-  const account = await googleHost(engine.owner, google.browser).signIn(
+  const accounts = googleHost(engine.owner, google.browser);
+  const account = await accounts.signIn(
     { kind: "connection.connect", groups: ["mail"] },
     { remote: false },
     new AbortController().signal,
@@ -67,7 +65,16 @@ async function withAccount() {
   });
   const botId = made[0]!;
   await expect.poll(() => engine.owner.bot(botId)?.status).toBe("ready");
-  writeFileSync(join(engine.home, "bots", botId, "notes.txt"), "Six o'clock.");
+  /** The same account under another address, connected again by the owner: its grants are kept. */
+  const rename = async (address: string) => {
+    google.fake.address = address;
+    const again = await accounts.signIn(
+      { kind: "connection.reconnect", connectionId: account.connectionId, groups: ["mail"] },
+      { remote: false },
+      new AbortController().signal,
+    );
+    if (again.kind !== "connected") throw new Error(`sign-in ended ${again.kind}`);
+  };
   const send = (mode: "ask" | "off") =>
     engine.owner.command("grant.set", {
       connectionId: account.connectionId,
@@ -76,7 +83,7 @@ async function withAccount() {
       mode,
       reviewed: engine.shellSequence(),
     });
-  return { google, engine, botId, send };
+  return { google, engine, rename, send };
 }
 
 /** The email states the engine recorded, oldest first. */
@@ -107,11 +114,11 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
     await botRow(second, "Wren").click();
     await say(page, SEND);
 
-    // One card with the whole email: account, recipients, Bcc, subject, text and file.
+    // One card with the whole email: account, recipients, Bcc, subject and text.
     const card = transcript(page).getByTestId("mail-card");
     await expect(card.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
     const letter = card.getByRole("article", { name: "The email" });
-    for (const words of [DESK, "ferry@example.com", "keeper@example.com", EMAIL.body, "notes.txt"])
+    for (const words of [DESK, "ferry@example.com", "keeper@example.com", EMAIL.body])
       await expect(letter).toContainText(words);
     await expect(letter.getByRole("heading", { level: 3 })).toHaveText(EMAIL.subject);
 
@@ -136,7 +143,6 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
     expect(message).toContain(
       `From: ${DESK}\r\nTo: ferry@example.com\r\nBcc: keeper@example.com\r\nSubject: Ferry times\r\n`,
     );
-    expect(message).toContain('filename="notes.txt"');
 
     await engine.close();
     expect(recorded(engine)).toEqual(["sent"]);
@@ -149,7 +155,7 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
       { capability: "send", outcome: "ok", item_count: 1 },
     ]);
     const kept = JSON.stringify(engine.record("SELECT * FROM connection_log"));
-    for (const words of ["ferry@example.com", "Ferry times", EMAIL.body, "notes.txt"])
+    for (const words of ["ferry@example.com", "Ferry times", EMAIL.body])
       expect(kept).not.toContain(words);
   } finally {
     await second.close();
@@ -158,34 +164,37 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
   }
 });
 
-test("#4108: an email changed after it was shown is voided and needs a new approval; a send Gmail refuses reads Not sent", async ({
+test("#4108: an email whose account was renamed after it was shown is voided and needs a new approval; a send Gmail refuses reads Not sent", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  const { google, engine, botId, send } = await withAccount();
+  const { google, engine, rename, send } = await withAccount();
   try {
     await send("ask");
     await engine.openAsOwner(page);
     await botRow(page, "Wren").click();
     const cards = transcript(page).getByTestId("mail-card");
 
-    // The file changes after the card showed the email: Send sends nothing, and says so.
+    // The account is renamed after the card showed the email: Send sends nothing, and says so.
     await say(page, SEND);
     await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Send this email?");
-    writeFileSync(join(engine.home, "bots", botId, "notes.txt"), "Seven o'clock.");
+    await rename("quay@example.com");
     await cards.last().getByRole("button", { name: "Send", exact: true }).click();
-    await expect(cards.first().getByRole("heading", { level: 2 })).toHaveText("Changed, not sent");
+    await expect(cards.first().getByRole("heading", { level: 2 })).toHaveText("Not sent");
+    await expect(cards.first()).toContainText(
+      "This email can't be sent any more. Nothing was sent.",
+    );
     await expect(cards.first().getByRole("button")).toHaveCount(0);
     expect(google.fake.sent).toEqual([]);
 
-    // Asked again: a new card, and only its own approval sends it.
+    // Named as before and asked again: a new card, and only its own approval sends it.
+    await rename(DESK);
     await say(page, SEND);
     await expect(cards).toHaveCount(2);
     await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Send this email?");
     await cards.last().getByRole("button", { name: "Send", exact: true }).click();
     await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Sent");
     expect(google.fake.sent).toHaveLength(1);
-    expect(raw(google.fake.sent[0]!)).toContain(Buffer.from("Seven o'clock.").toString("base64"));
 
     // Gmail refuses the next one: the card reads Not sent, from the record, and it is not tried again.
     google.fake.apiStatus = 400;

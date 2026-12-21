@@ -9,7 +9,6 @@ import { View } from "react-native";
 import { mailRows, mailShown, mailWords } from "../../../../packages/ui/src/cards/mail-words.ts";
 import { useMachine } from "../machine.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
-import { fileSize } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
@@ -82,14 +81,6 @@ export function MailCard({
       </View>
       <Txt weight="strong">{redact(mail.subject) || "No subject"}</Txt>
       <Txt>{redact(mail.body)}</Txt>
-      {mail.attachments.map((file, index) => (
-        <Txt key={index} size={S["text-sm"]}>
-          {redact(file.name)}
-          <Txt size={S["text-sm"]} color="text-muted">
-            {"  " + fileSize(file.size)}
-          </Txt>
-        </Txt>
-      ))}
       {shown === "waiting" && (
         <View style={{ flexDirection: "row" }}>
           <Button

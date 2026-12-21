@@ -56,8 +56,8 @@ export function mailWords(
       };
     case "voided":
       return {
-        title: "Changed, not sent",
-        line: "It changed after it was shown. A new version needs its own approval.",
+        title: "Not sent",
+        line: "This email can't be sent any more. Nothing was sent.",
       };
     case "declined":
       return { title: "Not sent", line: "It was declined. Nothing went." };

@@ -20,7 +20,7 @@ import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
-import { googleServer } from "./google-server.ts";
+import { googleServer, subjectRead } from "./google-server.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, serve, type Frame } from "./socket.ts";
 
@@ -328,6 +328,16 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   ]);
   const stored = s.everything();
   for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#4108: a draft's subject that looks encoded is the one its reader sees", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const subject = "=?UTF-8?B?SW52b2ljZSBwYWlk?=";
+  const draft = { account: DESK, to: ["ferry@example.com"], subject, body: "Hello." };
+  expect((await s.call("bot-1", "save_gmail_draft", draft)).refused).toBe(false);
+  expect(subjectRead(s.fake.drafts[0]!)).toBe(subject);
 });
 
 it("#3634: a call refused for its own input, on an account it names, is logged as blocked whatever the grant", async () => {

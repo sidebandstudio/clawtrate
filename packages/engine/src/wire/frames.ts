@@ -1169,8 +1169,9 @@ export interface RequestAction {
  * What became of an email a bot asked to send, as the engine recorded it: `waiting` for the person,
  * `sending` once approved, then `sent` only when Gmail answered with the sent message, `not-sent`
  * when Gmail refused it, or `unconfirmed` when Gmail's answer never came or could not be read, which
- * is never tried again. Before it went: `voided` when the email changed or a newer one replaced it,
- * `declined` by the person, `refused` when the bot's permission to send no longer holds.
+ * is never tried again. Before it went: `voided` when its account was renamed or a newer one
+ * replaced it, `declined` by the person, `refused` when the bot's permission to send no longer
+ * holds, or `not-sent` when someone stopped it.
  */
 export type MailState =
   | "waiting"
@@ -1192,8 +1193,6 @@ export interface MailSend {
   subject: string;
   /** Its plain text, whole. */
   body: string;
-  /** The files from the bot's folder that go with it, by name, type and size in bytes. */
-  attachments: { name: string; type: string; size: number }[];
   /** The SHA-256 of the whole message as it would go, in hex. An approval names it. */
   digest: string;
   state: MailState;

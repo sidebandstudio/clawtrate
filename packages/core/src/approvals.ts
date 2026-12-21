@@ -87,7 +87,6 @@ export type ApprovalMail = {
   bcc: string[];
   subject: string;
   body: string;
-  attachments: { name: string; type: string; size: number }[];
   /** Names this exact email: Send carries it, and the engine sends nothing else. */
   digest: string;
   state:

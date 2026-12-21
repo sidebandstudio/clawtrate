@@ -9,7 +9,6 @@ import { useState } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend } from "./mail-words.ts";
 import { engineMachine } from "../format.ts";
-import { metaLine } from "../work/artifact.ts";
 
 export function MailCardView({
   card,
@@ -80,18 +79,6 @@ export function MailCardView({
         </dl>
         <h3 className="mail-subject">{mail.subject || "No subject"}</h3>
         <p className="mail-body">{mail.body}</p>
-        {mail.attachments.length > 0 && (
-          <ul className="mail-files" aria-label="Attached files">
-            {mail.attachments.map((file, index) => (
-              <li key={index}>
-                <span className="mail-file-name">{file.name}</span>
-                <span className="mail-file-meta">
-                  {metaLine({ name: file.name, mimeType: file.type, sizeBytes: file.size })}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </article>
       {declinable && (
         <div className="request-actions">

@@ -1875,28 +1875,3 @@ button.draft-head {
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-
-.card .mail-files {
-  display: grid;
-  gap: 4px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-}
-
-.card .mail-files li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  min-width: 0;
-}
-
-.card .mail-file-name {
-  font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
-}
-
-.card .mail-file-meta {
-  color: var(--text-muted);
-}

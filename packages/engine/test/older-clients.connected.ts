@@ -1756,7 +1756,6 @@ describe.each(ROWS)(
               bcc: [],
               subject: "The shed",
               body,
-              attachments: [],
               digest: "d".repeat(64),
               state: "waiting",
             },

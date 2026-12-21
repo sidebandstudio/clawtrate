@@ -21,8 +21,7 @@ const MAIL: MailSend = {
   cc: ["dock@example.com"],
   bcc: ["keeper@example.com"],
   subject: "Disk report for the week",
-  body: "Hi,\n\nThe disks on the rack are at 71% after Tuesday's cleanup. The full report is attached.\n\nOtto",
-  attachments: [{ name: "disk-report.pdf", type: "application/pdf", size: 18_432 }],
+  body: "Hi,\n\nThe disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.\n\nOtto",
   digest: "5f".repeat(32),
   state: "waiting",
 };
@@ -166,8 +165,8 @@ const STATES = [
     name: "voided",
     held: () => record("closed", "voided"),
     scopes: OWNER,
-    title: "Changed, not sent",
-    line: "It changed after it was shown. A new version needs its own approval.",
+    title: "Not sent",
+    line: "This email can't be sent any more. Nothing was sent.",
   },
   {
     name: "sent",
@@ -202,15 +201,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const card = await show(page, state.held(), [...state.scopes], theme);
           await expect(card.getByRole("heading", { level: 2 })).toHaveText(state.title);
           await expect(card.locator(".mail-line")).toHaveText(state.line);
-          // The whole email, whatever its state: account, every recipient, subject, text, file.
+          // The whole email, whatever its state: account, every recipient, subject, text.
           const letter = card.getByRole("article", { name: "The email" });
           for (const words of [FROM, "ferry@example.com", "dock@example.com", "keeper@example.com"])
             await expect(letter).toContainText(words);
           await expect(letter.getByRole("heading", { level: 3 })).toHaveText(MAIL.subject);
-          await expect(letter).toContainText("The full report is attached.");
-          await expect(letter.getByRole("list", { name: "Attached files" })).toContainText(
-            "disk-report.pdf",
-          );
+          await expect(letter).toContainText("The next check is on Monday.");
           const buttons = card.locator(".request-actions button");
           if (state.name === "waiting") await expect(buttons).toHaveText(["Send", "Don’t send"]);
           else if (state.name === "waiting-elsewhere")

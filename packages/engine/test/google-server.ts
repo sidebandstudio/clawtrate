@@ -9,6 +9,19 @@ const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const key = { ...pair.publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "test" };
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
 
+/** The subject a recipient reads in `raw`, Gmail's form of a message: unfolded and decoded. */
+export function subjectRead(raw: string): string {
+  const message = Buffer.from(raw, "base64url").toString("utf8");
+  const [header = ""] = /^Subject: .*(?:\r\n .*)*/m.exec(message) ?? [];
+  return header
+    .slice("Subject: ".length)
+    .replace(/\r\n /g, " ")
+    .replace(/\?=\s+=\?/g, "?==?")
+    .replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_, word: string) =>
+      Buffer.from(word, "base64").toString("utf8"),
+    );
+}
+
 /** Both the browser and the token client stay on this test's loopback server. */
 export async function googleServer() {
   const clientId = randomUUID();

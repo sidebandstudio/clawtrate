@@ -55,7 +55,6 @@ const MAIL: MailSend = {
   bcc: [],
   subject: "Ferry times",
   body: "The ferry leaves at six.",
-  attachments: [],
   digest: "5f".repeat(32),
   state: "waiting",
 };
