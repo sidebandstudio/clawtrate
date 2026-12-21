@@ -8,6 +8,7 @@ import { changes } from "../.github/scripts/changed-files.ts";
 import {
   IPHONE_SWIFT_INPUTS,
   PHONE_TEST_PROJECTS,
+  SIMULATOR_SUITE,
   TESTED_DOCS,
 } from "../.github/scripts/ci-plan.ts";
 import { checkedTest, checkTitles, unitTestFile } from "../test/parity.ts";
@@ -36,7 +37,8 @@ const PLAYWRIGHT_SUITES = [
 ] as const;
 const browserTestFile = (file: string) =>
   file.endsWith(".spec.ts") && PLAYWRIGHT_SUITES.some(([dir]) => file.startsWith(dir));
-const testEntry = (file: string) => unitTestFile(file) || browserTestFile(file);
+const testEntry = (file: string) =>
+  unitTestFile(file) || browserTestFile(file) || file === SIMULATOR_SUITE;
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
@@ -73,7 +75,7 @@ const FILE_TESTS = new Map([
   ],
   ["apps/desktop/test/fixtures/stub-host.ts", ["apps/desktop/test/web-host-robustness.test.ts"]],
   ["apps/desktop/test/fixtures/throwing-host.ts", ["apps/desktop/test/web-host-cleanup.test.ts"]],
-  ["apps/mobile/simulator/ios.test.ts", ["test/ios-jobs.test.ts"]],
+  [SIMULATOR_SUITE, ["test/ios-jobs.test.ts", "test/ci-ios-gate.test.ts"]],
   ["apps/mobile/scripts/check.ts", ["test/ci-ios-gate.test.ts"]],
   [
     "packages/agents/test/acp/fake-acp.mjs",
@@ -440,7 +442,9 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
     ...new Set([
-      ...scripts.filter((file) => !specs.includes(file)),
+      // The Simulator suite has its own Vitest root. The job check lists it
+      // there, and the CI gate checks its imports. Helpers still use related.
+      ...scripts.filter((file) => file !== SIMULATOR_SUITE && !specs.includes(file)),
       ...files.flatMap(readers),
       ...deleted.flatMap(readers),
       ...guards,
