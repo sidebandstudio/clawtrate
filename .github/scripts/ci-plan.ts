@@ -495,12 +495,17 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
-  // Test entries are never shared helpers. Keep the repository checks and
-  // the two workspace tests that read other tests directly from disk.
+  // Test entries are never shared helpers. Keep the checks that read the
+  // test tree, including the CI import guards and the title and privacy rules.
   if (unitEntries(files)) {
     if (!files.every(exists)) return FULL_UNITS;
     const paths = new Set([
-      "test/**/*.test.ts",
+      "test/ci-*.test.ts",
+      "test/addresses.test.ts",
+      "test/lint-guardrails.test.ts",
+      "test/no-machine-openclaw.test.ts",
+      "test/parity.test.ts",
+      "test/run-temp.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/credits/test/credits.test.ts",
       ...files,

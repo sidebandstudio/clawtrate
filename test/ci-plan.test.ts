@@ -417,10 +417,16 @@ describe("what the skipped jobs run", () => {
       "packages/engine/test/page-preview-recovery.test.ts",
     ];
     const guards = [
-      "test/**/*.test.ts",
+      "test/ci-*.test.ts",
+      "test/addresses.test.ts",
+      "test/lint-guardrails.test.ts",
+      "test/no-machine-openclaw.test.ts",
+      "test/parity.test.ts",
+      "test/run-temp.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/credits/test/credits.test.ts",
     ];
+    for (const guard of guards) expect(tests.some(globMatcher(guard)), guard).toBe(true);
     for (const event of ["pull_request", "merge_group"]) {
       expect(unitJobs({ event, files })).toEqual({ shards: [1], paths: [...guards, ...files] });
       expect(unitJobs({ event, files }, (file) => file !== files[1]).shards).toHaveLength(8);
