@@ -1021,6 +1021,23 @@ test.describe("question cards", () => {
     );
   });
 
+  test("F-303: Enter or Escape that ends a text composition in the typed field keeps the words and sends nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    await recordCommands(page);
+    const field = questionCard(page).getByPlaceholder("Type your own answer");
+    await field.fill("二週間");
+    for (const key of ["Enter", "Escape"]) {
+      await field.dispatchEvent("keydown", { key, isComposing: true, bubbles: true });
+      await expect(field).toHaveValue("二週間");
+    }
+    await expect(questionCard(page)).toHaveAttribute("data-state", "pending");
+    expect((await sent(page)).filter((command) => command.type === "answerQuestion")).toEqual([]);
+    await field.press("Enter");
+    await expect(questionCard(page).locator(".answer")).toHaveText(["二週間"]);
+  });
+
   test("F-112: with three questions nothing is sent until each has an answer", async ({ page }) => {
     await openFixture(page, "commands=show&scene=question-three", "light");
     await recordCommands(page);
