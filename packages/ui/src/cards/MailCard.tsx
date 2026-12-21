@@ -116,7 +116,8 @@ export function MailCardView({
           </button>
         </div>
       )}
-      {failed && (
+      {/* A press whose answer was lost may still have been taken: the record's state says so. */}
+      {failed && shown === "waiting" && (
         <p className="request-ended" role="alert">
           This didn't go through.
         </p>

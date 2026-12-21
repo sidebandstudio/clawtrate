@@ -215,7 +215,7 @@ const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
 };
 
 /** The event that records what became of an email: its request, with the email's new state. */
-function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
+export function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
   return {
     kind: "request.changed",
     taskId: request.taskId,

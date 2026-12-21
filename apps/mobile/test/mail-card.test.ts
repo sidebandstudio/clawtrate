@@ -132,7 +132,12 @@ afterEach(async () => {
 });
 
 /** The card drawn on the phone, its words, and what its presses send. */
-async function drawn(status: string, state: MailSend["state"], computer?: string) {
+async function drawn(
+  status: string,
+  state: MailSend["state"],
+  computer?: string,
+  refused?: string,
+) {
   const held = stateWith(status, state, computer);
   const card = held.transcripts[KEY]!.approvals[0]!;
   const sent: BridgeCommand[] = [];
@@ -140,25 +145,37 @@ async function drawn(status: string, state: MailSend["state"], computer?: string
     client: { store: { get: () => held, subscribe: () => () => {} } },
     send: async (command: BridgeCommand) => {
       sent.push(command);
+      if (refused !== undefined) throw new Error(refused);
     },
     redact: (text: string) => text,
     engine: true,
   });
+  const element = (shown: typeof card) =>
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(ApprovalCard, {
+        card: shown,
+        bot: BOT,
+        taskKey: KEY,
+        opened: OPENED,
+        enabled: true,
+      }),
+    );
   await act(async () => {
-    view = create(
-      createElement(
-        ThemeContext.Provider,
-        { value: themeFor("dark") },
-        createElement(ApprovalCard, {
-          card,
-          bot: BOT,
-          taskKey: KEY,
-          opened: OPENED,
-          enabled: true,
-        }),
+    view = create(element(card));
+  });
+  /** The same card, as the engine's record has it next. */
+  const becomes = (nextStatus: string, nextState: MailSend["state"]) =>
+    act(async () =>
+      view!.update(
+        element(stateWith(nextStatus, nextState, computer).transcripts[KEY]!.approvals[0]!),
       ),
     );
-  });
+  const alerts = () =>
+    view!.root.findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "alert",
+    );
   const byId = (id: string) =>
     view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
   const text = (id: string) => {
@@ -170,7 +187,7 @@ async function drawn(status: string, state: MailSend["state"], computer?: string
     view!.root
       .findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button")
       .map((node) => node.props.accessibilityLabel as string);
-  return { sent, press, byId, text, labels };
+  return { sent, press, byId, text, labels, becomes, alerts };
 }
 
 describe("#4108: an email to approve on iPhone", () => {
@@ -199,6 +216,20 @@ describe("#4108: an email to approve on iPhone", () => {
     expect(text("mail-line")).toBe(
       `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
     );
+  });
+
+  it("#4108: a press whose answer was lost says so only while the email still waits", async () => {
+    const { press, text, alerts, becomes } = await drawn(
+      "open",
+      "waiting",
+      "Studio",
+      "The connection closed.",
+    );
+    await press("mail-decline");
+    expect(alerts()).toHaveLength(1);
+    await becomes("answered", "declined");
+    expect(text("mail-line")).toBe("It was declined. Nothing went.");
+    expect(alerts()).toEqual([]);
   });
 
   it("#4108: once the email no longer waits, the phone offers nothing", async () => {

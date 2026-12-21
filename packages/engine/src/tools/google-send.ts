@@ -85,10 +85,13 @@ function compose(context: ToolContext, from: string, input: Input) {
       return refuse(
         `An email's files may come to at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB together.`,
       );
-    const name = basename(path);
+    // As the email carries it, so the card names the file that arrives.
+    const name = basename(path).replace(/[\r\n"\\]/g, "_");
     files.push({ name, type: typeOf(bytes, name), bytes });
   }
-  const { to, cc = [], bcc = [], subject, body } = input;
+  const { to, cc = [], bcc = [], body } = input;
+  // One line, as the email carries it, so the card shows the subject that goes.
+  const subject = input.subject.replace(/[\r\n]+/g, " ");
   const built = mailMessage({ from, to, cc, bcc, subject, body, files });
   if (built === undefined)
     return refuse(
@@ -166,11 +169,22 @@ export function sendGmail(use: GoogleUse) {
         const now = record.view((state) => state.grantSince(connectionId, botId, "send"));
         return why === "ask" && since !== undefined && now !== since ? "changed" : why;
       };
+      // The same account under another address, renamed at Google and reconnected: the email the
+      // person saw would go from an address they didn't.
+      const renamed = () =>
+        record.view((state) => state.connection(connectionId))?.address !== from;
       const replaced = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
-      // The email was handed to Gmail: from here, an end without its answer may have sent it.
-      let handed = false;
+      // What an approved email ends as if anything fails from here: not sent before Gmail has it,
+      // not confirmed once it may, and then what Gmail said.
+      let ending: { state: "not-sent" | "unconfirmed" } | { state: "sent"; receipt: string } = {
+        state: "not-sent",
+      };
+      const confirmed = `Sent the email from ${from}. Gmail confirmed it.`;
+      const unconfirmed = `Gmail did not confirm whether the email from ${from} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`;
+      const changed =
+        "Something in the email changed after the person saw it, such as an attached file, so it was not sent. Ask again if it should still go.";
       const mark = (state: MailState, receipt?: string) =>
         requestId !== undefined &&
         context.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) });
@@ -219,8 +233,12 @@ export function sendGmail(use: GoogleUse) {
             log("denied");
             return refuse("You asked to send a newer email, so this one was not sent.");
           }
-          // The call ended before anyone answered: the card closes with its turn.
+          // The call ended before anyone answered, and its turn may go on: the card closes now, so
+          // no Send is taken with nothing left to send it.
           log("asked");
+          const held = record.view((state) => state.request(turnId, requestId!));
+          if (held?.status === "open")
+            context.commit("turn.request", { ...request, status: "dismissed" });
           return refuse("Nobody approved the email before this call ended, so it was not sent.");
         }
         if (!("optionId" in answer) || answer.optionId !== MAIL_SEND) {
@@ -244,12 +262,10 @@ export function sendGmail(use: GoogleUse) {
         } catch {
           again = undefined;
         }
-        if (again?.mail.digest !== first.mail.digest) {
+        if (again?.mail.digest !== first.mail.digest || renamed()) {
           mark("voided");
           log("denied");
-          return refuse(
-            "Something in the email changed after the person saw it, such as an attached file, so it was not sent. Ask again if it should still go.",
-          );
+          return refuse(changed);
         }
         let token: string;
         try {
@@ -265,14 +281,20 @@ export function sendGmail(use: GoogleUse) {
           mark("refused");
           return refuse(refusal("changed", from));
         }
+        if (renamed()) {
+          mark("voided");
+          log("denied");
+          return refuse(changed);
+        }
         let sent: string;
         try {
-          handed = true;
+          ending = { state: "unconfirmed" };
           sent = await use.api.send(token, again.raw, signal);
         } catch (error) {
           const status = error instanceof GoogleRefused ? error.status : 0;
           // Gmail said no: it was not sent. Anything else, it may have been: never sent again.
           if (status >= 400 && status < 500) {
+            ending = { state: "not-sent" };
             mark("not-sent");
             log("failed");
             if (status === 401) await use.recheck(connectionId, signal, token).catch(() => {});
@@ -280,21 +302,27 @@ export function sendGmail(use: GoogleUse) {
           }
           mark("unconfirmed");
           log("failed");
-          return refuse(
-            `Gmail did not confirm whether the email from ${from} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
-          );
+          return refuse(unconfirmed);
         }
+        ending = { state: "sent", receipt: sent };
         mark("sent", sent);
         log("ok", 1);
-        return `Sent the email from ${from}. Gmail confirmed it.`;
+        return confirmed;
       } catch (error) {
-        // An approved email never stays sending: not sent before Gmail had it, else not confirmed.
-        // The record refuses this for an email in any other state. One closing with the engine
-        // takes nothing now, and the next start settles it (`mail.restarted`).
+        // An approved email never stays sending, and one Gmail confirmed ends as sent. The record
+        // refuses this for an email in any other state. One closing with the engine takes nothing
+        // now, and the next start settles it (`mail.restarted`).
         try {
-          mark(handed ? "unconfirmed" : "not-sent");
+          mark(ending.state, "receipt" in ending ? ending.receipt : undefined);
         } catch {}
-        log(error instanceof ToolRefusal ? "blocked" : "failed");
+        const sent = ending.state === "sent";
+        try {
+          log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
+        } catch {}
+        // Whatever failed here, the bot is told what became of the email, so it never sends again
+        // one that went or may have.
+        if (sent) return confirmed;
+        if (ending.state === "unconfirmed") return refuse(unconfirmed);
         throw error;
       }
     },

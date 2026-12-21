@@ -102,7 +102,7 @@ export function MailCard({
           />
         </View>
       )}
-      {error && (
+      {error && shown === "waiting" && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">
           {error}
         </Txt>
