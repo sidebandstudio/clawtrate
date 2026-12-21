@@ -26,7 +26,7 @@ test.describe.configure({ mode: "serial", retries: 0 });
 
 /** What the helper reports, one JSON line at each step. */
 type Console = { launcher: number; host: number; window: number; list: number[] };
-type Closed = { posted: boolean; exit: string | null; hostGone: boolean };
+type Closed = { held: number[]; posted: boolean; exit: string | null; hostGone: boolean };
 type Refused = { refused: string };
 
 /** The close event's end for a console process that handles none: STATUS_CONTROL_C_EXIT. */
@@ -107,7 +107,7 @@ try {
   if ($launcher.WaitForExit(15000)) { $exit = '0x{0:X8}' -f $launcher.ExitCode }
   $deadline = (Get-Date).AddSeconds(5)
   while ((Get-Process -Id $first.host -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-  Say @{ posted = $posted; exit = $exit; hostGone = $null -eq (Get-Process -Id $first.host -ErrorAction SilentlyContinue) }
+  Say @{ held = $again.list; posted = $posted; exit = $exit; hostGone = $null -eq (Get-Process -Id $first.host -ErrorAction SilentlyContinue) }
 } finally {
   if (-not $launcher.HasExited) { $launcher.Kill() }
 }
@@ -299,7 +299,8 @@ test("#312: started from a console, the app keeps running with its engine after 
   helper.stdin.write("close\n");
   const closed = await next<Closed>();
   // The console really closed: its launcher got the close event, and its host is gone.
-  expect(closed, `the console ${console_.window} held ${console_.list.join(", ")}`).toEqual({
+  const { held, ...ended } = closed;
+  expect(ended, `the console ${console_.window}, which held ${held.join(", ")}`).toEqual({
     posted: true,
     exit: CLOSED_BY_CONSOLE,
     hostGone: true,
@@ -318,6 +319,8 @@ test("#312: started from a console, the app keeps running with its engine after 
   expect(after.status).toBe("connected");
   expect(after.gatewayUrl).toBe(connection.gatewayUrl);
   expect(await answers(after.gatewayUrl!), "the engine answers after the close").toBe(true);
+  // Nothing of the app held the console, so a person's prompt closes it with `exit` too.
+  expect(held, "the processes on the console as it closed").toEqual([console_.launcher]);
 
   // And it closes when asked, leaving nothing of it running.
   await browser!.close();
