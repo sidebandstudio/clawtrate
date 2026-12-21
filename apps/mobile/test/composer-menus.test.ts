@@ -12,7 +12,6 @@ import {
   THREAD_LINK_WORDS,
   withThreadLinks,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -168,7 +167,7 @@ type Drawn = {
 };
 
 async function draw(
-  client: ClawtrateClient,
+  client: EngineChat["me"]["client"],
   screen: Screen,
   drafts: Drafts,
   /** The session that answers the screens' commands: the engine's. */
@@ -451,7 +450,7 @@ function gated() {
 const phoneClient = (chat: EngineChat) =>
   Object.create(chat.me.client, {
     linkTasks: { value: (keys: readonly string[]) => linkedOn(chat.me.client, keys) },
-  }) as ClawtrateClient;
+  }) as EngineChat["me"]["client"];
 
 type EngineOptions = {
   commands?: readonly AgentCommand[];

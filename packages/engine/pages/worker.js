@@ -15,6 +15,26 @@ const env = globalThis;
 const HostEvent = env.Event;
 const send = env.postMessage.bind(env);
 const { source, width, height, reduced } = env.pageInput;
+// The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
+// together, each entry exactly a key and a value of text. Anything else is null. It is written the
+// same in worker.js, display.js and packages/ui/src/work/page-values.ts, and
+// packages/ui/test/page-values.test.ts holds the three to one table of cases.
+const pageValuesOf = (pairs) => {
+  if (!Array.isArray(pairs) || pairs.length > 1000) return null;
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  const values = [];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+    bytes += encoder.encode(pair[0]).length + encoder.encode(pair[1]).length;
+    if (bytes > 32 * 1024) return null;
+    values.push([pair[0], pair[1]]);
+  }
+  return values;
+};
+// What the person set on this result before, as the host gave it back (see `storage`).
+const given = new Map(pageValuesOf(env.pageInput.kept) ?? []);
 let dark = env.pageInput.dark;
 delete env.pageInput;
 const { document, MutationObserver } = parseHTML(source);
@@ -453,14 +473,39 @@ const kindOf = (type) =>
             : type === "input"
               ? InputEvent
               : UIEvent;
-// What a page keeps in storage lasts until the page restarts. Nothing is written anywhere.
-const storage = () => {
-  const kept = new Map();
+// What a page keeps in sessionStorage lasts until the page restarts. What it keeps in localStorage
+// is what the person set on this one result: it starts with what the host gave back, and each
+// change goes to the host at once, inside the call that made it, so a page that keeps working
+// after a write, or a frame taken away straight after, loses nothing. Each write is held to
+// `pageValuesOf` whole, as the host holds it: a write past it throws, as a browser's does, and
+// changes nothing. Nothing is written anywhere else.
+const storage = (kept = new Map(), changed) => {
+  const write = (key, value) => {
+    if (changed) {
+      const values = pageValuesOf(Array.from(new Map(kept).set(key, value)));
+      if (values === null)
+        throw new DOMException("The page's storage is full.", "QuotaExceededError");
+      kept.set(key, value);
+      changed(values);
+      return;
+    }
+    kept.set(key, value);
+  };
   return {
     getItem: (key) => kept.get(String(key)) ?? null,
-    setItem: (key, value) => void kept.set(String(key), String(value)),
-    removeItem: (key) => void kept.delete(String(key)),
-    clear: () => kept.clear(),
+    setItem: (key, value) => {
+      const name = String(key);
+      const text = String(value);
+      if (kept.get(name) !== text) write(name, text);
+    },
+    removeItem: (key) => {
+      if (kept.delete(String(key))) changed?.(Array.from(kept));
+    },
+    clear: () => {
+      if (!kept.size) return;
+      kept.clear();
+      changed?.([]);
+    },
     key: (at) => Array.from(kept.keys())[at] ?? null,
     get length() {
       return kept.size;
@@ -475,7 +520,7 @@ Object.assign(env, {
   KeyboardEvent,
   InputEvent,
   FocusEvent,
-  localStorage: storage(),
+  localStorage: storage(given, (values) => send({ kept: values })),
   sessionStorage: storage(),
   // No dialog can open from here. The text goes to the log, and a question is declined.
   alert: (text) => console.log("alert: " + text),

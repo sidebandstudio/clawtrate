@@ -1,32 +1,13 @@
-// The rail's arrangement kept on the gateway, so every device of the same user
-// sees it: pinned bots, sections, hidden bots and the manual order, in one user
-// preference (`users.prefs`, key `clawtrate.sidebar`). Reading is
-// `operator.read`; writing is `operator.write` (OpenClaw 2026.10.6,
-// `core-method-policy`), a compare-and-set against the value just read, so two
-// devices changing it at once never lose each other's change: on a conflict
-// the change is applied again to what the gateway now holds. The store is per
-// user profile; a connection without one (a shared token) gets
-// `no_durable_identity`, and the rail then keeps its arrangement per device.
+// The rail's arrangement: pinned bots, sections, hidden bots and the manual order,
+// and the changes a person makes to it.
 
-import { rosterIds } from "./bot-delete.ts";
-import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
-
-export const SIDEBAR_PREF_KEY = "clawtrate.sidebar";
 /** Bots any list in the arrangement names (the state's `MAX_BOTS`). */
 export const MAX_SIDEBAR_BOTS = 32;
 export const MAX_SIDEBAR_SECTIONS = 16;
 export const MAX_SECTION_NAME_CHARS = 64;
 /** The longest bot id kept: the bridge's own bot id bound. */
 export const MAX_SIDEBAR_ID_CHARS = 128;
-/** Times a change is applied again after a conflict before it gives up. */
-export const SIDEBAR_WRITE_ATTEMPTS = 4;
-/**
- * The most the gateway keeps in one preference: 4,096 UTF-8 bytes of its JSON
- * (`prepareEntries`, OpenClaw 2026.10.6 `user-preferences` validation, which
- * refuses more with `value-too-large`).
- */
-export const MAX_SIDEBAR_BYTES = 4_096;
 
 /** A change the gateway would refuse as too large, or a list already full: said in plain words. */
 export class SidebarFullError extends Error {
@@ -34,11 +15,6 @@ export class SidebarFullError extends Error {
     super(message);
     this.name = "SidebarFullError";
   }
-}
-
-/** The bytes the gateway counts for an arrangement. */
-export function sidebarBytes(prefs: SidebarPrefs): number {
-  return utf8Length(JSON.stringify(prefs));
 }
 
 export type SidebarSection = { name: string; bots: string[] };
@@ -307,74 +283,4 @@ export function applySidebarChange(
       return parseSidebar({ ...prefs, sections });
     }
   }
-}
-
-/** Context: the gateway, and the write tier for a change. */
-export type SidebarContext = {
-  request: (method: string, params: unknown) => Promise<unknown>;
-  ensureWrite: () => Promise<void>;
-};
-
-/** What the gateway holds now: the parsed arrangement and the raw value to compare against. */
-async function readRaw(
-  ctx: SidebarContext,
-): Promise<{ status: "ok"; raw: unknown } | { status: "unavailable" }> {
-  const result = asRecord(await ctx.request("users.prefs.get", { keys: [SIDEBAR_PREF_KEY] }));
-  if (result?.status !== "ok") return { status: "unavailable" };
-  const entries = asRecord(result.entries) ?? {};
-  return {
-    status: "ok",
-    raw: Object.hasOwn(entries, SIDEBAR_PREF_KEY) ? entries[SIDEBAR_PREF_KEY] : null,
-  };
-}
-
-/** The arrangement as the gateway holds it now. */
-export async function readSidebar(ctx: SidebarContext): Promise<SidebarState> {
-  const read = await readRaw(ctx);
-  if (read.status !== "ok") return { status: "unavailable", prefs: null };
-  return {
-    status: "ok",
-    prefs: read.raw === null || read.raw === undefined ? null : parseSidebar(read.raw),
-  };
-}
-
-/**
- * Apply a change on the gateway. When it holds no arrangement yet, `base`
- * (this device's) is where the change starts, so the first change keeps what
- * the person had arranged. Compare-and-set; on a conflict the change is applied
- * again to the newer value, up to `SIDEBAR_WRITE_ATTEMPTS` times.
- */
-export async function changeSidebar(
-  ctx: SidebarContext,
-  change: SidebarChange,
-  base: SidebarPrefs | null,
-): Promise<SidebarState> {
-  await ctx.ensureWrite();
-  for (let attempt = 0; attempt < SIDEBAR_WRITE_ATTEMPTS; attempt += 1) {
-    const read = await readRaw(ctx);
-    if (read.status !== "ok")
-      throw new Error("This gateway keeps no preferences for this connection.");
-    const from =
-      read.raw === null || read.raw === undefined
-        ? parseSidebar(base ?? {})
-        : parseSidebar(read.raw);
-    const listed =
-      change.op === "edit-order" ? rosterIds(await ctx.request("agents.list", {})) : undefined;
-    if (listed === null) throw new Error("The gateway's bot list didn't come back whole.");
-    const next = { ...applySidebarChange(from, change, listed), rev: (from.rev ?? 0) + 1 };
-    if (sidebarBytes(next) > MAX_SIDEBAR_BYTES)
-      throw new SidebarFullError(
-        "The gateway keeps at most 4,096 bytes of arrangement, and this change would pass that. Remove a section or shorten section names first.",
-      );
-    const result = asRecord(
-      await ctx.request("users.prefs.set", {
-        entries: { [SIDEBAR_PREF_KEY]: next },
-        expectedEntries: { [SIDEBAR_PREF_KEY]: read.raw ?? null },
-      }),
-    );
-    if (result?.status === "ok") return { status: "ok", prefs: next };
-    if (result?.status !== "conflict")
-      throw new Error("This gateway keeps no preferences for this connection.");
-  }
-  throw new Error("The arrangement kept changing on another device. Try again.");
 }

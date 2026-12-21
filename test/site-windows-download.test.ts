@@ -74,6 +74,18 @@ describe("the Windows download page", () => {
 });
 
 describe("the ways to the Windows page", () => {
+  it("#4005: the install guide offers the Windows beta only when the download page has an installer", () => {
+    const guide = read("docs/index.html");
+    const link = 'href="../download/windows/"';
+    const available = fillWindowsPage(guide, BETA);
+    expect(available).toContain(link);
+    expect(words(available)).toContain("It isn't signed yet");
+    const waiting = fillWindowsPage(guide, null);
+    expect(waiting.includes(link)).toBe(false);
+    expect(words(waiting)).not.toContain("early Windows beta");
+    expect(waiting.includes('href="#iphone-beta"')).toBe(true);
+  });
+
   /** Where /download/ sends a browser reporting `userAgent`. */
   function sent(userAgent: string): string {
     const html = read("download/index.html");

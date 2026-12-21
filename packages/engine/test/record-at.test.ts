@@ -1,0 +1,100 @@
+// A record from before a migration, as the checks make one (`recordAt`): the same as the release
+// at that schema wrote, and never one that quietly loses what a newer engine wrote.
+//
+// `fixtures/waited-handoff-74.json` was written once by main's own engine at 5b24d9b8ec (its last
+// migration is 74), from a real run: `waitedHandoff` in `./waited-handoff.ts` started that engine
+// with scripted agents and the manual clock, Ada's turn asked Bo with `message_bot` and waited,
+// Bo answered, and both turns finished. So a shallow checkout can compare with it. To make it
+// again, from a checkout that has that commit:
+//   git archive 5b24d9b8ec packages/engine/src packages/engine/package.json | tar -x -C <dir>
+//   ln -s "$PWD/packages/engine/node_modules" <dir>/packages/engine/node_modules
+// then, in node, pass `<dir>/packages/engine/src/start.ts`'s `startEngine` and this checkout's
+// `ScriptedAgent` to `waitedHandoff` with a new home, open the record it returns, and write
+// `JSON.stringify(recordData(db, home), null, 2)` with a trailing newline.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { startEngine } from "../src/start.ts";
+import { recordAt } from "./helpers.ts";
+import { recordData, waitedHandoff } from "./waited-handoff.ts";
+
+/** What main at 5b24d9b8ec, whose last migration is 74, wrote for the same hand-off. */
+const RELEASE_74 = JSON.parse(
+  readFileSync(new URL("./fixtures/waited-handoff-74.json", import.meta.url), "utf8"),
+) as unknown;
+
+/** The hand-off run through this engine, and the record it left, opened alone at `home`. */
+async function written() {
+  const home = join(tempDir("waited-handoff-"), "home");
+  const path = await waitedHandoff(startEngine, ScriptedAgent, home);
+  return { db: new DatabaseSync(path), home };
+}
+
+describe("a record taken back to an earlier schema (#3871)", () => {
+  it("the release's record is a wait that ended: Bo's turn finished, then Ada's call completed", () => {
+    const { rows } = RELEASE_74 as { rows: Record<string, Record<string, unknown>[]> };
+    const handoff = rows.handoffs![0]!;
+    const call = rows.items!.find((item) => item.started_task_id === handoff.task_id);
+    const first = rows.turns!.find((turn) => turn.id === handoff.turn_id);
+    expect({
+      call: call?.status,
+      tool: call?.engine_tool,
+      first: first?.status,
+      stop: handoff.stop,
+      replyBack: handoff.reply_back,
+    }).toEqual({
+      call: "completed",
+      tool: "message_bot",
+      first: "finished",
+      stop: null,
+      replyBack: 0,
+    });
+    // In that order: Bo's first turn ended, and only then did Ada's call complete.
+    const payload = (event: Record<string, unknown>) =>
+      JSON.parse(String(event.payload_json)) as Record<string, unknown>;
+    const ended = rows.events!.find(
+      (event) => event.kind === "turn.ended" && payload(event).turnId === handoff.turn_id,
+    );
+    const completed = rows.events!.find(
+      (event) =>
+        event.kind === "item.changed" &&
+        payload(event).itemId === call?.id &&
+        payload(event).status === "completed",
+    );
+    expect(Number(ended?.sequence)).toBeLessThan(Number(completed?.sequence));
+  });
+
+  it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
+    const { db, home } = await written();
+    try {
+      // The release at 74 kept no chains, nor what a call asked on its item's event: this check
+      // says so itself, so nothing this engine wrote reaches the comparison unseen.
+      db.exec(`
+        UPDATE tasks SET chain_json = NULL;
+        UPDATE check_ins SET chain_json = NULL;
+        UPDATE events SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot')
+          WHERE kind = 'item.changed';
+      `);
+      recordAt(db, 74);
+      expect(recordData(db, home)).toEqual(RELEASE_74);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses to drop a value a newer engine wrote, and changes nothing", async () => {
+    const { db } = await written();
+    try {
+      const chains = () => db.prepare("SELECT chain_json FROM tasks ORDER BY rowid").all();
+      const before = chains();
+      expect(before.some((row) => row.chain_json !== null)).toBe(true);
+      expect(() => recordAt(db, 74)).toThrow("tasks.chain_json holds a value");
+      expect(chains()).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+});

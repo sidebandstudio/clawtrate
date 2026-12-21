@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { engineToolPrompt } from "@clawtrate/agents";
 import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
 import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
+import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
 export const MAX_REPLY_CHARS = 8000;
@@ -25,6 +27,20 @@ export function botNamed<Bot extends { readonly id: string; readonly name: strin
   return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
 }
 
+/**
+ * A card's words for a call of one of the engine's tools, from the bots' names in `bots`: a message
+ * names the bot it will go to as it is called there; undefined leaves the adapter's own.
+ */
+export function engineCard(
+  bots: readonly { readonly id: string; readonly name: string }[],
+  tool: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  const bot = tool === messageBot.name ? input.bot : undefined;
+  const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
+  return target && engineToolPrompt(tool, input, { botName: target.name });
+}
+
 export const messageBot = defineTool({
   name: "message_bot",
   description:
@@ -39,8 +55,8 @@ export const messageBot = defineTool({
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
   input: {
-    bot: z.string().min(1).max(256).describe("The other bot's name or id."),
-    message: z.string().min(1).max(20_000).describe("What to say to it."),
+    bot: z.string().min(1).max(MAX_ASKED_BOT_CHARS).describe("The other bot's name or id."),
+    message: z.string().min(1).max(MAX_ASKED_CHARS).describe("What to say to it."),
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
   async run({ bot, message, wait = false }, context) {

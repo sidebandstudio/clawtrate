@@ -3,15 +3,8 @@
 // interface. The host fills it (apps/desktop/src/setup); nothing in it is a
 // credential, a raw program output or a path the host runs.
 
-import type { PhoneCodeAnswer } from "./phone-code.ts";
-import type { SetupCodeProblem } from "./setup-code.ts";
-import type { PhoneStamp } from "./types.ts";
-
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
-
-/** The gateway protocol the pinned client speaks, for a host's synthetic gateway. */
-export { PROTOCOL_VERSION as GATEWAY_PROTOCOL } from "@openclaw/gateway-client/browser";
 
 /**
  * What the look found (§4, §6). `running` is a found gateway of the tested
@@ -298,8 +291,7 @@ export type InstallFailure = {
 };
 
 /** Where setting OpenClaw up stands (§10). */
-export type InstallAction = "continue" | "replace";
-export type InstallRecovery = InstallAction | "inspect" | "staged" | "finish";
+export type InstallRecovery = "continue" | "replace" | "inspect" | "staged" | "finish";
 export type InstallLocation = "profile" | "program" | "record" | "service" | "staging";
 
 export type SetupInstall = {
@@ -320,13 +312,6 @@ export type SetupInstall = {
   nodeChecked: boolean;
   failure: InstallFailure | null;
 };
-
-/**
- * The OpenClaw Clawtrate set up on this computer, by its records (F-514): what Settings offers
- * to remove. `unfinished`: an earlier removal of it stopped part way. `profileLeft`: after that
- * removal, the profile's folder is still there, the one the record names by its identity.
- */
-export type InstalledOpenClaw = { version: string; unfinished: boolean; profileLeft: boolean };
 
 /** One thing a removal deals with, in the order the report lists them. */
 export type RemovalItem =
@@ -434,7 +419,7 @@ export type SetupCodeRefusal = "elsewhere" | "gone" | "failed";
  */
 export type SetupCodeRead =
   | { kind: "ready"; host: string; expiresAtMs: number; readId: string }
-  | { kind: SetupCodeProblem }
+  | { kind: "invalid" | "expired" | "cleartext" | "unsafe-address" | "full-access" }
   | { kind: SetupCodeRefusal };
 
 /**
@@ -460,7 +445,7 @@ export type SetupCodeFailure =
   | "too-old"
   | "failed";
 
-/** The most a pasted setup code may be, as text: the parser's own limit (`setup-code.ts`). */
+/** The most a pasted setup code may be, as text. */
 export const MAX_SETUP_CODE_TEXT_CHARS = 8192;
 
 /** The longest host name a pasted code's screen keeps (DNS's own limit). */
@@ -486,67 +471,6 @@ export const initialSetupState: SetupState = {
 /** Names of other services or profiles the look keeps, and their length. */
 export const MAX_LOOK_OTHERS = 5;
 export const MAX_LOOK_OTHER_CHARS = 96;
-
-/** What a host that sets up on its own computer offers its viewers (`BridgePolicy.setup`). */
-export type SetupHost = {
-  /** Start the look on this computer, ending one under way. */
-  look(): Promise<void>;
-  /** End the look or the connect under way; the host ends its programs by PID. */
-  cancel(): void;
-  /**
-   * Ask the host to pair with what the last look found. The host shows its own
-   * dialog and runs nothing unless that dialog's answer is yes; with local
-   * connect, this request is the consent (`SetupOffer.local`).
-   */
-  connect(): Promise<void>;
-  /**
-   * Ask macOS to start a stopped local gateway with its existing LaunchAgent, then look again.
-   */
-  start(): Promise<void>;
-  /**
-   * Ask the host to set OpenClaw up on this computer, after a look found
-   * nothing, or to try again after a failed attempt. The host shows its own
-   * dialog and downloads and runs nothing unless that dialog's answer is yes;
-   * once the gateway answers, the host connects to it by itself.
-   */
-  install(action?: InstallAction): Promise<void>;
-  /**
-   * The OpenClaw Clawtrate set up on this computer, by its records, or null (F-514). Reads files
-   * only. Absent where the host doesn't set OpenClaw up.
-   */
-  installed?(): Promise<InstalledOpenClaw | null>;
-  /**
-   * Remove the OpenClaw Clawtrate set up, after the page's confirmation (F-514): ownership is
-   * proved first, and `SetupState.removal` follows it. With `keepData`, the profile's folder stays.
-   */
-  remove?(keepData: boolean): Promise<void>;
-  /** Close a removal's report or refusal. */
-  closeRemoval?(): void;
-  /** Back to the first screen. */
-  reset(): void;
-  /**
-   * Connect a phone (F-506): the host's own dialog says what holding a code means; only on yes,
-   * and only while `caller` (the page that asked) is still there, does it ask for a limited code
-   * on the connection `stamp` names. It answers a value, never throws. Absent where the host has
-   * no dialog.
-   */
-  phoneCode?(stamp: PhoneStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
-  /**
-   * A pasted setup code (§13): read and checked in the host, and held there, in memory only,
-   * for one Connect, until it is used, cancelled, replaced or expires; the answer says where it
-   * leads and when it expires, never its token. Every one of the three answers a value and never
-   * throws; `caller` is whether the page that asked is still the app's own.
-   */
-  readCode?(text: string, caller?: () => boolean): Promise<SetupCodeRead>;
-  /**
-   * Connect with the code the read `readId` found, only if it is still the one held, checking
-   * `caller` with no wait before each socket, the frame that carries the code and the pairing's
-   * point of no return, just before its first write: its request waits for the gateway's owner.
-   */
-  connectCode?(readId: string, caller?: () => boolean): Promise<SetupCodeAnswer>;
-  /** Stop that connect and drop the code held: nothing it began is kept. */
-  cancelCode?(): Promise<SetupCodeAnswer>;
-};
 
 /**
  * Whether the screens of setup are offered, and which: `look` runs on the

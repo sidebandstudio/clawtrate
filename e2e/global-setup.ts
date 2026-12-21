@@ -3,7 +3,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
-import { gatedSpawn, type Gated } from "../tools/dev-gateway/src/env.ts";
+import { gatedSpawn, type Gated } from "./processes.ts";
 export { FORBIDDEN_PORTS } from "./ports.ts";
 
 const ROOT = join(import.meta.dirname, "..");

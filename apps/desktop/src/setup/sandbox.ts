@@ -5,10 +5,7 @@
 // fixed in code, reached without links and outside the account's home. The description selects a development instance, that
 // instance's run, and a fixture scenario from a closed set, and nothing else:
 // no program, no folder, no port. Every path is computed here from the
-// description's own folder; inside the account's home the only one is the
-// exact state folder of the named instance, proven to be this run's with the
-// dev-gateway tool's own marker, this checkout's run record and the gateway
-// process's identity, before anything in it is used.
+// description's own folder.
 //
 // The look's programs are answered by the stand-in in this file, chosen here
 // in host code: version and auth mode from fixtures, the gateway's status
@@ -27,7 +24,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
-import { validateInstanceName } from "../../../../tools/dev-gateway/src/instance.ts";
+import { validateInstanceName } from "../host/instance.ts";
 import { mustSandbox, SetupRefusedError } from "./world.ts";
 
 /** The description's name in its run folder. */

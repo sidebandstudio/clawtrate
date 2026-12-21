@@ -214,11 +214,16 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
     );
     await expect(html(page)).toHaveAttribute("data-scene-frame", "right");
     await expect(html(page)).toHaveAttribute("data-scene-shot", "wide");
+    const image = await frame
+      .locator(".scene-portrait")
+      .first()
+      .evaluate((element) => getComputedStyle(element).backgroundImage);
+    expect(image.startsWith('url("blob:')).toBe(true);
     expect(
       await chat(page)
         .locator(".composer-box")
         .evaluate((el) => getComputedStyle(el, "::before").backgroundImage),
-    ).toContain('url("data:image/jpeg;base64,');
+    ).toContain(image);
     await expect(chat(page).locator('.msg[data-role="assistant"] .bubble').last()).toHaveCSS(
       "box-shadow",
       /0px 1px 0px 0px inset/,

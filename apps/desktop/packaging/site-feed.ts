@@ -645,7 +645,7 @@ export const DOWNLOAD_PAGE = join("download", "mac", "index.html");
 export const WINDOWS_DOWNLOAD_PAGE = join("download", "windows", "index.html");
 
 /**
- * The Windows download page for `windows`, the installer the Windows feed names. Each part
+ * Fill the download page and install guide with the installer the Windows feed names. Each part
  * between `<!-- windows-installer -->` and `<!-- /windows-installer -->` names the installer and
  * stays only when there is one; each part between `<!-- windows-none -->` and
  * `<!-- /windows-none -->` says there is none and stays only when there is none. So a site with no
@@ -784,9 +784,11 @@ export async function assembleSite(
       // a title's "$&" or "$`" would be read as a pattern.
       .replaceAll("__CLAWTRATE_WHATS_NEW__", () => whatsNewHtml(betaNotes(rows), tag.slice(1)));
     writeFileSync(page, filled);
-    const windowsPage = join(work, WINDOWS_DOWNLOAD_PAGE);
-    if (existsSync(windowsPage))
-      writeFileSync(windowsPage, fillWindowsPage(readFileSync(windowsPage, "utf8"), windows));
+    for (const relative of [WINDOWS_DOWNLOAD_PAGE, join("docs", "index.html")]) {
+      const file = join(work, relative);
+      if (existsSync(file))
+        writeFileSync(file, fillWindowsPage(readFileSync(file, "utf8"), windows));
+    }
     writeFileSync(join(work, SITEMAP_FILE), sitemapXml(work, now.toISOString().slice(0, 10)));
     for (const file of filesUnder(work)) {
       const left = TEMPLATE_TOKEN.exec(readFileSync(join(work, file), "latin1"));

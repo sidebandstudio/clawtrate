@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { checkRetirement } from "./mac/retire-host.ts";
+import { checkComputerProof } from "../packaging/computer-proof.ts";
 import { packagedMac } from "../../../packages/engine/src/mac/packaged.ts";
 import {
   buildEngineLink,
@@ -240,26 +241,35 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
-  "#3348: both native Mac targets check the first installation code without launching it",
+  "#3348: both Mac targets check the installed app without carrying an installer",
   () => {
-    for (const arch of ["arm64", "x86_64"]) {
-      execFileSync("/usr/bin/xcrun", [
-        "clang",
-        "-fobjc-arc",
-        "-Wall",
-        "-Werror",
-        "-fsyntax-only",
-        "-arch",
-        arch,
-        "-mmacosx-version-min=12.0",
-        "-DLINK_ENABLED=1",
-        '-DAPP_ID="test.desktop"',
-        '-DNODE_ID="test.engine"',
-        '-DENGINE_DIGEST="example"',
-        '-DTEAM_REQUIREMENT="never"',
-        '-DINSTALL_VERSION="0.1.0-beta.20260101.1"',
-        join(source, "engine-link.m"),
-      ]);
+    const folder = tempDir("link-trial-");
+    const kind = "engine-darwin";
+    const commit = "a".repeat(40);
+    const team = "ABCDE12345";
+    const origin = "https://trial.test";
+    const version = "0.1.0-beta.20260101.1";
+    const request = { format: 1, mode: "computer-use-proof", kind, commit, version, origin };
+    const proof = checkComputerProof(
+      { kind, platform: "darwin", commit, team, sessionTeam: team },
+      {
+        CLAWTRATE_MAC_COMPUTER_PROOF: "1",
+        CLAWTRATE_MAC_PROOF_ORIGIN: origin,
+        CLAWTRATE_ENGINE_FEED_URL: origin + "/engine/feed.json",
+        CLAWTRATE_ENGINE_VERSION: version,
+        CLAWTRATE_COMMIT: commit,
+      },
+      Buffer.from(JSON.stringify(request) + "\n"),
+    );
+    for (const target of ["darwin-arm64", "darwin-x64"] as const) {
+      const program = join(folder, target);
+      buildEngineLink(program, target, team, digest, proof);
+      const arch = execFileSync("/usr/bin/lipo", ["-archs", program], { encoding: "utf8" });
+      expect(arch.trim()).toBe(target === "darwin-arm64" ? "arm64" : "x86_64");
+      const bytes = readFileSync(program);
+      for (const value of [digest, "--inspect"]) expect(bytes.includes(value), value).toBe(true);
+      for (const value of [version, origin, "--install", "_archive_read_open_fd"])
+        expect(bytes.includes(value), value).toBe(false);
     }
   },
   30_000,

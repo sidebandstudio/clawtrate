@@ -6,6 +6,9 @@ import { defineConfig } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 
 process.env.CLAWTRATE_E2E_RUN ??= randomBytes(4).toString("hex");
+// It names the output folder Playwright empties, so nothing but a run id may reach that path.
+if (!/^[0-9a-f]{8}$/.test(process.env.CLAWTRATE_E2E_RUN))
+  throw new Error("CLAWTRATE_E2E_RUN must be 8 hex digits");
 
 export default defineConfig({
   testDir: "e2e-packaged",

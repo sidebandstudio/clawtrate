@@ -125,6 +125,7 @@ export class CodexSession implements AgentSession {
     if (this.#state.status !== "ready" || !this.#threadId)
       throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    this.#input.beforeActing?.();
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     // A command allowed in an earlier turn may have moved a link on the way to a listed place.
@@ -165,6 +166,7 @@ export class CodexSession implements AgentSession {
     if (!turn) throw new Error("no turn is running");
     try {
       const expectedTurnId = await turn.known;
+      this.#input.beforeActing?.();
       await this.#rpc.request("turn/steer", {
         threadId: this.#threadId,
         input: turnInput(input),
@@ -179,8 +181,14 @@ export class CodexSession implements AgentSession {
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.started) {
-      turn.stopWanted = true;
-      return;
+      // One Stop is sent however many are asked; each hears how it went.
+      const earlier = turn.stopWanted;
+      return new Promise((resolve, reject) => {
+        turn.stopWanted = {
+          resolve: () => (earlier?.resolve(), resolve()),
+          reject: (error) => (earlier?.reject(error), reject(error)),
+        };
+      });
     }
     await this.#interrupt(turn);
   }
@@ -266,12 +274,13 @@ export class CodexSession implements AgentSession {
     if (!turn) return;
     if (effect.started) this.#announce(turn);
     for (const event of effect.events ?? []) this.#emit(event);
-    if (effect.started && turn.stopWanted) {
-      turn.stopWanted = false;
+    const wanted = effect.started ? turn.stopWanted : undefined;
+    if (wanted !== undefined) {
+      turn.stopWanted = undefined;
       // After the frames that arrived with the start signal.
       void Promise.resolve()
         .then(() => this.#interrupt(turn))
-        .catch(() => {});
+        .then(wanted.resolve, wanted.reject);
     }
     if (effect.ended) {
       const { status, error } = effect.ended;
@@ -332,6 +341,9 @@ export class CodexSession implements AgentSession {
   #end(turn: Turn, ending: { outcome: "finished" | "stopped" } | { failure: TurnFailure }) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    // Ended before Codex had it: nothing is left running to stop.
+    turn.stopWanted?.resolve();
+    turn.stopWanted = undefined;
     if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);

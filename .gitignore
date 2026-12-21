@@ -20,7 +20,7 @@ test-results/
 # Beta releases staged by pnpm release:beta
 .release/
 
-# Development gateway run state (PIDs, logs, local token)
-tools/dev-gateway/.run/
-# The OpenClaw (and Node) the development gateway runs, installed by pnpm dev-gateway start
-tools/dev-gateway/.openclaw/
+# Development run state: engine homes and end-to-end run records
+.run/
+# Left in older checkouts by the development gateway: its run state held a local token
+tools/dev-gateway/

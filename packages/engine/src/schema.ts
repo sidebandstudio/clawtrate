@@ -1249,9 +1249,43 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
     sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
   },
+  {
+    version: 75,
+    // A task started from another keeps the tasks above it in that chain of starts, each with its
+    // bot, nearest first, as they were when it started: what another bot asked it from stays its
+    // own once a task above is deleted. A routine a bot scheduled keeps the task it was scheduled
+    // in and the chain above that, for its runs. NULL or empty: started by no task. A record from
+    // before kept no chains, and none is made up for it, by depth alone: a task at the top (depth
+    // 0) keeps none, any task below it is unknown. A routine follows the task it was scheduled in:
+    // an empty chain under one at the top, unknown under any other or with that task gone.
+    sql: `
+      ALTER TABLE tasks ADD COLUMN chain_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN chain_json TEXT;
+      UPDATE tasks SET chain_json = '[{"unknown":true}]' WHERE chain_depth > 0;
+      UPDATE check_ins SET chain_json = CASE
+          WHEN (SELECT chain_depth FROM tasks WHERE tasks.id = check_ins.started_by_task) = 0
+          THEN '[]' ELSE '[{"unknown":true}]' END
+        WHERE started_by_task IS NOT NULL;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
+
+/**
+ * Brings an empty record to schema `version` exactly, through the real migrations as an engine
+ * whose last migration is `version` makes it: for checks of a record from before.
+ */
+export function migrateTo(db: DatabaseSync, version: number): void {
+  transaction(db, () => {
+    db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    for (const migration of MIGRATIONS) {
+      if (migration.version > version) break;
+      db.exec(migration.sql);
+      writeMeta(db, "schema_version", migration.version);
+    }
+  });
+}
 
 export const ENGINE_ID = "engine_id";
 

@@ -1,17 +1,11 @@
 // Writing and sending on iPhone (#54, #56), rendered: the real chat and new task screens over a
 // real engine in this process (fixtures/engine-chat.ts), as the app draws them. React Native's
 // components are host elements that keep their props; the parts that draw files, markdown,
-// avatars and the strip are left out. Some checks stay on core's in-memory gateway: on the engine,
-// Send waits for the engine's answer before it scrolls, focuses, announces or takes the next
-// press; a chat that is reconnecting there draws no composer; and the engine's session takes a
-// message past core's size limit. Every name and text is invented.
+// avatars and the strip are left out. Every name and text is invented.
 
 import {
-  AttachmentStore,
-  createBridgeSession,
   MAX_ERROR_JSON_CHARS,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type OutgoingMessage,
   type Task,
@@ -19,26 +13,14 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import {
-  grantingGateway,
-  KEY,
-  openTask as open,
-  sentTexts,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  GatewayError,
-  memoryStorage,
-  sleep,
-  until,
-  type FakeGateway,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { createAttached } from "../src/attached.ts";
-import { historyStamps } from "../src/bot-files.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { KEY } from "../../../packages/core/test/client-harness.ts";
+import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/helpers.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { historyStamps } from "../src/bot-files.ts";
+import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
@@ -50,7 +32,6 @@ import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor, type BubbleChoice, S } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
-import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import {
   engineChat,
   paced,
@@ -157,35 +138,6 @@ beforeEach(() => {
   stubAnimationFrames();
 });
 
-/** The app's runtime over a client: its bridge session, its scrubbing, and drafts. */
-function runtimeOf(
-  client: ClawtrateClient,
-  drafts: Drafts,
-  refuse?: (command: BridgeCommand) => Error | null,
-) {
-  const session = createBridgeSession(client);
-  const commands: BridgeCommand[] = [];
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => {
-      commands.push(command);
-      const refused = refuse?.(command);
-      return refused ? Promise.reject(refused) : session.apply(command);
-    },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    // Where each task history shown was read, as the app's runtime keeps it.
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
-    drafts,
-    // Files have checks of their own (attachments.test.ts).
-    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
-      read: async () => "",
-      remove: () => {},
-    }),
-    pickers: { pasted: () => () => {} },
-  } as unknown as Runtime;
-  return { runtime, commands };
-}
-
 /** The scroll view's and the field's native parts: what the chat asks of them. */
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
 const input = { focus: vi.fn() };
@@ -221,18 +173,12 @@ type Screen = {
   live?: string;
 };
 
-async function openTask(...args: Parameters<typeof open>) {
-  const task = await open(...args);
-  onTestFinished(() => task.client.stop());
-  return task;
-}
-
 /** The chat of a task (or a new task's), drawn from the client's state as it changes. */
 async function draw(
-  client: ClawtrateClient,
-  screen: Screen = {},
-  drafts: Drafts = createDrafts(memoryStorage(), client.store),
-  made: { runtime: Runtime; commands: BridgeCommand[] } = runtimeOf(client, drafts, screen.refuse),
+  client: EngineChat["me"]["client"],
+  screen: Screen,
+  drafts: Drafts,
+  made: { runtime: Runtime; commands: BridgeCommand[] },
 ): Promise<Drawn> {
   const { runtime, commands } = made;
   const created: string[] = [];
@@ -342,217 +288,6 @@ const yours = (drawn: Drawn) =>
     )
     .map((node) => `${node.props.testID as string}: ${textOf(node)}`);
 
-/** A gateway's history row for a message this client sent under `key`. */
-const userRow = (text: string, key: string, seq: number) => ({
-  role: "user",
-  content: text,
-  timestamp: 1_800_000_000_000 + seq,
-  __openclaw: { id: `u-${seq}`, idempotencyKey: key, seq },
-});
-
-/** History holds every message the gateway took, as a real gateway's does. */
-function keepsWhatItTook(gateway: FakeGateway) {
-  gateway.handlers["chat.history"] = () => ({
-    messages: (
-      gateway.calls("chat.send") as Array<{ message: string; idempotencyKey: string }>
-    ).map((sent, index) => userRow(sent.message, sent.idempotencyKey, index + 1)),
-    hasMore: false,
-  });
-}
-
-describe("the composer at the foot of a task's chat (F-068)", () => {
-  it("typing never moves the conversation; sending goes to the end, keeps the focus in the field and is announced", async () => {
-    scroll.scrollTo.mockClear();
-    scroll.scrollToEnd.mockClear();
-    input.focus.mockClear();
-    const { client, gateway, transcript } = await openTask();
-    const answer = deferred<unknown>();
-    gateway.handlers["chat.send"] = () => answer.promise;
-    const drawn = await draw(client);
-    for (const text of ["W", "Wh", "Where", "Where is it?"]) await type(drawn, text);
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    await press(one(drawn, "send"));
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
-    expect(input.focus).toHaveBeenCalled();
-    expect(native.focused).toEqual([input]);
-    // Sent only once the gateway has it: until then, Sending (#4). The run's start is the
-    // status line's to say.
-    expect(native.announced).toEqual(["Otto is working", "Sending"]);
-    expect(field(drawn).props.value).toBe("");
-    answer.resolve({ runId: "run-1", status: "started" });
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent"]);
-  });
-
-  it("opens at the end and keeps a reader there as what comes in grows the chat; one who moved up stays where they are", async () => {
-    const { client } = await openTask();
-    const drawn = await draw(client);
-    // The list does the keeping: at the end, it follows what comes in; elsewhere, it holds the
-    // rows in view as rows come or grow above or below them.
-    expect(one(drawn, "transcript").props).toMatchObject({
-      initialScrollAtEnd: true,
-      maintainScrollAtEnd: true,
-      maintainVisibleContentPosition: true,
-    });
-    await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
-    scroll.scrollToEnd.mockClear();
-    await sendText(drawn, "Check the disk");
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
-  });
-});
-
-describe("sending (F-075, F-106, F-287)", () => {
-  it("F-064: saved and newly accepted messages use the selected fill and text, while a waiting message keeps its delivery style", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({ messages: [userRow("Earlier note", "first", 1)] });
-    const { client, transcript } = await openTask({ gateway });
-    const answer = deferred<unknown>();
-    gateway.handlers["chat.send"] = () => answer.promise;
-    const drawn = await draw(client, { bubbles: "neutral" });
-    const colors = (id: string, fill: string, ink: string) => {
-      const bubble = one(drawn, id);
-      // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
-      const held = bubble.parent!.props.testID === "held-menu";
-      expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
-        backgroundColor: fill,
-        borderRadius: S["radius-lg"],
-        maxWidth: "78%",
-      });
-      expect(bubble.find((node) => (node.type as string) === "Text").props.style[0].color).toBe(
-        ink,
-      );
-    };
-    await sendText(drawn, "Another note");
-    colors("outgoing-waiting", LIGHT["bg-bubble"], LIGHT.text);
-    answer.resolve({ runId: "run-bubbles", status: "started" });
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    for (const dark of [false, true]) {
-      const c = dark ? DARK : LIGHT;
-      for (const bubbles of ["neutral", "accent"] as const) {
-        await drawn.update({ dark, bubbles });
-        const fill = c[bubbles === "neutral" ? "bg-inverse" : "bubble-user"];
-        const ink = c[bubbles === "neutral" ? "text-inverse" : "bubble-user-text"];
-        colors("outgoing-accepted", fill, ink);
-        colors("turn-user", fill, ink);
-        expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
-        expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
-      }
-    }
-  });
-
-  it("VoiceOver and the row follow the message's own state: Sends when reconnected offline, Failed to send when refused, Sent only once accepted", async () => {
-    const { client, gateway, transcript } = await openTask();
-    keepsWhatItTook(gateway);
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    await act(async () => gateway.dropAll());
-    await settle(() => client.state.connection.status !== "connected");
-    await sendText(drawn, "While you were away");
-    native.announced = native.announced.filter((words) => words !== "Otto is working");
-    expect(native.announced).toEqual(["Sends when reconnected"]);
-    expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
-      "While you were away, Sends when reconnected",
-    );
-    await act(() => sleep(30));
-    expect(gateway.calls("chat.send")).toEqual([]);
-    expect(native.announced).toEqual(["Sends when reconnected"]);
-    gateway.refuseConnections = false;
-    await settle(() => sentTexts(gateway).length === 1 && transcript().outbox.length === 0);
-    // Back online it may be Sending a moment; Sent comes once, last.
-    expect(native.announced).toEqual([
-      "Sends when reconnected",
-      ...native.announced.slice(1, -1).map(() => "Sending"),
-      "Sent",
-    ]);
-    // Refused by the gateway: never Sent.
-    const accepted = gateway.handlers["chat.history"]!(null);
-    // A rejected request never appears in history if the client rereads after the refusal.
-    gateway.handlers["chat.history"] = () => accepted;
-    native.announced = [];
-    gateway.handlers["chat.send"] = () => {
-      throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
-    };
-    await sendText(drawn, "Try this");
-    await settle(() => gateway.calls("chat.send").length === 2);
-    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
-    await settle(() => transcript().outbox[0]?.status === "failed");
-    // The run it would have started ended as the desktop says it (`lifecycleWords`).
-    expect(native.announced).toEqual([
-      "Otto is working",
-      "Sending",
-      "Failed to send",
-      "Otto couldn't finish",
-    ]);
-    expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
-      "Try this, Failed to send",
-    );
-  });
-
-  it("F-106: several quick sends all go, once each, in the order sent", async () => {
-    const { client, gateway } = await openTask();
-    // A steer reads history again: it holds what the gateway took.
-    keepsWhatItTook(gateway);
-    const drawn = await draw(client);
-    for (const text of ["one", "two", "three"]) await sendText(drawn, text);
-    expect(yours(drawn).map((row) => row.split(": ")[1])).toEqual(["one", "two", "three"]);
-    await settle(() => sentTexts(gateway).length === 3);
-    await sleep(30);
-    expect(sentTexts(gateway)).toEqual(["one", "two", "three"]);
-    const keys = gateway
-      .calls("chat.send")
-      .map((p) => (p as { idempotencyKey: string }).idempotencyKey);
-    expect(new Set(keys).size).toBe(3);
-  });
-
-  it("F-287: written offline, it is marked to send after reconnect and sent exactly once when the connection returns", async () => {
-    const { client, gateway, transcript } = await openTask();
-    keepsWhatItTook(gateway);
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    await act(async () => gateway.dropAll());
-    await settle(() => client.state.connection.status !== "connected");
-    // The composer keeps its place, in its offline form.
-    expect(field(drawn).props.placeholder).toBe("Offline. Messages send when you reconnect.");
-    await sendText(drawn, "While you were away");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when reconnected"]);
-    expect(gateway.calls("chat.send")).toEqual([]);
-    gateway.refuseConnections = false;
-    await settle(() => sentTexts(gateway).length === 1 && transcript().outbox.length === 0);
-    await act(() => sleep(60));
-    expect(sentTexts(gateway)).toEqual(["While you were away"]);
-    expect(yours(drawn)).toEqual(["turn-user: While you were away"]);
-    expect(texts(drawn, "outgoing-caption")).toEqual([]);
-    expect(field(drawn).props.placeholder).toBe("Ask Otto");
-  });
-
-  it("words core refuses to send come back to the field, ahead of anything typed since, with why", async () => {
-    const { client, gateway } = await openTask();
-    const drawn = await draw(client);
-    const long = "word ".repeat(7_000);
-    await sendText(drawn, long);
-    expect(field(drawn).props.value).toBe(long);
-    expect(texts(drawn, "composer-notice")).toEqual([
-      "Couldn't send this message.The message is too long.",
-    ]);
-    expect(gateway.calls("chat.send")).toEqual([]);
-    expect(yours(drawn)).toEqual([]);
-  });
-
-  it("a message sent while the bot works goes into the run as a steer, and says so", async () => {
-    const { client, gateway, transcript } = await openTask();
-    // Each accepted send reads history 150 ms later; this fake's empty history would end the run
-    // and leave both messages unconfirmed (#2609). Held, the caption is the one before that read.
-    gateway.handlers["chat.history"] = () => deferred<unknown>().promise;
-    const drawn = await draw(client);
-    await sendText(drawn, "Start");
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    await sendText(drawn, "Also check the logs");
-    await settle(() => transcript().outbox[1]?.status === "sent");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Telling it now…"]);
-  });
-});
-
 describe("a message in the outbox, to VoiceOver", () => {
   it("reads its caption with it when the caption says more than its state, as an unconfirmed one's does", async () => {
     const unconfirmed: OutgoingMessage = {
@@ -608,81 +343,6 @@ describe("a message in the outbox, to VoiceOver", () => {
   });
 });
 
-describe("Stop (F-097)", () => {
-  it("is beside Send while a run this device can stop goes on; pressed, it says Stopping at once, and the run's end shows as core says", async () => {
-    const { client, gateway, transcript } = await openTask();
-    const drawn = await draw(client);
-    expect(all(drawn, "stop")).toHaveLength(0);
-    // The run goes on until the gateway says how it ended, and a history read meanwhile says so:
-    // one that said nothing runs would settle the Stop as stopped before the gateway's word.
-    let running = true;
-    gateway.handlers["chat.history"] = () => ({
-      messages: [],
-      hasMore: false,
-      sessionInfo: { hasActiveRun: running },
-    });
-    await sendText(drawn, "Take your time");
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(buttons(drawn, "Stop Otto")).toHaveLength(1);
-    // Beside Send, before it, as the desktop places it.
-    await type(drawn, "more");
-    const bar = one(drawn, "composer");
-    const order = bar.findAll(
-      (node) => typeof node.type === "string" && ["stop", "send"].includes(node.props.testID),
-    );
-    expect(order.map((node) => node.props.testID)).toEqual(["stop", "send"]);
-    await type(drawn, "");
-    await press(one(drawn, "stop"));
-    expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
-    expect(all(drawn, "stop")).toHaveLength(0);
-    // "Stopping" once: the run's own lifecycle says it, as core has it stopping.
-    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
-    await settle(() => gateway.calls("chat.abort").length === 1);
-    const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
-    running = false;
-    await act(async () =>
-      gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" }),
-    );
-    await settle(() => transcript().runs.at(-1)?.state === "stopped");
-    expect(all(drawn, "stopping")).toHaveLength(0);
-    expect(texts(drawn, "stop-note")).toEqual([
-      expect.stringMatching(/^Stopped( after .+)?\. Completed actions are not undone\.$/),
-    ]);
-  });
-
-  it("typed as Stop now during a run, it stops and is not sent as words", async () => {
-    const { client, gateway, transcript } = await openTask();
-    const drawn = await draw(client);
-    // The run goes on: a history read while it stops says so, as in the case above.
-    gateway.handlers["chat.history"] = () => ({
-      messages: [],
-      hasMore: false,
-      sessionInfo: { hasActiveRun: true },
-    });
-    await sendText(drawn, "Take your time");
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    await sendText(drawn, "Stop now");
-    expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
-    await settle(() => gateway.calls("chat.abort").length === 1);
-    expect(sentTexts(gateway)).toEqual(["Take your time"]);
-  });
-});
-
-describe("a new task (F-282)", () => {
-  it("once created, its chat says Sent when the gateway has its first message", async () => {
-    const { client, gateway, transcript } = await openTask();
-    const answer = deferred<unknown>();
-    gateway.handlers["chat.send"] = () => answer.promise;
-    client.sendMessage(KEY, "Start a report");
-    const drawn = await draw(client, { autoFocus: true });
-    expect(native.announced).toEqual([]);
-    expect(field(drawn).props.autoFocus).toBe(true);
-    answer.resolve({ runId: "run-1", status: "started" });
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(native.announced).toEqual(["Sent"]);
-  });
-});
-
 /** The text of each host element with this test id. */
 function texts(drawn: Drawn, id: string): string[] {
   return all(drawn, id).map(textOf);
@@ -718,7 +378,7 @@ function drawOn(
   drafts: Drafts = createDrafts(memoryStorage(), chat.me.client.store),
 ) {
   return draw(
-    chat.me.client as unknown as ClawtrateClient,
+    chat.me.client,
     { live: chat.key, ...screen },
     drafts,
     engineRuntimeOf(chat, drafts, screen.refuse),
@@ -805,13 +465,27 @@ describe("sending on the engine (F-106)", () => {
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
+    scroll.scrollTo.mockClear();
+    scroll.scrollToEnd.mockClear();
+    input.focus.mockClear();
     chat.held.hold();
-    await sendText(drawn, "Check the disk");
+    // F-068: typing never moves the conversation.
+    for (const text of ["C", "Check", "Check the", "Check the disk"]) await type(drawn, text);
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
     // At once, before the engine answers: in the raised fill.
     expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
     await settle(() => sentOn(chat).length === 1);
     expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
     await act(() => chat.held.release());
+    // F-068: once the engine has it, the chat goes to the end and the focus, VoiceOver's too, is
+    // back in the field.
+    await settle(() => native.focused.length === 1);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    expect(input.focus).toHaveBeenCalled();
+    expect(native.focused).toEqual([input]);
     // The turn ends: the engine's record of it stands in its place.
     await settle(() => outboxOf(chat).length === 0);
     expect(yours(drawn)).toEqual(["turn-user: Check the disk"]);
@@ -842,6 +516,19 @@ describe("sending on the engine (F-106)", () => {
     await settle(() => outboxOf(chat).length === 0 && yours(drawn).length === 1);
     expect(yours(drawn)).toEqual(["turn-user: Try this"]);
     expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("typed as Stop now during a run, it stops the turn and is not sent as words", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat);
+    await sendText(drawn, "Take your time");
+    await settle(() => chat.task().status === "running");
+    await sendText(drawn, "Stop now");
+    await settle(() => chat.sent("turn.stop").length === 1);
+    expect(field(drawn).props.value).toBe("");
+    await act(() => sleep(20));
+    expect(chat.sent("turn.stop")).toHaveLength(1);
+    expect(sentOn(chat)).toEqual(["Take your time"]);
   });
 });
 
@@ -976,7 +663,7 @@ describe("drafts on the engine (F-073)", () => {
       }).of,
       drafts,
     } as never);
-    const back = await draw(next.client as unknown as ClawtrateClient, { live: chat.key }, drafts, {
+    const back = await draw(next.client, { live: chat.key }, drafts, {
       runtime,
       commands,
     });
@@ -1113,69 +800,5 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
-  });
-});
-
-describe("a chat under the system's navigation bar", () => {
-  it("#3490: under the system's navigation bar a chat is titled with the bot's pill, which opens its profile, and More is the bar's menu of the chat's rows", async () => {
-    const { client } = await openTask();
-    const setOptions = vi.fn();
-    let held: (() => void) | null = null;
-    const holdBack = vi.fn((back: (() => void) | null) => void (held = back));
-    const onProfile = vi.fn();
-    const onTasks = vi.fn();
-    const drawn = await draw(client, { bar: { setOptions, holdBack }, onProfile, onTasks });
-    const bar = () => setOptions.mock.lastCall![0];
-    // Back is the system's, titled with the page beneath; the chat's name is Back's above it.
-    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
-    expect(held).toBeNull();
-    const title = await mount(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtimeOf(client, createDrafts(memoryStorage(), client.store)).runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("light") }, bar().headerTitle()),
-      ),
-    );
-    const pill = title.root.find(
-      (node) => typeof node.type === "string" && node.props.testID === "title-pill",
-    );
-    expect(pill.props).toMatchObject({
-      accessibilityRole: "button",
-      accessibilityLabel: "Otto",
-      accessibilityHint: "Opens bot profile",
-    });
-    await press(pill);
-    expect(onProfile).toHaveBeenCalledTimes(1);
-    const [more] = bar().unstable_headerRightItems();
-    expect(more).toMatchObject({ type: "menu", label: "More chat actions" });
-    const rows = more.menu.items as { label: string; onPress: () => void }[];
-    expect(rows.map((row) => row.label)).toEqual(["Other tasks (1)", "Task details"]);
-    await act(async () => rows[0]!.onPress());
-    expect(onTasks).toHaveBeenCalledTimes(1);
-
-    // Task info takes the bar: its title, and a Back that closes it to the chat.
-    await act(async () => rows[1]!.onPress());
-    expect(one(drawn, "task-info")).toBeDefined();
-    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "Chat" });
-    expect(bar().unstable_headerRightItems()).toEqual([]);
-    expect(typeof bar().headerTitle).toBe("string");
-    await act(async () => held!());
-    expect(all(drawn, "task-info")).toEqual([]);
-    expect(held).toBeNull();
-    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
-    expect(typeof bar().headerTitle).toBe("function");
-  });
-
-  it("#3490: under the system's navigation bar an empty chat keeps its large face and its task line in the page, below the bar", async () => {
-    const { client } = await openTask();
-    const drawn = await draw(client, { bar: { setOptions: vi.fn(), holdBack: vi.fn() } });
-    // Back, the pill and More are the bar's.
-    for (const id of ["back", "chat-more", "title-pill"]) expect(all(drawn, id), id).toEqual([]);
-    const header = one(drawn, "chat-header-overlay");
-    const face = header.find(
-      (node) => typeof node.type === "string" && node.props.testID === "chat-face",
-    );
-    expect(face.findByType(Avatar).props.size).toBe(76);
-    expect(texts(drawn, "task-line")).toEqual(["Disk space"]);
   });
 });

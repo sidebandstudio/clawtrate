@@ -139,6 +139,7 @@ export class AcpAdapter implements AgentAdapter {
     onStart?: () => void,
   ): Promise<AcpSession> {
     if (signal?.aborted) throw new Error(`${agent.name} was stopped`);
+    input.beforeActing?.();
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -153,6 +154,7 @@ export class AcpAdapter implements AgentAdapter {
     // A retired process is replaced by the same program, started the same way, after the same
     // look for a setup of its own that could undo the binding.
     const restart = () => {
+      input.beforeActing?.();
       this.#override(input, host);
       return start(launch);
     };

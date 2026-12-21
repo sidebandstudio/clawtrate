@@ -1,6 +1,6 @@
 // One bot starts a task of another with `message_bot`, on a whole engine with scripted agents: the
 // task it starts opens with the sender's brief, handed over on its own and never with the sender's
-// conversation; the receiving bot reads the sender's task only from the task that task started;
+// conversation; the receiving bot never reads the task it was asked from, whoever started that task;
 // and the reply comes back to the sender's task as a brief of its own, with the task it came from.
 
 import {
@@ -10,6 +10,8 @@ import {
   type ScriptStep,
   type SteerInput,
 } from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,6 +37,7 @@ import {
   testRecord,
 } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { ASKED_HERE } from "../src/tools/start-brief.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
@@ -75,6 +78,29 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
   for (;;) {
     const frame = await peer.next();
     if (match(frame)) return frame;
+  }
+}
+
+/** What each of `calls` returns to the session of `server`, called as its program calls it. */
+async function toolResults(
+  server: { url: string; bearerToken: string },
+  calls: [name: string, args: Frame][],
+): Promise<{ error: boolean; text: string }[]> {
+  const mcp = new Client({ name: "test", version: "1" });
+  const headers = { Authorization: `Bearer ${server.bearerToken}` };
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }),
+  );
+  try {
+    const results = [];
+    for (const [name, args] of calls) {
+      const result = await mcp.callTool({ name, arguments: args });
+      const text = (result.content as { text: string }[])[0]?.text ?? "";
+      results.push({ error: result.isError === true, text });
+    }
+    return results;
+  } finally {
+    await mcp.close();
   }
 }
 
@@ -581,7 +607,7 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
 
 describe("a task one bot starts on another", () => {
   it("opens with the sender's brief and none of its conversation; the reply comes back to the sender as a brief, with the task it came from", async () => {
-    const adaTurns: ScriptStep[][] = [[], [say("Thanks, Bo says 42.")]];
+    const adaTurns: ScriptStep[][] = [[], [say("Thanks, Bo says 42.")], []];
     const boTurns: ScriptStep[][] = [[]];
     const ada = agent([adaTurns]);
     const bo = agent([boTurns]);
@@ -609,7 +635,11 @@ describe("a task one bot starts on another", () => {
     // Bo's first turn is the brief, handed over with its own intro, and the sender's words only.
     const prompt = bo.prompts[0]!;
     const handed = handedIn(prompt)!;
-    expect(handed).toContain(briefIntro("Ada", "Launch", adaTask, true));
+    expect(handed).toContain(briefIntro("Ada"));
+    // Nothing of Ada's task: not its name, made from what the person said there, nor a way to read it.
+    expect(handed).not.toContain('"Launch"');
+    expect(handed).not.toContain(adaTask);
+    expect(handed).not.toContain("read_task");
     expect(handed).toMatch(
       /\[The bot Ada, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\nWhat is six times seven/,
     );
@@ -620,9 +650,10 @@ describe("a task one bot starts on another", () => {
     const first = (boShown.messages as Frame[])[0]!;
     expect(first).toMatchObject({ text: BRIEF, fromBot: e.adaId });
     expect(first).not.toHaveProperty("fromTask");
-    // read_task reaches Ada's task from the task it started.
+    // read_task refuses Bo Ada's task, even from the task Ada's call started: only the brief travels.
     const read = (boShown.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
-    expect(read?.status).toBe("completed");
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
 
     // The reply in Ada's task: from Bo, with Bo's task, and Ada's agent given it as a brief.
     const reply = (after.messages as Frame[]).find((message) => message.fromBot === e.boId);
@@ -633,9 +664,19 @@ describe("a task one bot starts on another", () => {
     expect(handedIn(back)).toMatch(/\[The bot Bo, [^\]]+\]\n42/);
     expect(back.endsWith(replyTurnText)).toBe(true);
     expect((after.turns as Frame[]).map((turn) => turn.status)).toEqual(["finished", "finished"]);
+
+    // The way back: Ada reads the task its call started.
+    adaTurns[2]!.push(
+      { type: "tool", id: "back", tool: "read_task", input: { task_id: boTask } },
+      say("Read it."),
+    );
+    await command(e.peer, "message.send", { taskId: adaTask, text: "Read Bo's task." });
+    const later = await e.settled(adaTask, 3);
+    const readBack = (later.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
+    expect(readBack?.status).toBe("completed");
   });
 
-  it("lets the receiving bot read the sender's task only from the task it started", async () => {
+  it("refuses the receiving bot the sender's task from any of its tasks", async () => {
     const adaTurns: ScriptStep[][] = [[], [say("Noted.")]];
     const boLinked: ScriptStep[][] = [[say("42")]];
     const boOther: ScriptStep[][] = [[]];
@@ -719,6 +760,223 @@ describe("a task one bot starts on another", () => {
     const again = await e.settled(adaTask, 2);
     expect((again.turns as Frame[]).length).toBe(2);
     expect((again.messages as Frame[]).filter((each) => each.fromBot === e.boId)).toHaveLength(1);
+  });
+
+  it("#3871 review: a bot asked by another can't start the person's brief in that task", async () => {
+    const adaTurns: ScriptStep[][] = [[say("The DAISY figures are in.")], [], [say("Noted.")]];
+    const boAsked: ScriptStep[][] = [
+      [{ type: "tool", id: "brief", tool: "start_brief", input: {} }, say("No brief here.")],
+    ];
+    const ada = agent([adaTurns]);
+    const bo = agent([boAsked]);
+    const e = await engine(ada.adapter, bo.adapter);
+    const adaTask = await e.task(e.adaId);
+    // What a brief would read of Ada's task: its title and an earlier reply.
+    await command(e.peer, "task.rename", { taskId: adaTask, title: "DAISY plans" });
+    await command(e.peer, "message.send", { taskId: adaTask, text: "How are the figures?" });
+    await e.settled(adaTask, 1);
+    adaTurns[1]!.push(
+      { type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } },
+      say("I asked Bo."),
+    );
+    await command(e.peer, "message.send", {
+      taskId: adaTask,
+      text: "The private note is DAISY. Ask Bo.",
+    });
+    const after = await e.settled(adaTask, 3);
+    const ask = (after.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const shown = await e.settled(String(ask?.startedTaskId), 1);
+    const brief = (shown.items as Frame[]).find((item) => item.title === "clawtrate: start_brief");
+    expect(brief?.status).toBe("failed");
+    expect(String(brief?.detail)).toContain(ASKED_HERE);
+    expect(JSON.stringify(shown)).not.toContain("DAISY");
+  });
+
+  it("#3871 review: a task Bo starts from one Ada's call started carries the mark: no brief, no read of Ada's task", async () => {
+    const adaTurns: ScriptStep[][] = [[say("The DAISY figures are in.")], [], [say("Thanks.")]];
+    const boAsked: ScriptStep[][] = [
+      [
+        {
+          type: "tool",
+          id: "own",
+          tool: "start_task",
+          input: { handoff: "background", message: "Look into it" },
+        },
+        say("Started."),
+      ],
+      [say("Noted.")],
+    ];
+    const boOwn: ScriptStep[][] = [[]];
+    const ada = agent([adaTurns]);
+    const bo = agent([boAsked, boOwn]);
+    const e = await engine(ada.adapter, bo.adapter);
+    const adaTask = await e.task(e.adaId);
+    await command(e.peer, "task.rename", { taskId: adaTask, title: "DAISY plans" });
+    await command(e.peer, "message.send", { taskId: adaTask, text: "How are the figures?" });
+    await e.settled(adaTask, 1);
+    // Bo's own task, two starts down from Ada's: still refused a brief, and Ada's task.
+    boOwn[0]!.push(
+      { type: "tool", id: "brief", tool: "start_brief", input: {} },
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: adaTask } },
+      say("Done."),
+    );
+    adaTurns[1]!.push(
+      { type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } },
+      say("I asked Bo."),
+    );
+    await command(e.peer, "message.send", { taskId: adaTask, text: "Ask Bo." });
+    const after = await e.settled(adaTask, 2);
+    const ask = (after.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const asked = await e.settled(String(ask?.startedTaskId), 1);
+    const own = (asked.items as Frame[]).find((item) => item.title === "clawtrate: start_task");
+    const deeper = await e.settled(String(own?.startedTaskId), 1);
+    const items = deeper.items as Frame[];
+    const brief = items.find((item) => item.title === "clawtrate: start_brief");
+    const read = items.find((item) => item.title === "clawtrate: read_task");
+    expect(brief?.status).toBe("failed");
+    expect(String(brief?.detail)).toContain(ASKED_HERE);
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
+    expect(JSON.stringify(deeper)).not.toContain("DAISY");
+  });
+
+  it("#3871 review: a reciprocal ask still must not disclose the asking task", async () => {
+    const boMain: ScriptStep[][] = [[], [say("Noted.")]];
+    const boAsked: ScriptStep[][] = [[]];
+    const adaStarted: ScriptStep[][] = [[say("Yes, I can join.")], [], [say("Thanks.")]];
+    const ada = agent([adaStarted]);
+    const bo = agent([boMain, boAsked]);
+    const e = await engine(ada.adapter, bo.adapter);
+    // Bo asks Ada: Ada's task is one Bo started.
+    const boTask = await e.task(e.boId);
+    boMain[0]!.push(
+      {
+        type: "tool",
+        id: "ask",
+        tool: "message_bot",
+        input: { bot: "Ada", message: "Can you join lunch?" },
+      },
+      say("I asked Ada."),
+    );
+    await command(e.peer, "message.send", { taskId: boTask, text: "Ask Ada." });
+    const first = await e.settled(boTask, 2);
+    const ask = (first.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const adaTask = String(ask?.startedTaskId);
+    await e.settled(adaTask, 1);
+
+    // The person tells Ada something private there, and Ada asks Bo from that task. Bo's task that
+    // call starts tries to read Ada's: refused, though Bo started it.
+    boAsked[0]!.push(
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: adaTask } },
+      say("Lunch is at noon."),
+    );
+    adaStarted[1]!.push(
+      {
+        type: "tool",
+        id: "back",
+        tool: "message_bot",
+        input: { bot: "Bo", message: "When is lunch?" },
+      },
+      say("I asked Bo."),
+    );
+    await command(e.peer, "message.send", {
+      taskId: adaTask,
+      text: "The private note is DAISY. Ask Bo when lunch is.",
+    });
+    const second = await e.settled(adaTask, 2);
+    const back = (second.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const asked = await e.settled(String(back?.startedTaskId), 1);
+    const read = (asked.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
+    expect(JSON.stringify(asked)).not.toContain("DAISY");
+    await e.settled(adaTask, 3);
+  });
+
+  it("#3871 review: with the task between deleted, a task under another bot's ask still can't start a brief or read the asking task", async () => {
+    const boMain: ScriptStep[][] = [[], [say("Noted.")], [say("Noted.")]];
+    const boAsked: ScriptStep[][] = [[], [say("Noted.")]];
+    const boOwn: ScriptStep[][] = [[say("On it.")], []];
+    const adaStarted: ScriptStep[][] = [
+      [say("Yes, I can join.")],
+      [],
+      [say("Thanks.")],
+      [say("Noted.")],
+    ];
+    const ada = agent([adaStarted]);
+    const bo = agent([boMain, boAsked, boOwn]);
+    const e = await engine(ada.adapter, bo.adapter);
+    // Bo asks Ada: Ada's task is one Bo started, so only the mark keeps Bo from reading it.
+    const boTask = await e.task(e.boId);
+    boMain[0]!.push(
+      {
+        type: "tool",
+        id: "ask",
+        tool: "message_bot",
+        input: { bot: "Ada", message: "Can you join lunch?" },
+      },
+      say("I asked Ada."),
+    );
+    await command(e.peer, "message.send", { taskId: boTask, text: "Ask Ada." });
+    const first = await e.settled(boTask, 2);
+    const ask = (first.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const adaTask = String(ask?.startedTaskId);
+    await e.settled(adaTask, 1);
+    // Ada asks Bo from there, and Bo starts a task of its own from the task that call started.
+    boAsked[0]!.push(
+      {
+        type: "tool",
+        id: "own",
+        tool: "start_task",
+        input: { handoff: "background", message: "Check the calendar" },
+      },
+      say("Started."),
+    );
+    adaStarted[1]!.push(
+      {
+        type: "tool",
+        id: "back",
+        tool: "message_bot",
+        input: { bot: "Bo", message: "When is lunch?" },
+      },
+      say("I asked Bo."),
+    );
+    await command(e.peer, "message.send", {
+      taskId: adaTask,
+      text: "The private note is DAISY. Ask Bo when lunch is.",
+    });
+    const second = await e.settled(adaTask, 2);
+    const back = (second.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const between = String(back?.startedTaskId);
+    const asked = await e.settled(between, 1);
+    const started = (asked.items as Frame[]).find((item) => item.title === "clawtrate: start_task");
+    const own = String(started?.startedTaskId);
+    await e.settled(own, 1);
+    // The task between goes; Bo's own task is asked again.
+    await command(e.peer, "task.delete", { taskId: between });
+    boOwn[1]!.push(
+      { type: "tool", id: "brief", tool: "start_brief", input: {} },
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: adaTask } },
+      say("Done."),
+    );
+    await command(e.peer, "message.send", { taskId: own, text: "Go on." });
+    const deeper = await e.settled(own, 2);
+    const items = deeper.items as Frame[];
+    const brief = items.find((item) => item.title === "clawtrate: start_brief");
+    const read = items.find((item) => item.title === "clawtrate: read_task");
+    expect(brief?.status).toBe("failed");
+    expect(String(brief?.detail)).toContain(ASKED_HERE);
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
+    // What the two tools give Bo's own task's session, read from the tools themselves.
+    const results = await toolResults(bo.opened[2]!.toolServer!, [
+      ["start_brief", {}],
+      ["read_task", { task_id: adaTask }],
+    ]);
+    expect(results.map((each) => each.error)).toEqual([true, true]);
+    expect(results[0]!.text).toContain(ASKED_HERE);
+    expect(results[1]!.text).toContain("That is not a task of yours or one you started.");
+    expect(JSON.stringify(results)).not.toContain("DAISY");
   });
 });
 

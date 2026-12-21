@@ -14,6 +14,17 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
+test("#2761: the local fixture serves app scripts without compression", async ({ page }) => {
+  const scripts: string[] = [];
+  page.on("response", (response) => {
+    if (response.request().resourceType() === "script")
+      scripts.push(response.headers()["content-encoding"] ?? "identity");
+  });
+  await openFixture(page, "scene=main");
+  expect(scripts.length).toBeGreaterThan(0);
+  expect(new Set(scripts)).toEqual(new Set(["identity"]));
+});
+
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
 

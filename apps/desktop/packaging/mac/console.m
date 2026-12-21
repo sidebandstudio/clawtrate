@@ -34,6 +34,7 @@ const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp) {
 }
 
 #ifndef ENGINE_HOST
+extern int watchSession(CGDirectDisplayID display) API_AVAILABLE(macos(13.0));
 extern int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) API_AVAILABLE(macos(13.0));
 
 int main(int argc, char *argv[]) {
@@ -48,14 +49,18 @@ int main(int argc, char *argv[]) {
 #endif
         } else if (argc > 2) return 1;
         const char *role = argc > 1 ? argv[argc - 1] : NULL;
-        if (role && strcmp(role, "full") && strcmp(role, "mini")) return 1;
+        BOOL session = paired && !strcmp(role, "session");
+        if (role && !session && strcmp(role, "full") && strcmp(role, "mini")) return 1;
         CGDirectDisplayID display = CGMainDisplayID();
         const char *blocked = previewBlocked(display, paired);
         if (blocked || !role) puts(blocked ?: "ready");
         else if (@available(macOS 13.0, *)) {
             BOOL full = !strcmp(role, "full");
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                @autoreleasepool { exit(watchDisplay(display, full, paired)); }
+                @autoreleasepool {
+                    if (session) exit(watchSession(display));
+                    exit(watchDisplay(display, full, paired));
+                }
             });
             dispatch_main();
         } else return 1;

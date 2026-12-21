@@ -20,6 +20,7 @@ export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
 export * from "./rules.ts";
 export { ruleRefusal } from "./rule-check.ts";
 export {
+  ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
@@ -27,6 +28,7 @@ export {
   OWN_TOOLS,
   proofIn,
   STARTED_TASK_ADDRESS,
+  TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export { ProgramNotFoundError, programOnPath, SignInNeededError } from "./find.ts";
 export {

@@ -17,6 +17,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -30,6 +31,8 @@ import { buildEnvironment } from "../packaging/release-beta.ts";
 import { LINK_FILE, LINK_IDENTIFIER } from "../packaging/computer-link.ts";
 import { Stopping } from "../packaging/engine-stop.ts";
 import * as enginePackaging from "../packaging/engine-package.ts";
+import * as computerProof from "../packaging/computer-proof.ts";
+import * as engineBuild from "../../../packages/engine/scripts/build.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -52,6 +55,7 @@ import {
   libatomicFiles,
   NOTICES,
   nodeDownload,
+  packageComputerEngine,
   packageEngine,
   parseOptions,
   PATCHELF_MISSING,
@@ -382,9 +386,20 @@ function world(options: WorldOptions = {}) {
       const built = JSON.parse(readFileSync(args[0]!, "utf8").slice("// engine ".length)) as {
         version: string;
         team?: string;
+        feed?: string;
+        computerLink?: number;
       };
       const team = options.reportTeam?.(built.team) ?? { team: built.team ?? null };
-      return ok(JSON.stringify({ version: built.version, protocol: 1, schema: 28, ...team }));
+      return ok(
+        JSON.stringify({
+          version: built.version,
+          protocol: 1,
+          schema: 28,
+          ...team,
+          feed: built.feed,
+          computerLink: built.computerLink,
+        }),
+      );
     }
     if (command === "fleet") {
       const value = options.secrets === false ? undefined : vault[args[2]!];
@@ -1098,6 +1113,228 @@ describe("the feed's signature", () => {
     expect(() => signFeed(feed, old.privateKey, [pem(next.publicKey)])).toThrow(
       "does not verify against the engine's public key",
     );
+  });
+});
+
+describe("the private Mac package", () => {
+  const origin = "https://trial.test";
+  const line = Buffer.from(
+    JSON.stringify({
+      format: 1,
+      mode: "computer-use-proof",
+      kind: "engine-darwin",
+      commit: COMMIT,
+      version: VERSION,
+      origin,
+    }) + "\n",
+  );
+
+  function trial() {
+    const w = world();
+    const env = {
+      ...w.deps.env,
+      CLAWTRATE_MAC_COMPUTER_PROOF: "1",
+      CLAWTRATE_MAC_PROOF_ORIGIN: origin,
+      CLAWTRATE_ENGINE_FEED_URL: origin + "/engine/feed.json",
+      CLAWTRATE_ENGINE_VERSION: VERSION,
+      CLAWTRATE_COMMIT: COMMIT,
+    };
+    const session = {
+      signing: { keychain: "/held/release.keychain-db", identity: "B".repeat(40), teamId: TEAM },
+      folder: tempDir("trial-session-"),
+      stopping: new Stopping(w.deps.exit),
+      submit: vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args)),
+    };
+    const out = tempDir("trial-output-");
+    return { w, env, out, session, deps: { ...w.deps, env } };
+  }
+
+  function selection() {
+    return vi
+      .spyOn(computerProof, "readComputerProof")
+      .mockImplementation(async (build, env) => computerProof.checkComputerProof(build, env, line));
+  }
+
+  function bundle(overrides: Record<string, unknown> = {}) {
+    return vi
+      .spyOn(engineBuild, "buildEngine")
+      .mockImplementation(async (dir, version, team, feed) => {
+        mkdirSync(dir);
+        const file = join(dir, "engine.mjs");
+        writeFileSync(
+          file,
+          "// engine " +
+            JSON.stringify({
+              version,
+              team,
+              feed,
+              computerLink: 1,
+              ...overrides,
+            }),
+        );
+        return file;
+      });
+  }
+
+  it("#3348: only the selected two Mac packages use the private feed and verified link", async () => {
+    const { w, deps, session, out, env } = trial();
+    using read = selection();
+    using build = bundle();
+    const written = await packageComputerEngine(out, deps, session);
+    expect(read).toHaveBeenCalledOnce();
+    expect(build).toHaveBeenCalledOnce();
+    const selected: computerProof.ComputerProof = await read.mock.results[0]!.value;
+    expect(build).toHaveBeenCalledWith(
+      expect.any(String),
+      VERSION,
+      TEAM,
+      env.CLAWTRATE_ENGINE_FEED_URL,
+      undefined,
+      selected,
+    );
+    expect(session.submit).toHaveBeenCalledOnce();
+    expect(w.calls.some(({ command }) => command === "pnpm" || command === SECURITY)).toBe(false);
+    expect(w.notarized.size).toBe(5);
+    const connections = w.notarized.get(join(computerProof.MAC_TARGETS[0], "connections.node"));
+    expect(connections?.includes("signed\n")).toBe(true);
+    expect(w.deps.buildLink).toHaveBeenCalledTimes(2);
+    const text = readFileSync(join(out, FEED_FILE), "utf8");
+    const signature = readFileSync(join(out, SIGNATURE_FILE), "utf8");
+    expect(verify(null, Buffer.from(text), w.feedPublicKey, Buffer.from(signature, "base64"))).toBe(
+      true,
+    );
+    expect(text).not.toMatch(/github|clawtrate\.dev/);
+    const manifest = enginePackage("engine-feed.json", text, VERSION, selected);
+    expect(Object.keys(manifest.files).sort()).toEqual(computerProof.MAC_TARGETS);
+    expect(written).toEqual(
+      [
+        SIGNATURE_FILE,
+        FEED_FILE,
+        SUMS_FILE,
+        ...Object.values(selected.engine).map((url) => basename(url)),
+      ].sort(),
+    );
+    for (const target of computerProof.MAC_TARGETS) {
+      const name = basename(selected.engine[target]);
+      const bytes = readFileSync(join(out, name));
+      expect(manifest.files[target]).toEqual({
+        url: selected.engine[target],
+        size: bytes.length,
+        sha256: sha256(bytes),
+      });
+      const leaves = new Map(readTarGz(bytes).map((entry) => [entry.path, entry.data]));
+      const lib = name.slice(0, -".tar.gz".length) + "/lib/";
+      expect(leaves.get(lib + "connections.node")).toEqual(connections);
+      for (const file of ["node", LINK_FILE]) {
+        const signed = w.notarized.get(join(target, file));
+        expect(signed).toBeDefined();
+        expect(leaves.get(lib + file)).toEqual(signed);
+      }
+      expect(w.deps.buildLink).toHaveBeenCalledWith(
+        expect.any(String),
+        target,
+        TEAM,
+        sha256(leaves.get(lib + "engine.mjs")!),
+        selected,
+      );
+    }
+  });
+
+  it("#3348: an ordinary package cannot inherit a selection or use its files", async () => {
+    const { w, deps, session, out } = trial();
+    using read = selection();
+    const options = parseOptions(["--version", VERSION], w.root);
+    await expect(packageEngine(options, deps, session)).rejects.toThrow("cannot inherit");
+    await expect(packageComputerEngine(options.out, deps, session)).rejects.toThrow("own output");
+    expect(read).not.toHaveBeenCalled();
+    session.signing.teamId = "ZZZZZ99999";
+    await expect(packageComputerEngine(out, deps, session)).rejects.toThrow("does not match");
+    expect(w.calls.every(({ command }) => command === "git")).toBe(true);
+    expect(tree(out)).toEqual([]);
+  });
+
+  it("#3348: a trial never stages the engine inside its checkout through an alias", async () => {
+    const { w, deps, session, out } = trial();
+    using read = selection();
+    using build = bundle();
+    const alias = join(out, "source");
+    symlinkSync(w.root, alias, "junction");
+    await expect(packageComputerEngine(join(alias, "trial"), deps, session)).rejects.toThrow(
+      "own output",
+    );
+    expect(existsSync(join(w.root, "trial"))).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("#3348: the trial leaves a replacement engine output folder untouched", async () => {
+    const { deps, session, out } = trial();
+    using read = selection();
+    using build = bundle();
+    const submit = session.submit.getMockImplementation()!;
+    session.submit.mockImplementation(async (args) => {
+      const result = await submit(args);
+      renameSync(out, join(session.folder, "original"));
+      mkdirSync(out);
+      return result;
+    });
+    await expect(packageComputerEngine(out, deps, session)).rejects.toThrow("own output");
+    expect(read).toHaveBeenCalledOnce();
+    expect(build).toHaveBeenCalledOnce();
+    expect(tree(out)).toEqual([]);
+  });
+
+  it("#3348: a trial creates a missing engine folder only while it is still absent", async () => {
+    for (const compete of [false, true]) {
+      const { deps, session, out } = trial();
+      using build = bundle();
+      const target = join(out, "engine");
+      using read = vi
+        .spyOn(computerProof, "readComputerProof")
+        .mockImplementation(async (kind, env) => {
+          expect(existsSync(target)).toBe(false);
+          if (compete) mkdirSync(target);
+          return computerProof.checkComputerProof(kind, env, line);
+        });
+      const run = packageComputerEngine(target, deps, session);
+      if (compete) {
+        await expect(run).rejects.toThrow("own output");
+        expect(tree(target)).toEqual([]);
+        expect(build).not.toHaveBeenCalled();
+      } else {
+        await expect(run).resolves.toContain(FEED_FILE);
+        expect(existsSync(join(target, FEED_FILE))).toBe(true);
+      }
+      expect(read).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("#3348: a mismatched engine or changed checkout stops a trial before signing", async () => {
+    for (const invalid of [
+      { feed: "https://other.test/engine/feed.json" },
+      { computerLink: 0 },
+      {},
+    ]) {
+      const { w, deps, session, out } = trial();
+      using read = selection();
+      using build = bundle(invalid);
+      const runner = deps.runner;
+      if (!Object.keys(invalid).length) {
+        deps.runner = (command, args, options) => {
+          if (command === "git" && args[0] === "status" && build.mock.calls.length)
+            return ok(" M file");
+          return runner(command, args, options);
+        };
+      }
+      await expect(packageComputerEngine(out, deps, session)).rejects.toThrow(
+        /computer connection|does not match/,
+      );
+      expect(read).toHaveBeenCalledOnce();
+      expect(build).toHaveBeenCalledOnce();
+      expect(session.submit).not.toHaveBeenCalled();
+      expect(w.calls.some(({ args }) => args.includes("--sign"))).toBe(false);
+      expect(tree(out)).toEqual([]);
+    }
   });
 });
 
