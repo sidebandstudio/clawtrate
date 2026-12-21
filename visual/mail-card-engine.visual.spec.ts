@@ -159,14 +159,14 @@ const STATES = [
     held: () => record("answered", "sending", { optionId: "send" }),
     scopes: OWNER,
     title: "Sending…",
-    line: "Approved. Waiting for Gmail to confirm it.",
+    line: "Waiting for Gmail to confirm it.",
   },
   {
     name: "voided",
     held: () => record("closed", "voided"),
     scopes: OWNER,
     title: "Not sent",
-    line: "This email can't be sent any more. Nothing was sent.",
+    line: "This email can't be sent any more.",
   },
   {
     name: "sent",
@@ -187,7 +187,7 @@ const STATES = [
     held: () => record("answered", "unconfirmed", { optionId: "send" }),
     scopes: OWNER,
     title: "Not confirmed",
-    line: "Gmail didn't say whether it went. Check Sent in Gmail before sending it again.",
+    line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
   },
 ] as const;
 

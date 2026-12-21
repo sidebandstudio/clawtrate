@@ -1,6 +1,6 @@
-- region "Changed, not sent":
-  - heading "Changed, not sent" [level=2]
-  - status: It changed after it was shown. A new version needs its own approval.
+- region "Not sent":
+  - heading "Not sent" [level=2]
+  - status: This email can't be sent any more.
   - article "The email":
     - term: From
     - definition: desk@example.com
@@ -11,6 +11,4 @@
     - term: Bcc
     - definition: keeper@example.com
     - heading "Disk report for the week" [level=3]
-    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The full report is attached. Otto
-    - list "Attached files":
-      - listitem: disk-report.pdf PDF · 18 KB
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto

@@ -116,8 +116,9 @@ export function sendGmail(use: GoogleUse) {
       let logged = false;
       const log = (outcome: AccessReport["outcome"], count = 0) => {
         if (logged) return;
-        logged = true;
         finish({ outcome, count, itemIds: [] });
+        // Only once it is written: one that failed is written again from the catch below.
+        logged = true;
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
         // A confirmed disconnect under way stops the account here, before its record says so.

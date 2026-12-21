@@ -44,7 +44,7 @@ export function mailWords(
             line: `Only Clawtrate on ${knownMachine(machine) ?? "this bot's computer"}, where ${from} was connected, can send this email.`,
           };
     case "sending":
-      return { title: "Sending…", line: "Approved. Waiting for Gmail to confirm it." };
+      return { title: "Sending…", line: "Waiting for Gmail to confirm it." };
     case "sent":
       return { title: "Sent", line: `Gmail confirmed it went from ${from}.` };
     case "not-sent":
@@ -52,20 +52,28 @@ export function mailWords(
     case "unconfirmed":
       return {
         title: "Not confirmed",
-        line: "Gmail didn't say whether it went. Check Sent in Gmail before sending it again.",
+        line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
       };
     case "voided":
-      return {
-        title: "Not sent",
-        line: "This email can't be sent any more. Nothing was sent.",
-      };
+      return { title: "Not sent", line: "This email can't be sent any more." };
     case "declined":
-      return { title: "Not sent", line: "It was declined. Nothing went." };
+      return { title: "Not sent", line: "It was declined." };
     case "refused":
       return { title: "Not sent", line: `${bot} may no longer send from ${from}.` };
     case "ended":
       return { title: "Not sent", line: "The request ended before anyone approved it." };
   }
+}
+
+/**
+ * What a press that failed says. One whose answer never came may still have been taken, as its name
+ * says, or in the desktop app its words, which arrive after Electron's own.
+ */
+export function pressFailed(error: unknown): string {
+  const lost =
+    error instanceof Error &&
+    (error.name === "OutcomeUnknownError" || /didn't confirm/.test(error.message));
+  return lost ? "This may not have gone through." : "This didn't go through.";
 }
 
 /** The email's sender and recipients, a row each: Cc and Bcc only when it has them. */

@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { expect, it } from "vitest";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
+import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 
 type Instance = {
   type: unknown;
@@ -33,7 +34,8 @@ const MAIL: ApprovalMail = {
   state: "waiting",
 };
 
-it("#4108: a Send whose answer was lost says so only while the email still waits, never beside Sent", async () => {
+/** The card on the owner's own app, where every press fails with `error`. */
+const pressing = (error: Error) => {
   const env = {
     taskKey: "t1",
     bot: undefined,
@@ -44,12 +46,11 @@ it("#4108: a Send whose answer was lost says so only while the email still waits
       canApprove: true,
     },
     connected: true,
-    // The connection closes after the engine took the press, before its answer came.
     invoke: async () => {
-      throw new Error("The connection closed.");
+      throw error;
     },
   } as unknown as CardEnv;
-  const element = (status: ApprovalCard["status"], state: ApprovalMail["state"]) =>
+  return (status: ApprovalCard["status"], state: ApprovalMail["state"]) =>
     createElement(
       CardEnvContext.Provider,
       { value: env },
@@ -59,21 +60,51 @@ it("#4108: a Send whose answer was lost says so only while the email still waits
         domId: "mail",
       }),
     );
+};
+const alertsIn = (root: Instance) => root.findAll((node) => node.props.role === "alert");
+const sendIn = (root: Instance) =>
+  root.findAll((node) => node.type === "button" && node.props["data-variant"] === "primary")[0]!
+    .props.onClick as () => void;
+
+it("#4108: a Send whose answer was lost says so only while the email still waits, never beside Sent", async () => {
+  // The connection closes after the engine took the press, before its answer came.
+  const element = pressing(new OutcomeUnknownError());
   let view!: Renderer;
   await act(() => {
     view = create(element("pending", "waiting"));
   });
   const { root } = view;
-  const alerts = () => root.findAll((node) => node.props.role === "alert");
   const title = () => root.findAll((node) => node.type === "h2")[0]?.children;
-  const [send] = root.findAll(
-    (node) => node.type === "button" && node.props["data-variant"] === "primary",
-  );
-  await act(async () => (send!.props.onClick as () => void)());
-  expect(alerts()).toHaveLength(1);
+  await act(async () => sendIn(root)());
+  expect(alertsIn(root).map((node) => node.children)).toEqual([
+    ["This may not have gone through."],
+  ]);
   // Connected again, the record says what became of it.
   await act(() => view.update(element("allowed", "sent")));
   expect(title()).toEqual(["Sent"]);
-  expect(alerts()).toEqual([]);
+  expect(alertsIn(root)).toEqual([]);
+  await act(() => view.unmount());
+});
+
+it.each([
+  [
+    "a lost answer, as the desktop app passes it on",
+    new Error(
+      "Error invoking remote method 'command': OutcomeUnknownError: The engine didn't confirm it.",
+    ),
+    "This may not have gone through.",
+  ],
+  [
+    "the engine's refusal",
+    new Error("This email changed. Review it again before sending."),
+    "This didn't go through.",
+  ],
+])("#4108: a press that failed never claims more than is known: %s", async (_, error, words) => {
+  let view!: Renderer;
+  await act(() => {
+    view = create(pressing(error)("pending", "waiting"));
+  });
+  await act(async () => sendIn(view.root)());
+  expect(alertsIn(view.root).map((node) => node.children)).toEqual([[words]]);
   await act(() => view.unmount());
 });

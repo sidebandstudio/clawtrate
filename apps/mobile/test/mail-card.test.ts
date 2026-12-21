@@ -227,7 +227,7 @@ describe("#4108: an email to approve on iPhone", () => {
     await press("mail-decline");
     expect(alerts()).toHaveLength(1);
     await becomes("answered", "declined");
-    expect(text("mail-line")).toBe("It was declined. Nothing went.");
+    expect(text("mail-line")).toBe("It was declined.");
     expect(alerts()).toEqual([]);
   });
 

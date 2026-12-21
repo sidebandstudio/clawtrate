@@ -11,8 +11,6 @@
     - term: Bcc
     - definition: keeper@example.com
     - heading "Disk report for the week" [level=3]
-    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The full report is attached. Otto
-    - list "Attached files":
-      - listitem: disk-report.pdf PDF · 18 KB
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
   - button "Send"
   - button "Don’t send"

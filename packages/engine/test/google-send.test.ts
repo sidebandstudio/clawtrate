@@ -734,6 +734,34 @@ it("#4108: an email Gmail confirmed ends as sent, and the bot is told so, when r
   expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
 });
 
+it("#4108: an email Gmail confirmed is kept as sent in the account's history when writing it there fails once", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const begin = s.record.beginConnectionAccess.bind(s.record);
+  let writes = 0;
+  const spy = vi.spyOn(s.record, "beginConnectionAccess").mockImplementation((target) => {
+    const finish = begin(target);
+    return (report) => {
+      if (writes++ === 0) throw new Error("The record could not be written.");
+      finish(report);
+    };
+  });
+  onTestFinished(() => spy.mockRestore());
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(writes).toBe(2);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
 it("#4108: the subject the recipient reads is the one the card shows, even when it looks encoded", async () => {
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");

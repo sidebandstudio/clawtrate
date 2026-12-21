@@ -181,9 +181,7 @@ test("#4108: an email whose account was renamed after it was shown is voided and
     await rename("quay@example.com");
     await cards.last().getByRole("button", { name: "Send", exact: true }).click();
     await expect(cards.first().getByRole("heading", { level: 2 })).toHaveText("Not sent");
-    await expect(cards.first()).toContainText(
-      "This email can't be sent any more. Nothing was sent.",
-    );
+    await expect(cards.first()).toContainText("This email can't be sent any more.");
     await expect(cards.first().getByRole("button")).toHaveCount(0);
     expect(google.fake.sent).toEqual([]);
 
@@ -242,7 +240,7 @@ test("#4108: an engine that stops while Gmail holds the email reads Not confirme
     // Started again on the same record, the app reads what the engine settled.
     await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not confirmed");
     await expect(card).toContainText(
-      "Gmail didn't say whether it went. Check Sent in Gmail before sending it again.",
+      "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
     );
     await expect(card.getByRole("button")).toHaveCount(0);
 

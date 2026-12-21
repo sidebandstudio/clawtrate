@@ -7,7 +7,7 @@
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
 import { useState } from "react";
 import { useCardEnv } from "./context.tsx";
-import { mailRows, mailShown, mailWords, maySend } from "./mail-words.ts";
+import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
 import { engineMachine } from "../format.ts";
 
 export function MailCardView({
@@ -21,7 +21,7 @@ export function MailCardView({
 }) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const mine = maySend(env.connection.scopes);
   const shown = mailShown(card, mail);
   const machine = engineMachine(env.connection);
@@ -30,7 +30,7 @@ export function MailCardView({
   const declinable = shown === "waiting" && (mine || env.connection.canApprove);
   const decide = async (decision: ApprovalDecision) => {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await env.invoke({
         type: "resolveApproval",
@@ -41,8 +41,8 @@ export function MailCardView({
         // The email this card shows: the engine sends it only if it is still this one.
         shownDigest: decision === "deny" ? null : mail.digest,
       });
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(pressFailed(error));
     } finally {
       setBusy(false);
     }
@@ -104,9 +104,9 @@ export function MailCardView({
         </div>
       )}
       {/* A press whose answer was lost may still have been taken: the record's state says so. */}
-      {failed && shown === "waiting" && (
+      {failed !== null && shown === "waiting" && (
         <p className="request-ended" role="alert">
-          This didn't go through.
+          {failed}
         </p>
       )}
     </section>
