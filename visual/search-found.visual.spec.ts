@@ -54,6 +54,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(unit).toHaveAttribute("data-found", "ring");
         await expect(unit).toContainText(OLDER);
         await expect(unit).toBeInViewport();
+        // The message is Otto's, so Pip's tasks fade out of the sidebar: recorded once they are gone.
+        await expect(page.locator(".bot-chats[inert] .task")).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`search-found-target-${theme}-${size.name}.png`);
       });
