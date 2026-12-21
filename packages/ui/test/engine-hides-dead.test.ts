@@ -598,6 +598,7 @@ describe("Settings' parts on the engine", () => {
       "server",
       "SSH",
       "phone",
+      "iPhone",
       "pair",
       "devices",
     ]);
