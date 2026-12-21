@@ -42,7 +42,7 @@ A change to the Simulator test file alone uses one Linux job to list its checks 
 
 Desktop source, UI components, styles, appearance code and their test helpers use four unit jobs. They keep the iPhone checks that read desktop colours and wording. Shared UI logic, the engine client and edits to both apps use five jobs and test both apps. Browser specs, text records and guides can accompany either selection. Other shared code, configuration changes and unknown diffs keep all eight jobs.
 
-Browser and packaging checks follow their own rules. The browser suites run for engine client source changes. They skip changes confined to its TypeScript tests and helpers.
+Browser and packaging checks follow their own rules. The browser suites run for engine client source changes. They skip changes confined to its TypeScript tests and helpers. The engine suite runs on the web host. It skips edits confined to Electron's main entry or updater unless it imports the changed code. The visual suite builds the fixture separately. The [CI tests](../../test/ci-plan.test.ts) follow both suites’ imports, including their Vite configurations.
 
 Changes confined to browser specs, their TypeScript helpers and text records use one unit job. It keeps the repository, privacy and recovery checks. Shared helpers and records still run their full browser suite. Deleting or renaming a spec keeps its full suite and all eight unit jobs.
 

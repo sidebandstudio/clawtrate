@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   browserSpec,
-  E2E_ENGINE_TEST_PATHS,
+  E2E_ENGINE_SHARED_PATHS,
   ENGINE_PACKAGE_PATHS,
   globMatcher,
   KNOWN,
@@ -358,7 +358,6 @@ describe("the plan", () => {
     expect(pr(["apps/desktop/src/main/index.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,
-      "e2e-engine": true,
       macos: true,
       "macos-package": true,
       windows: true,
@@ -393,6 +392,54 @@ describe("the plan", () => {
       macos: true,
       windows: true,
     });
+  });
+
+  it("#2761: Electron changes keep native checks and run only the browser suites that load them", () => {
+    for (const event of ["pull_request", "merge_group", "push"]) {
+      const jobs = (...files: string[]) => plan({ event, files }).plan;
+      const entry = "apps/desktop/src/main/index.ts";
+      for (const file of [
+        entry,
+        "apps/desktop/src/main/update/install.ts",
+        "apps/desktop/electron.vite.config.ts",
+      ])
+        expect(jobs(file), file).toMatchObject({
+          test: true,
+          typecheck: true,
+          macos: true,
+          windows: true,
+          "macos-package": true,
+          "windows-package": true,
+          visual: false,
+          "e2e-engine": false,
+        });
+      for (const input of ["notifications.ts", "machines/tailscale-check.ts", "new/driver.ts"])
+        expect(jobs(entry, "apps/desktop/src/main/" + input)["e2e-engine"], input).toBe(true);
+      expect(jobs(entry, "packages/ui/src/Shell.tsx")).toMatchObject({
+        visual: true,
+        "e2e-engine": true,
+      });
+      // The fixture uses the font plugin, and the page-fence spec reads the HTML directly.
+      for (const file of [
+        "apps/desktop/src/renderer/interface-font.ts",
+        "apps/desktop/src/renderer/index.html",
+      ])
+        expect(jobs(file), file).toMatchObject({ visual: true, "e2e-engine": true });
+      for (const file of [
+        ".github/scripts/warm-preview.ts",
+        "apps/desktop/vite.web.config.ts",
+        "apps/desktop/src/renderer/main.tsx",
+        "apps/desktop/src/renderer/bridge-web.ts",
+        "apps/desktop/src/renderer/bridge-desktop.ts",
+      ])
+        expect(jobs(file), file).toMatchObject({ test: true, visual: false, "e2e-engine": true });
+      for (const file of [".github/scripts/test-keychain.ts", ".github/scripts/stale-drafts.mjs"])
+        expect(jobs(file), file).toMatchObject({ test: true, visual: false, "e2e-engine": false });
+      expect(jobs(".github/scripts/install-browser.sh")).toMatchObject({
+        visual: true,
+        "e2e-engine": true,
+      });
+    }
   });
 
   it("#2761: package unit tests avoid both browser suites and shared changes still run them", () => {
@@ -947,6 +994,7 @@ describe("what the skipped jobs run", () => {
     const visual = reached(
       [
         "playwright.visual.config.ts",
+        "apps/desktop/vite.fixture.config.ts",
         "apps/desktop/src/fixture/main.tsx",
         ...tracked("visual/*.ts", "visual/**/*.ts"),
       ],
@@ -960,20 +1008,20 @@ describe("what the skipped jobs run", () => {
     for (const path of VISUAL_ENGINE_PATHS) expect(repoFiles, `${path} exists`).toContain(path);
   });
 
-  it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_TEST_PATHS", () => {
+  it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_SHARED_PATHS", () => {
     const e2eEngine = reached(
       [
         "playwright.engine.config.ts",
+        "apps/desktop/vite.web.config.ts",
         ...tracked("e2e-engine/*.ts"),
         "apps/desktop/src/web-host/main.ts",
         ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
       ],
       browserWalk,
     );
-    const allowed = E2E_ENGINE_TEST_PATHS.map(globMatcher);
-    expect(
-      inside(NO_E2E_ENGINE_PATHS, e2eEngine).filter((file) => !allowed.some((test) => test(file))),
-    ).toEqual([]);
+    const shared = inside(NO_E2E_ENGINE_PATHS, e2eEngine);
+    expect(shared.sort()).toEqual([...E2E_ENGINE_SHARED_PATHS].sort());
+    for (const file of shared) expect(pr([file])["e2e-engine"], file).toBe(true);
   });
 
   it("#3776: pnpm typecheck covers tests, iPhone fixtures and browser specs", async () => {

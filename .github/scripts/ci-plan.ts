@@ -316,6 +316,9 @@ const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
 // suite shares two temp helpers with the unit tests, listed below.
 const NO_BROWSER_PATHS = [
   ...OTHER_WORKFLOW_PATHS,
+  ".github/scripts/stale-drafts.mjs",
+  ".github/scripts/test-keychain.ts",
+  "apps/desktop/electron.vite.config.ts",
   "e2e-packaged/**",
   "e2e-updates/**",
   "test/**",
@@ -342,6 +345,11 @@ const NO_BROWSER_PATHS = [
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
+  ".github/scripts/warm-preview.ts",
+  "apps/desktop/vite.web.config.ts",
+  "apps/desktop/src/renderer/main.tsx",
+  "apps/desktop/src/renderer/bridge-web.ts",
+  "apps/desktop/src/renderer/bridge-desktop.ts",
   // The scene checks use the PNG reader, independently of the asset generators.
   "tools/brand/*",
   "tools/brand/src/make-*.ts",
@@ -359,15 +367,28 @@ export const NO_VISUAL_PATHS = [
   "playwright.engine.config.ts",
 ];
 
-/** Files under `test/` that `e2e-engine` imports (temp folder helpers). */
-export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
+// The web host does not launch Electron. Several specs exercise native
+// commands directly, and the renderer imports menu and dictation types.
+export const E2E_ENGINE_SHARED_PATHS = [
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
+  "apps/desktop/src/main/application-menu.ts",
+  "apps/desktop/src/main/dictate.ts",
+  "apps/desktop/src/main/machine-commands.ts",
+  "apps/desktop/src/main/notifications.ts",
+  "apps/desktop/src/main/other-computer-commands.ts",
+  "apps/desktop/src/main/paired-device-commands.ts",
+  "apps/desktop/src/main/phone-wifi-commands.ts",
+];
 
 /**
  * Paths the engine end-to-end suite and web preview host never reach: `test/ci-plan.test.ts`
- * walks their imports to prove none of these (outside `E2E_ENGINE_TEST_PATHS`) is loaded.
+ * walks their imports to prove none of these (outside `E2E_ENGINE_SHARED_PATHS`) is loaded.
  */
 export const NO_E2E_ENGINE_PATHS = [
   ...NO_BROWSER_PATHS,
+  "apps/desktop/src/main/*.ts",
+  "apps/desktop/src/main/update/*.ts",
   "tools/brand/**",
   "site/**",
   "visual/**",
@@ -413,7 +434,6 @@ const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
 const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
 const inNoVisual = anyOf(NO_VISUAL_PATHS);
 const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
-const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
 const knownPath = (file: string) => DOCS.test(file) || KNOWN.includes(file.split("/")[0]!);
 
 const needsVisual = (file: string) =>
@@ -724,7 +744,9 @@ export function plan(run: Run): Decision {
   // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
     "e2e-engine",
-    code.find((file) => !inMobile(file) && (!inNoE2eEngine(file) || inE2eEngineTest(file))),
+    code.find(
+      (file) => !inMobile(file) && (!inNoE2eEngine(file) || E2E_ENGINE_SHARED_PATHS.includes(file)),
+    ),
   );
   set(
     "windows",
