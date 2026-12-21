@@ -758,23 +758,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     sendSnapshot(connection, taskId, result.snapshot);
   };
 
+  /** The task as it is now. One that is gone is followed no more, as after its deletion. */
   const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
     const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
+    if (task === undefined) unfollowTask(connection, taskId);
   };
 
   /**
    * A bot's purge took its tasks with it, and no event names each one: whoever follows one is sent
-   * it as a follow of it is answered now, the task gone, and follows it no more.
+   * it as a follow of it is answered now, the task gone.
    */
   const tasksGone = (): void => {
     for (const connection of connections) {
       for (const taskId of [...connection.tasks.keys()]) {
         if (record.view((state) => state.task(taskId)) !== undefined) continue;
         sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
-        unfollowTask(connection, taskId);
       }
     }
   };

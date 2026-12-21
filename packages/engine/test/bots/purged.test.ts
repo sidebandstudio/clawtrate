@@ -115,6 +115,16 @@ async function engine(trash?: TrashPlace) {
       await command("bot.purge", { botId });
       await worker.drain();
     },
+    /** Another bot, made, removed and deleted for good. */
+    async purgeAnother(name: string) {
+      const made = await command("bot.create", { name, job: "Keeps notes.", agent: "codex" });
+      const other = (made.made as string[])[0] as string;
+      await worker.drain();
+      await command("bot.remove", { botId: other });
+      await worker.drain();
+      await command("bot.purge", { botId: other });
+      await worker.drain();
+    },
   };
 }
 
@@ -152,17 +162,20 @@ describe("bot.purged", () => {
 
   it("#157: a task it took is gone for whoever follows it, and for a follow from where they were", async () => {
     const e = await engine();
-    const { reader } = e.peers;
+    const { reader, manager } = e.peers;
     // Another bot's task, archived: the purge leaves it be.
     const { made } = await e.command("task.create", { botId: "bot-1", title: "Kept" });
     const kept = (made as string[])[0]!;
     await e.command("task.archive", { taskId: kept });
 
-    /** What came of each task, up to the answer to a ping sent now. */
-    const ofTasks = async () => {
-      reader.send({ t: "ping" });
+    /**
+     * What came of each task to `peer`, up to the answer to a ping it sends now: every follow it
+     * sent before is answered by then, as the socket answers in order.
+     */
+    const ofTasks = async (peer: Peer = reader) => {
+      peer.send({ t: "ping" });
       const seen: Record<string, Frame[]> = { [e.taskId]: [], [kept]: [] };
-      for (let frame = await reader.next(); frame.t !== "pong"; frame = await reader.next()) {
+      for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next()) {
         if (typeof frame.taskId === "string") seen[frame.taskId]?.push(frame);
       }
       return seen;
@@ -179,17 +192,25 @@ describe("bot.purged", () => {
     const gone = { t: "task.snapshot", taskId: e.taskId, task: null, messages: [], turns: [] };
     expect(await ofTasks()).toMatchObject({ [e.taskId]: [gone], [kept]: [] });
     // Followed again from what each held, as after a drop: gone, not "nothing since"; the other
-    // task's events since, and then its news.
+    // task's events since. Another connection follows the gone task afresh.
     reader.send({ t: "follow", stream: "task", taskId: e.taskId, after: held.sequence });
     reader.send({ t: "follow", stream: "task", taskId: kept, after: keptHeld.sequence });
-    await e.command("task.rename", { taskId: kept, title: "Still kept" });
-    const titled = { kind: "task.titled", payload: { title: "Still kept" } };
     expect(await ofTasks()).toMatchObject({
       [e.taskId]: [gone],
-      [kept]: [
-        { t: "task.events", events: [] },
-        { t: "task.events", events: [titled] },
-      ],
+      [kept]: [{ t: "task.events", events: [] }],
     });
+    manager.send({ t: "follow", stream: "task", taskId: e.taskId });
+    expect(await ofTasks(manager)).toMatchObject({ [e.taskId]: [gone], [kept]: [] });
+
+    // The other task's news still comes. A gone task is followed no more: another bot's purge
+    // says nothing more of it, to either connection.
+    await e.command("task.rename", { taskId: kept, title: "Still kept" });
+    await e.purgeAnother("Other");
+    const titled = { kind: "task.titled", payload: { title: "Still kept" } };
+    expect(await ofTasks()).toMatchObject({
+      [e.taskId]: [],
+      [kept]: [{ t: "task.events", events: [titled] }],
+    });
+    expect(await ofTasks(manager)).toMatchObject({ [e.taskId]: [], [kept]: [] });
   });
 });

@@ -1074,7 +1074,7 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 When the purge has settled the engine sends `{"t":"bot.purged","botId":"…","folder":"trash"|"deleted"}`, `folder` as the event has it and absent for a bot that had no folder. It goes, as `device.paired` does, to every connection that follows the shell and holds `manage`, the owner's among them, never to one with only `read` or `operate`. It is sent as the event is announced, and the shell that no longer lists the bot a microtask later, so a client that waits for the bot to leave its list already has it. Nothing is kept: a client not connected then learns only that the bot went. `packages/engine-client` hands it to `onBotPurged(listener)`, which returns what stops it, and exports its type `BotPurged`. Its delete for good (`deleteBot` with `deleteFiles`) listens before it sends `bot.purge`, and its `answered` outcome carries `folder`, `trash` or `deleted`, from that frame for the bot; it is absent when no frame came, and the app keeps its plain line.
 
-The purge takes the bot's tasks with no event for each. Every connection that follows one of them is sent the `task.snapshot` a follow of it gets now, with `task: null` and nothing in it, and follows it no more. A later follow of it, with `after` or without, gets the same snapshot.
+The purge takes the bot's tasks with no event for each. Every connection that follows one of them is sent the `task.snapshot` a follow of it gets now, with `task: null` and nothing in it, and follows it no more. A later follow of it, with `after` or without, gets the same snapshot and is not kept either.
 
 ### Check-ins
 
