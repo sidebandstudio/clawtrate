@@ -102,7 +102,7 @@ describe("#3736: a memory a bot replaced, on iPhone", () => {
     const rows = endingRows(done, transcript([done]), "Pip", true);
     expect(rows.map((row) => row.kind)).toEqual(["run-line", "memory-receipt"]);
     expect(rows[1]).toMatchObject({ runId: "turn-1", writes: true });
-    for (const step of [replaced({ existed: true }), replaced({ status: "error" })]) {
+    for (const step of [replaced({ existed: true }), replaced({ status: "failed" })]) {
       const other = run([step]);
       expect(endingRows(other, transcript([other]), "Pip", true).map((row) => row.kind)).toEqual([
         "run-line",
