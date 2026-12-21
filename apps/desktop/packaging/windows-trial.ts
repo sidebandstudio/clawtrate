@@ -225,7 +225,7 @@ export interface CaseResult {
 }
 
 /**
- * Each case's outcome, from the newest attempt that left its artifact: the artifact by its ID,
+ * Each case's outcome from the newest attempt that ran it: the artifact by its ID,
  * the case it says it is, and the job of that attempt that ran it, whose conclusion must agree.
  * A case with no artifact did not run. `read` gives an artifact's case file by its ID.
  */
@@ -239,7 +239,12 @@ export function caseResults(
   return OUTCOMES.map((name) => {
     for (let at = attempt; at >= 1; at -= 1) {
       const row = rows.find((each) => each.name === caseArtifact(name, at) && each.run === run);
-      if (!row) continue;
+      if (!row) {
+        // A rerun may fail before the upload. Only a case left untouched keeps its old result.
+        if (!attempts[at]?.some((job) => job.name === caseJob(name))) continue;
+        const job = producingJobs([caseJob(name)], attempts, { [caseJob(name)]: at })[0]!;
+        return { case: name, outcome: "not-run", job, artifact: null };
+      }
       const said = read(row.id);
       const outcome = said.outcome === "passed" ? "passed" : "failed";
       if (said.case !== name) throw new Error(`${row.name} holds another case's result.`);
@@ -406,7 +411,7 @@ export function main(
     print(
       `The Windows upgrade trial of ${record.candidate.version} from ${record.predecessor.version} ${record.verdict}.\n`,
     );
-    return 0;
+    return record.verdict === "passed" ? 0 : 1;
   }
   if (command === "check" && dir && positionals.length === 1) {
     const keys = values.key

@@ -35,6 +35,7 @@ test -n "$record_id" || {
 }
 fetch "$record_id" "$dir/record.zip"
 unzip -p "$dir/record.zip" windows-beta-result.json > "$dir/windows-beta-result.json"
+jq -e '.verdict == "incomplete" and .installed != null' "$dir/windows-beta-result.json" > /dev/null
 
 name=$(jq -r .installer.name "$dir/windows-beta-result.json")
 artifact=$(jq -r '.artifacts[0].id' "$dir/windows-beta-result.json")

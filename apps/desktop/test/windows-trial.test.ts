@@ -330,6 +330,27 @@ describe("the trial's result record", () => {
     expect(base(passed, "failure").verdict).toBe("failed");
   });
 
+  it("#4005: a rerun with no result cannot reuse a previous pass", () => {
+    const jobs = {
+      ...attempts(1),
+      "2": [job(caseJob("busy-upgrade"), 99, "failure")],
+    };
+    const cases = caseResults(
+      jobs,
+      rows(1),
+      202,
+      2,
+      said(() => "passed"),
+    );
+    expect(base(cases).verdict).toBe("failed");
+    expect(cases.find((each) => each.case === "busy-upgrade")).toMatchObject({
+      outcome: "not-run",
+      artifact: null,
+      job: { id: 99, attempt: 2 },
+    });
+    expect(base(cases).outcomes["idle-upgrade"]).toBe("passed");
+  });
+
   it("#4005: takes each case from its newest attempt, and refuses a result its job or artifact contradicts", () => {
     // Attempt 1 failed the busy upgrade; attempt 2 reran only that case, and it passed.
     const busy = (name: string) => (name === "busy-upgrade" ? "failure" : "success");
@@ -439,6 +460,10 @@ describe("the trial workflow", () => {
       "utf8",
     );
     expect(script).toContain('".github/workflows/windows-beta.yml" main workflow_dispatch "$repo"');
+    expect(script.indexOf('.verdict == "incomplete"')).toBeGreaterThan(0);
+    expect(script.indexOf('.verdict == "incomplete"')).toBeLessThan(
+      script.indexOf(".installer.name"),
+    );
     expect(script).toContain(
       'gh attestation verify "$dir/$name" --repo "$repo" --signer-workflow "$SIGNER_WORKFLOW"',
     );
