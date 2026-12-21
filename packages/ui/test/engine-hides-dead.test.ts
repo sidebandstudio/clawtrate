@@ -145,6 +145,13 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("the main window and a task on the engine", () => {
+  it("#3970: opening Work keeps the gear's target without building the hidden settings page", () => {
+    const html = draw(true);
+    expect(html).toContain('aria-controls="work-tabpanel-settings"');
+    expect(html).toContain('id="work-tabpanel-settings"');
+    expect(html).not.toContain('data-testid="bot-settings"');
+  });
+
   it("has no Computer tab, and a pane kept on it opens on Details", () => {
     const html = draw(true);
     expect(html).toContain('id="work-tab-details"');

@@ -10,7 +10,9 @@
 // not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
-import { appendFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
@@ -452,6 +454,10 @@ const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 const phoneSource = (file: string) =>
   /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
+export const PHONE_TEST_PROJECTS = new Set([
+  "apps/mobile/tsconfig.node.json",
+  "apps/mobile/tsconfig.render.json",
+]);
 const desktopSource = (file: string) =>
   /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
 const clientInput = (file: string) =>
@@ -499,7 +505,8 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!phoneSource(file)) return FULL_UNITS;
+    if (!phoneSource(file) && !PHONE_TEST_PROJECTS.has(file) && file !== "test/ios-jobs.test.ts")
+      return FULL_UNITS;
     phone = true;
   }
 
@@ -512,6 +519,10 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
   for (const path of [
     "apps/mobile/test/**/*.test.ts",
     "test/**/*.test.ts",
+    // These launch Playwright to inspect the desktop fixture and its scenes.
+    // The import checks in ci-plan.test.ts also cover the files they load.
+    "!test/visual-light.test.ts",
+    "!test/visual-pictures.test.ts",
     "apps/desktop/test/auth-status-callers.test.ts",
     "apps/desktop/test/device-pair-list-callers.test.ts",
     "packages/ui/test/appearance-paint.test.ts",
@@ -685,6 +696,38 @@ function committedPlan(run: Run) {
   return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
 }
 
+// These workflows decide for themselves. Only the local preview reads their
+// path filters. The required check runs without installed dependencies.
+export const PR_WORKFLOWS = {
+  "ios.yml": "iOS Simulator",
+  "first-run.yml": "Packaged first run",
+  "engine-proofs.yml": "Engine proofs",
+  "engine-real-update.yml": "Engine real update",
+};
+
+function workflowMatch(name: string, files: string[] | null, committed: boolean): string {
+  if (!files) return "unknown";
+  try {
+    const path = `.github/workflows/${name}`;
+    const text = committed
+      ? execFileSync("git", ["show", `HEAD:${path}`], { encoding: "utf8", stdio: "pipe" })
+      : readFileSync(path, "utf8");
+    const require = createRequire(new URL("../../apps/desktop/package.json", import.meta.url));
+    const paths: unknown = require("js-yaml").load(text)?.on?.pull_request?.paths;
+    if (!Array.isArray(paths) || !paths.length) return "unknown";
+    // The last matching pattern wins, including a positive rule after an exclusion.
+    const rules = paths.reverse().map((pattern) => {
+      if (typeof pattern !== "string" || !/^!?[a-zA-Z0-9_./*-]+$/.test(pattern))
+        throw new Error("Unsupported path filter");
+      return { matches: globMatcher(pattern.replace(/^!/, "")), include: !pattern.startsWith("!") };
+    });
+    const first = files.find((file) => rules.find((rule) => rule.matches(file))?.include);
+    return first ? `matches   ${first}` : "no match";
+  } catch {
+    return "unknown";
+  }
+}
+
 function main(args: string[]): void {
   const env = process.env;
   if (args[0] === "verdict") {
@@ -698,16 +741,18 @@ function main(args: string[]): void {
     if (refs.length > 1 || refs[0]?.startsWith("-"))
       throw new Error("Usage: pnpm ci:plan [base] [--committed]");
     const base = refs[0] ?? "origin/main";
-    if (args.includes("--committed")) {
-      const files = changed(() => branchDiff(process.cwd(), base).files);
-      committedPlan({ event: "pull_request", files });
-      return;
-    }
+    const committed = args.includes("--committed");
     const files = changed(() => {
+      if (committed) return branchDiff(process.cwd(), base).files;
       const { files, deleted } = changes(process.cwd(), base);
       return [...files, ...deleted].sort();
     });
-    print({ event: "pull_request", files });
+    const run = { event: "pull_request", files };
+    if (committed) committedPlan(run);
+    else print(run);
+    console.log("Separate pull request workflows (path filters for main)");
+    for (const [name, label] of Object.entries(PR_WORKFLOWS))
+      console.log(`${label.padEnd(20)} ${workflowMatch(name, files, committed)}`);
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";

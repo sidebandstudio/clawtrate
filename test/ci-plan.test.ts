@@ -18,6 +18,7 @@ import {
   NO_VISUAL_PATHS,
   OLDER_CLIENT_PATHS,
   plan,
+  PR_WORKFLOWS,
   siteOnly,
   SWITCHES,
   TESTED_DOCS,
@@ -386,11 +387,20 @@ describe("what the skipped jobs run", () => {
   it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
     const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     expect(phone.shards).toEqual([1, 2, 3]);
-    const matches = phone.paths.map(globMatcher);
-    const selected = (file: string) => matches.some((match) => match(file));
+    const matches = phone.paths.filter((path) => !path.startsWith("!")).map(globMatcher);
+    const excluded = phone.paths
+      .filter((path) => path.startsWith("!"))
+      .map((path) => path.slice(1));
+    expect(excluded).toEqual(["test/visual-light.test.ts", "test/visual-pictures.test.ts"]);
+    for (const path of excluded) expect(tests).toContain(path);
+    const selected = (file: string) =>
+      !excluded.includes(file) && matches.some((match) => match(file));
     for (const file of [
       "apps/mobile/test/new.test.ts",
       "test/parity.test.ts",
+      "test/ci-ios-gate.test.ts",
+      "test/ios-jobs.test.ts",
+      "test/ci-plan.test.ts",
       "apps/desktop/test/auth-status-callers.test.ts",
       "apps/desktop/test/device-pair-list-callers.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
@@ -402,7 +412,24 @@ describe("what the skipped jobs run", () => {
     const omitted = tests.filter((file) => !selected(file));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
-    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
+  });
+
+  it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
+    const source = "apps/mobile/test/composer.test.ts";
+    const phone = unitJobs({ event: "pull_request", files: [source] });
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const file of [
+        "apps/mobile/tsconfig.node.json",
+        "apps/mobile/tsconfig.render.json",
+        "test/ios-jobs.test.ts",
+      ]) {
+        expect(repoFiles).toContain(file);
+        const run = { event, files: [source, file] };
+        expect(unitJobs(run)).toEqual(phone);
+        expect(plan(run).plan).toMatchObject({ lint: true, typecheck: true, test: true });
+      }
+    }
   });
 
   it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
@@ -471,6 +498,9 @@ describe("what the skipped jobs run", () => {
     for (const files of [
       null,
       [phone, "packages/core/src/state.ts"],
+      [phone, "test/visual-light.test.ts"],
+      [phone, "apps/mobile/tsconfig.json"],
+      [phone, "apps/mobile/tsconfig.other.json"],
       ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
       ["packages/ui/src/Composer.tsx", "visual/fixture.ts"],
       ["packages/ui/tsconfig.test.json"],
@@ -609,6 +639,22 @@ describe("what the skipped jobs run", () => {
 
 describe("ci.yml", () => {
   const jobs = Object.keys(workflow.jobs).filter((job) => job !== "changes" && job !== "check");
+
+  it("#2761: the local preview lists every pull request workflow with a path filter", () => {
+    const filtered = tracked(".github/workflows/*.yml", ".github/workflows/*.yaml").filter(
+      (file) => {
+        const workflow = yaml.load(readFileSync(join(ROOT, file), "utf8")) as {
+          on?: { pull_request?: { paths?: string[] } };
+        };
+        return workflow.on?.pull_request?.paths;
+      },
+    );
+    expect(filtered).toEqual(
+      Object.keys(PR_WORKFLOWS)
+        .sort()
+        .map((name) => `.github/workflows/${name}`),
+    );
+  });
 
   it("switches each job but the plan and the check by the plan's output", () => {
     expect(jobs.sort()).toEqual(Object.keys(SWITCHES).sort());

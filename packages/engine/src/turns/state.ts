@@ -49,13 +49,16 @@ const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 
     'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
+/** The model the turn's latest attempt asked for; null with none. */
+const MODEL = `(SELECT model FROM turn_attempts WHERE turn_attempts.turn_id = turns.id
+    ORDER BY generation DESC LIMIT 1)`;
 
 /**
  * The turns' rows as `toTurn` reads them, each with its `handed`, its handoffs a Stop reached, its
  * retry, and on a retry's turn the turn it tries again.
  */
 export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json,
-  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of FROM turns`;
+  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model FROM turns`;
 
 /**
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
@@ -85,6 +88,7 @@ export const toTurn = (row: Row): Turn => ({
   ...(row.failure_choice == null ? {} : { failureChoice: String(row.failure_choice) }),
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
+  ...(row.model == null ? {} : { model: String(row.model) }),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),

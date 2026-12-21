@@ -180,6 +180,49 @@ test("#2761: an unknown typecheck filter cannot pass by running zero projects", 
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
 });
 
+test("#2761: editing an iPhone test project checks both test projects and their coverage", async () => {
+  const { put, run, git } = repository();
+  put(
+    "apps/mobile/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.node.json && tsgo -p tsconfig.render.json" },
+    }),
+  );
+  put("apps/mobile/test/other.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/other.test.ts"]}');
+  git("add", "apps/mobile");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "phone");
+  put("apps/mobile/tsconfig.node.json", '{"include":["test/other.test.ts"]}');
+  const config = await run();
+  expect(config.typecheck).toEqual(["apps/mobile/"]);
+  expect(config.vitest).toEqual(["run", "./test/ci-plan.test.ts"]);
+
+  put("apps/mobile/test/composer.test.ts");
+  await expect(run()).rejects.toThrow("composer.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/composer.test.ts"]}');
+  const edit = await run();
+  expect(edit.typecheck).toEqual(config.typecheck);
+  expect(edit.vitest).toEqual([
+    "run",
+    "./apps/mobile/test/composer.test.ts",
+    "./test/ci-plan.test.ts",
+  ]);
+  put("apps/mobile/tsconfig.json", "{}");
+  expect((await run()).vitest).toEqual(["run"]);
+});
+
+test("#2761: removing an iPhone test project still checks every project and suite", async () => {
+  const { put, git, run } = repository();
+  const path = "apps/mobile/tsconfig.node.json";
+  put(path, "{}");
+  git("add", path);
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "project");
+  git("rm", path);
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest).toEqual(["run"]);
+});
+
 test("#3786: Swift edits run the iPhone checks without starting a TypeScript build", async () => {
   const { put, run } = repository();
   put("apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift");
@@ -301,6 +344,46 @@ test("#2761: deleting a standalone test still runs the repository guards", async
   expect(calls.vitest).not.toContain("./test/data.test.ts");
 });
 
+test("#2761: the local plan shows the other PR workflows and reads their rules from the same revision", () => {
+  const { cwd, put, git } = repository();
+  const ios = ".github/workflows/ios.yml";
+  const rules = (paths: string[]) => JSON.stringify({ on: { pull_request: { paths } } });
+  const path = "apps/mobile/test/fixtures/waits.ts";
+  const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+  const preview = (...args: string[]) =>
+    execFileSync(process.execPath, [ci, "HEAD~1", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: "false" },
+    });
+  const commit = () => {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "edit");
+  };
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts"]));
+  put(".github/workflows/first-run.yml", rules(["apps/desktop/**"]));
+  commit();
+  put(path);
+  commit();
+  expect(preview()).toMatch(/iOS Simulator +no match/);
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts", path]));
+  put("apps/desktop/src/main/index.ts");
+  const edited = preview();
+  expect(edited).toContain("Separate pull request workflows");
+  expect(edited).toMatch(/iOS Simulator +matches +apps\/mobile\/test\/fixtures\/waits.ts/);
+  expect(edited).toMatch(/Packaged first run +matches +apps\/desktop\/src\/main\/index.ts/);
+  const committed = preview("--committed");
+  expect(committed).toMatch(/iOS Simulator +no match/);
+  expect(committed).toMatch(/Packaged first run +no match/);
+  put(ios, rules(["apps/**", "!apps/mobile/**", "apps/mobile/[a-z]/**"]));
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+  put(ios, "not a workflow");
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+});
+
+// Only the first section is the required workflow. GitHub selects the others independently.
+const requiredPlan = (text: string) => text.split("Separate pull request workflows")[0];
+
 test("#2761: a local CI plan sees the whole edit while Actions compares only committed files", () => {
   const { cwd, put, git } = repository();
   git("mv", "packages/sample/src/sample-data.ts", "moved.ts");
@@ -380,7 +463,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
     [join(import.meta.dirname, "../.github/scripts/ci-plan.ts"), "--committed", base],
     { cwd, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "false" } },
   );
-  expect(committed).toBe(result);
+  expect(requiredPlan(committed)).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
   expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
@@ -419,7 +502,7 @@ for (const [event, file] of [
       encoding: "utf8",
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
-    expect(committed).toBe(hosted);
+    expect(requiredPlan(committed)).toBe(hosted);
     expect(committed).toContain(`Browser checks: ${file} only`);
     const values = readFileSync(output, "utf8");
     expect(values).toContain(`browser-spec=${file}\n`);

@@ -19,6 +19,7 @@ import {
   endDecision,
   endReadback,
   defaultApprovalInstructions,
+  deliverChatLink,
   FULL_SCOPES,
   SETUP_TOKEN_METHOD,
   initialState,
@@ -59,6 +60,7 @@ import {
   initialSetupState,
   notRunCause,
   type BotFacts,
+  type ChatLinkDelivery,
   type ConnectAttempt,
   repairOutcome,
   type HelpRead,
@@ -759,6 +761,8 @@ export function createFixtureBridge(
    * reconnected: the page no longer holds it, and its snapshot leaves the task out.
    */
   refuseReopen(key: string, error: string): void;
+  /** The operating system opens a Clawtrate link, checked as the desktop host checks one. */
+  openLink(raw: string): void;
   /** The last unread count the interface gave for the dock badge. */
   badge: number | null;
   /** From now on, refuse the rail's commands of this type, as a gateway refuses a change. */
@@ -1098,6 +1102,8 @@ export function createFixtureBridge(
     return true;
   };
   const reopenRefusals = new Set<(key: string, error: string) => void>();
+  const linkListeners = new Set<(link: ChatLinkDelivery) => void>();
+  let linksOpened = 0;
   const reads: string[] = [];
   // How this scene's gateway answers a decision: it applies it, refuses it, or never answers.
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
@@ -2207,6 +2213,14 @@ export function createFixtureBridge(
         publish();
       }
       for (const listener of reopenRefusals) listener(key, error);
+    },
+    onChatLink(listener) {
+      linkListeners.add(listener);
+      return () => linkListeners.delete(listener);
+    },
+    openLink(raw) {
+      const delivery = deliverChatLink(++linksOpened, raw);
+      for (const listener of linkListeners) listener(delivery);
     },
     badge: null,
     refuse: (type: string) => void railRefused.add(type),

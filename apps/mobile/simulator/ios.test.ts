@@ -10418,6 +10418,58 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3783: iPhone Home says what answering each request changes, and a question answered elsewhere goes quiet until it is opened",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
+      await until("the approval", async () =>
+        (await engineRequests(url, credential, approval)).find((row) => row.status === "open"),
+      );
+      launch({ fresh: true, engine: true });
+      await steps("needs-you-changes", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        waitFor({
+          id: `need-change-${approval}`,
+          text: lit(`Allowing runs ${ENGINE_TO_APPROVE}.`),
+        }),
+        waitFor({ id: `need-change-${question}`, text: "Your answer lets Pip go on\\." }),
+        see({ id: "home-needs-count", text: "2 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you");
+      // Skipped on the engine, as another device would answer it: the row stays, quiet.
+      await engineSkipQuestions(url, credential, question);
+      await steps("needs-you-settled", [
+        waitFor({ id: `settled-${question}`, text: ".*No longer waiting.*" }, 90_000),
+        notSee({ id: `need-change-${question}` }),
+        see({ id: "home-needs-count", text: "1 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you-settled");
+      await steps("needs-you-open", [
+        tap({ id: `settled-${question}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        navBack("Home"),
+        waitFor({ id: `need-${approval}` }),
+        notSee({ id: `settled-${question}` }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
     { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {

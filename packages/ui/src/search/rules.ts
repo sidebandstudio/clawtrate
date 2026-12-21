@@ -329,19 +329,24 @@ export const botRowName = (bot: Pick<Bot, "name" | "theme">) =>
 export const taskRowName = (title: string, bot: string, when: string) =>
   `Task ${title}, ${bot}${when ? `, ${when}` : ""}`;
 
+/** Who sent a message hit: the person, the bot, or a routine in the person's place. */
+export type HitSender = MessageHit["role"] | "routine";
+export const hitSender = (hit: Pick<MessageHit, "role" | "routine">): HitSender =>
+  hit.routine ? "routine" : hit.role;
+
 /** Who a message row says sent it: a bot by name, the person as "You" with the bot it went to. */
-export const messageSender = (role: "user" | "assistant", bot: string) =>
-  role === "user" ? `You to ${bot}` : bot;
+export const messageSender = (sender: HitSender, bot: string) =>
+  sender === "routine" ? "Routine" : sender === "user" ? `You to ${bot}` : bot;
 
 /** A message row's accessible name. */
 export const messageRowName = (
   title: string,
-  role: "user" | "assistant",
+  sender: HitSender,
   bot: string,
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${role === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>
@@ -355,11 +360,11 @@ export const linkRefusedLine = (refused: string) =>
 /** What the app's announcer says once a message opened in its conversation. */
 export const openedSaid = (
   title: string,
-  role: "user" | "assistant",
+  sender: HitSender,
   bot: string,
   timestamp: number | null,
 ) =>
-  `Opened ${title}, at ${role === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
+  `Opened ${title}, at ${sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
 
 /** For a task the list doesn't hold whose history lacks the message, why it can't open. */
 export function unheldLine(

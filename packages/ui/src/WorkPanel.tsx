@@ -307,6 +307,10 @@ export const WorkPanel = memo(function WorkPanel({
   // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
   // the gear or Back was the way.
   const onSettings = Boolean(bot) && tab === "settings";
+  // Wait for the first visit, then keep the editor and Usage page through
+  // tab and bot switches for the rest of this opening of Work.
+  const [settingsOpened, setSettingsOpened] = useState(onSettings);
+  if (onSettings && !settingsOpened) setSettingsOpened(true);
   const focusAfter = useRef<"title" | "gear" | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -603,7 +607,7 @@ export const WorkPanel = memo(function WorkPanel({
           tabIndex={0}
           hidden={tab !== "settings"}
         >
-          {bot ? (
+          {bot && settingsOpened && (
             <BotSettingsWithUsage
               bot={bot}
               task={task}
@@ -622,9 +626,8 @@ export const WorkPanel = memo(function WorkPanel({
               wide={widened}
               onWide={setEditorWide}
             />
-          ) : (
-            <p className="work-note">Pick a bot to see its settings.</p>
           )}
+          {!bot && <p className="work-note">Pick a bot to see its settings.</p>}
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">

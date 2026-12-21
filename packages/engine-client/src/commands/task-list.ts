@@ -41,6 +41,7 @@ type Hit = {
   title: string;
   messageId: string;
   role: string;
+  checkInId?: string;
   createdAt: number;
   excerpt: string;
 };
@@ -176,6 +177,7 @@ export const TASK_LIST_COMMANDS = {
           messageId: hit.messageId,
           botId: hit.botId,
           role,
+          ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
         });
