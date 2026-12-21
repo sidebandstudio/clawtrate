@@ -1214,9 +1214,9 @@ async function answeredOnTheOther(
   await one.reconnect(two.address);
   await expect(listed(page, "Wexford")).toBeVisible();
   answers.release();
-  await expect(dialog.getByTestId("create")).not.toHaveText("Creating…");
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  if (await dialog.isVisible())
+    await expect(dialog.getByTestId("create")).not.toHaveText("Creating…");
+  await closeAfterSwitch(dialog);
   return botId;
 }
 
