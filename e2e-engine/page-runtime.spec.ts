@@ -4,12 +4,16 @@ import { test, expect, type Page } from "@playwright/test";
 import { pageRuntime } from "../packages/engine/pages/build.ts";
 import { compilePage } from "../packages/engine/src/tools/page.ts";
 
-async function mount(page: Page, input: { jsx: string } | { html: string }) {
+async function mount(
+  page: Page,
+  input: { jsx: string } | { html: string },
+  kept: [string, string][] = [],
+) {
   const { frame, worker } = await pageRuntime();
   const source = await compilePage(input, { botId: "example", botsRoot: "" });
   await page.goto("data:text/html,<!doctype html><body>");
   await page.evaluate(
-    ({ frame, worker, source }) => {
+    ({ frame, worker, source, kept }) => {
       const child = document.createElement("iframe");
       child.sandbox = "allow-scripts";
       child.style.cssText = "border:0;width:100%;height:720px";
@@ -17,17 +21,18 @@ async function mount(page: Page, input: { jsx: string } | { html: string }) {
         if (event.source !== child.contentWindow || !event.data?.clawtratePage) return;
         if (event.data.listening)
           child.contentWindow!.postMessage(
-            { openPage: true, source, runtime: worker, dark: false },
+            { openPage: true, source, runtime: worker, dark: false, kept },
             "*",
           );
         if (event.data.height) child.style.height = event.data.height + "px";
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (event.data.kept) document.body.dataset.kept = JSON.stringify(event.data.kept);
       });
       child.srcdoc = frame;
       document.body.append(child);
     },
-    { frame, worker, source },
+    { frame, worker, source, kept },
   );
   return page.frameLocator("iframe");
 }
@@ -163,6 +168,82 @@ test("F-065 a broken script reports a failure and the surrounding page still wor
     "data-error",
     /Cannot load deck|page stopped/i,
   );
+});
+
+test("#3865 a page's localStorage starts with what the host gave back, and each change goes back to it", async ({
+  page,
+}) => {
+  const app = await mount(
+    page,
+    {
+      html: `<input type="checkbox" id="deposit"><output></output><button id="fill">Fill</button>
+      <script>
+        const box = document.getElementById("deposit"), out = document.querySelector("output");
+        box.checked = localStorage.getItem("deposit") === "on";
+        out.textContent = [localStorage.length, sessionStorage.length].join(" ");
+        box.addEventListener("change", () => localStorage.setItem("deposit", box.checked ? "on" : "off"));
+        document.getElementById("fill").addEventListener("click", () => {
+          try { localStorage.setItem("big", "x".repeat(40000)); out.textContent = "kept"; }
+          catch (error) { out.textContent = error.name + " " + localStorage.getItem("big"); }
+        });
+      </script>`,
+    },
+    [
+      ["deposit", "on"],
+      ["seen", "yes"],
+    ],
+  );
+  await expect(app.locator("#deposit")).toBeChecked();
+  await expect(app.locator("output")).toHaveText("2 0");
+  await expect(page.locator("body")).not.toHaveAttribute("data-kept");
+  await app.locator("#deposit").uncheck();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-kept",
+    JSON.stringify([
+      ["deposit", "off"],
+      ["seen", "yes"],
+    ]),
+  );
+  // Past the limit nothing is kept, and the page is told as a browser tells it.
+  await app.getByRole("button", { name: "Fill" }).click();
+  await expect(app.locator("output")).toHaveText("QuotaExceededError null");
+
+  // What isn't pairs of text is nothing.
+  const wrong = await mount(
+    page,
+    {
+      html: `<output></output><script>document.querySelector("output").textContent = localStorage.length</script>`,
+    },
+    [["deposit", 1]] as unknown as [string, string][],
+  );
+  await expect(wrong.locator("output")).toHaveText("0");
+});
+
+test("#3918 a page's sessionStorage takes a large write at start, as it always has", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<output></output><script>
+      sessionStorage.setItem("draft", "x".repeat(40000));
+      document.querySelector("output").textContent = sessionStorage.getItem("draft").length;
+    </script>`,
+  });
+  await expect(app.locator("output")).toHaveText("40000");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+test("#3918 a page's localStorage counts what it keeps in bytes", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<button>Fill</button><output></output><script>
+      document.querySelector("button").addEventListener("click", () => {
+        const out = document.querySelector("output");
+        try { localStorage.setItem("words", "文".repeat(18000)); out.textContent = "kept"; }
+        catch (error) { out.textContent = error.name + " " + localStorage.length; }
+      });
+    </script>`,
+  });
+  await app.getByRole("button", { name: "Fill" }).click();
+  await expect(app.locator("output")).toHaveText("QuotaExceededError 0");
 });
 
 test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
