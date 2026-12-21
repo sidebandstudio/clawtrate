@@ -4154,7 +4154,7 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
           scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
-          see(lit("Notifications, Not asked yet")),
+          see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
           tap(answer),
@@ -4166,7 +4166,7 @@ describe("the iOS app", () => {
         waitFor({ id: "notifications-off" }, 20_000),
         see(lit("Notifications are off")),
         see({ id: "notifications-open-settings" }),
-        notSee(lit("Notifications, Not asked yet")),
+        notSee(lit("Turn on notifications")),
         still,
       ]);
       await shoot("notifications-off");
