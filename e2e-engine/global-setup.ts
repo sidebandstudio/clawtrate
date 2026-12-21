@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { newRunId, ownIdentity, processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { newRunId, ownIdentity, processIdentity } from "../e2e/processes.ts";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
 import { startHost } from "../e2e/global-setup.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
@@ -25,8 +25,7 @@ import {
 } from "../e2e/run-record.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-/** Apart from the gateway runs' records, whose cleanup resets gateway instances. */
-const RECORDS = join(ROOT, "tools/dev-gateway/.run/e2e-engine");
+const RECORDS = join(ROOT, ".run/e2e-engine");
 
 /** Removes an instance's run folder, where its engine keeps its home. */
 const removeEngineHome = (instance: string) =>

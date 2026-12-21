@@ -5,7 +5,6 @@ import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -16,31 +15,29 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   cleanUp,
-  defaultLogsDir,
   INSTANCE_SUFFIXES,
   readRecord,
   recordPath,
   recordSuccessor,
   recoverDeadRuns,
   resolvedRunDir,
-  saveInstanceLogs,
   saveRecord,
   successorAtCleanUp,
   TEMP_PREFIX,
   type RunRecord,
-} from "../../../e2e/run-record.ts";
-import { runDirFor } from "../src/instance.ts";
+} from "../e2e/run-record.ts";
 import {
   newRunId,
   processIdentity,
-  processState,
+  processVerdict,
   psIdentity,
   type Identify,
-} from "../src/state-guard.ts";
-import { children, deadProcess, liveProcess, stopChildren, tempDir } from "./fixtures.ts";
+} from "../e2e/processes.ts";
+import { children, deadProcess, liveProcess, stopChildren } from "./stand-in-processes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const made: string[] = [];
 afterAll(() => {
@@ -140,7 +137,7 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
     recoverDeadRuns(run.records, run.reset, run.log);
-    expect(processState(host.pid, host.identity, processIdentity)).toBe("dead");
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
     expect(run.gone()).toBe(true);
     // Each instance by its name and the run id this run gave it, the run's own first.
     expect(run.resets).toEqual(
@@ -148,23 +145,25 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     );
   });
 
-  it("keeps the folders and the record when the host's state cannot be determined", () => {
+  it("keeps the folders, the record and every instance's home when the host's state cannot be determined", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
     const identify: Identify = (pid) =>
       pid === host.pid ? { state: "unknown", reason: "ps failed" } : processIdentity(pid);
     recoverDeadRuns(run.records, run.reset, run.log, identify);
     expect(run.kept()).toBe(true);
-    expect(processState(host.pid, host.identity, processIdentity)).toBe("alive");
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("alive");
     expect(run.lines.join("\n")).toMatch(/could not determine whether the preview host/);
+    expect(run.resets).toEqual([]);
   });
 
-  it("keeps the folders and the record while the host has not exited", async () => {
+  it("keeps the folders, the record and every instance's home while the host has not exited", async () => {
     const { stubborn, found } = await ignoringSigterm();
     const run = aRun(deadProcess(), { pid: stubborn.pid!, identity: found.identity });
     const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 300);
     expect(problems.join("\n")).toMatch(/did not exit after SIGTERM; its folders are kept/);
     expect(run.kept()).toBe(true);
+    expect(run.resets).toEqual([]);
     stubborn.kill("SIGKILL");
   });
 
@@ -177,8 +176,8 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
       /cleanup has started/,
     );
     recoverDeadRuns(run.records, run.reset, run.log);
-    expect(processState(successor.pid, successor.identity, processIdentity)).toBe("dead");
-    expect(processState(host.pid, host.identity, processIdentity)).toBe("dead");
+    expect(processVerdict(successor.pid, successor.identity, processIdentity).state).toBe("dead");
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
     expect(run.gone()).toBe(true);
   });
 
@@ -254,7 +253,7 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(successorAtCleanUp(path, run.record.runner)).toEqual(successor);
     const problems = cleanUp(run.records, { ...run.record, successor }, run.reset);
     expect(problems).toEqual([]);
-    expect(processState(successor.pid, successor.identity, processIdentity)).toBe("dead");
+    expect(processVerdict(successor.pid, successor.identity, processIdentity).state).toBe("dead");
   });
 
   it("keeps the folders while the newer build has not exited, and says which process it is", async () => {
@@ -273,6 +272,16 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     stubborn.kill("SIGKILL");
   });
 
+  it("#3889: refuses a run id that is not 8 hex digits before it names a file", () => {
+    const run = aRun(deadProcess());
+    for (const bad of ["../../package", "aabbccd/", "AABBCCDD", ""]) {
+      expect(() => saveRecord(run.records, { ...run.record, run: bad }), bad).toThrow(
+        /is not 8 hex digits/,
+      );
+    }
+    expect(readdirSync(run.records)).toEqual(["aabbccdd.json"]);
+  });
+
   it("removes the folders of a run whose host was pending: a gated host never ran", () => {
     const run = aRun(deadProcess());
     run.record.hostPending = true;
@@ -287,16 +296,14 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     run.record.instances.push({ name: `e2e-${run.record.run}-skills`, runId: newRunId() });
     saveRecord(run.records, run.record);
     recoverDeadRuns(run.records, run.reset, run.log);
-    expect(processState(host.pid, host.identity, processIdentity)).toBe("dead");
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
     expect(run.gone()).toBe(true);
     expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-skills`));
   });
 
   it("recovers every instance a spec or the set-up names for its run", () => {
     const named = new Set<string>();
-    for (const dir of ["e2e", "e2e-engine"].map((name) =>
-      join(import.meta.dirname, "../../..", name),
-    ))
+    for (const dir of ["e2e", "e2e-engine"].map((name) => join(import.meta.dirname, "..", name)))
       for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts")))
         for (const [, suffix] of readFileSync(join(dir, file), "utf8").matchAll(
           /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
@@ -381,115 +388,5 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.kept()).toBe(true);
     expect(run.resets).toEqual([]);
     expect(run.lines.join("\n")).toMatch(/not a run record this version wrote/);
-  });
-});
-
-describe("saving development gateway logs before teardown removes them (#1969)", () => {
-  it("copies each instance's gateway and provider logs before reset deletes them, redacting its token", () => {
-    const run = aRun(deadProcess());
-    const runRoot = own(tempDir("clawtrate-runroot-"));
-    const logsDir = own(tempDir("clawtrate-logs-"));
-    for (const { name, runId } of run.record.instances) {
-      const token = `tok-${name}-secret`;
-      const runDir = runDirFor(name, runRoot);
-      mkdirSync(runDir, { recursive: true });
-      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token }));
-      writeFileSync(
-        join(runDir, "gateway.log"),
-        `[reload] config hot reload applied (agents.entries.bot)\nauth=${token}\n`,
-      );
-      writeFileSync(join(runDir, "provider.log"), `completion last=user:"${token}"\n`);
-    }
-
-    const problems = cleanUp(
-      run.records,
-      run.record,
-      (name, runId) => {
-        run.reset(name, runId);
-        // Matches `dev-gateway reset`, which removes the named instance's run folder.
-        rmSync(runDirFor(name, runRoot), { recursive: true, force: true });
-      },
-      processIdentity,
-      10_000,
-      { logsDir, runRoot },
-    );
-
-    expect(problems).toEqual([]);
-    expect(run.gone()).toBe(true);
-    for (const { name } of run.record.instances) {
-      expect(existsSync(runDirFor(name, runRoot))).toBe(false);
-      expect(readFileSync(join(logsDir, name, "gateway.log"), "utf8")).toBe(
-        "[reload] config hot reload applied (agents.entries.bot)\nauth=[redacted]\n",
-      );
-      expect(readFileSync(join(logsDir, name, "provider.log"), "utf8")).toBe(
-        'completion last=user:"[redacted]"\n',
-      );
-    }
-  });
-
-  it("skips instances whose run id differs or whose token is missing, and tolerates a missing provider log", () => {
-    const runRoot = own(tempDir("clawtrate-runroot-"));
-    const output = own(tempDir("clawtrate-logs-"));
-    const instance = "e2e-aabbccdd";
-    const runDir = runDirFor(instance, runRoot);
-    mkdirSync(runDir, { recursive: true });
-    writeFileSync(join(runDir, "gateway.log"), "[reload] config source revision 1 accepted\n");
-
-    const mismatch = join(output, "mismatch");
-    writeFileSync(
-      join(runDir, "connection.json"),
-      JSON.stringify({ runId: "other-run", token: "tok-1" }),
-    );
-    saveInstanceLogs(instance, "this-run", mismatch, runRoot);
-    expect(existsSync(mismatch)).toBe(false);
-
-    const noToken = join(output, "no-token");
-    writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId: "this-run" }));
-    saveInstanceLogs(instance, "this-run", noToken, runRoot);
-    expect(existsSync(noToken)).toBe(false);
-
-    const matched = join(output, "matched");
-    writeFileSync(
-      join(runDir, "connection.json"),
-      JSON.stringify({ runId: "this-run", token: "tok-1" }),
-    );
-    saveInstanceLogs(instance, "this-run", matched, runRoot);
-    expect(readFileSync(join(matched, "gateway.log"), "utf8")).toBe(
-      "[reload] config source revision 1 accepted\n",
-    );
-    expect(existsSync(join(matched, "provider.log"))).toBe(false);
-  });
-
-  it("still resets and removes the run when saving logs fails", () => {
-    const run = aRun(deadProcess());
-    const runRoot = own(tempDir("clawtrate-runroot-"));
-    const blocker = join(own(tempDir("clawtrate-logs-")), "not-a-dir");
-    writeFileSync(blocker, "file");
-    for (const { name, runId } of run.record.instances) {
-      const runDir = runDirFor(name, runRoot);
-      mkdirSync(runDir, { recursive: true });
-      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token: "tok-1" }));
-      writeFileSync(join(runDir, "gateway.log"), "[gateway] ready\n");
-    }
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 10_000, {
-        logsDir: blocker,
-        runRoot,
-      });
-      expect(problems).toEqual([]);
-      expect(run.gone()).toBe(true);
-      expect(run.resets).toHaveLength(run.record.instances.length);
-      expect(warn).toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("places a run's logs under test-results/<run>/logs only for a valid run id", () => {
-    const expected = join(import.meta.dirname, "../../../test-results/aabbccdd/logs");
-    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "aabbccdd" })).toBe(expected);
-    expect(defaultLogsDir({})).toBeNull();
-    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "../escape" })).toBeNull();
   });
 });

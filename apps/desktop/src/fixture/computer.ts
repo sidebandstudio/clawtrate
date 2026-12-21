@@ -65,10 +65,7 @@ import {
 } from "@clawtrate/core";
 import { vncResponse } from "../../../../packages/core/src/des.ts";
 import { OPEN_TASK } from "./data.ts";
-import {
-  desktopSession,
-  type DesktopSession,
-} from "../../../../tools/dev-gateway/src/scripted-desktop.ts";
+import { desktopSession, type DesktopSession } from "./scripted-desktop.ts";
 
 export const COMPUTER_STATES = [
   "noplugin",

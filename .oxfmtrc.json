@@ -10,7 +10,7 @@
     "out",
     "playwright-report",
     "test-results",
-    "tools/dev-gateway/.run",
+    ".run",
     "assets/brand/generated.json",
     "site/creatures.js",
     "apps/mobile/ios",

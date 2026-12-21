@@ -119,6 +119,7 @@ const DESKTOP_PATHS = [
   "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
+  "apps/desktop/src/host/instance.ts",
   "apps/desktop/src/host/engine-runtime.ts",
   "apps/desktop/src/host/other-computer.ts",
   "apps/desktop/src/host/machines.ts",
@@ -171,9 +172,6 @@ export const MACOS_PATHS = [
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
-  "tools/dev-gateway/src/instance.ts",
-  "tools/dev-gateway/src/state-guard.ts",
-  "tools/dev-gateway/src/endpoint.ts",
 ];
 
 // The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
@@ -187,9 +185,9 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
-  "tools/dev-gateway/src/**",
   "tools/scripted-files.ts",
   "e2e/global-setup.ts",
+  "e2e/processes.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
   "e2e-engine/bot-folder.ts",
@@ -326,7 +324,6 @@ const NO_BROWSER_PATHS = [
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
-  "tools/dev-gateway/test/**",
   "packages/push-sender/**",
   "apps/desktop/packaging/**",
   "apps/desktop/test/**",
@@ -488,7 +485,6 @@ const CLIENT_UNITS = {
     "packages/engine/test/google.test.ts",
     "packages/engine/test/google-tools.test.ts",
     "packages/engine/test/restart-review.test.ts",
-    "tools/dev-gateway/test/e2e-record.test.ts",
     "tools/credits/test/**/*.test.ts",
     "tools/brand/test/**/*.test.ts",
   ],
@@ -549,11 +545,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
-      paths: [
-        "test/**/*.test.ts",
-        "apps/desktop/test/no-home-paths.test.ts",
-        "tools/dev-gateway/test/e2e-record.test.ts",
-      ],
+      paths: ["test/**/*.test.ts", "apps/desktop/test/no-home-paths.test.ts"],
     };
 
   if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))

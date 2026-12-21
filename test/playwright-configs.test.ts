@@ -54,6 +54,14 @@ describe("the Playwright configurations", () => {
     }
   });
 
+  it("#3889: refuses a run id that would take the output folder Playwright empties outside its own", async () => {
+    for (const config of ["../playwright.engine.config.ts", "../playwright.packaged.config.ts"]) {
+      vi.resetModules();
+      vi.stubEnv("CLAWTRATE_E2E_RUN", "../../package");
+      await expect(import(config), config).rejects.toThrow(/must be 8 hex digits/);
+    }
+  });
+
   it("give each suite an output folder of its own, none holding another's", async () => {
     vi.stubEnv("CLAWTRATE_VISUAL_LIGHT", undefined);
     const folders: string[] = [];

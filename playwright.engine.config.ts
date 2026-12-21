@@ -6,6 +6,8 @@ import { shardConfig } from "./tools/playwright-shard.ts";
 // Keep one output folder for the whole run. Each worker loads this config before
 // its specs read the host URL and find that engine's files by run id.
 const run = (process.env.CLAWTRATE_E2E_RUN ??= randomBytes(4).toString("hex"));
+// It names the output folder Playwright empties, so nothing but a run id may reach that path.
+if (!/^[0-9a-f]{8}$/.test(run)) throw new Error("CLAWTRATE_E2E_RUN must be 8 hex digits");
 const { TEST_PARALLEL_INDEX, CLAWTRATE_E2E_HOSTS } = process.env;
 if (TEST_PARALLEL_INDEX !== undefined && CLAWTRATE_E2E_HOSTS) {
   // A replacement worker gets the same parallel index after a failure.
