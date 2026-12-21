@@ -13,6 +13,7 @@ export const QUEUE_JOBS = {
   ...NATIVE_JOBS,
   test: shards("test", 8),
   "e2e-engine": shards("e2e-engine", 6),
+  visual: shards("visual-linux", 16),
 };
 type QueueJob = keyof typeof QUEUE_JOBS;
 const SHA = /^[0-9a-f]{40}$/;
@@ -96,14 +97,17 @@ export async function passedQueueRun(
       )
         return;
       // The job can pass even if a step was skipped. Verify the command on
-      // every shard, including the total in the unit runner's arguments.
+      // every shard. The visual step also records its selection and shard.
       const unit = QUEUE_JOBS.test.indexOf(name);
+      const visual = QUEUE_JOBS.visual.indexOf(name);
       const step =
         unit >= 0
           ? `Run pnpm test --shard=${unit + 1}/${QUEUE_JOBS.test.length}`
-          : QUEUE_JOBS["e2e-engine"].includes(name)
-            ? "Run pnpm e2e:engine"
-            : undefined;
+          : visual >= 0
+            ? `Run pnpm visual --reporter=list,github (twinless ${visual + 1}/${QUEUE_JOBS.visual.length})`
+            : QUEUE_JOBS["e2e-engine"].includes(name)
+              ? "Run pnpm e2e:engine"
+              : undefined;
       if (step) {
         const { steps } = job;
         if (!Array.isArray(steps)) return;

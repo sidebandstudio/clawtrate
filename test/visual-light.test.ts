@@ -48,7 +48,7 @@ const isLight = (title: string) => /\blight\b/.test(title);
 const twin = (title: string) => title.replace(/\blight\b/g, "dark");
 
 describe("the screenshot tests' light scenes", () => {
-  it("twinless omits only light tests with a dark twin", async () => {
+  it("#2761: the queue and the remaining light scenes cover every visual check exactly once", async () => {
     const [every, twinless] = await Promise.all([list(""), list("twinless")]);
     const all = new Set(every);
     const twins = every.filter((title) => isLight(title) && all.has(twin(title)));
@@ -58,5 +58,8 @@ describe("the screenshot tests' light scenes", () => {
     // Everything else stays, the light tests with no dark twin among it.
     expect(every.filter((title) => !kept.has(title))).toEqual(twins);
     expect(twinless.some((title) => isLight(title) && !all.has(twin(title)))).toBe(true);
+    const remaining = await list("twins");
+    expect(remaining.sort()).toEqual(twins.sort());
+    expect([...twinless, ...remaining].sort()).toEqual(every.sort());
   }, 120_000);
 });
