@@ -413,6 +413,12 @@ test("#2761: changing a spec or its setup checks the names used to recover an in
   }
 });
 
+test("#3953: editing an engine spec checks its bot names against the other shards", async () => {
+  const { put, run } = repository();
+  put("e2e-engine/mid-reply.spec.ts");
+  expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
+});
+
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {
   const { put, run } = repository();
   const check = (title: string, modifier = "") => `test${modifier}("${title}", () => {});\n`;

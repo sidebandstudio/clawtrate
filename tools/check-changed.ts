@@ -79,6 +79,8 @@ function readers(file: string): string[] {
   if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
     return ["apps/mobile/test/document-previews.test.ts"];
   // The recovery check reads each spec and setup file for its instance names.
+  if (/^e2e-engine\/.+\.spec\.ts$/.test(file))
+    return ["tools/dev-gateway/test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
   if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
     return ["tools/dev-gateway/test/e2e-record.test.ts"];
   const doc = TESTED_DOCS.get(file);
