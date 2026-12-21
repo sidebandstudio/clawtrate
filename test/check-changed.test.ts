@@ -11,9 +11,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
+import { checkBrowserList, checkChanged, RULE_TESTS } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
-import { workingSpecs } from "./ci-gate.ts";
+import { ROOT, tracked, workingSpecs } from "./ci-gate.ts";
 import { tempDir } from "./temp-dir.ts";
 
 afterEach(() => {
@@ -1099,4 +1099,73 @@ test("#2761: a failed full check revokes a direct pass on the same inputs", asyn
     ).rejects.toThrow("check failed");
   }
   expect((await run(["--direct"])).vitest?.[0]).toBe("run");
+});
+
+test("#2761: a source edit runs the repository's rule tests, and a test edit or a direct pass leaves them out", async () => {
+  const { put, git, run } = repository();
+  const rules = ["test/addresses.test.ts", "packages/agents/test/marks.test.ts"];
+  for (const file of rules) put(file, "export {};");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "rules");
+  put("test/data.test.ts", "export {};");
+  expect((await run()).vitest).toEqual(["run", "./test/data.test.ts"]);
+  put("packages/sample/src/sample-data.ts", "export const marker = 2;");
+  put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
+  expect((await run(["--direct"])).vitest).toEqual(["run", "./test/data.test.ts"]);
+  const { vitest } = await run();
+  for (const file of rules) expect(vitest).toContain(`./${file}`);
+  // One that this checkout lacks is left out.
+  expect(vitest).not.toContain("./test/parity.test.ts");
+});
+
+test("#2761: every rule test exists, and a test that lists the repository's files is one of them", () => {
+  const tests = tracked("*.test.ts");
+  expect(RULE_TESTS.filter((file) => !tests.includes(file))).toEqual([]);
+  const own = ["test/check-changed.test.ts", "test/first-run.test.ts"];
+  const lists = tests.filter((file) =>
+    /"ls-files"|import \{[^}]*\b(?:tracked|reached)\b[^}]*\} from "\.[^"]*ci-gate\.ts"/.test(
+      readFileSync(join(ROOT, file), "utf8"),
+    ),
+  );
+  expect(lists.filter((file) => !RULE_TESTS.includes(file) && !own.includes(file))).toEqual([]);
+});
+
+test("#2761: a source edit names the edited specs and those that past merges changed with it", async () => {
+  const { put, git, run } = repository();
+  const merge = (...files: string[]) => {
+    for (const file of files) put(file, `// ${files.length} ${Math.random()}`);
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "merge");
+  };
+  const source = "packages/sample/src/sample-data.ts";
+  merge("packages/sample/src/index.ts", "visual/unrelated.visual.spec.ts");
+  merge(source, "visual/often.visual.spec.ts", "e2e-engine/once.spec.ts");
+  merge(source, "visual/often.visual.spec.ts", "visual/gone.visual.spec.ts");
+  merge(source, ...Array.from({ length: 121 }, (_, i) => `visual/sweep-${i}.visual.spec.ts`));
+  rmSync(join(git("rev-parse", "--show-toplevel").toString().trim(), "visual/gone.visual.spec.ts"));
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "gone");
+  const said = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const hints = async (...args: string[]) => {
+      said.mockClear();
+      await run(args);
+      return said.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith("  pnpm"));
+    };
+    put(source, "export const marker = 3;");
+    expect(await hints("--direct")).toEqual([]);
+    expect(await hints()).toEqual([
+      "  pnpm visual visual/often.visual.spec.ts",
+      "  pnpm e2e:engine e2e-engine/once.spec.ts",
+    ]);
+    put("e2e-engine/new.spec.ts", "export {};");
+    expect(await hints()).toEqual([
+      "  pnpm visual visual/often.visual.spec.ts",
+      "  pnpm e2e:engine e2e-engine/new.spec.ts e2e-engine/once.spec.ts",
+    ]);
+  } finally {
+    said.mockRestore();
+  }
 });
