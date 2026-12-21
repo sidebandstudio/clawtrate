@@ -15,6 +15,7 @@ import {
   checkArtifacts,
   installerFacts,
   JOBS,
+  main,
   OUTCOMES,
   producingJobs,
   resultRecord,
@@ -331,6 +332,45 @@ describe("the result record", () => {
     ]);
   });
 
+  it("#4005: records a failed build even when no installer was uploaded or attested", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-failed-build-"));
+    const path = join(dir, "record.json");
+    try {
+      const jobs = base.jobs.map((job, index) => ({
+        ...job,
+        html_url: job.url,
+        conclusion: ["success", "failure", "skipped", "skipped"][index],
+      }));
+      expect(
+        main(["record", path], {
+          GITHUB_REPOSITORY: base.repository,
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "101",
+          GITHUB_RUN_ATTEMPT: "2",
+          TAG,
+          COMMIT,
+          VERSION,
+          ARTIFACTS: "[]",
+          ARTIFACT_ROWS: "[]",
+          JOBS_BY_ATTEMPT: JSON.stringify({ 2: jobs }),
+          PRODUCED: "{}",
+        }),
+      ).toBe(0);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      expect(record).toMatchObject({
+        verdict: "failed",
+        candidate: VERSION,
+        installer: null,
+        attestation: null,
+        artifacts: [],
+        outcomes: base.outcomes,
+      });
+      expect(record.jobs[1]).toMatchObject({ name: JOBS.build, conclusion: "failure" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("#4005: passes only when every outcome passed and every job succeeded", () => {
     const all = (result: string) =>
       Object.fromEntries(OUTCOMES.map((name) => [name, result])) as ResultRecord["outcomes"];
@@ -561,5 +601,6 @@ describe("the workflow", () => {
     for (const name of raw.matchAll(/^ +name: (windows-[\w-]+-\$\{\{.*)$/gm))
       expect(name[1]).toMatch(/\$\{\{ (github\.run_attempt|needs\.\w+\.outputs\.attempt) \}\}$/);
     expect(raw).toContain("/attempts/$attempt/jobs");
+    expect(raw).toContain('if $id == "" then []');
   });
 });

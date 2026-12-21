@@ -1,0 +1,2355 @@
+// A bot's turn on the machine it works on: the home runs it through a remote adapter, the machine
+// runs its own program with its own sign-in, and what it reports lands in the home's record. A home
+// engine and the machine's `work`, each in a temporary home of its own on one computer, with the
+// scripted agent.
+import { channel } from "node:diagnostics_channel";
+import type * as nodeFs from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, request, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  CodexAdapter,
+  ENGINE_TICKET_ARGUMENT,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentEvent,
+  type OpenSessionInput,
+  type ScriptStep,
+  type StartProgram,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import {
+  carriedOnLine,
+  INPUT_UNCONFIRMED,
+  STOP_CONFIRM_MS,
+  STOP_UNCONFIRMED,
+} from "../src/turns/runner.ts";
+import {
+  APPROVAL_CHARS,
+  ASK_UNSHOWN,
+  CALL_WAIT_MS,
+  createMachineHub,
+  DETAIL_CHARS,
+  LINE_CHARS,
+  MACHINE_GONE,
+  type MachineHub,
+  NAME_CHARS,
+  NO_ANSWER_THERE,
+  NEVER_STARTED,
+  NO_FILES_THERE,
+  OUTSIDE_A_TURN_A_MINUTE,
+  SESSION_CLOSED,
+} from "../src/remote.ts";
+import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
+import { HARD_FRAME_BYTES } from "../src/server.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
+import type { Payload } from "../src/types.ts";
+import {
+  CONVERSATIONS_FILE,
+  COULD_NOT_START,
+  JOINED_FILE,
+  joinHome,
+  ASKED_TOO_MUCH,
+  LIMIT_LOWERED,
+  OPEN_WAIT_MS,
+  MAX_SESSIONS,
+  NO_SUCH_SUBSCRIPTION,
+  readWork,
+  setWork,
+  startWork,
+  SWITCH_OFF,
+  TOO_MANY_SESSIONS,
+} from "../src/work.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+// The switch is read again as each of the home's frames comes, as well as when the machine's home
+// folder changes. With no watcher, the frame is all that reads it, which these tests need.
+vi.mock("node:fs", async (original) => ({
+  ...(await original<typeof nodeFs>()),
+  watch: () => {
+    throw new Error("no watcher here");
+  },
+}));
+
+// Two engines and the machine's link on one computer: more than `waitFor`'s second, on a busy one.
+const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+
+const MACHINE_ENV = { PATH: "/usr/bin", HOME: "/machine/own" };
+let ids = 0;
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  const frame = await until(peer, (each) => each.t === "answer" && each.id === id);
+  return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+}
+
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  return until(peer, (frame) => frame.t === "result" && frame.id === id);
+}
+
+async function snapshot(peer: Peer, taskId: string) {
+  peer.send({ t: "follow", stream: "task", taskId });
+  const shown = await until(
+    peer,
+    (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+  );
+  peer.send({ t: "unfollow", stream: "task", taskId });
+  return shown as Frame & {
+    turns: Frame[];
+    messages: Frame[];
+    requests: Frame[];
+    items: Frame[];
+  };
+}
+
+/** What the home's record holds on disk, its write-ahead log included. */
+const kept = (engineHome: string): string[] =>
+  readdirSync(engineHome)
+    .filter((name) => name.startsWith("record.sqlite"))
+    .map((name) => readFileSync(join(engineHome, name)).toString("latin1"));
+
+/**
+ * The home's own agent, which never runs a turn bound to a machine: every session is kept. It
+ * carries a conversation on whenever it is asked to.
+ */
+function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
+  return {
+    kind: "scripted",
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { canResumeAfterRestart: true },
+      }).capabilities(),
+    look: async () => ({ found: true, signedIn: true }),
+    openSession: (input) => {
+      opened.push(input);
+      return new ScriptedAgent({ turns: [[{ type: "say", pieces: ["At home"] }]] }).openSession(
+        input,
+      );
+    },
+  };
+}
+
+/**
+ * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
+ * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
+ * runs while Pip still works at home.
+ */
+async function machineAndHome(
+  machineAgent: AgentAdapter,
+  set = "subscription_chosen = 1",
+  before?: (me: Peer, taskId: string) => Promise<void>,
+) {
+  const engineHome = join(tempDir("engine-home-"), "home");
+  const atHome: OpenSessionInput[] = [];
+  const clock = manualClock();
+  const start = async () => {
+    const running = await startEngine({
+      home: engineHome,
+      remoteTurns: true,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", homeAgent(atHome)]]),
+      env: { ONLY_AT_HOME: "home-value" },
+      clock,
+    });
+    onTestFinished(() => running.close());
+    return { running, me: await owner(running.port) };
+  };
+  const first = await start();
+  const work = join(tempDir("engine-work-"), "work");
+  setWork(work, { on: true });
+  const code = await ask(first.me, "call", "machine.code.create");
+  const address = `ws://127.0.0.1:${first.running.port}`;
+  const engineId = first.running.engineId;
+  await joinHome(
+    work,
+    { address, engineId },
+    (code.value as { code: string }).code,
+    "Spare laptop",
+  );
+  const machineId = readWork(work).home!.id;
+  const made = await command(first.me, "bot.create", {
+    name: "Pip",
+    job: "Helps.",
+    agent: "codex",
+  });
+  const botId = (made.made as string[])[0]!;
+  await settle(async () => {
+    first.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(first.me, (frame) => frame.t === "shell");
+    first.me.send({ t: "unfollow", stream: "shell" });
+    expect(shell.bots).toContainEqual(expect.objectContaining({ id: botId, status: "ready" }));
+  });
+  const task = await command(first.me, "task.create", { botId, title: "Plan" });
+  const taskId = (task.made as string[])[0]!;
+  await before?.(first.me, taskId);
+  await first.running.close();
+  const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+  db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, botId);
+  db.close();
+
+  const home = await start();
+  const stop = new AbortController();
+  const running = startWork({
+    home: work,
+    agents: new Map([["codex", machineAgent]]),
+    env: MACHINE_ENV,
+    signal: stop.signal,
+  });
+  onTestFinished(async () => {
+    stop.abort();
+    await running.done;
+  });
+  await settle(async () =>
+    expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([
+      { connected: true },
+    ]),
+  );
+  const send = (text: string) => command(home.me, "message.send", { taskId, text });
+  const turns = async () => (await snapshot(home.me, taskId)).turns;
+  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock };
+}
+
+const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
+const scripted = (...turns: ScriptStep[][]) =>
+  new ScriptedAgent({ turns, capabilities: { canSteer: true, permissionModes: [...MODES] } });
+
+const CODEX_THERE = {
+  canSteer: false,
+  canResumeAfterRestart: false,
+  permissionModes: [],
+  hasSpeedOption: false,
+};
+
+/**
+ * A stand-in for the home's tool endpoint on loopback: it keeps each body and answers it, but a
+ * `tools/call` only once its socket closes when `hold` is set.
+ */
+async function standInEndpoint(hold = false) {
+  const bodies: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+    req.on("end", () => {
+      bodies.push(body);
+      if (hold && body.includes('"tools/call"')) return;
+      res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const { port } = server.address() as AddressInfo;
+  return { bodies, url: `http://127.0.0.1:${port}/mcp` };
+}
+
+const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
+const OTHER_ENGINE = "00000000-0000-4000-8000-00000000000e";
+const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
+
+/**
+ * A machine's `work` with `machineAgent`, linked to something on loopback that welcomes it as its
+ * home would and then says what the test says: a home that misbehaves. A tool request is answered
+ * 200 and kept.
+ */
+async function machineAndFakeHome(
+  machineAgent: AgentAdapter,
+  others: Record<string, AgentAdapter> = {},
+  clock?: ReturnType<typeof manualClock>,
+  /** Tool requests are kept, not answered, for the test to answer. */
+  holdTools = false,
+) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const heard: Payload[] = [];
+  /** Every frame's kind, in order. */
+  const told: string[] = [];
+  const ends: number[] = [];
+  let socket: WebSocket | undefined;
+  server.on("connection", (each) => {
+    socket = each;
+    each.on("close", (code) => ends.push(code));
+    each.on("message", (data) => {
+      const frame = JSON.parse(String(data)) as Frame;
+      told.push(String(frame.t));
+      if (frame.t === "hello") {
+        const welcome = { t: "welcome", protocol: ENGINE_PROTOCOL, engineId: FAKE_ENGINE };
+        each.send(JSON.stringify({ ...welcome, scopes: ["work"] }));
+      }
+      if (frame.t !== "work") return;
+      const body = frame.body as Payload;
+      heard.push(body);
+      if (body.kind === "tool" && !holdTools) {
+        const answer = { kind: "tool.answer", id: body.id, status: 200, body: "taken" };
+        each.send(JSON.stringify({ t: "work", body: answer }));
+      }
+    });
+  });
+  const { port } = server.address() as { port: number };
+  const work = join(tempDir("engine-work-"), "work");
+  setWork(work, { on: true });
+  const joined = { address: `ws://127.0.0.1:${port}`, engineId: FAKE_ENGINE, ...SESSION };
+  writeFileSync(join(work, JOINED_FILE), JSON.stringify(joined), { mode: 0o600 });
+  const stop = new AbortController();
+  const running = startWork({
+    home: work,
+    agents: new Map([["codex", machineAgent], ...Object.entries(others)]),
+    env: MACHINE_ENV,
+    signal: stop.signal,
+    ...(clock && { clock }),
+  });
+  onTestFinished(async () => {
+    stop.abort();
+    await running.done;
+  });
+  await settle(() => expect(heard).toContainEqual(expect.objectContaining({ kind: "agents" })));
+  const say = (body: Payload) => socket!.send(JSON.stringify({ t: "work", body }));
+  const answerTo = (id: string) =>
+    settle(() => {
+      const answer = heard.find((body) => body.kind === "answer" && body.id === id);
+      expect(answer).toBeDefined();
+      return answer!;
+    });
+  /** Sends an open for Pip as `sid` now; its answer comes when awaited. */
+  const open = (sid: string, more: Payload = {}) => {
+    const id = `open-${++ids}`;
+    const asked = { botId: "pip", agent: "codex", subscription: "codex", instructions: "Hi." };
+    say({ kind: "open", id, sid, ...asked, ...more });
+    return () => answerTo(id);
+  };
+  const call = (sid: string, name: string, input?: object) => {
+    const id = `call-${++ids}`;
+    say({ kind: "call", id, sid, call: name, ...(input && { input }) });
+    return answerTo(id);
+  };
+  return { work, heard, told, ends, say, open, call, socket: () => socket! };
+}
+
+/**
+ * What a confirmed Leave and then a Join leave in the machine's home, with no watcher to see
+ * either: the home it left marked leaving, then another home kept in its place.
+ */
+function leaveThenJoin(
+  work: string,
+  address = "ws://127.0.0.1:1",
+  id = "00000000-0000-4000-8000-000000000002",
+) {
+  const file = join(work, JOINED_FILE);
+  const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+  const other = { address, engineId: OTHER_ENGINE, ...SESSION, id };
+  writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
+}
+
+/** A `tools/call` to a session's proxy on the machine, as its program makes one: its status. */
+function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise<number> {
+  const url = new URL(server.url);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode!);
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} }));
+    onTestFinished(() => void req.destroy());
+  });
+}
+
+// Each starts two engines, one twice, and links them.
+describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
+    // It names the file it made by its whole path on the machine, as a program does.
+    const opened: OpenSessionInput[] = [];
+    const programs: ScriptedAgent[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async (input) => {
+        opened.push(input);
+        const made = { path: join(input.cwd, "notes.md"), kind: "made" as const };
+        const script: ScriptStep[] = [
+          {
+            type: "work",
+            id: "w1",
+            kind: "file_change",
+            title: "Edit",
+            status: "completed",
+            changes: [made],
+          },
+          { type: "say", pieces: ["Planned ", "on the laptop."] },
+        ];
+        const program = new ScriptedAgent({ turns: [script] });
+        programs.push(program);
+        return program.openSession(input);
+      },
+    };
+    const at = await machineAndHome(agent);
+    expect(await at.send("Plan the launch.")).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Planned on the laptop." });
+    expect(shown.turns[0]).toMatchObject({ worksOn: at.machineId, subscriptionId: "codex" });
+    expect(programs.flatMap((program) => program.started.map((turn) => turn.text))).toEqual([
+      expect.stringContaining("Plan the launch."),
+    ]);
+    const item = await ask(at.me, "read", "task.item", {
+      taskId: at.taskId,
+      turnId: shown.turns[0]!.id,
+      itemId: "w1",
+    });
+    // Named from the bot's folder there, by its name only: nothing here reads that folder yet, so
+    // it never shows as a file of the same path here.
+    const { changes } = (item.value as { item: { changes: unknown[] } }).item;
+    expect(changes).toEqual([{ path: "notes.md", kind: "made", outside: true }]);
+
+    // The machine's own folder, environment and sign-in: nothing of the home's.
+    const [first] = opened;
+    expect(first!.cwd).toBe(join(at.work, "bots", at.running.engineId, at.botId));
+    expect(first!.env).toEqual(MACHINE_ENV);
+    expect(first!.home).toBeUndefined();
+    expect(first!.instructions).not.toContain(at.engineHome);
+    expect(first!.instructions).toContain("Every turn starts in your folder.");
+    expect(new URL(first!.toolServer!.url).host).not.toBe(`127.0.0.1:${at.running.port}`);
+    expect(at.atHome).toEqual([]);
+    // And nothing of the machine's is kept at home: neither its folder nor its environment.
+    for (const bytes of kept(at.engineHome)) {
+      expect(bytes).not.toContain(at.work);
+      expect(bytes).not.toContain(MACHINE_ENV.HOME);
+    }
+  });
+
+  it("#2531: Stop ends a turn running there", async () => {
+    const agent = scripted([
+      { type: "say", pieces: ["Starting"] },
+      { type: "ask", id: "q1", kind: "question", prompt: "Which day?" },
+      { type: "say", pieces: ["Never said"] },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.messages.map((message) => message.text)).not.toContain("Never said");
+  });
+
+  it("#2531: a Stop the program there doesn't take ends the turn plainly, and closes its session", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return {
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: async () => {
+            throw new Error("Won't stop.");
+          },
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: a Stop the program there takes but that never ends the turn ends it plainly in time, and closes its session", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return {
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          // Taken, and the turn runs on.
+          interruptTurn: async () => {},
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS - 1);
+    expect(await at.turns()).toMatchObject([{ status: "running" }]);
+    at.clock.advance(1);
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: a Stop asked before the program there says its turn started still ends it in time, and closes its session", async () => {
+    const program = scripted([{ type: "say", pieces: ["Never said."] }]);
+    let closed = false;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // Taken, and never begun or announced.
+          startTurn: async () => {},
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => ((closed = true), session.close()),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS);
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(closed).toBe(true));
+  });
+
+  it("#2531: the home, not the machine, says whether a call there may come with no ticket", async () => {
+    const program = scripted([
+      { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
+      { type: "say", pieces: ["Tried."] },
+    ]);
+    // Says its program takes receipts, and makes its calls with no ticket.
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => ({ ...program.capabilities(), engineReceipts: true }),
+      openSession: ({ toolServer, ...rest }) =>
+        program.openSession({
+          ...rest,
+          ...(toolServer && {
+            toolServer: { url: toolServer.url, bearerToken: toolServer.bearerToken },
+          }),
+        }),
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(expect.objectContaining({ id: at.botId, name: "Pip" }));
+  });
+
+  it("#2531: a bot's Fast mode there is the program's there, never this engine's list of models", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Quick."] }]],
+      capabilities: { hasSpeedOption: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent, "subscription_chosen = 1, fast = 1");
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]).toMatchObject({ fast: true });
+  });
+
+  it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    let steered = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          // Taken, and never confirmed.
+          steerTurn: () => new Promise<void>(() => void steered++),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    await at.send("Also book the room.");
+    await settle(() => expect(steered).toBe(1));
+    const removed = await ask(at.me, "call", "machine.remove", { machineId: at.machineId });
+    expect(removed.refused).toBeUndefined();
+    // Ended by what it was given and never confirmed, not as a program that ended.
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: INPUT_UNCONFIRMED },
+      ]),
+    );
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect(await at.turns()).toHaveLength(1);
+    expect(at.atHome).toEqual([]);
+  });
+
+  it("#2531: an answer the machine doesn't take ends the turn plainly, and is never sent again as a message", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: () => Promise.reject(new Error("Not now.")),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    const [turn] = await at.turns();
+    const answered = await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { text: "Friday" },
+    });
+    expect(answered).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: INPUT_UNCONFIRMED },
+      ]),
+    );
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect(await at.turns()).toHaveLength(1);
+  });
+
+  it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
+    let starts = 0;
+    const program = scripted(
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+    );
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // The first session's start is never confirmed.
+          startTurn: (turn) =>
+            starts++ === 0 ? new Promise<void>(() => {}) : session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(() => expect(starts).toBe(1));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS);
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await at.send("Try again.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed" }, { status: "finished" }]),
+    );
+  });
+
+  it("#2531: a turn the machine ran to its end frees the task's lane, though it never confirmed the start", async () => {
+    let starts = 0;
+    const program = scripted(
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+    );
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // The first start runs its turn to its end, and is never confirmed.
+          startTurn: (turn) => {
+            const started = session.startTurn(turn);
+            return starts++ === 0 ? new Promise<void>(() => {}) : started;
+          },
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await at.send("And then?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+  });
+
+  it("#2531: a session given a steer not yet confirmed runs no other turn, so a late refusal ends only its own", async () => {
+    const program = scripted(
+      [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }],
+      [{ type: "ask", id: "q2", kind: "question", prompt: "Which room?" }],
+    );
+    let refuse = (): void => {};
+    let opened = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        opened++;
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          // Refused only later, when the test says.
+          steerTurn: () =>
+            new Promise<void>((_, reject) => (refuse = () => reject(new Error("Not now.")))),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    const asked = async (count: number) =>
+      settle(async () => {
+        const { requests } = await snapshot(at.me, at.taskId);
+        expect(requests.filter((each) => each.status === "open")).toHaveLength(1);
+        expect(requests).toHaveLength(count);
+        return requests.at(-1)!;
+      });
+    await at.send("Plan the launch.");
+    const first = await asked(1);
+    await at.send("Also book the room.");
+    await settle(async () => {
+      const { messages } = await snapshot(at.me, at.taskId);
+      expect(messages.at(-1)).toMatchObject({ status: "steered" });
+    });
+    await new Promise((wait) => setTimeout(wait, 200));
+    expect(
+      await command(at.me, "request.answer", {
+        turnId: first.turnId,
+        requestId: "q1",
+        answer: { text: "Friday" },
+      }),
+    ).toMatchObject({ ok: true });
+    await settle(async () => expect((await at.turns())[0]).toMatchObject({ status: "finished" }));
+    await at.send("Next week too.");
+    await asked(2);
+    refuse();
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect((await at.turns()).at(-1)).toMatchObject({ status: "running" });
+    expect(opened).toBe(2);
+  });
+
+  it("#2531: a file the bot changed there shows by its name only, never as the file of that name at home", async () => {
+    const agent = scripted([
+      {
+        type: "work",
+        id: "w1",
+        kind: "file_change",
+        title: "Edit",
+        status: "completed",
+        changes: [{ path: "notes.md", kind: "changed" }],
+      },
+      { type: "say", pieces: ["Edited."] },
+    ]);
+    const at = await machineAndHome(agent);
+    writeFileSync(join(at.engineHome, "bots", at.botId, "notes.md"), "The home's own notes.");
+    await at.send("Edit the notes.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const listed = await ask(at.me, "read", "task.files", { taskId: at.taskId });
+    expect((listed.value as { files: unknown[] }).files).toMatchObject([
+      { name: "notes.md", outside: true, present: false, size: null },
+    ]);
+    const read = await ask(at.me, "read", "task.files.file", {
+      taskId: at.taskId,
+      path: "notes.md",
+    });
+    expect(read).toHaveProperty("refused");
+  });
+
+  it("#2531: an approval waits for the person there, and their answer reaches the machine", async () => {
+    const agent = scripted([
+      {
+        type: "ask",
+        id: "a1",
+        kind: "approval",
+        prompt: "Run the tests?",
+        options: [
+          { id: "allow", label: "Allow" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+      { type: "say", pieces: ["Ran them."] },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Check it.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
+        { id: "a1", kind: "approval", status: "open" },
+      ]),
+    );
+    // It waits for the person.
+    expect(await at.turns()).toMatchObject([{ status: "running" }]);
+    const [turn] = await at.turns();
+    const answered = await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "a1",
+      answer: { optionId: "allow" },
+    });
+    expect(answered).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Ran them." });
+  });
+
+  it("#2531: the bot's tools reach the home through the machine's loopback proxy", async () => {
+    const agent = scripted([
+      { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
+      { type: "say", pieces: ["Renamed."] },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(
+      expect.objectContaining({ id: at.botId, name: "Pip the Second" }),
+    );
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Renamed." });
+    // The machine's ticket for the call was swapped for the home's own: the call is the engine's.
+    expect(shown.items).toContainEqual(
+      expect.objectContaining({ id: "t1", engineTool: "rename_bot" }),
+    );
+  });
+
+  it("#2531: the proxy takes only its session's secret, by its own loopback host, while the turn it serves runs", async () => {
+    const agent = scripted([
+      { type: "ask", id: "q1", kind: "question", prompt: "Which day?" },
+      { type: "say", pieces: ["Done."] },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const server = agent.opened[0]!.toolServer!;
+    const url = new URL(server.url);
+    expect(url.hostname).toBe("127.0.0.1");
+    // Nothing answers at the same port on this computer's other addresses.
+    const outside = Object.values(networkInterfaces())
+      .flat()
+      .filter((each) => each !== undefined && !each.internal && each.family === "IPv4");
+    for (const { address } of outside.slice(0, 1) as { address: string }[]) {
+      await expect(
+        fetch(`http://${address}:${url.port}/mcp`, { method: "POST" }),
+      ).rejects.toThrow();
+    }
+    const initialize = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "0" },
+      },
+    });
+    const post = (token: string, headers: Record<string, string> = {}, body = initialize) =>
+      fetch(server.url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+          ...headers,
+        },
+        body,
+      }).then((response) => response.status);
+    expect(await post(server.bearerToken)).toBe(200);
+    expect(await post(`${server.bearerToken}x`)).toBe(401);
+    expect(await post(server.bearerToken, { origin: "http://example.invalid" })).toBe(401);
+    // A name that only resolves to loopback now, as a page rebinding its own name would ask.
+    const asHost = (host: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const headers = {
+          host,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${server.bearerToken}`,
+        };
+        const asked = request(server.url, { method: "POST", headers }, (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        });
+        asked.on("error", reject);
+        asked.end(initialize);
+      });
+    expect(await asHost(`rebound.example.invalid:${url.port}`)).toBe(401);
+    // The secret is the machine's own: the home neither keeps nor sees it.
+    expect(kept(at.engineHome).some((bytes) => bytes.includes(server.bearerToken))).toBe(false);
+
+    const [turn] = await at.turns();
+    await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { text: "Friday" },
+    });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // No turn runs now, so no tool is called, whatever the secret. Starting the tool server and
+    // listing its tools are still taken, as a program does while it opens a conversation.
+    const call = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "rename_bot", arguments: { name: "Between" } },
+    });
+    await settle(async () => expect(await post(server.bearerToken, {}, call)).toBe(403));
+    expect(await post(server.bearerToken)).toBe(200);
+    const list = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    expect(await post(server.bearerToken, {}, list)).toBe(200);
+    // Neither is a call hidden in a batch with them.
+    expect(await post(server.bearerToken, {}, `[${list},${call}]`)).toBe(403);
+  });
+
+  it("#2531: the proxy's secret goes to the machine's program to hide, and never home, even when the program says it", async () => {
+    const programs: ScriptedAgent[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: (input) => {
+        const said = `Told ${input.toolServer!.bearerToken}`;
+        const program = new ScriptedAgent({ turns: [[{ type: "say", pieces: [said] }]] });
+        programs.push(program);
+        return program.openSession(input);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Say it.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const given = programs[0]!.opened[0]!;
+    const secret = given.toolServer!.bearerToken;
+    expect(given.secrets).toContain(secret);
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Told [hidden]" });
+    expect(kept(at.engineHome).some((bytes) => bytes.includes(secret))).toBe(false);
+  });
+
+  it("#2531: a program that can't start there is told home in a fixed line, never in its own words", async () => {
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new Error(`${MACHINE_ENV.HOME}/.codex/auth.json can't be read`);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: COULD_NOT_START },
+      ]),
+    );
+    for (const bytes of kept(at.engineHome)) expect(bytes).not.toContain(MACHINE_ENV.HOME);
+  });
+
+  it("#2531: a session there is told only of the bots its bot can message", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const made = async (name: string) =>
+      (
+        (await command(at.me, "bot.create", { name, job: "Helps.", agent: "codex" }))
+          .made as string[]
+      )[0]!;
+    const ada = await made("Ada");
+    await made("Otto");
+    const closed = await command(at.me, "bot.update", { botId: ada, closedTo: [at.botId] });
+    expect(closed).toMatchObject({ ok: true });
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const card = agent.opened[0]!.engineToolCard!;
+    expect(card("message_bot", { bot: "Otto", message: "Hi" })).toContain("Otto");
+    expect(card("message_bot", { bot: "Ada", message: "Hi" })).toBeUndefined();
+    expect(card("message_bot", { bot: "Pip", message: "Hi" })).toBeUndefined();
+  });
+
+  it("#2531: a conversation made there doesn't go on once the bot works at home", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["There."] }]],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const removed = await ask(at.me, "call", "machine.remove", { machineId: at.machineId });
+    expect(removed.refused).toBeUndefined();
+    const chosen = { botId: at.botId, subscription: "codex" };
+    expect(await command(at.me, "bot.update", chosen)).toMatchObject({ ok: true });
+    expect(await at.send("Two.")).toMatchObject({ ok: true });
+    await settle(() => expect(at.atHome).toHaveLength(1));
+    expect(at.atHome[0]!.resumeSessionId).toBeUndefined();
+  });
+
+  it("#2531: a task moved onto a machine hands its conversation so far to the new conversation there", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["There."] }]],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent, undefined, async (me, taskId) => {
+      await command(me, "message.send", { taskId, text: "Remember the launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, taskId)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    // A new conversation there, never the home's resumed.
+    expect(agent.opened[0]).not.toHaveProperty("resumeSessionId");
+    const prompt = agent.prompts[0]!;
+    const said = ["Remember the launch is on Friday.", "At home"].map((text) =>
+      prompt.indexOf(text),
+    );
+    expect(said.every((at) => at >= 0)).toBe(true);
+    expect(said[0]).toBeLessThan(said[1]!);
+    // The person's newest message last.
+    expect(prompt.endsWith("When is the launch?")).toBe(true);
+    const lines = (await snapshot(at.me, at.taskId)).messages
+      .filter((message) => message.role === "system")
+      .map((message) => message.text);
+    expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#2531: the bot's rules go with its session, for the machine's own program to hold", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Held."] }]);
+    const at = await machineAndHome(agent);
+    const rules = { deny: ["shell"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules })).toMatchObject({
+      ok: true,
+    });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]!.rules).toEqual(rules);
+  });
+
+  it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
+    const program = scripted([
+      { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
+      { type: "say", pieces: ["Tried."] },
+    ]);
+    // A program there that never holds the rules it is given.
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: ({ rules: _rules, ...rest }) => program.openSession(rest),
+    };
+    const at = await machineAndHome(agent);
+    const rules = { deny: ["mcp__clawtrate"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules })).toMatchObject({
+      ok: true,
+    });
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(expect.objectContaining({ id: at.botId, name: "Pip" }));
+    expect((await snapshot(at.me, at.taskId)).items).toContainEqual(
+      expect.objectContaining({ id: "t1", status: "failed" }),
+    );
+  });
+
+  it("#2531: a bot there is handed no file from its folder at home, by a tool or by a link in its reply", async () => {
+    const agent = scripted([
+      { type: "tool", id: "t1", tool: "send_file", input: { path: "notes.txt" } },
+      { type: "say", pieces: ["Here are [the notes](notes.txt)."] },
+    ]);
+    const at = await machineAndHome(agent);
+    const folder = join(at.engineHome, "bots", at.botId);
+    writeFileSync(join(folder, "notes.txt"), "The home's notes, not the machine's.");
+    await at.send("Send me the notes.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.items).toContainEqual(expect.objectContaining({ id: "t1", status: "failed" }));
+    expect(shown.messages.filter((message) => message.file !== null)).toEqual([]);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Here are [the notes](notes.txt)." });
+    const context = {
+      botsRoot: join(at.engineHome, "bots"),
+      botId: at.botId,
+      elsewhere: true as const,
+    };
+    expect(() => botFile(context, "notes.txt", 1024)).toThrow(FILES_ELSEWHERE);
+  });
+
+  it("#2531: a turn there is given the bot's AGENTS.md, which its folder there has no copy of", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const own = "Sign every reply as Pip from the spare laptop.";
+    writeFileSync(join(at.engineHome, "bots", at.botId, "AGENTS.md"), own);
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]!.instructions).toContain(own);
+  });
+
+  it("#2531: runs only on the subscription it was sent for, which the machine must have: the home picks none", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Never"] }]);
+    const at = await machineAndHome(agent, "subscription_chosen = 1, subscription = 'codex-work'");
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", subscriptionId: "codex-work", failureMessage: NO_SUCH_SUBSCRIPTION },
+      ]),
+    );
+    expect(agent.opened).toEqual([]);
+    expect(at.atHome).toEqual([]);
+  });
+
+  it("#2531: the machine's own subscription's limits and usage mark none of the home's", async () => {
+    const agent = scripted([
+      { type: "limits", limits: { windows: [{ id: "five-hour", usedPercent: 100 }] } },
+      { type: "end", outcome: "failed", failure: { kind: "usage_limit" } },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.subscriptions).toContainEqual(
+      expect.objectContaining({ id: "codex", limits: null, out: null }),
+    );
+  });
+
+  it("#2531: nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
+    const agent = scripted(
+      [{ type: "say", pieces: ["First"] }],
+      [{ type: "say", pieces: ["Never"] }],
+    );
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    setWork(at.work, { on: false });
+    // The session the home keeps for the task is refused a turn.
+    await at.send("Two.");
+    await settle(async () =>
+      expect((await at.turns()).at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: SWITCH_OFF,
+      }),
+    );
+    expect(agent.started).toHaveLength(1);
+    expect(at.atHome).toEqual([]);
+  });
+
+  it("#2531: a turn sent while the machine leaves ends in the words of a machine gone", async () => {
+    const agent = scripted(
+      [{ type: "say", pieces: ["First"] }],
+      [{ type: "say", pieces: ["Never"] }],
+    );
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // Left here, the home not told yet: the machine tells it as the next turn comes.
+    const file = join(at.work, JOINED_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+    await at.send("Two.");
+    await settle(async () =>
+      expect((await at.turns()).at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: MACHINE_GONE,
+      }),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2531: a machine that loses its home ends the turn it ran for it", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return session;
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    expect(ended).toEqual([]);
+    await at.running.close();
+    await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: only a machine's own session sends `work` frames", async () => {
+    const at = await machineAndHome(scripted());
+    at.me.send({ t: "work", body: { kind: "agents", agents: {} } });
+    expect(await at.me.next()).toEqual({ t: "refused", reason: "credential" });
+    // A device that paired with the home is refused the same.
+    const code = await ask(await owner(at.running.port), "call", "device.code.create");
+    const device = await connect(at.running.port);
+    device.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: (code.value as { code: string }).code, name: "Ada's phone" },
+    });
+    expect(await device.next()).toMatchObject({ t: "welcome" });
+    device.send({ t: "work", body: { kind: "agents", agents: {} } });
+    expect(await until(device, (frame) => frame.t === "refused")).toEqual({
+      t: "refused",
+      reason: "credential",
+    });
+  });
+});
+
+describe("the home's remote adapter", () => {
+  /** A hub linked to one machine, with every frame it sent kept. */
+  const linked = (hub = createMachineHub({ names: () => [{ id: "otto", name: "Otto" }] })) => {
+    const sent: Payload[] = [];
+    const link = hub.link("machine-1", (body) => sent.push(body));
+    link.receive({ kind: "agents", agents: { codex: CODEX_THERE } });
+    const adapter = hub.adapter("machine-1", {
+      botId: "pip",
+      agent: "codex",
+      subscription: "codex",
+    })!;
+    return { hub, sent, link, adapter };
+  };
+  /** A session opened there, with each event it heard kept, and its turns and tool requests. */
+  const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
+    const at = linked(hub);
+    const opening = at.adapter.openSession({ ...input, ...more });
+    const sid = at.sent[0]!.sid as string;
+    at.link.receive({ kind: "answer", id: at.sent[0]!.id, ok: true });
+    const session = await opening;
+    const seen: AgentEvent[] = [];
+    session.subscribe((event) => seen.push(event));
+    const start = async (turnId: string) => {
+      const starting = session.startTurn({ turnId, text: "Hi", files: [] });
+      at.link.receive({ kind: "answer", id: at.sent.at(-1)!.id, ok: true });
+      await starting;
+    };
+    const event = (body: object) => at.link.receive({ kind: "event", sid, event: body });
+    const tool = (id: string, turnId: string | undefined, body: string) =>
+      at.link.receive({ kind: "tool", id, sid, ...(turnId && { turnId }), headers: {}, body });
+    const answered = (id: string) =>
+      settle(() => {
+        const answer = at.sent.find((body) => body.kind === "tool.answer" && body.id === id);
+        expect(answer).toBeDefined();
+        return answer!;
+      });
+    return { ...at, sid, session, seen, start, event, tool, answered };
+  };
+  const input: OpenSessionInput = {
+    cwd: "/home-engine/bots/pip",
+    instructions: "You are Pip.",
+    env: { HOME_ONLY: "home-secret-value" },
+    home: "/home-engine/subscriptions/codex-work",
+    toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "home-token-value" },
+    secrets: ["home-token-value"],
+    filesFolder: "/home-engine/task-files/t1",
+    engineToolCard: () => "card",
+    model: "gpt",
+  };
+
+  it("#2531: sends the machine no folder, environment, program home or token of the home's", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const [open] = sent;
+    expect(Object.keys(open!).sort()).toEqual(
+      [
+        "agent",
+        "botId",
+        "id",
+        "instructions",
+        "kind",
+        "model",
+        "names",
+        "sid",
+        "subscription",
+      ].sort(),
+    );
+    const text = JSON.stringify(open);
+    for (const value of ["/home-engine", "home-secret-value", "home-token-value"]) {
+      expect(text).not.toContain(value);
+    }
+    link.receive({ kind: "answer", id: open!.id, ok: true });
+    const session = await opening;
+    await expect(
+      session.startTurn({
+        turnId: "t1",
+        text: "Hi",
+        files: [{ path: "/home-engine/task-files/t1/a.txt" }],
+      }),
+    ).rejects.toThrow(NO_FILES_THERE);
+  });
+
+  it("#2531: answers a tool request only for a session it opened there, in the turn it runs", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const session = await opening;
+    const seen: AgentEvent[] = [];
+    session.subscribe((event) => seen.push(event));
+    const answered = (id: string) =>
+      sent.find((body) => body.kind === "tool.answer" && body.id === id);
+    link.receive({
+      kind: "tool",
+      id: "x1",
+      sid: "not-opened",
+      turnId: "t1",
+      headers: {},
+      body: "{}",
+    });
+    link.receive({ kind: "tool", id: "x2", sid: open.sid, turnId: "t1", headers: {}, body: "{}" });
+    await settle(() => {
+      expect(answered("x1")).toMatchObject({ status: 401 });
+      expect(answered("x2")).toMatchObject({ status: 403 });
+    });
+    // An event for a session it didn't open is dropped, and one that doesn't fit too.
+    link.receive({
+      kind: "event",
+      sid: "not-opened",
+      event: { type: "turn_started", turnId: "t1" },
+    });
+    link.receive({ kind: "event", sid: open.sid, event: { type: "message", turnId: 1 } });
+    link.receive({ kind: "event", sid: open.sid, event: { type: "turn_started", turnId: "t2" } });
+    expect(seen).toEqual([
+      { type: "session", status: "starting" },
+      { type: "turn_started", turnId: "t2" },
+    ]);
+  });
+
+  it("#2531: keeps what a machine says outside a turn small: one conversation a session, short names, few reports a minute", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const session = await opening;
+    const seen: AgentEvent[] = [];
+    session.subscribe((event) => seen.push(event));
+    const event = (body: object) => link.receive({ kind: "event", sid: open.sid, event: body });
+    const long = "n".repeat(NAME_CHARS + 1);
+    event({ type: "session", status: "ready", agentSessionId: long });
+    event({ type: "session", status: "ready", agentSessionId: "first" });
+    event({ type: "session", status: "ready", agentSessionId: "second", model: "gpt" });
+    event({ type: "commands", commands: [{ name: long, kind: "command" }] });
+    event({ type: "notice", notice: { kind: "tool_server_failed", name: long } });
+    for (let n = 0; n <= OUTSIDE_A_TURN_A_MINUTE; n += 1) {
+      event({ type: "notice", notice: { kind: "tool_server_failed", name: `server-${n}` } });
+    }
+    expect(seen.slice(1, 3)).toEqual([
+      { type: "session", status: "ready", agentSessionId: "first" },
+      { type: "session", status: "ready", model: "gpt" },
+    ]);
+    expect(seen.some((each) => each.type === "commands")).toBe(false);
+    const named = seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []));
+    expect(named).toEqual(
+      Array.from({ length: OUTSIDE_A_TURN_A_MINUTE }, (_, n) => ({
+        kind: "tool_server_failed",
+        name: `server-${n}`,
+      })),
+    );
+  });
+
+  it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {
+    const { hub, sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    link.receive({ kind: "answer", id: sent[0]!.id, ok: true });
+    const session = await opening;
+    const seen: string[] = [];
+    session.subscribe((event) => event.type === "session" && seen.push(event.status));
+    expect(hub.linked("machine-1")).toBe(true);
+    link.close();
+    expect(seen.at(-1)).toBe("closed");
+    expect(hub.linked("machine-1")).toBe(false);
+    expect(
+      hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" }),
+    ).toBeUndefined();
+  });
+  it("#2531: runs no turn on a machine until it says what its agents can do, and a call it never answers fails plainly", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const sent: Payload[] = [];
+    const link = hub.link("machine-1", (body) => sent.push(body));
+    const asked = { botId: "pip", agent: "codex", subscription: "codex" };
+    expect(hub.linked("machine-1")).toBe(false);
+    expect(hub.adapter("machine-1", asked)).toBeUndefined();
+    link.receive({ kind: "agents", agents: { codex: CODEX_THERE } });
+    expect(hub.linked("machine-1")).toBe(true);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const opening = hub.adapter("machine-1", asked)!.openSession(input);
+    const failed = expect(opening).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await failed;
+  });
+
+  it("#2531: a tool call ends with the turn it was made in, and between turns only starting and listing the tools reach the home", async () => {
+    const endpoint = await standInEndpoint(true);
+    const at = await opened({ toolServer: { url: endpoint.url, bearerToken: "home-token-value" } });
+    const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const use = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "rename_bot", arguments: { name: "Otto" } },
+    });
+    at.tool("x1", undefined, list);
+    at.tool("x2", undefined, use);
+    expect(await at.answered("x1")).toMatchObject({ status: 200 });
+    expect(await at.answered("x2")).toMatchObject({ status: 403 });
+    await at.start("t1");
+    at.tool("x3", "t1", use);
+    await settle(() => expect(endpoint.bodies).toEqual([list, use]));
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    expect(await at.answered("x3")).toMatchObject({ status: 502 });
+    at.tool("x4", "t1", use);
+    expect(await at.answered("x4")).toMatchObject({ status: 403 });
+    expect(endpoint.bodies).toEqual([list, use]);
+  });
+
+  it("#2531: an approval from a machine carries only what its program can say, never the engine's own consent or install", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    const request = { type: "request", turnId: "t1", kind: "approval", options, status: "open" };
+    at.event({
+      ...request,
+      id: "r1",
+      prompt: "Run ls?",
+      action: {
+        kind: "access",
+        command: "ls",
+        computer: "consent",
+        installClawtrate: true,
+        macAccess: "granted",
+        reinstallFor: "pip",
+      },
+    });
+    const asked = at.seen.flatMap((each) => (each.type === "request" ? [each] : []));
+    expect(asked.map((each) => each.action)).toEqual([{ kind: "access", command: "ls" }]);
+  });
+
+  it("#2531: keeps what a machine says in a turn bounded: cut prompts, titles and details, options of an id and a label", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = (n: number) =>
+      Array.from({ length: n }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
+    const request = { type: "request", turnId: "t1", kind: "question", status: "open" };
+    const long = "p".repeat(LINE_CHARS * 2);
+    at.event({ ...request, id: "r2", prompt: long, options: options(16) });
+    const item = { type: "work_item", turnId: "t1", kind: "command", status: "running" };
+    at.event({ ...item, id: "i1", title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
+    // An option is its id and label, whatever else the machine puts in it.
+    const extra = { id: "o1", label: "Choose", style: "danger", extra: "x".repeat(LINE_CHARS) };
+    at.event({ ...request, id: "r3", prompt: "Which?", options: [extra] });
+    const kept = at.seen.filter((each) => each.type === "request" || each.type === "work_item");
+    expect(kept).toMatchObject([
+      { id: "r2", prompt: "p".repeat(LINE_CHARS) },
+      { id: "i1", title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
+      { id: "r3" },
+    ]);
+    expect((kept[2] as { options: unknown }).options).toEqual([{ id: "o1", label: "Choose" }]);
+  });
+
+  it("#2531: a machine's reports outside a turn count by machine, whichever of its sockets they come on", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const first = await opened({}, hub);
+    for (let n = 0; n < OUTSIDE_A_TURN_A_MINUTE; n += 1) {
+      first.event({ type: "notice", notice: { kind: "tool_server_failed", name: `server-${n}` } });
+    }
+    const again = await opened({}, hub);
+    again.event({ type: "notice", notice: { kind: "tool_server_failed", name: "one-more" } });
+    expect(again.seen.some((each) => each.type === "notice")).toBe(false);
+  });
+
+  it("#2531: swaps only the ticket in a tool call, and leaves the rest of the call as the program wrote it", async () => {
+    const endpoint = await standInEndpoint();
+    const ours = "home-ticket-0123456789";
+    const toolServer = {
+      url: endpoint.url,
+      bearerToken: "home-token-value",
+      ticket: () => ours,
+    };
+    const at = await opened({ toolServer });
+    await at.start("t1");
+    const theirs = "machine-ticket-0123456789";
+    at.link.receive({ kind: "ticket", sid: at.sid, ticket: theirs, turnId: "t1", itemId: "c1" });
+    const params = {
+      name: "rename_bot",
+      arguments: { name: theirs, [ENGINE_TICKET_ARGUMENT]: theirs },
+      _meta: { note: theirs },
+    };
+    at.tool("x1", "t1", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }));
+    expect(await at.answered("x1")).toMatchObject({ status: 200 });
+    expect(JSON.parse(endpoint.bodies[0]!)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "rename_bot",
+        arguments: { name: theirs, [ENGINE_TICKET_ARGUMENT]: ours },
+        _meta: { note: theirs },
+      },
+    });
+  });
+
+  it("#2531: takes one new conversation after the program says the one it resumed is gone, and no more", async () => {
+    const at = await opened();
+    at.event({ type: "session", status: "ready", agentSessionId: "first" });
+    at.event({
+      type: "session",
+      status: "ready",
+      agentSessionId: "second",
+      conversationGone: true,
+    });
+    at.event({ type: "session", status: "ready", agentSessionId: "third", conversationGone: true });
+    const said = at.seen.flatMap((each) =>
+      each.type === "session" && each.agentSessionId !== undefined ? [each.agentSessionId] : [],
+    );
+    expect(said).toEqual(["first", "second"]);
+  });
+  it("#2531: an approval shows whole or not at all: one too long to show ends its turn, and nothing approves part of it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    const request = { type: "request", turnId: "t1", kind: "approval", options, status: "open" };
+    const longer = "x".repeat(LINE_CHARS + 1);
+    at.event({
+      ...request,
+      id: "r1",
+      prompt: longer,
+      action: { kind: "command", command: longer },
+    });
+    const asked = at.seen.flatMap((each) => (each.type === "request" ? [each] : []));
+    expect(asked).toMatchObject([{ id: "r1", prompt: longer, action: { command: longer } }]);
+    const tooLong = "y".repeat(APPROVAL_CHARS + 1);
+    at.event({
+      ...request,
+      id: "r2",
+      prompt: "Run it?",
+      action: { kind: "command", command: tooLong },
+    });
+    expect(at.seen.filter((each) => each.type === "request")).toHaveLength(1);
+    expect(at.seen.at(-2)).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: ASK_UNSHOWN },
+    });
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
+    const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
+    for (const options of [
+      [{ id: "x".repeat(NAME_CHARS + 1), label: "Yes" }],
+      [{ id: "yes", label: "y".repeat(LINE_CHARS + 1) }],
+      many,
+    ]) {
+      const at = await opened();
+      await at.start("t1");
+      at.event({
+        type: "request",
+        turnId: "t1",
+        id: "q1",
+        kind: "question",
+        options,
+        status: "open",
+        prompt: "Which one?",
+      });
+      expect(at.seen.slice(-2)).toEqual([
+        {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASK_UNSHOWN },
+        },
+        { type: "session", status: "closed" },
+      ]);
+      expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+    }
+  });
+
+  it("#2531: a turn the machine says finished, never having said it took its start, fails", async () => {
+    const at = await opened();
+    void at.session.startTurn({ turnId: "t1", text: "Hi", files: [] }).catch(() => {});
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    expect(at.seen.at(-1)).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: NEVER_STARTED },
+    });
+    // Said it started: its end is taken as it says.
+    await at.start("t2");
+    at.event({ type: "turn_ended", turnId: "t2", outcome: "finished" });
+    expect(at.seen.at(-1)).toEqual({ type: "turn_ended", turnId: "t2", outcome: "finished" });
+  });
+
+  it("#2531: a turn whose start was answered and that ended in the same moment finishes", async () => {
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    at.link.receive({ kind: "answer", id: at.sent.at(-1)!.id, ok: true });
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    await starting;
+    expect(at.seen.at(-1)).toEqual({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+  });
+
+  it("#2531: sends no start for a session already closed", async () => {
+    const at = await opened();
+    void at.session.close();
+    const sent = at.sent.length;
+    await expect(at.session.startTurn({ turnId: "t1", text: "Hi", files: [] })).rejects.toThrow(
+      SESSION_CLOSED,
+    );
+    expect(at.sent.slice(sent)).toEqual([]);
+  });
+
+  it("#2531: a start the machine ran to its end is taken, though its answer never came", async () => {
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    at.event({ type: "turn_started", turnId: "t1" });
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    await expect(starting).resolves.toBeUndefined();
+  });
+
+  it("#2531: a session's calls the machine hasn't answered end when the session closes", async () => {
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    const stopping = at.session.interruptTurn();
+    const ended = Promise.all([
+      expect(starting).rejects.toThrow(SESSION_CLOSED),
+      expect(stopping).rejects.toThrow(SESSION_CLOSED),
+    ]);
+    void at.session.close();
+    await ended;
+    // The machine still hears it is closed.
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a Stop the machine never answers leaves the turn's end to the runner, in its own words", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const at = await opened();
+    await at.start("t1");
+    const stopping = at.session.interruptTurn();
+    const failed = expect(stopping).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await failed;
+    expect(at.seen.some((each) => each.type === "session" && each.status === "closed")).toBe(false);
+  });
+
+  it("#2531: an approval too long to show closes its session, there as here, and it runs nothing more", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "r1",
+      kind: "approval",
+      options,
+      status: "open",
+      prompt: "Run it?",
+      action: { kind: "command", command: "y".repeat(APPROVAL_CHARS + 1) },
+    });
+    expect(at.seen.slice(-2)).toEqual([
+      expect.objectContaining({ type: "turn_ended", turnId: "t1" }),
+      { type: "session", status: "closed" },
+    ]);
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a session whose open or start the machine never answers is closed there, even if it opens late", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const failed = expect(opening).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await failed;
+    const open = sent[0]!;
+    const closes = () =>
+      sent.filter((body) => body.kind === "call" && body.call === "close" && body.sid === open.sid);
+    expect(closes()).toHaveLength(1);
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    expect(closes()).toHaveLength(2);
+
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    const unstarted = expect(starting).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await unstarted;
+    expect(at.seen.at(-1)).toEqual({ type: "session", status: "closed" });
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+});
+
+describe("a machine's own checks, whatever its home asks", () => {
+  it("#2531: takes each session's id once, and at most its limit of sessions, closing the oldest that runs no turn to make room", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent);
+    const first = at.open("s1");
+    const again = at.open("s1");
+    expect(await first()).toMatchObject({ ok: true });
+    expect(await again()).toMatchObject({ ok: false });
+    expect(agent.opened).toHaveLength(1);
+    const sids = Array.from({ length: MAX_SESSIONS - 1 }, (_, n) => `more-${n}`);
+    const answers = await Promise.all(sids.map((sid) => at.open(sid)()));
+    expect(answers.every((answer) => answer.ok === true)).toBe(true);
+    // Each of the newer ones runs a turn; s1, the oldest, runs none, and goes for the next.
+    for (const sid of sids) {
+      const started = await at.call(sid, "start", { turnId: `t-${sid}`, text: "Hi", files: [] });
+      expect(started).toMatchObject({ ok: true });
+    }
+    expect(await at.open("one-more")()).toMatchObject({ ok: true });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: { type: "session", status: "closed" },
+      }),
+    );
+    // Every one runs a turn or is still new: one past the limit is refused.
+    await at.call("one-more", "start", { turnId: "t-one-more", text: "Hi", files: [] });
+    expect(await at.open("too-many")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    expect(agent.opened).toHaveLength(MAX_SESSIONS + 1);
+  });
+
+  it("#2531: a home this computer left runs and opens nothing more here, though no watcher saw it leave", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Done."] }]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const file = join(at.work, JOINED_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    // Left, not yet confirmed: the link stays only to say so.
+    writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+    const input = { turnId: "t1", text: "Hi", files: [] };
+    at.say({ kind: "call", id: "leaving-start", sid: "s1", call: "start", input });
+    await settle(() => expect(at.told).toContain("leave"));
+    expect(agent.started).toEqual([]);
+    // Confirmed, and another home joined: the former home's link is no longer this computer's.
+    const other = { address: "ws://127.0.0.1:1", engineId: OTHER_ENGINE, ...SESSION };
+    writeFileSync(file, JSON.stringify({ ...other, id: "00000000-0000-4000-8000-000000000002" }), {
+      mode: 0o600,
+    });
+    void at.open("s2");
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(agent.opened).toHaveLength(1);
+  });
+
+  it("#2531: a home this computer left gets no tool answer through, after a Leave and a Join", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent, {}, undefined, true);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const asking = proxyCall(agent.opened[0]!.toolServer!).catch(() => 0);
+    const asked = await settle(() => {
+      const tool = at.heard.find((body) => body.kind === "tool");
+      expect(tool).toBeDefined();
+      return tool!;
+    });
+    leaveThenJoin(at.work);
+    at.say({ kind: "tool.answer", id: asked.id, status: 200, body: "taken" });
+    expect(await asking).not.toBe(200);
+    await settle(() => expect(at.ends).toHaveLength(1));
+  });
+
+  it("#2531: a home this computer left is sent nothing more, after a Leave and a Join", async () => {
+    let later = (): void => {};
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Later."] },
+        ],
+      ],
+      capabilities: { canSteer: true, permissionModes: [...MODES] },
+      clock: { sleep: () => new Promise<void>((resolve) => (later = resolve)) },
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const before = at.heard.length;
+    leaveThenJoin(at.work);
+    later();
+    // What the turn says after it is never sent, and the link ends.
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(JSON.stringify(at.heard.slice(before))).not.toContain("Later.");
+  });
+
+  it("#2531: an open waiting on Codex's tool servers starts no program for a home left meanwhile", async () => {
+    let listed: (() => void) | undefined;
+    const launches: unknown[] = [];
+    const startProgram: StartProgram = () => ({
+      ended: new Promise((resolve) => (listed = () => resolve({ code: 0, stdout: "[]" }))),
+      stop: () => {},
+    });
+    const codex = new CodexAdapter({
+      version: "0.0.0",
+      codexPath: "/nonexistent/codex",
+      startProgram,
+      start(launch) {
+        launches.push(launch);
+        throw new Error("Not started here.");
+      },
+    });
+    const at = await machineAndFakeHome(codex);
+    // A rule about a tool server has Codex's list read before its program starts.
+    const opening = at.open("s1", { rules: { deny: ["mcp__github"] } });
+    await settle(() => expect(listed).toBeDefined());
+    leaveThenJoin(at.work);
+    listed!();
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(launches).toEqual([]);
+    void opening;
+  });
+
+  it("#2531: a machine switched off sends nothing more of its sessions, though no watcher saw it", async () => {
+    let later = (): void => {};
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Later."] },
+        ],
+      ],
+      capabilities: { canSteer: true, permissionModes: [...MODES] },
+      clock: { sleep: () => new Promise<void>((resolve) => (later = resolve)) },
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const before = at.heard.length;
+    setWork(at.work, { on: false });
+    later();
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(JSON.stringify(at.heard.slice(before))).not.toContain("Later.");
+  });
+
+  it("#2531: a machine switched off takes no tool answer through, though no watcher saw it", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent, {}, undefined, true);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const asking = proxyCall(agent.opened[0]!.toolServer!).catch(() => 0);
+    const asked = await settle(() => {
+      const tool = at.heard.find((body) => body.kind === "tool");
+      expect(tool).toBeDefined();
+      return tool!;
+    });
+    setWork(at.work, { on: false });
+    at.say({ kind: "tool.answer", id: asked.id, status: 200, body: "taken" });
+    expect(await asking).not.toBe(200);
+  });
+
+  it("#2531: a session past a lowered limit sends no tool request, though no watcher saw it", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent);
+    const opened = at.open("s1", { names: [], permissionMode: "full-access" });
+    expect(await opened()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    setWork(at.work, { limit: "read-only" });
+    expect(await proxyCall(agent.opened[0]!.toolServer!).catch(() => 0)).not.toBe(200);
+    expect(at.heard.filter((body) => body.kind === "tool")).toEqual([]);
+  });
+
+  it.each([
+    [
+      "its link closes",
+      async (at: { socket: () => WebSocket; told: string[] }) => {
+        at.socket().close();
+        // Dialled again: the machine has seen its link end.
+        await settle(() => expect(at.told.filter((t) => t === "hello")).toHaveLength(2));
+      },
+    ],
+    [
+      "its limit drops below its mode",
+      (at: { work: string }) => setWork(at.work, { limit: "read-only" }),
+    ],
+  ])(
+    "#2531: an open waiting on Codex's tool servers starts no program once %s",
+    async (_, change) => {
+      let listed: (() => void) | undefined;
+      const launches: unknown[] = [];
+      let settled = 0;
+      const codex = new CodexAdapter({
+        version: "0.0.0",
+        codexPath: "/nonexistent/codex",
+        startProgram: () => ({
+          ended: new Promise((resolve) => (listed = () => resolve({ code: 0, stdout: "[]" }))),
+          stop: () => {},
+        }),
+        start(launch) {
+          launches.push(launch);
+          throw new Error("Not started here.");
+        },
+      });
+      const agent: AgentAdapter = {
+        kind: "codex",
+        capabilities: () => codex.capabilities(),
+        openSession: (input) => {
+          const opening = codex.openSession(input);
+          void opening.catch(() => {}).finally(() => (settled += 1));
+          return opening;
+        },
+      };
+      const at = await machineAndFakeHome(agent);
+      void at.open("s1", { rules: { deny: ["mcp__github"] }, permissionMode: "full-access" });
+      await settle(() => expect(listed).toBeDefined());
+      await change(at as never);
+      listed!();
+      await settle(() => expect(settled).toBe(1));
+      expect(launches).toEqual([]);
+    },
+  );
+
+  it("#2531: a refusal on a link of a home left forgets only that home, though the next has the same session id", async () => {
+    const next = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise((resolve) => next.once("listening", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => next.close(() => resolve())));
+    let dialled = 0;
+    next.on("connection", (each) => {
+      dialled += 1;
+      each.terminate();
+    });
+    const at = await machineAndFakeHome(scripted());
+    const { port } = next.address() as AddressInfo;
+    leaveThenJoin(at.work, `ws://127.0.0.1:${port}`, SESSION.id);
+    // The home left ends the session it knew, named by its own engine id.
+    const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    at.socket().close();
+    await settle(() => expect(dialled).toBeGreaterThan(0));
+    expect(readWork(at.work).home).toMatchObject({ engineId: OTHER_ENGINE, id: SESSION.id });
+  });
+
+  it("#2531: takes a session's id once though both asks for it wait on an idle close", async () => {
+    const program = scripted();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let slow = true;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        // The idle ones end at once, and say so only when the test says.
+        const held = slow;
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          close: () => {
+            const closing = session.close();
+            return held ? gate.then(() => closing) : closing;
+          },
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    for (let n = 0; n < MAX_SESSIONS; n++) {
+      expect(await at.open(`idle-${n}`)()).toMatchObject({ ok: true });
+    }
+    slow = false;
+    // Each ask for "again" makes room by closing an idle one, and waits on it.
+    const first = at.open("again");
+    expect(await at.open("filler")()).toMatchObject({ ok: true });
+    const second = at.open("again");
+    // A place frees meanwhile.
+    expect(await at.call("filler", "close")).toMatchObject({ ok: true });
+    release();
+    const answers = [await first(), await second()];
+    expect(answers.map((answer) => answer.ok).sort()).toEqual([false, true]);
+    expect(program.opened).toHaveLength(MAX_SESSIONS + 2);
+  });
+
+  it("#2531: a start refused late leaves the next turn's tool calls and place alone", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    let refuse = (): void => {};
+    let starts = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // The first start is refused only after the next has begun.
+          startTurn: (turn) =>
+            starts++ === 0
+              ? new Promise<void>((_, reject) => (refuse = () => reject(new Error("Not now."))))
+              : session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const server = program.opened[0]!.toolServer!;
+    const late = at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
+    await settle(() => expect(starts).toBe(1));
+    expect(await at.call("s1", "start", { turnId: "t2", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    refuse();
+    expect(await late).toMatchObject({ ok: false });
+    // A call of t2's still goes home.
+    void proxyCall(server).catch(() => {});
+    await settle(() =>
+      expect(at.heard).toContainEqual(expect.objectContaining({ kind: "tool", sid: "s1" })),
+    );
+  });
+
+  it("#2531: carries on only a conversation one of its own sessions reported for that bot", async () => {
+    const agent = new ScriptedAgent({
+      turns: [],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true },
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { resumeSessionId: "someone-elses" })()).toMatchObject({ ok: true });
+    expect(agent.opened[0]!.resumeSessionId).toBeUndefined();
+    await settle(() =>
+      expect(readFileSync(join(at.work, CONVERSATIONS_FILE), "utf8")).toContain(
+        "conversation-there",
+      ),
+    );
+    const resumed = at.open("s2", { resumeSessionId: "conversation-there" });
+    expect(await resumed()).toMatchObject({ ok: true });
+    expect(agent.opened[1]!.resumeSessionId).toBe("conversation-there");
+    // Not another bot's.
+    const ada = at.open("s3", { botId: "ada", resumeSessionId: "conversation-there" });
+    expect(await ada()).toMatchObject({ ok: true });
+    expect(agent.opened[2]!.resumeSessionId).toBeUndefined();
+  });
+
+  it("#2531: its proxy takes a tool request only while the turn it serves runs, whatever the home answers", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const server = agent.opened[0]!.toolServer!;
+    const post = () =>
+      fetch(server.url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${server.bearerToken}` },
+        body: "{}",
+      }).then((response) => response.status);
+    expect(await post()).toBe(403);
+    expect(at.heard.some((body) => body.kind === "tool")).toBe(false);
+    const started = await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
+    expect(started).toMatchObject({ ok: true });
+    expect(await post()).toBe(200);
+  });
+
+  it("#2531: a session opened past the limit its person then lowers runs no more turns", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Never"] }]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+    setWork(at.work, { limit: "ask" });
+    const started = await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
+    expect(started).toMatchObject({ ok: false, reason: LIMIT_LOWERED });
+    expect(agent.started).toEqual([]);
+  });
+
+  it("#2531: keeps each home's bots apart: a bot of another home with the same id has its own folder and conversations", async () => {
+    const agent = new ScriptedAgent({
+      turns: [],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true },
+    });
+    const at = await machineAndFakeHome(agent);
+    // What a home joined before kept for its own Pip.
+    writeFileSync(
+      join(at.work, CONVERSATIONS_FILE),
+      JSON.stringify({ pip: ["older-home"], [`${OTHER_ENGINE}/pip`]: ["other-home"] }),
+    );
+    expect(await at.open("s1", { resumeSessionId: "older-home" })()).toMatchObject({ ok: true });
+    expect(await at.open("s2", { resumeSessionId: "other-home" })()).toMatchObject({ ok: true });
+    expect(agent.opened.map((each) => each.resumeSessionId)).toEqual([undefined, undefined]);
+    expect(agent.opened[0]!.cwd).toBe(join(at.work, "bots", FAKE_ENGINE, "pip"));
+    await settle(() =>
+      expect(JSON.parse(readFileSync(join(at.work, CONVERSATIONS_FILE), "utf8"))).toMatchObject({
+        [`${FAKE_ENGINE}/pip`]: ["conversation-there"],
+      }),
+    );
+  });
+
+  it("#2531: sends home what a program says as it opens, before anything else heard it", async () => {
+    const notice: AgentEvent = { type: "notice", notice: { kind: "warning", text: "No tools." } };
+    // A program that holds what it said for its first listener only.
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        const held = [notice];
+        return {
+          subscribe: (listener) => {
+            listener({ type: "session", status: "ready" });
+            for (const event of held.splice(0)) listener(event);
+            return () => {};
+          },
+          startTurn: async () => {},
+          steerTurn: async () => {},
+          interruptTurn: async () => {},
+          respond: async () => {},
+          close: async () => {},
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    await settle(() =>
+      expect(at.heard).toContainEqual({ kind: "event", sid: "s1", event: notice }),
+    );
+  });
+
+  it("#2531: offers and runs only the agents this build offers", async () => {
+    const unreleased = scripted();
+    const at = await machineAndFakeHome(scripted(), { copilot: unreleased });
+    const said = at.heard.find((body) => body.kind === "agents")!;
+    expect(Object.keys(said.agents as object)).toEqual(["codex"]);
+    expect(await at.open("s1", { agent: "copilot", subscription: "copilot" })()).toMatchObject({
+      ok: false,
+    });
+    expect(unreleased.opened).toEqual([]);
+  });
+
+  it("#2531: its proxy gives a request the turn it came in, never one that started while its body came", async () => {
+    const agent = scripted(
+      [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }],
+      [{ type: "ask", id: "q2", kind: "question", prompt: "Which time?" }],
+    );
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const server = agent.opened[0]!.toolServer!;
+    const turn = (turnId: string) => at.call("s1", "start", { turnId, text: "Hi", files: [] });
+    expect(await turn("t1")).toMatchObject({ ok: true });
+    const url = new URL(server.url);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
+    const reading = Promise.withResolvers<void>();
+    const started = channel("http.server.request.start");
+    const watch = (message: unknown) => {
+      const { request } = message as { request: IncomingMessage };
+      if (request.headers.host === url.host) request.once("readable", reading.resolve);
+    };
+    started.subscribe(watch);
+    const status = Promise.withResolvers<number>();
+    const req = request(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${server.bearerToken}` },
+    });
+    onTestFinished(() => {
+      started.unsubscribe(watch);
+      req.destroy();
+    });
+    req.on("error", status.reject);
+    req.on("response", (response) => {
+      response.resume();
+      status.resolve(response.statusCode!);
+    });
+    req.write(body.slice(0, 10));
+    // The proxy has taken the turn before it reads the first bytes of the body.
+    expect(await Promise.race([reading.promise, status.promise])).toBeUndefined();
+    expect(await at.call("s1", "interrupt")).toMatchObject({ ok: true });
+    expect(await turn("t2")).toMatchObject({ ok: true });
+    req.end(body.slice(10));
+    expect(await status.promise).toBe(403);
+    expect(at.heard.some((each) => each.kind === "tool")).toBe(false);
+  });
+
+  it("#2531: ends a turn whose program asks something too long to send home, and closes its session", async () => {
+    const agent = scripted([
+      { type: "ask", id: "q1", kind: "question", prompt: "x".repeat(HARD_FRAME_BYTES) },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASKED_TOO_MUCH },
+        },
+      }),
+    );
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: { type: "session", status: "closed" },
+      }),
+    );
+  });
+
+  it("#2531: measures what it sends home as the whole frame the home reads", async () => {
+    // A question whose event alone fits, and whose frame does not by a byte.
+    const event = {
+      kind: "event",
+      sid: "s1",
+      event: {
+        type: "request",
+        turnId: "t1",
+        id: "q1",
+        kind: "question",
+        prompt: "",
+        options: [],
+        status: "open",
+      },
+    };
+    const room = MAX_CLIENT_FRAME_BYTES - JSON.stringify({ t: "work", body: event }).length;
+    const agent = scripted([
+      { type: "ask", id: "q1", kind: "question", prompt: "x".repeat(room + 1) },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASKED_TOO_MUCH },
+        },
+      }),
+    );
+    expect(JSON.stringify(at.heard)).not.toContain('"type":"request"');
+  });
+
+  it("#2531: frees the place of a program that never opens, and closes it if it opens late", async () => {
+    let opens = (): void => {};
+    let closed = false;
+    const program = scripted();
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: (input) =>
+        new Promise((resolve) => {
+          opens = () =>
+            void program.openSession(input).then((session) => {
+              const close = () => ((closed = true), session.close());
+              resolve({ ...session, subscribe: (l) => session.subscribe(l), close });
+            });
+        }),
+    };
+    const clock = manualClock();
+    const at = await machineAndFakeHome(agent, {}, clock);
+    const answer = at.open("s1");
+    // Heard from the home all the while, as its pings keep a link.
+    for (let waited = 0; waited < OPEN_WAIT_MS; waited += 30_000) {
+      expect(await at.call("none", "interrupt")).toMatchObject({ ok: false });
+      clock.advance(30_000);
+    }
+    expect(await answer()).toMatchObject({ ok: false, reason: COULD_NOT_START });
+    opens();
+    await settle(() => expect(closed).toBe(true));
+  });
+
+  it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {
+    const at = await machineAndFakeHome(scripted());
+    at.socket().send("x".repeat(HARD_FRAME_BYTES + 1));
+    await settle(() => expect(at.ends).toContain(1009));
+  });
+});

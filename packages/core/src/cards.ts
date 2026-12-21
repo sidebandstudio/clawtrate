@@ -7,8 +7,7 @@
 import { T3_CODE_TOOLS } from "./actions.ts";
 export { T3_CODE_TOOLS } from "./actions.ts";
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
-import type { TranscriptItem } from "./types.ts";
+import { asRecord, type RawRecord } from "./mapping.ts";
 import {
   isOpenStep,
   isTerminal,
@@ -204,57 +203,6 @@ export type CardInput = {
 
 /** A tool-server tool, by its server and its own name. */
 export type McpToolIdentity = { server: string; tool: string };
-
-/**
- * The tool-server tools of a `tools.effective` answer, by effective name:
- * `{groups: [{tools: [{id, source: "mcp", mcpServer, mcpToolName}]}]}`
- * (`ToolsEffectiveEntrySchema` in OpenClaw 2026.10.6). A tool the session is
- * denied is left out; past `max`, the rest are not kept.
- */
-export function mcpToolMap(value: unknown, max: number): Record<string, McpToolIdentity> {
-  const out: Record<string, McpToolIdentity> = {};
-  let count = 0;
-  const groups = asRecord(value)?.groups;
-  for (const group of Array.isArray(groups) ? groups : []) {
-    const tools = asRecord(group)?.tools;
-    for (const entry of Array.isArray(tools) ? tools : []) {
-      const tool = asRecord(entry);
-      if (tool?.source !== "mcp" || tool.deniedBySession === true) continue;
-      const name = str(tool.id);
-      const server = str(tool.mcpServer);
-      const own = str(tool.mcpToolName);
-      if (!name || !server || !own || name in out) continue;
-      if (count >= max) return out;
-      out[name] = { server, tool: own };
-      count += 1;
-    }
-  }
-  return out;
-}
-
-/**
- * The built-in and plugin tools of a `tools.effective` answer, by effective
- * name (`source` `core` or `plugin`): the tools a general card may fold by
- * name (8.3). A tool the session is denied is left out; past `max`, the rest
- * are not kept.
- */
-export function builtinToolNames(value: unknown, max: number): string[] {
-  const out = new Set<string>();
-  const groups = asRecord(value)?.groups;
-  for (const group of Array.isArray(groups) ? groups : []) {
-    const tools = asRecord(group)?.tools;
-    for (const entry of Array.isArray(tools) ? tools : []) {
-      const tool = asRecord(entry);
-      if ((tool?.source !== "core" && tool?.source !== "plugin") || tool.deniedBySession === true)
-        continue;
-      const name = str(tool.id);
-      if (!name) continue;
-      if (out.size >= max) return [...out];
-      out.add(name);
-    }
-  }
-  return [...out];
-}
 
 export type CardOptions = {
   /**
@@ -707,57 +655,6 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
   return { botMessages, mcpCalls, incoming: [...(input.interSession ?? [])] };
 }
 
-/**
- * Inter-session messages in a history page: rows with `provenance.kind:
- * "inter_session"`. The map names the fields but not whether they sit on the
- * row or under `__openclaw`, so both are read. The brief of a task a bot started
- * (`TranscriptItem.brief` in `items`, the same page as `mapHistory` made it) is
- * none: OpenClaw 2026.11.10 stores it with the provenance of the task it came
- * from (`sourceTool: "sessions_spawn"`), 2026.10.6 with none, and either way it
- * shows as the bot's brief (F-565).
- */
-export function interSessionMessages(
-  messages: unknown,
-  items: readonly TranscriptItem[] = [],
-): InterSessionMessage[] {
-  const out: InterSessionMessage[] = [];
-  const briefs = new Set(items.filter((item) => item.brief).map((item) => item.id));
-  (Array.isArray(messages) ? messages : []).forEach((entry, index) => {
-    const row = asRecord(entry);
-    if (!row) return;
-    const meta = asRecord(row["__openclaw"]) ?? {};
-    const provenance = asRecord(row.provenance) ?? asRecord(meta.provenance);
-    if (provenance?.kind !== "inter_session") return;
-    const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
-    if (briefs.has(itemId)) return;
-    const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
-    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
-    // a user row, keyed by the run it started, and naming no other run.
-    const started = interSessionStart(row);
-    const content = row.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : (Array.isArray(content) ? content : [])
-            .map((part) => {
-              const block = asRecord(part);
-              return block?.type === "text" && typeof block.text === "string" ? block.text : "";
-            })
-            .join("");
-    out.push({
-      itemId,
-      text,
-      sourceSessionKey: str(provenance.sourceSessionKey),
-      sourceTool: str(provenance.sourceTool),
-      senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
-      senderAgentId: str(senderSession?.agentId),
-      timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
-      ...(started !== null ? { runId: started } : {}),
-    });
-  });
-  return out;
-}
-
 /** The linked-run summary of a run. */
 export function linkedRunOf(run: Run, sessionKey: string): LinkedRun {
   return {
@@ -769,46 +666,4 @@ export function linkedRunOf(run: Run, sessionKey: string): LinkedRun {
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   };
-}
-
-/**
- * The recipients a task's `sessions_send` results name: the recipient's run and session, as sent,
- * and whether the result left the reply to come later (`delivery.status: "pending"`). For such a
- * send the gateway itself starts a turn in the sending task once the recipient's run ends: the
- * reply when that run ended well, a note that the delivery failed when it did not (2026.10.6 and
- * 2026.11.10, `runSessionsSendA2AFlow`).
- */
-export function recipientLinks(
-  runs: Run[],
-  rawOf: (step: Step) => StepRaw | null,
-): Array<{ runId: string | null; sessionKey: string | null; deliveryPending: boolean }> {
-  const links: Array<{
-    runId: string | null;
-    sessionKey: string | null;
-    deliveryPending: boolean;
-  }> = [];
-  for (const run of runs) {
-    for (const step of run.steps) {
-      if (step.toolName !== BOT_MESSAGE_TOOL) continue;
-      const details = sendDetails(resultBody(rawOf(step)));
-      const runId = str(details?.runId);
-      const sessionKey = str(details?.sessionKey);
-      const deliveryPending = str(asRecord(details?.delivery)?.status) === "pending";
-      if (runId || sessionKey) links.push({ runId, sessionKey, deliveryPending });
-    }
-  }
-  return links;
-}
-
-/** Recipient run ids named by a task's `sessions_send` results. */
-export function recipientRunIds(runs: Run[], rawOf: (step: Step) => StepRaw | null): string[] {
-  const ids: string[] = [];
-  for (const run of runs) {
-    for (const step of run.steps) {
-      if (step.toolName !== BOT_MESSAGE_TOOL) continue;
-      const id = str(sendDetails(resultBody(rawOf(step)))?.runId);
-      if (id) ids.push(id);
-    }
-  }
-  return ids;
 }

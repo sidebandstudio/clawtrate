@@ -13,7 +13,8 @@ let lastFocused: Element | null = null;
  * route, the Work pane closed included.
  */
 let lastByKey = false;
-if (typeof document !== "undefined") {
+// Only where there is a document to listen to: a module loaded beside a stand-in one does nothing.
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
   document.addEventListener("focusin", (event) => (lastFocused = event.target as Element), true);
   document.addEventListener("keydown", () => (lastByKey = true), true);
   document.addEventListener("pointerdown", () => (lastByKey = false), true);

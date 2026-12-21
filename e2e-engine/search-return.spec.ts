@@ -1,0 +1,446 @@
+// Search lands on the right line and keeps the words searched for (#3852), on an engine of this
+// file's own with one bot: a chat with an older and a newer message holding the same word, a long
+// answer after each, and a draft typed before searching. The exact message comes first; the older
+// one is landed on, ringed, with room above and below it; Search opens again with the word typed;
+// and a result opened changes nothing in any chat's draft, character for character. With
+// CLAWTRATE_SEARCH_PICTURES set to a folder, the results and the message landed on are also saved
+// there as pictures: at 1440 wide and at phone width, dark and then light. A message taller than
+// the chat is landed on at its top, its ring going when its chat is left; a message hit on a file
+// delivery lands on the delivery; a hit only in a sent quote rings the whole message; and a hit in
+// a bot-started task's brief, or in a progress note inside a folded run, opens its chat without
+// landing on it (#4046).
+import { expect, test, type Page } from "@playwright/test";
+import { randomBytes } from "node:crypto";
+import { HEDGE, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import { seedBot, seedTask } from "./seed.ts";
+
+/** A word only this run's messages hold. */
+const TERM = `beacon${randomBytes(3).toString("hex")}`;
+const OLDER = `Name the garden list ${TERM}`;
+const NEWER = `${TERM} now starts at nine`;
+/** A word only in the Notes task's one message. */
+const OTHER = `wren${randomBytes(3).toString("hex")}`;
+const OTHER_SAID = `The ${OTHER} lives in the notes`;
+/** Another word, in one message and in part of a task's title. */
+const MOON = `moon${randomBytes(3).toString("hex")}`;
+const MOON_SAID = `Plan the ${MOON} walk`;
+/** A message far taller than the chat, its own word deep in it. */
+const TALL = `heron${randomBytes(3).toString("hex")}`;
+const TALL_SAID = Array.from({ length: 140 }, (_, n) =>
+  n === 44 ? `Row 45: the ${TALL} goes in the blue box.` : `Row ${n + 1} of the packing list.`,
+).join("\n");
+const HELLO = "Hello from the scripted bot.";
+/** A draft with what an edit could lose: spaces at its end, a second line and a character in two parts. */
+const DRAFT = "Water the ferns — twice?  \nThen the 🌙 list  ";
+const NOTES_DRAFT = "Notes to keep: one, two,   three ";
+
+const PICTURES = process.env.CLAWTRATE_SEARCH_PICTURES;
+
+let own: ScriptEngine;
+let botId: string;
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  own = await startScriptEngine();
+  botId = await seedBot(own.url, "Pip");
+  // A task whose title holds the other word only inside a longer one: the message ranks above it.
+  await seedTask(own.url, botId, `${MOON}lit ideas`);
+  await seedTask(own.url, botId, "Notes");
+});
+
+test.afterAll(async () => own?.stop());
+
+const palette = (page: Page) => page.getByTestId("search-palette");
+const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
+const composer = (page: Page) => page.getByTestId("composer-input");
+const transcript = (page: Page) => page.getByTestId("transcript");
+const unit = (page: Page, text: string) =>
+  page.locator(".transcript .msg-unit").filter({ hasText: text });
+/** What a landing marks: the item found and the box ringed in it. */
+const marks = (page: Page) => page.locator(".transcript :is([data-found], [data-found-ring])");
+/** A message's row, by the words it ends with. */
+const row = (page: Page, text: string) =>
+  palette(page)
+    .getByTestId("search-group-messages")
+    .getByRole("option", { name: new RegExp(`: ${text}$`) });
+
+async function openChat(page: Page, task: string) {
+  await page.goto(own.url);
+  const tasks = page.getByRole("list", { name: "Pip's tasks" });
+  if (!(await tasks.isVisible()))
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Pip(,|$)/ })
+      .click();
+  await tasks.getByRole("button", { name: task, exact: true }).click();
+  await expect(composer(page)).toBeVisible();
+}
+
+async function say(page: Page, text: string, wait: () => Promise<void>) {
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+  await wait();
+}
+
+async function search(page: Page, text: string) {
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await field(page).fill(text);
+  // Once nothing in view is pending, the live region speaks.
+  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+}
+
+/** Search opened again over the result shown: its words kept, and its results. */
+async function again(page: Page) {
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+}
+
+/** Once every motion on the page that ends has ended: a picture shows the still pose. */
+async function settled(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((each) => Number.isFinite(each.effect?.getComputedTiming().endTime))
+        .map((each) => each.finished.catch(() => undefined)),
+    ),
+  );
+}
+
+/** The place as it is now, saved when pictures are asked for, the window as it was after. */
+async function picture(page: Page, name: string) {
+  if (!PICTURES) return;
+  const size = page.viewportSize()!;
+  const theme = (to: string) =>
+    page.evaluate((value) => (document.documentElement.dataset.theme = value), to);
+  const was = await page.evaluate(() => document.documentElement.dataset.theme ?? "dark");
+  for (const shade of ["dark", "light"]) {
+    await theme(shade);
+    for (const [width, height, called] of [
+      [1440, 900, "1440"],
+      [390, 844, "phone"],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await settled(page);
+      await page.screenshot({ path: `${PICTURES}/${name}-${shade}-${called}.png` });
+    }
+  }
+  await theme(was);
+  await page.setViewportSize(size);
+  await settled(page);
+}
+
+/** A tall message landed on: at its top, below the header, ringed. */
+async function landedAtTop(page: Page) {
+  const tall = unit(page, `the ${TALL} goes in the blue box`);
+  await expect(tall).toHaveAttribute("data-found", "ring");
+  const header = (await page.locator(".conversation-header").boundingBox())!;
+  const view = (await transcript(page).boundingBox())!;
+  const box = (await tall.boundingBox())!;
+  // Taller than the chat, its top is in view under the header, and its end below the view.
+  expect(box.height).toBeGreaterThan(view.height);
+  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(box.y).toBeLessThan(view.y + view.height / 2);
+  await expect(tall).toHaveAttribute("data-found", "ring");
+}
+
+/** The room left above and below the marked message, under the header and over the composer. */
+async function roomAround(page: Page) {
+  const marked = page.locator(".transcript .msg-unit[data-found] .bubble").first();
+  await expect(marked).toBeInViewport();
+  const header = (await page.locator(".conversation-header").boundingBox())!;
+  const view = (await transcript(page).boundingBox())!;
+  const box = (await marked.boundingBox())!;
+  return {
+    above: box.y - (header.y + header.height),
+    below: view.y + view.height - (box.y + box.height),
+  };
+}
+
+test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
+  await openChat(page, "Main");
+  const hellos = transcript(page).getByText(HELLO, { exact: true });
+  const ends = transcript(page).getByText("Line 200 of the long answer, kept whole to the end.");
+  await say(page, OLDER, () => expect(hellos).toHaveCount(1));
+  await say(page, "Give me the long answer", () => expect(ends).toHaveCount(1));
+  await say(page, NEWER, () => expect(hellos).toHaveCount(2));
+  await say(page, MOON_SAID, () => expect(hellos).toHaveCount(3));
+  await say(page, TALL_SAID, () => expect(hellos).toHaveCount(4));
+  await say(page, "Give me the long answer again", () => expect(ends).toHaveCount(2));
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await say(page, OTHER_SAID, () => expect(hellos).toHaveCount(1));
+});
+
+test("#3852: an older result is landed on with room around it, ringed, and the draft stays as typed", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  await composer(page).fill(DRAFT);
+
+  // A message with the word as typed comes before a task with it inside a longer word, and is the
+  // one Enter opens.
+  await search(page, MOON);
+  const groups = palette(page).locator('[data-testid^="search-group-"]');
+  await expect(groups.first()).toHaveAttribute("data-testid", "search-group-messages");
+  await expect(groups.nth(1)).toHaveAttribute("data-testid", "search-group-tasks");
+  await expect(row(page, MOON_SAID)).toHaveAttribute("aria-selected", "true");
+  await field(page).press("Escape");
+
+  // The two messages with the word, newest first.
+  await search(page, TERM);
+  await expect(groups.first()).toHaveAttribute("data-testid", "search-group-messages");
+  const rows = palette(page).getByTestId("search-group-messages").getByRole("option");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAccessibleName(new RegExp(`: ${NEWER}$`));
+  await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`: ${OLDER}$`));
+  await picture(page, "search-results");
+
+  // The older one, landed on and marked, with room above and below it.
+  await row(page, OLDER).click();
+  await expect(palette(page)).toHaveCount(0);
+  const older = unit(page, OLDER);
+  await expect(older).toHaveAttribute("data-found", "ring");
+  const room = await roomAround(page);
+  expect(room.above).toBeGreaterThanOrEqual(48);
+  expect(room.below).toBeGreaterThanOrEqual(48);
+  await expect(composer(page)).toHaveValue(DRAFT);
+  await picture(page, "search-landed");
+
+  // Search opens again with the word as it was typed, selected; closing it leaves the mark.
+  await again(page);
+  await expect(field(page)).toHaveValue(TERM);
+  expect(
+    await field(page).evaluate(
+      (input: HTMLInputElement) => input.selectionEnd! - input.selectionStart!,
+    ),
+  ).toBe(TERM.length);
+  await field(page).press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(older).toHaveAttribute("data-found", "ring");
+  await expect(composer(page)).toHaveValue(DRAFT);
+
+  // A result opened again leaves the draft as it was, character for character.
+  await search(page, TERM);
+  await palette(page).getByTestId("search-group-messages").getByRole("option").first().click();
+  await expect(unit(page, NEWER)).toHaveAttribute("data-found", "ring");
+  await expect(composer(page)).toHaveValue(DRAFT);
+});
+
+test("#3852: at phone width, a result in another chat leaves both chats' drafts as typed", async ({
+  page,
+}) => {
+  // A draft in each chat: the main one's, then the one in Notes, where the search starts, at
+  // phone width.
+  await openChat(page, "Main");
+  await composer(page).fill(DRAFT);
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await expect(composer(page)).toHaveValue("");
+  await composer(page).fill(NOTES_DRAFT);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("list", { name: "Pip's tasks" })).toBeHidden();
+  await expect(composer(page)).toHaveValue(NOTES_DRAFT);
+
+  await search(page, TERM);
+  await row(page, OLDER).click();
+  await expect(palette(page)).toHaveCount(0);
+  const older = unit(page, OLDER);
+  await expect(older).toHaveAttribute("data-found", "ring");
+  const room = await roomAround(page);
+  expect(room.above).toBeGreaterThanOrEqual(48);
+  expect(room.below).toBeGreaterThanOrEqual(48);
+  // The main chat's own draft, untouched.
+  await expect(composer(page)).toHaveValue(DRAFT);
+
+  // Notes, opened again from the sidebar, has its own draft as typed.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await expect(composer(page)).toHaveValue(NOTES_DRAFT);
+
+  // Search opens with the word kept; the result opened again changes nothing in the main chat's
+  // draft.
+  await again(page);
+  await expect(field(page)).toHaveValue(TERM);
+  await row(page, OLDER).click();
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
+  await expect(composer(page)).toHaveValue(DRAFT);
+});
+
+test("#3876: a tall message is landed on at its top, and its ring goes when its chat is left", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  await search(page, TALL);
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await landedAtTop(page);
+  await picture(page, "search-tall");
+  // Another chat and back: no ring, and nothing restores it.
+  const tasks = page.getByRole("list", { name: "Pip's tasks" });
+  await tasks.getByRole("button", { name: "Notes", exact: true }).click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await tasks.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(unit(page, `the ${TALL} goes in the blue box`)).toHaveCount(1);
+  await expect(marks(page)).toHaveCount(0);
+
+  // The same at phone width, the word still in Search.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue(TALL);
+  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await landedAtTop(page);
+});
+
+test("#3852: after another search, the ring stays and Search opens with the words last opened", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  await search(page, TERM);
+  await row(page, OLDER).click();
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
+  // Another search, and a file opened from it, in the same bot: the ring stays.
+  await search(page, "SOUL");
+  await palette(page).getByRole("option", { name: "File SOUL.md, Pip", exact: true }).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
+  await again(page);
+  await expect(field(page)).toHaveValue("SOUL");
+});
+
+test("#3876: a message hit on a file delivery lands on the delivery, ringed whole", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  own.write(botId, { "out/report.docx": "Example file bytes" });
+  const hellos = transcript(page).getByText("Both bridges are closed.", { exact: true });
+  await say(page, "Show the trail report", () => expect(hellos).toHaveCount(1));
+  const delivery = transcript(page).getByTestId("bot-file").filter({ hasText: "report.docx" });
+  await expect(delivery).toHaveCount(1);
+  // A long answer after it takes it out of view.
+  const ends = transcript(page).getByText("Line 200 of the long answer, kept whole to the end.");
+  await say(page, "Give me the long answer once more", () => expect(ends).toHaveCount(3));
+  await expect(delivery).not.toBeInViewport();
+
+  await search(page, "report.docx");
+  await palette(page)
+    .getByTestId("search-group-messages")
+    .getByRole("option", { name: /: report\.docx$/ })
+    .click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(delivery).toBeInViewport();
+  // The delivery's own row is the item, ringed whole.
+  await expect(page.locator(".transcript .turn[data-found]")).toHaveAttribute("data-found", "ring");
+  await expect(page.locator(".transcript .turn[data-found]")).toContainText("report.docx");
+  await picture(page, "search-delivery");
+});
+
+/** The bot `name`'s chat, or its task `task`, opened from the sidebar. */
+async function openBot(page: Page, name: string, task?: string) {
+  await page.goto(own.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+    .click();
+  if (task)
+    await page
+      .getByRole("list", { name: `${name}'s tasks` })
+      .getByRole("button", { name: task, exact: true })
+      .click();
+  await expect(composer(page)).toBeVisible();
+}
+
+const longEnds = (page: Page) =>
+  transcript(page).getByText("Line 200 of the long answer, kept whole to the end.");
+const messageRows = (page: Page) =>
+  palette(page).getByTestId("search-group-messages").getByRole("option");
+
+test("#3876: a hit only in a sent quote rings the whole message, the quote and its question", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Quill");
+  await openBot(page, "Quill");
+  const word = `ridge${randomBytes(3).toString("hex")}`;
+  const hellos = transcript(page).getByText(HELLO, { exact: true });
+  await say(
+    page,
+    `> Quoting "reviews.txt", line 2:\n> The ridge holds ${word}.\n\nWhat is there?`,
+    () => expect(hellos).toHaveCount(1),
+  );
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  await search(page, word);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.locator(".transcript [data-found-ring]")).toHaveCount(1);
+  const landed = transcript(page).locator("[data-found]");
+  const quote = landed.getByTestId("sent-quote");
+  await expect(quote).toContainText(word);
+  await expect(quote).toBeInViewport();
+  const ringed = (locator: ReturnType<Page["locator"]>) =>
+    locator.evaluate((element) => element.closest("[data-found-ring]") !== null);
+  expect(await ringed(quote)).toBe(true);
+  expect(await ringed(landed.getByText("What is there?", { exact: true }))).toBe(true);
+});
+
+test("#3876: a hit in a bot-started task's brief opens its chat without landing on it (#4046)", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Briar");
+  await seedTask(own.url, bot, "Garden plans");
+  await openBot(page, "Briar", "Garden plans");
+  const started = transcript(page).getByText(SAID.started, { exact: true });
+  await say(page, "Please start a task for the hedge", () => expect(started).toHaveCount(1));
+  const card = transcript(page).getByTestId("started-task-card");
+  await expect(card.locator(".state")).toHaveText("Done");
+  await card.getByRole("button", { name: `Open ${HEDGE.title}` }).click();
+  const brief = transcript(page).getByTestId("task-brief");
+  await expect(brief).toContainText(HEDGE.brief);
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  await say(page, "Give me the long answer again", () => expect(longEnds(page)).toHaveCount(2));
+  await expect(brief).not.toBeInViewport();
+  await search(page, "hedge along the lane");
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.locator(".title-pill-task")).toHaveText(HEDGE.title);
+  await expect(transcript(page)).toBeVisible();
+  await expect(marks(page)).toHaveCount(0);
+});
+
+test("#3876: a hit in a progress note inside a folded run opens its chat without landing on it (#4046)", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Fern");
+  await openBot(page, "Fern");
+  await composer(page).fill("Narrate only");
+  await composer(page).press("Enter");
+  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  own.release();
+  await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.narrationFirst });
+  await expect(run).toHaveCount(1);
+  await expect(run.locator(".run-note").filter({ hasText: SAID.narrationFirst })).toBeHidden();
+  await search(page, SAID.narrationFirst);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(transcript(page)).toBeVisible();
+  await expect(marks(page)).toHaveCount(0);
+});

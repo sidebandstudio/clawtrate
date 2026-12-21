@@ -2,11 +2,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
+import {
+  CodexAdapter,
+  parseRecording,
+  type AgentEvent,
+  type RequestEvent,
+} from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
-import { loadRecording } from "../recordings.ts";
+import { loadRecording, readRecording } from "../recordings.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -114,9 +119,11 @@ describe("the Codex adapter", () => {
     const session = await play.open();
     await session.startTurn(turn(recordedText(play.recording, "turn/start")));
     await play.player.reached("turn/started");
-    await session.interruptTurn();
+    // Settled only once Codex took it.
+    const stopping = session.interruptTurn();
     expect(play.sent.map((frame) => frame.method)).not.toContain("turn/interrupt");
     play.player.release("turn/started");
+    await stopping;
     expect(await play.events.until(ended)).toMatchObject({ outcome: "stopped" });
     expect(play.sent.at(-1)?.method).toBe("turn/interrupt");
     // What the comparison left out, as this adapter sent it: the default mode's policies.
@@ -126,6 +133,32 @@ describe("the Codex adapter", () => {
     });
     await play.events.until(closed);
     play.player.finish();
+  });
+
+  it("#2531: says so when Codex refuses a stop asked before the turn started", async () => {
+    const refused = readRecording("turn_interrupt/codex_transcript.ndjson").replace(
+      '{"id":7,"result":{}}',
+      '{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}',
+    );
+    const withoutPolicy = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") {
+        delete copy.params!.approvalPolicy;
+        delete copy.params!.sandboxPolicy;
+      }
+      return copy;
+    };
+    const play = playCodex(parseRecording(refused), {
+      holdAt: ["turn/started"],
+      normalize: withoutPolicy,
+    });
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await play.player.reached("turn/started");
+    const stopping = session.interruptTurn();
+    const failed = expect(stopping).rejects.toThrow();
+    play.player.release("turn/started");
+    await failed;
   });
 
   it("steers a running turn", async () => {
@@ -529,6 +562,30 @@ describe("the Codex adapter", () => {
     ]);
     expect(openAtTurnEnd(play.events.list)).toEqual([]);
     expect(play.stops()).toBe(1);
+  });
+
+  it("#2531: lists no tool servers, and starts nothing, for a session that may not act", async () => {
+    const started: unknown[] = [];
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      startProgram: (call) => {
+        started.push(call);
+        return { ended: Promise.resolve({ code: 0, stdout: "[]" }), stop: () => {} };
+      },
+      start: () => expect.fail("started"),
+    });
+    const opening = adapter.openSession({
+      cwd: "/",
+      instructions: "",
+      env: {},
+      // A rule about a tool server has Codex's list read before its program starts.
+      rules: { deny: ["mcp__github"] },
+      beforeActing: () => {
+        throw new Error("Not here now.");
+      },
+    });
+    await expect(opening).rejects.toThrow("Not here now.");
+    expect(started).toEqual([]);
   });
 
   it("offers only the permission modes Codex enforces", async () => {

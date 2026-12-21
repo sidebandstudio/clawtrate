@@ -373,6 +373,27 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it("#2531: starts no fresh conversation for a gone one once the session may no longer act", async () => {
+    const played = play("resume_missing_result/claude_transcript.ndjson");
+    const gone = played.recording.metadata?.resumeSessionId as string;
+    let left = false;
+    const watched = await open(played, {
+      resumeSessionId: gone,
+      beforeActing: () => {
+        if (left) throw new Error("Not here now.");
+      },
+    });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    left = true;
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "failed" });
+    await watched.closed();
+    expect(played.replay.opened.map((options) => options.resume)).toEqual([gone]);
+  });
+
   it("gives the conversation so far only to a conversation that turned out gone", async () => {
     // The hand-made recording, its message sent again to the new conversation with the history
     // ahead of it. The first try, to the stored conversation, has none.

@@ -300,18 +300,17 @@ export function drawLight(
 
 /**
  * Sizes `node`'s drawing buffer to its box, up to 1.75 pixels a point (and no more than 1536
- * across); false while it has no size.
+ * across). A still frame needs paint on the first visible draw and whenever resizing clears it.
  */
-export function sizeCanvas(node: HTMLCanvasElement): boolean {
+export function sizeCanvas(node: HTMLCanvasElement, painted = false): boolean {
   const width = node.clientWidth;
   const height = node.clientHeight;
   if (!width || !height) return false;
   const scale = Math.max(1, Math.min(1.75, globalThis.devicePixelRatio || 1, 1536 / width));
   const w = Math.round(width * scale);
   const h = Math.round(height * scale);
-  if (w !== node.width || h !== node.height) {
-    node.width = w;
-    node.height = h;
-  }
+  if (w === node.width && h === node.height) return !painted;
+  node.width = w;
+  node.height = h;
   return true;
 }

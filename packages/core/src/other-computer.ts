@@ -46,6 +46,3 @@ export type OtherComputerPhoneCode =
 
 /** The longest pasted text a read or Connect takes. */
 export const MAX_OTHER_COMPUTER_LINK_CHARS = 2048;
-
-/** Why a host without another computer refuses these commands. */
-export const NO_OTHER_COMPUTER = "This works in Clawtrate for Mac and Windows, on its own engine.";

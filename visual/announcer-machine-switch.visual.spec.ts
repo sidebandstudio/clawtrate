@@ -471,7 +471,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
 
     for (const away of [true, false])
-      test(`a message opened from search on A, ${away ? "B confirmed as its turn takes focus: nothing of A is said" : "no switch: it is said as ever"}`, async ({
+      test(`a message opened from search on A, ${away ? "B confirmed as it lands: nothing of A is said" : "no switch: it is said as ever"}`, async ({
         page,
       }) => {
         await openFixture(page, SEARCH);
@@ -484,13 +484,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           .getByRole("option")
           .filter({ hasText: "· You to Otto" });
         await expect(option).toBeVisible();
-        // B's welcome straight after the message's turn takes focus, before the note's frame.
+        // B's welcome straight after the message lands, before the note's frame.
         await page.evaluate((away) => {
-          const w = window as unknown as { clawtrateFixture: Fixture; focused?: boolean };
-          const onFocus = (event: FocusEvent) => {
-            if (!(event.target as HTMLElement).hasAttribute("data-search-focus")) return;
-            w.focused = true;
-            document.removeEventListener("focusin", onFocus);
+          const w = window as unknown as { clawtrateFixture: Fixture; landed?: boolean };
+          const watch = new MutationObserver((changes) => {
+            if (
+              !changes.some((change) => (change.target as HTMLElement).dataset.found !== undefined)
+            )
+              return;
+            w.landed = true;
+            watch.disconnect();
             if (!away) return;
             queueMicrotask(() =>
               w.clawtrateFixture.setState((state) => ({
@@ -504,11 +507,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 },
               })),
             );
-          };
-          document.addEventListener("focusin", onFocus);
+          });
+          watch.observe(document, { subtree: true, attributeFilter: ["data-found"] });
         }, away);
         await option.click();
-        await page.waitForFunction(() => (window as { focused?: boolean }).focused === true);
+        await page.waitForFunction(() => (window as { landed?: boolean }).landed === true);
         await frames(page);
         await frames(page);
         expect((await spokenLines(page)).filter((words) => words === OPENED)).toEqual(

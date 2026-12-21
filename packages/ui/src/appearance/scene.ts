@@ -158,6 +158,11 @@ export function previewScene(
 
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
 
+// Studio checks both palettes synchronously. A drawing has fixed colours, so the second
+// check can use the same pixels. Never hold a full image between tasks or share a
+// canvas between the two sides of a fade.
+let drawing: { art: string; image: ImageData } | undefined;
+
 // Validation of a known image needs no canvas. The visible side is still drawn
 // once after the conversation paints, and reused through resizes.
 export function checkScene(theme: Theme, mode: Mode) {
@@ -167,7 +172,7 @@ export function checkScene(theme: Theme, mode: Mode) {
   if (last[mode]?.key === key) return;
   const bound = cachedBound(key);
   if (bound) return checkBound(bound, mode, colours, theme.look, framingOf(theme.layout)).line;
-  const result = renderWallpaper(theme, mode);
+  const result = paint(theme, mode, colours, key, true);
   return "line" in result ? result.line : undefined;
 }
 
@@ -176,21 +181,43 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
   const key = sceneKey(theme, mode, colours);
   const cached = last[mode];
   if (cached?.key === key) return cached.picture;
+  return paint(theme, mode, colours, key, false);
+}
+
+function paint(
+  theme: Theme,
+  mode: Mode,
+  colours: Colours,
+  key: string,
+  checking: boolean,
+): Picture | { line: string } {
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 1800;
     canvas.height = 1200;
     const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     if (!ctx) return { line: DRAW_FAILURE };
-    if (theme.art) drawArt(ctx, theme.art);
+    const art = checking && theme.art ? JSON.stringify(theme.art) : undefined;
+    const shared = drawing && art === drawing.art ? drawing.image : undefined;
+    if (shared) ctx.putImageData(shared, 0, 0);
+    else if (theme.art) drawArt(ctx, theme.art);
     else drawLandscape(ctx, landscape(theme, mode));
-    const known = cachedBound(key);
-    const bound =
-      known ??
-      worstPixel(ctx.getImageData(0, 0, canvas.width, canvas.height).data, mode, colours[0]);
+    const known = checking ? undefined : cachedBound(key);
+    let bound = known;
+    let image = shared;
+    if (!bound) {
+      image ??= ctx.getImageData(0, 0, canvas.width, canvas.height);
+      bound = worstPixel(image.data, mode, colours[0]);
+    }
     if (ctx.isContextLost?.()) return { line: DRAW_FAILURE };
     const check = checkBound(bound, mode, colours, theme.look, framingOf(theme.layout));
     if (check.line !== undefined) return { line: check.line };
+    if (art && image && !shared) {
+      drawing = { art, image };
+      queueMicrotask(() => {
+        drawing = undefined;
+      });
+    }
     if (!known) rememberBound(key, bound);
     const picture = { canvas, bound, ...check };
     last[mode] = { key, picture };

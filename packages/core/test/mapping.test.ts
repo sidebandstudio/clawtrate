@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  groupTasks,
   interSessionStart,
-  isSessionRemoval,
   mapAgents,
   mapHistory,
   mapSessionRow,
-  mergeSessionRow,
   safeAvatarUrl,
-  sessionChangeRow,
-  sessionRowsFromList,
 } from "../src/mapping.ts";
 import { plainPreview } from "../src/plain-preview.ts";
-import { agentsList, chatHistory, sessionsList } from "./fixtures.ts";
+import { agentsList, chatHistory } from "./fixtures.ts";
 
 describe("mapAgents", () => {
   it("maps identities, puts the default bot first and hides system agents", () => {
@@ -56,72 +51,6 @@ describe("safeAvatarUrl", () => {
     expect(safeAvatarUrl("http://example.com/a.png")).toBeNull();
     expect(safeAvatarUrl("data:text/html;base64,AAAA")).toBeNull();
     expect(safeAvatarUrl("javascript:alert(1)")).toBeNull();
-  });
-});
-
-describe("sessions to tasks", () => {
-  const rows = sessionRowsFromList(sessionsList);
-
-  it("prefers label, then derived title, then display name", () => {
-    const titles = rows.map((row) => mapSessionRow(row)?.title);
-    expect(titles).toEqual(["Disk almost full", "Weekly backup check", "heat-pump", undefined]);
-  });
-
-  it("derives status from active runs, errors and the stored status", () => {
-    const statuses = rows.map((row) => mapSessionRow(row)?.status);
-    expect(statuses.slice(0, 3)).toEqual(["done", "running", "failed"]);
-  });
-
-  it("takes the bot from the session key when the row has no agentId", () => {
-    expect(mapSessionRow(rows[2]!)?.botId).toBe("main");
-  });
-
-  it("strips markdown from previews", () => {
-    expect(mapSessionRow(rows[0]!)?.preview).toBe("Done. The disk is now at 61%.");
-  });
-
-  it("groups by bot, newest first, and skips archived rows", () => {
-    const grouped = groupTasks(rows);
-    expect(Object.keys(grouped).sort()).toEqual(["main", "otto"]);
-    expect(grouped.otto!.map((task) => task.key)).toEqual([
-      "agent:otto:backup-check",
-      "agent:otto:disk-space",
-    ]);
-    expect(grouped.main).toHaveLength(1);
-  });
-});
-
-describe("sessions.changed deltas", () => {
-  it("reads the nested row and keeps the event's key and agent", () => {
-    const row = sessionChangeRow({
-      sessionKey: "agent:otto:disk-space",
-      agentId: "otto",
-      reason: "send",
-      session: { label: "Renamed", hasActiveRun: true },
-    });
-    expect(row).toEqual({
-      label: "Renamed",
-      hasActiveRun: true,
-      key: "agent:otto:disk-space",
-      agentId: "otto",
-    });
-    expect(mapSessionRow(row!)?.title).toBe("Renamed");
-  });
-
-  it("falls back to the flat payload on older gateways", () => {
-    const row = sessionChangeRow({ sessionKey: "agent:otto:x", status: "done" });
-    expect(row).toMatchObject({ key: "agent:otto:x", status: "done" });
-  });
-
-  it("merges present fields, clears on null and keeps omitted fields", () => {
-    const base = { key: "k", label: "Old", lastMessagePreview: "hi", activeRunIds: ["r1"] };
-    const merged = mergeSessionRow(base, { label: null, activeRunIds: [] });
-    expect(merged).toEqual({ key: "k", label: null, lastMessagePreview: "hi", activeRunIds: [] });
-  });
-
-  it("recognizes removals", () => {
-    expect(isSessionRemoval({ sessionKey: "k", reason: "delete" })).toBe(true);
-    expect(isSessionRemoval({ sessionKey: "k", reason: "send" })).toBe(false);
   });
 });
 

@@ -1,0 +1,392 @@
+// The end-to-end run record and the recovery of interrupted runs (e2e/run-record.ts).
+// Runners and preview hosts are `sleep` stand-ins; instance resets are recorded,
+// never run. Every folder is created here and removed here.
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  cleanUp,
+  INSTANCE_SUFFIXES,
+  readRecord,
+  recordPath,
+  recordSuccessor,
+  recoverDeadRuns,
+  resolvedRunDir,
+  saveRecord,
+  successorAtCleanUp,
+  TEMP_PREFIX,
+  type RunRecord,
+} from "../e2e/run-record.ts";
+import {
+  newRunId,
+  processIdentity,
+  processVerdict,
+  psIdentity,
+  type Identify,
+} from "../e2e/processes.ts";
+import { children, deadProcess, liveProcess, stopChildren } from "./stand-in-processes.ts";
+import { tempDir } from "./temp-dir.ts";
+
+const made: string[] = [];
+afterAll(() => {
+  stopChildren();
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
+
+const own = (dir: string) => (made.push(dir), dir);
+
+/** A record as a run leaves it: its instances, temporary folders and host. */
+function aRun(runner: { pid: number; identity: string }, host: RunRecord["host"] = null) {
+  const records = own(tempDir("clawtrate-records-"));
+  const run = "aabbccdd";
+  const record: RunRecord = {
+    run,
+    runner,
+    instances: [
+      { name: `e2e-${run}-other`, runId: newRunId() },
+      { name: `e2e-${run}`, runId: newRunId() },
+    ],
+    host,
+    dirs: [
+      own(mkdtempSync(join(tmpdir(), TEMP_PREFIX))),
+      own(mkdtempSync(join(tmpdir(), TEMP_PREFIX))),
+    ],
+  };
+  saveRecord(records, record);
+  const resets: string[] = [];
+  const lines: string[] = [];
+  return {
+    records,
+    record,
+    resets,
+    lines,
+    reset: (name: string, runId: string) => void resets.push(`${name} ${runId}`),
+    log: (line: string) => void lines.push(line),
+    kept: () => existsSync(recordPath(records, run)) && record.dirs.every((d) => existsSync(d)),
+    gone: () => !existsSync(recordPath(records, run)) && record.dirs.every((d) => !existsSync(d)),
+  };
+}
+
+/** A process lookup whose `ps` misbehaves as `script` says. */
+function brokenPs(script: string): Identify {
+  const dir = own(tempDir("clawtrate-ps-"));
+  writeFileSync(join(dir, "ps"), `#!/bin/sh\n${script}\n`);
+  chmodSync(join(dir, "ps"), 0o755);
+  return psIdentity([join(dir, "ps")]);
+}
+
+/**
+ * A stand-in process that ignores SIGTERM, returned once its trap is in place:
+ * it says so on its output only after `trap`, since being alive is not that.
+ */
+async function ignoringSigterm() {
+  const stubborn = spawn("/bin/sh", ["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  children.push(stubborn);
+  await new Promise<void>((resolve, reject) => {
+    let said = "";
+    stubborn.stdout!.on("data", (chunk: Buffer) => {
+      said += chunk.toString("utf8");
+      if (said.includes("ready\n")) resolve();
+    });
+    stubborn.once("exit", () => reject(new Error("stand-in exited before its trap")));
+  });
+  const found = processIdentity(stubborn.pid!);
+  if (found.state !== "alive") throw new Error("stand-in did not start");
+  return { stubborn, found };
+}
+
+describe("recovering interrupted end-to-end runs (B2)", () => {
+  it("leaves a run whose runner is alive alone, with its record and folders", () => {
+    const run = aRun(liveProcess());
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.kept()).toBe(true);
+    expect(run.resets).toEqual([]);
+  });
+
+  for (const [what, script] of [
+    ["ps exits with an error", "exit 2"],
+    ["ps prints something unreadable", "echo '???'"],
+    ["ps prints an error message", "echo 'ERROR permission denied'"],
+  ] as const) {
+    it(`leaves a live run alone when ${what}, and says so`, () => {
+      const run = aRun(liveProcess());
+      recoverDeadRuns(run.records, run.reset, run.log, brokenPs(script));
+      expect(run.kept()).toBe(true);
+      expect(run.resets).toEqual([]);
+      expect(run.lines.join("\n")).toMatch(
+        /Left end-to-end run aabbccdd alone: could not determine whether it is still running/,
+      );
+    });
+  }
+
+  it("cleans up a run whose runner is proven gone: host first, then its instances, folders and record", () => {
+    const host = liveProcess();
+    const run = aRun(deadProcess(), host);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
+    expect(run.gone()).toBe(true);
+    // Each instance by its name and the run id this run gave it, the run's own first.
+    expect(run.resets).toEqual(
+      [...run.record.instances].reverse().map(({ name, runId }) => `${name} ${runId}`),
+    );
+  });
+
+  it("keeps the folders, the record and every instance's home when the host's state cannot be determined", () => {
+    const host = liveProcess();
+    const run = aRun(deadProcess(), host);
+    const identify: Identify = (pid) =>
+      pid === host.pid ? { state: "unknown", reason: "ps failed" } : processIdentity(pid);
+    recoverDeadRuns(run.records, run.reset, run.log, identify);
+    expect(run.kept()).toBe(true);
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("alive");
+    expect(run.lines.join("\n")).toMatch(/could not determine whether the preview host/);
+    expect(run.resets).toEqual([]);
+  });
+
+  it("keeps the folders, the record and every instance's home while the host has not exited", async () => {
+    const { stubborn, found } = await ignoringSigterm();
+    const run = aRun(deadProcess(), { pid: stubborn.pid!, identity: found.identity });
+    const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 300);
+    expect(problems.join("\n")).toMatch(/did not exit after SIGTERM; its folders are kept/);
+    expect(run.kept()).toBe(true);
+    expect(run.resets).toEqual([]);
+    stubborn.kill("SIGKILL");
+  });
+
+  it("stops a newer build a test recorded on the run, before removing its folders", () => {
+    const host = liveProcess();
+    const successor = liveProcess();
+    const run = aRun(deadProcess(), host);
+    // Refused, as the runner is gone, but kept in the record for the run's cleanup.
+    expect(() => recordSuccessor(recordPath(run.records, run.record.run), successor)).toThrow(
+      /cleanup has started/,
+    );
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(processVerdict(successor.pid, successor.identity, processIdentity).state).toBe("dead");
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
+    expect(run.gone()).toBe(true);
+  });
+
+  it("refuses a newer build recorded once the run's cleanup has started, and leaves it in the record for that cleanup", () => {
+    const run = aRun(liveProcess());
+    const path = recordPath(run.records, run.record.run);
+    expect(successorAtCleanUp(path, run.record.runner)).toBeUndefined();
+    const late = liveProcess();
+    expect(() => recordSuccessor(path, late)).toThrow(/cleanup has started/);
+    expect(readRecord(path)?.successor).toEqual(late);
+  });
+
+  it("still refuses a newer build whose test read the record before a cleanup that has since finished", () => {
+    const run = aRun(liveProcess());
+    const path = recordPath(run.records, run.record.run);
+    // The worker has read the record; the runner's cleanup then runs to the end.
+    expect(successorAtCleanUp(path, run.record.runner)).toBeUndefined();
+    expect(cleanUp(run.records, run.record, run.reset)).toEqual([]);
+    expect(existsSync(path)).toBe(false);
+    // The worker's save puts the record it read back, and its check must still see the cleanup.
+    saveRecord(run.records, run.record);
+    expect(() => recordSuccessor(path, liveProcess())).toThrow(/cleanup has started/);
+  });
+
+  it("still refuses a newer build whose test read the record before a later run removed the cleanup's mark", () => {
+    // The worker has read the record; the runner cleans up and exits, and a later run
+    // removes the mark once that runner is proven gone.
+    const run = aRun(deadProcess());
+    const path = recordPath(run.records, run.record.run);
+    expect(successorAtCleanUp(path, run.record.runner)).toBeUndefined();
+    expect(cleanUp(run.records, run.record, run.reset)).toEqual([]);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(existsSync(`${path}.closing`)).toBe(false);
+    // The worker's save puts the record it read back, and its check must still refuse.
+    saveRecord(run.records, run.record);
+    expect(() => recordSuccessor(path, liveProcess())).toThrow(/cleanup has started/);
+  });
+
+  it("names the runner in a cleanup mark written after the record was removed, so a later run can remove it", () => {
+    const run = aRun(deadProcess());
+    const path = recordPath(run.records, run.record.run);
+    rmSync(path);
+    expect(successorAtCleanUp(path, run.record.runner)).toBeUndefined();
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(existsSync(`${path}.closing`)).toBe(false);
+  });
+
+  it("removes a finished run's cleanup mark once its runner is proven gone, and keeps a live runner's", () => {
+    const records = own(tempDir("clawtrate-records-"));
+    for (const [run, runner] of [
+      ["0000000a", deadProcess()],
+      ["0000000b", liveProcess()],
+    ] as const) {
+      const record: RunRecord = { run, runner, instances: [], host: null, dirs: [] };
+      saveRecord(records, record);
+      successorAtCleanUp(recordPath(records, run), runner);
+      expect(cleanUp(records, record, () => undefined)).toEqual([]);
+    }
+    recoverDeadRuns(
+      records,
+      () => undefined,
+      () => undefined,
+    );
+    expect(existsSync(`${recordPath(records, "0000000a")}.closing`)).toBe(false);
+    expect(existsSync(`${recordPath(records, "0000000b")}.closing`)).toBe(true);
+  });
+
+  it("gives the run's cleanup the newer build a test recorded before it started", () => {
+    const run = aRun(liveProcess());
+    const path = recordPath(run.records, run.record.run);
+    const successor = liveProcess();
+    recordSuccessor(path, successor);
+    expect(successorAtCleanUp(path, run.record.runner)).toEqual(successor);
+    const problems = cleanUp(run.records, { ...run.record, successor }, run.reset);
+    expect(problems).toEqual([]);
+    expect(processVerdict(successor.pid, successor.identity, processIdentity).state).toBe("dead");
+  });
+
+  it("keeps the folders while the newer build has not exited, and says which process it is", async () => {
+    const { stubborn, found } = await ignoringSigterm();
+    const run = aRun(deadProcess());
+    run.record.successor = { pid: stubborn.pid!, identity: found.identity };
+    saveRecord(run.records, run.record);
+    expect(readRecord(recordPath(run.records, run.record.run))?.successor).toEqual(
+      run.record.successor,
+    );
+    const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 300);
+    expect(problems.join("\n")).toMatch(
+      /the newer build \(pid \d+\) did not exit after SIGTERM; its folders are kept/,
+    );
+    expect(run.kept()).toBe(true);
+    stubborn.kill("SIGKILL");
+  });
+
+  it("#3889: refuses a run id that is not 8 hex digits before it names a file", () => {
+    const run = aRun(deadProcess());
+    for (const bad of ["../../package", "aabbccd/", "AABBCCDD", ""]) {
+      expect(() => saveRecord(run.records, { ...run.record, run: bad }), bad).toThrow(
+        /is not 8 hex digits/,
+      );
+    }
+    expect(readdirSync(run.records)).toEqual(["aabbccdd.json"]);
+  });
+
+  it("removes the folders of a run whose host was pending: a gated host never ran", () => {
+    const run = aRun(deadProcess());
+    run.record.hostPending = true;
+    saveRecord(run.records, run.record);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.gone()).toBe(true);
+  });
+
+  it("recovers the skill notes check's own instance: stops its host, removes its folders and record, and resets it", () => {
+    const host = liveProcess();
+    const run = aRun(deadProcess(), host);
+    run.record.instances.push({ name: `e2e-${run.record.run}-skills`, runId: newRunId() });
+    saveRecord(run.records, run.record);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("dead");
+    expect(run.gone()).toBe(true);
+    expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-skills`));
+  });
+
+  it("recovers every instance a spec or the set-up names for its run", () => {
+    const named = new Set<string>();
+    for (const dir of ["e2e", "e2e-engine"].map((name) => join(import.meta.dirname, "..", name)))
+      for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts")))
+        for (const [, suffix] of readFileSync(join(dir, file), "utf8").matchAll(
+          /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
+        ))
+          named.add(suffix ?? "");
+    // The list also keeps the suffixes of the specs since removed, so a run of theirs that was
+    // cut short is still recovered.
+    for (const suffix of named) expect(INSTANCE_SUFFIXES).toContain(suffix);
+    const run = aRun(deadProcess());
+    for (const suffix of named)
+      run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });
+    saveRecord(run.records, run.record);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.gone()).toBe(true);
+    for (const suffix of named)
+      expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}${suffix} `));
+  });
+
+  it("keeps the folders and the record when a reset fails, so the next run tries again", () => {
+    const run = aRun(deadProcess());
+    const problems = cleanUp(run.records, run.record, (name) => {
+      if (name.endsWith("-other")) throw new Error("still running");
+    });
+    expect(problems).toEqual([`reset e2e-${run.record.run}-other: Error: still running`]);
+    expect(run.kept()).toBe(true);
+  });
+
+  it("leaves alone a record whose instance names a home, as an earlier version recorded", () => {
+    const run = aRun(deadProcess());
+    const home = run.record.dirs[0]!;
+    run.record.instances.push({
+      name: `e2e-${run.record.run}-path`,
+      runId: newRunId(),
+      home,
+    } as RunRecord["instances"][number]);
+    saveRecord(run.records, run.record);
+    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.resets).toEqual([]);
+    expect(existsSync(home)).toBe(true);
+  });
+
+  it("removes a resolved folder of a run whose temporary folder is reached through a link (#1401, 13)", () => {
+    const saved = process.env.TMPDIR;
+    const real = own(tempDir("clawtrate-tmp-real-"));
+    const link = own(join(tempDir("clawtrate-tmp-linked-"), "tmp"));
+    symlinkSync(real, link);
+    try {
+      process.env.TMPDIR = link;
+      const run = aRun(deadProcess());
+      const dir = resolvedRunDir(run.record);
+      run.record.dirs.push(dir);
+      saveRecord(run.records, run.record);
+      expect(dir.startsWith(realpathSync(real))).toBe(true);
+      expect(cleanUp(run.records, run.record, () => undefined)).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+    }
+  });
+
+  it("leaves alone a record whose temporary folder is not one", () => {
+    const run = aRun(deadProcess());
+    const path = recordPath(run.records, run.record.run);
+    const open = own(tempDir("clawtrate-open-"));
+    chmodSync(open, 0o755);
+    for (const tmp of [open, homedir(), "relative/tmp", join(open, "missing")]) {
+      saveRecord(run.records, { ...run.record, tmp });
+      expect(readRecord(path), tmp).toBeNull();
+    }
+    saveRecord(run.records, { ...run.record, tmp: realpathSync(tmpdir()) });
+    expect(readRecord(path)).not.toBeNull();
+  });
+
+  it("leaves alone a record that names instances other than its run's own", () => {
+    const run = aRun(deadProcess());
+    run.record.instances.push({ name: "review", runId: newRunId() });
+    saveRecord(run.records, run.record);
+    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.kept()).toBe(true);
+    expect(run.resets).toEqual([]);
+    expect(run.lines.join("\n")).toMatch(/not a run record this version wrote/);
+  });
+});

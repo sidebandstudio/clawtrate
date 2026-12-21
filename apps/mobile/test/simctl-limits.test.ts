@@ -436,7 +436,8 @@ describe("a change to the device", () => {
     ["an install", ["install", "booted", "build/Clawtrate.app"], 5 * 60_000],
     ["an uninstall", ["uninstall", "booted", "com.example.app"], 5 * 60_000],
     ["a launch", ["launch", "booted", "com.example.app"], 2 * 60_000],
-    ["a setting", ["ui", "booted", "appearance", "dark"], 60_000],
+    ["an appearance change", ["ui", "booted", "appearance", "dark"], 4 * 60_000],
+    ["a text size change", ["ui", "booted", "content_size", "large"], 4 * 60_000],
     ["a screenshot", ["io", "booted", "screenshot", "screen.png"], 60_000],
     [
       "a command in the device",

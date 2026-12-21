@@ -17,6 +17,7 @@ import {
   MEADOW,
   NOTE,
   openTask,
+  reloadTask,
   RIDGE_PAGE,
   STOPS,
   twoPagePdf,
@@ -140,9 +141,8 @@ test("F-115: a PDF and a text file the bot hands over show as rows that save the
   expect(readFileSync((await download.path())!)).toEqual(PDF);
   await expect(pdf.getByRole("status")).toHaveText("Handed to your browser's downloads.");
 
-  // Opened again in a new page: the rows come from the engine's record.
-  await page.reload();
-  await openTask(page, HOST, "Samphire", "Loop reviews");
+  // After a reload the rows come from the engine's record.
+  await reloadTask(page, "Samphire", "Loop reviews");
   const again = page.getByTestId("transcript").getByTestId("bot-file");
   await expect(again.locator(".bot-file-name")).toHaveText(["reviews-draft.pdf", "reviews.txt"]);
 
@@ -388,8 +388,7 @@ test("F-065 F-115 a bot publishes one React page in chat, saved and restored fro
   await expect(pane.getByText(/This page runs in the conversation/)).toBeVisible();
   await expect(pane.locator("iframe")).toHaveCount(0);
   await expect(card).toHaveText("Saturn");
-  await page.reload();
-  await openTask(page, HOST, "Verbena", "Study planets");
+  await reloadTask(page, "Verbena", "Study planets");
   await expect(card).toHaveText("Which planet has Titan?", { timeout: 30000 });
 });
 
@@ -417,8 +416,7 @@ test("#3358: a 5.5 MiB picture the bot hands over draws in the conversation from
     .toEqual([2048, 683]);
   await expect(page.getByTestId("transcript").getByTestId("bot-file")).toHaveCount(0);
   // It is drawn again after a reload.
-  await page.reload();
-  await openTask(page, HOST, "Clary", "Hike banner");
+  await reloadTask(page, "Clary", "Hike banner");
   await expect(page.getByTestId("transcript").getByTestId("picture")).toHaveAttribute(
     "data-state",
     "shown",
