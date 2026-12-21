@@ -7,7 +7,6 @@ import type {
   ConnectionState,
   FoundMachine,
   KeptMachineEntry,
-  MachineCheck,
   MachineResult,
   OtherComputer,
   OtherComputerPhoneCode,
@@ -44,8 +43,11 @@ import {
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  ownCheck,
+  THIS_WINDOW,
   useCodeAddUnderWay,
   useOpenOtherComputer,
+  useSetupElsewhere,
   useWait,
   WaitCard,
 } from "../OtherComputer.tsx";
@@ -64,10 +66,8 @@ export type Machine = {
   kind: "here" | "ssh" | "code";
   homeId?: string;
   name: string;
-  /** For one added over SSH, the name `ssh` reaches it by, when it is shown by another. */
+  /** For one added over SSH, the name `ssh` reaches it by. */
   target?: string;
-  /** For one added over SSH, Tailscale's check for a try of its own: never another machine's. */
-  check?: MachineCheck;
   /** Where the bots live: the app works with this one's bots now. */
   current: boolean;
   /** How it connects; null for this computer. */
@@ -100,7 +100,6 @@ export function machinesOf(
       ...(each.id ? { homeId: each.id } : {}),
       name: each.name,
       target: each.target,
-      ...(each.check ? { check: each.check } : {}),
       current: each.current,
       how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
       state:
@@ -132,14 +131,12 @@ export function machinesOf(
         kind,
         name: home.name,
         ...(existing?.target ? { target: existing.target } : {}),
-        ...(existing?.check ? { check: existing.check } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),
-        // A computer whose session ended reads as such, in use or not, by its own record: its
-        // page sets it up again.
+        // A machine over SSH whose session ended reads as such by its own record, in use or not.
         state: home.connected
           ? "connected"
-          : home.ended || (kind === "ssh" && existing?.state === "ended")
+          : kind === "ssh" && existing?.state === "ended"
             ? "ended"
             : home.current && existing?.state
               ? existing.state
@@ -301,18 +298,11 @@ function MachinesList({
       : loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
     : null;
   const living = machines.find((each) => each.current)!;
+  const switchTo = useSwitch();
   const use = (machine: Machine) => {
-    if (machine.homeId) {
-      if (machine.state === "offline")
-        void bridge.send({ type: "retryBotHome", homeId: machine.homeId });
-      else void bridge.invoke({ type: "useBotHome", homeId: machine.homeId });
-      return;
-    }
-    void bridge.send(
-      machine.kind === "ssh"
-        ? { type: "machineUse", computer: "machine" }
-        : { type: "otherComputerUse", computer: machine.kind === "code" ? "other" : "this" },
-    );
+    if (machine.homeId && machine.state === "offline")
+      void bridge.send({ type: "retryBotHome", homeId: machine.homeId });
+    else switchTo(machine);
   };
   return (
     <div className="settings-cards mh-cards">
@@ -338,11 +328,8 @@ function MachinesList({
           const sub =
             machine.kind === "here" ? null : <SubState machine={machine} waiting={waitingHere} />;
           const line =
-            machine.homeId && machine.kind === "code"
-              ? "Setup code"
-              : machine.how === null
-                ? `${machine.current && bots.length === 0 ? `${W.noBots} ` : ""}${W.hereOff(machine.name)}`
-                : sentence(W.how[machine.how]);
+            howLine(machine) ??
+            `${machine.current && bots.length === 0 ? `${W.noBots} ` : ""}${W.hereOff(machine.name)}`;
           return (
             <div
               key={machine.homeId ?? `${machine.kind} ${machine.name}`}
@@ -425,6 +412,70 @@ function MachinesList({
         </div>
       )}
       <IPhoneDownload />
+    </div>
+  );
+}
+
+/** Switch, from a computer's row or its page: the bots live there now. */
+function useSwitch() {
+  const bridge = useBridge();
+  return (machine: Machine) => {
+    if (machine.homeId) {
+      void bridge.invoke({ type: "useBotHome", homeId: machine.homeId });
+      return;
+    }
+    void bridge.send(
+      machine.kind === "ssh"
+        ? { type: "machineUse", computer: "machine" }
+        : { type: "otherComputerUse", computer: machine.kind === "code" ? "other" : "this" },
+    );
+  };
+}
+
+/** How a computer is reached, as its row's grey line says it; null for this computer. */
+const howLine = (machine: Machine) =>
+  machine.homeId && machine.kind === "code"
+    ? "Setup code"
+    : machine.how === null
+      ? null
+      : sentence(W.how[machine.how]);
+
+/**
+ * Another computer's page: how it is reached, its state word from its own record, and Switch while
+ * it can be switched to. Setting it up again, or removing it, is for the computer in use.
+ */
+function AwayCard({ machine }: { machine: Machine }) {
+  const switchTo = useSwitch();
+  const line = howLine(machine);
+  const state = stateOf(machine, null);
+  const switchable =
+    machine.state === "connected" || (machine.homeId === undefined && machine.state === null);
+  return (
+    <div className="facts settings-card" data-testid="machine-away">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          {line && <span className="settings-card-title">{line}</span>}
+        </span>
+        {state ? (
+          <State {...(state.tone ? { tone: state.tone } : {})}>{state.word}</State>
+        ) : (
+          // Plain words: nothing is known of its connection while the app isn't working with it.
+          <span className="settings-card-state" data-testid="machine-state">
+            {W.notInUse}
+          </span>
+        )}
+        {switchable && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={`${W.switch} to ${machine.name}`}
+            onClick={() => switchTo(machine)}
+          >
+            {W.switch}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -586,7 +637,7 @@ function MachinePhone({
     if (busy) return;
     if (stop?.button !== "install") return make(stop?.button === "retry");
     setRefused(null);
-    void bridge.send({ type: "machineAdd", name: target });
+    void bridge.send({ type: "machineAdd", name: target, by: THIS_WINDOW });
   };
   // Your iPhone only makes a code: Try again and Install again wait for a press of their own.
   usePressOnAsk(ask, !busy && stop === null, () => make(false), onAsked);
@@ -639,7 +690,10 @@ function MachinePhone({
   );
 }
 
-/** A machine's page: its state, what its bots run on, a phone, Details, and Remove. */
+/**
+ * A machine's page: its state, what its bots run on, a phone, Details, and, for the computer in
+ * use, Remove. Another computer's page says only how it is reached and its state, with Switch.
+ */
 export function MachinePage({
   machine,
   connection,
@@ -690,13 +744,12 @@ export function MachinePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneAsk, phoneRow]);
   const card = { name: machine.name, here };
-  // The check its cards read: an SSH machine's own, by its id; none for any other.
-  const own =
-    machine.kind === "ssh"
-      ? { check: machine.check ?? null, ...(machine.homeId ? { homeId: machine.homeId } : {}) }
-      : { check: null };
+  // The check the card of the computer in use reads: only its own.
+  const own = ownCheck(connection);
   const state =
-    machine.kind === "here" ? (
+    machine.kind !== "here" && !machine.current ? (
+      <AwayCard machine={machine} />
+    ) : machine.kind === "here" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
           <span className="settings-card-text">
@@ -708,15 +761,14 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      // Only the computer in use waits; a computer by setup code never reads a check over SSH.
+      // A computer by setup code never reads a check over SSH.
       <WaitCard
         connection={connection}
         restarting={engineUpdate?.phase === "restarting"}
-        {...own}
+        check={own}
       />
     ) : machine.state === "ended" ? (
-      // Its own setup again, in use or not: over SSH, Connect again; by code, a fresh code.
-      <EndedCard other={card} ssh={machine.kind === "ssh"} connection={connection} {...own} />
+      <EndedCard other={card} ssh={machine.kind === "ssh"} connection={connection} check={own} />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
@@ -738,15 +790,6 @@ export function MachinePage({
           >
             Retry
           </button>
-        </div>
-      </div>
-    ) : machine.kind === "ssh" && machine.state === null ? (
-      // Plain words: nothing is known of its connection while the app isn't working with it.
-      <div className="facts settings-card">
-        <div className="settings-card-row">
-          <span className="settings-card-text">
-            <span className="settings-card-title">{W.notInUse}</span>
-          </span>
         </div>
       </div>
     ) : null;
@@ -804,7 +847,7 @@ export function MachinePage({
           </div>
         </div>
       )}
-      {machine.kind !== "here" && (
+      {machine.kind !== "here" && machine.current && (
         <button
           type="button"
           className="button mh-remove"
@@ -848,16 +891,15 @@ function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void })
 type Removed = { line: string; lingerOffCommand: string | null };
 
 /** The lingering command a removal gave, when it is the package's. */
-const lingerOf = (result: MachineResult | undefined) => {
-  const command = (result as { lingerOffCommand?: unknown } | undefined)?.lingerOffCommand;
+const lingerOf = (result: MachineResult) => {
+  const command = (result as { lingerOffCommand?: unknown }).lingerOffCommand;
   return typeof command === "string" ? command : null;
 };
 
 /**
- * Remove, for a computer of either kind: what it does, then Remove. A failure keeps the sheet and
- * says what ran: for one no longer listed, only that; for a list that couldn't be written, that,
- * with Try again; over SSH, Try again and Only remove it from this computer. A press while a setup
- * runs changes nothing, and the sheet stays as it was. `removal`: the host's last.
+ * Remove, for the computer in use: what it does, then Remove. A failure keeps the sheet, with Try
+ * again and Only remove it from this computer. A press while another window sets a computer up
+ * changes nothing and says so. `removal`: the host's last.
  */
 export function RemoveSheet({
   machine,
@@ -873,60 +915,55 @@ export function RemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const elsewhere = useSetupElsewhere();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<MachineResult | null>(removal);
-  // What Try again repeats: Remove, or Only remove it from this computer.
-  const [tried, setTried] = useState<"remove" | "forget">("remove");
+  // A press refused while another window sets a computer up: said, and nothing else changes.
+  const [refused, setRefused] = useState(false);
   const infoId = useId();
   const { name } = machine;
   const ssh = machine.kind === "ssh";
   const which = machine.homeId ? { homeId: machine.homeId } : {};
+  /** Whether a press was turned down because a setup runs, said only when another window's does. */
+  const turnedDown = (result: MachineResult | undefined) => {
+    if (result?.state !== "busy") return false;
+    setRefused(elsewhere);
+    return true;
+  };
   const remove = () => {
     if (busy) return;
+    if (elsewhere) return setRefused(true);
     setBusy(true);
-    setTried("remove");
-    const asked = ssh
-      ? bridge.invoke({ type: "machineRemove", ...which })
-      : bridge.invoke({ type: "otherComputerForget", ...which });
-    asked.then(
-      (result: MachineResult | undefined) => {
+    if (!ssh) {
+      bridge
+        .invoke({ type: "otherComputerForget", ...which })
+        .then((result) => {
+          if (!turnedDown(result))
+            onRemoved({ line: W.removedCode(name, here), lingerOffCommand: null });
+        })
+        .finally(() => setBusy(false));
+      return;
+    }
+    bridge.invoke({ type: "machineRemove", ...which }).then(
+      (result) => {
         setBusy(false);
-        if (result?.state === "busy") return;
-        if (result === undefined || result.state === "removed")
-          onRemoved(
-            ssh
-              ? { line: W.removedSsh(name), lingerOffCommand: lingerOf(result) }
-              : { line: W.removedCode(name, here), lingerOffCommand: null },
-          );
+        if (turnedDown(result)) return;
+        if (result.state === "removed")
+          onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
         else setFailed(result);
       },
       () => {
         setBusy(false);
-        if (ssh) setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
+        setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
       },
     );
   };
   const forget = () => {
-    if (busy) return;
-    setBusy(true);
-    setTried("forget");
-    bridge.invoke({ type: "machineForget", ...which }).then(
-      (result: MachineResult | undefined) => {
-        setBusy(false);
-        if (result?.state === "busy") return;
-        if (result?.state === "not-found" || result?.state === "save-failed")
-          return setFailed(result);
-        onClose();
-      },
-      () => {
-        setBusy(false);
-        onClose();
-      },
-    );
+    if (elsewhere) return setRefused(true);
+    bridge.invoke({ type: "machineForget", ...which }).then((result) => {
+      if (!turnedDown(result)) onClose();
+    }, onClose);
   };
-  // Nothing more to do for one no longer listed; Try again only, for a list that wasn't written.
-  const gone = failed?.state === "not-found";
-  const unsaved = failed?.state === "save-failed";
   return (
     <Dialog
       kind="confirm"
@@ -963,7 +1000,12 @@ export function RemoveSheet({
             {ssh ? W.removeSshLine(name, here) : W.removeCodeLine(name)}
           </p>
         )}
-        {gone ? null : failed ? (
+        {refused && (
+          <p className="form-error" role="alert" data-testid="setup-elsewhere">
+            {W.setupElsewhere}
+          </p>
+        )}
+        {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
             <button
@@ -971,19 +1013,17 @@ export function RemoveSheet({
               className="button"
               data-variant="primary"
               aria-disabled={busy || undefined}
-              onClick={unsaved && tried === "forget" ? forget : remove}
+              onClick={remove}
             >
               {busy ? W.removing : W.tryAgain}
             </button>
-            {ssh && !unsaved && (
-              <span className="mh-only">
-                <button type="button" className="button" disabled={busy} onClick={forget}>
-                  {W.onlyHere(here)}
-                </button>
-                <InfoTip id={infoId} about={W.onlyHere(here)} />
-                <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
-              </span>
-            )}
+            <span className="mh-only">
+              <button type="button" className="button" disabled={busy} onClick={forget}>
+                {W.onlyHere(here)}
+              </button>
+              <InfoTip id={infoId} about={W.onlyHere(here)} />
+              <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+            </span>
           </div>
         ) : (
           <div className="b-actions">
@@ -1005,6 +1045,16 @@ export function RemoveSheet({
     </Dialog>
   );
 }
+
+/** An entry's own key, for as long as it is listed. */
+/**
+ * Which entry a machine is, across renders: a machine over SSH by the name `ssh` reaches it by, which
+ * stays while its client stops during a removal; any other by its id, or its kind and name.
+ */
+const entryKey = (machine: Machine) =>
+  machine.kind === "ssh" && machine.target
+    ? `ssh ${machine.target}`
+    : (machine.homeId ?? `${machine.kind} ${machine.name}`);
 
 type At =
   | { page: "list" }
@@ -1053,8 +1103,13 @@ export function useEngineMachines({
     setWasActive(active);
     if (!active) setRemoved(null);
   }
-  const [removing, setRemoving] = useState(false);
+  // The entry whose Remove sheet is open, by its key: it closes once that entry leaves the list.
+  const [removing, setRemoving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // Add a computer, or Remove, pressed while another window sets a computer up: said until it ends.
+  const [turnedAway, setTurnedAway] = useState(false);
+  const elsewhere = useSetupElsewhere();
+  if (turnedAway && (!elsewhere || !active)) setTurnedAway(false);
   // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
   const codeAdding = useCodeAddUnderWay();
   const openSetupCode = useOpenOtherComputer();
@@ -1113,6 +1168,12 @@ export function useEngineMachines({
   }
   // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown ? at : ({ page: "list" } as const);
+  if (removing !== null && !machines.some((each) => entryKey(each) === removing)) setRemoving(null);
+  const refusal = turnedAway && elsewhere && (
+    <p className="settings-note" role="alert" data-testid="setup-elsewhere">
+      {W.setupElsewhere}
+    </p>
+  );
   const other = connection.otherComputer ?? null;
   const back = (to: At, label: string) => (
     <button
@@ -1127,7 +1188,7 @@ export function useEngineMachines({
   );
   const sheets = (
     <>
-      {removing && shown && shown.kind !== "here" && (
+      {shown && shown.kind !== "here" && removing === entryKey(shown) && (
         <RemoveSheet
           machine={shown}
           here={here}
@@ -1137,11 +1198,11 @@ export function useEngineMachines({
               : null
           }
           onRemoved={(line) => {
-            setRemoving(false);
+            setRemoving(null);
             setRemoved(line);
             setAt({ page: "list" });
           }}
-          onClose={() => setRemoving(false)}
+          onClose={() => setRemoving(null)}
         />
       )}
       {adding && (
@@ -1177,13 +1238,16 @@ export function useEngineMachines({
             }}
             onAdd={() => {
               setRemoved(null);
+              // This window's own setup opens again; another window's is only said.
               if (codeAdding) openSetupCode();
+              else if (elsewhere) setTurnedAway(true);
               else setAdding(true);
             }}
             onPhones={() =>
               setAt({ page: "machine", kind: machines[0]!.kind, homeId: machines[0]!.homeId })
             }
           />
+          {refusal}
           {sheets}
         </>
       ),
@@ -1227,12 +1291,16 @@ export function useEngineMachines({
               ? () => setAt({ page: "details", kind: shown.kind, homeId: shown.homeId })
               : null
           }
-          onRemove={() => setRemoving(true)}
+          onRemove={() => {
+            if (elsewhere) setTurnedAway(true);
+            else setRemoving(entryKey(shown));
+          }}
           onClose={onClose}
           announce={announce}
           phoneAsk={page.phone?.ask ?? 0}
           onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind, homeId: shown.homeId })}
         />
+        {refusal}
         {sheets}
       </>
     ),

@@ -350,7 +350,7 @@ describe("bots on another computer", () => {
     await expect(read(onOther)).rejects.toThrow(START_ELSEWHERE);
   });
 
-  it("#3721: two code pairings with matching bot IDs reconnect independently and end only the revoked engine's session", async () => {
+  it("#3721: two code pairings with matching bot IDs reconnect independently and forget only the revoked engine", async () => {
     const local = await thisMac();
     const first = await otherComputer();
     const second = await otherComputer();
@@ -424,19 +424,13 @@ describe("bots on another computer", () => {
     );
     expect(host.client.state.botHomeId).toBe(b);
     await back.owner.call("device.revoke", { deviceId: (await back.devices())[0]!.id });
-    // It stays listed, and says its session there ended, until it is removed or set up again.
-    await until(host.client.store, (state) =>
-      state.botHomes?.some((home) => home.id === a && home.ended),
-    );
+    await until(host.client.store, (state) => state.botHomes?.length === 2);
     expect(host.pairings().has(a)).toBe(false);
     expect(await select(a)).toBe(false);
     expect(host.client.state.botHomeId).toBe(b);
     expect(await select(here)).toBe(true);
-    expect(await host.forget(b)).toEqual({ state: "removed" });
-    expect(homes().map(({ id, ended }) => [id, ended === true])).toEqual([
-      [here, false],
-      [a, true],
-    ]);
+    await host.forget(b);
+    expect(host.client.state.botHomes).toBeUndefined();
     expect(await second.devices()).toHaveLength(0);
   });
 
@@ -799,7 +793,7 @@ describe("bots on another computer", () => {
     expect(refused.dialled).toHaveLength(2);
   });
 
-  it("says this Mac is no longer let in when the other engine revokes it, and keeps it listed as ended on the way back", async () => {
+  it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {
     const local = await thisMac();
     const other = await otherComputer();
     const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
@@ -815,14 +809,8 @@ describe("bots on another computer", () => {
     expect(runtime.client.state.connection.otherComputer?.current).toBe(true);
     await runtime.use("this");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
-    expect(runtime.client.state.connection.otherComputer?.current).toBe(false);
-    // Kept as it was: its page offers a fresh code, and Remove takes it off the list.
-    expect(runtime.client.state.botHomes?.find((home) => home.kind === "code")).toMatchObject({
-      current: false,
-      connected: false,
-      ended: true,
-    });
-    expect(await store.load()).toMatchObject({ device: { id: device!.id }, current: false });
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
+    expect(await store.load()).toBeNull();
   });
 
   it("forgets: revokes this Mac on the other engine, then drops the session here", async () => {

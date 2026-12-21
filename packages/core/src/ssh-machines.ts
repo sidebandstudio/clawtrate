@@ -33,6 +33,8 @@ export type MachineRun = {
   status: "running" | "done" | "stopped";
   /** Each finished call's result, as the package gave it. A connection's own never carries its code. */
   results: { [call in MachineCall]?: MachineResult };
+  /** An add that kept the machine, but couldn't switch to it as Switch does. */
+  opened?: false;
 };
 
 /** The machine kept here. */
@@ -54,10 +56,8 @@ export type KeptMachineState = {
 export type KeptMachineEntry = KeptMachineState & {
   /** Its bot home's id: the same while it stays kept here. */
   id: string;
-  /** The name `ssh` reaches it by, which `name` shows in place of once it is renamed. */
+  /** The name `ssh` reaches it by. */
   target: string;
-  /** Tailscale holds this machine's own try for its check, or that try ended unanswered. */
-  check?: MachineCheck;
 };
 
 /** The machines on the connection the window draws. */
@@ -68,6 +68,11 @@ export type MachineState = {
   list?: KeptMachineEntry[];
   run: MachineRun | null;
   check?: MachineCheck;
+  /**
+   * A setup runs (an add of either kind, or Connect again), one at a time across the app: `by`, the
+   * window that pressed it, when it said.
+   */
+  setup?: { by?: string };
 };
 
 /**

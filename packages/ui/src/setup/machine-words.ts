@@ -356,20 +356,15 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
-  /** A Remove for a computer already taken off the list: nothing ran, here or there. */
-  gone: (name: string) => `${name} isn't on this list anymore.`,
-  /** A removal whose write failed: the list, and the computer on it, stay as they were. */
-  notSaved: (name: string) => `Couldn't update the list of computers. ${name} is still on it.`,
+  /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
+  setupElsewhere: "A computer is being set up in another window.",
 } as const;
 
 /**
  * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
- * claims nothing of what is still there. One for a computer no longer listed, or whose list
- * couldn't be written, says only that.
+ * claims nothing of what is still there.
  */
 export const removeFailed = (result: MachineResult, name: string) => {
-  if (result.state === "not-found") return MACHINES_WORDS.gone(name);
-  if (result.state === "save-failed") return MACHINES_WORDS.notSaved(name);
   const at = atOf(result);
   return at === "reach" || at === "no-answer"
     ? MACHINES_WORDS.cantReach(name)

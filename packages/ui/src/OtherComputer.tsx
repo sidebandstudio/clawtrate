@@ -29,7 +29,7 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
@@ -101,6 +101,8 @@ export const OTHER_WORDS = {
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+  /** What Switch says when it can't open a computer, as the sidebar says it. */
+  cantOpen: (name: string) => `Couldn't open ${name}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
   removeAndAddAgain: "Remove it and add it again with a new setup code.",
@@ -146,6 +148,8 @@ export function connectProblem(
   switch (answer.kind) {
     case "unreachable":
       return { line: OTHER_WORDS.unreachable(answer.name, here) };
+    case "added":
+      return { line: OTHER_WORDS.cantOpen(answer.name) };
     case "failed":
       return {
         line: OTHER_WORDS.failed(answer.name),
@@ -375,11 +379,8 @@ export function useWait(connection: ConnectionState) {
   return { now, trying, tryNow, stage };
 }
 
-/**
- * Opens Tailscale's check prompt (`homeId`: for that machine's own check), and asks for a fresh
- * check once one ended.
- */
-const CheckPrompt = createContext<{ show: (homeId?: string) => void; again: () => void }>({
+/** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
+const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
   show: () => {},
   again: () => {},
 });
@@ -398,28 +399,18 @@ export function TailscaleCheckProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
+  const check = connection.machine?.check;
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState<number | null>(null);
-  // The machine whose own check a press on its page opened, by its id; null for the window's.
-  const [own, setOwn] = useState<string | null>(null);
-  const check =
-    own === null
-      ? connection.machine?.check
-      : connection.machine?.list?.find((each) => each.id === own)?.check;
   // Set while drawing, as state that follows the connection is.
   if (check === undefined && open) setOpen(false);
-  const windows = connection.machine?.check;
-  if (windows?.state === "waiting" && opened !== windows.key) {
-    setOpened(windows.key);
-    setOwn(null);
+  if (check?.state === "waiting" && opened !== check.key) {
+    setOpened(check.key);
     setOpen(true);
   }
   const prompt = useMemo(
     () => ({
-      show: (homeId?: string) => {
-        setOwn(homeId ?? null);
-        setOpen(true);
-      },
+      show: () => setOpen(true),
       // A try Try again starts may open the prompt again for its own check.
       again: () => {
         setOpened(null);
@@ -436,17 +427,10 @@ export function TailscaleCheckProvider({
           name={check.name}
           check={check.state}
           onVerify={() => {
-            void bridge.send({ type: "machineVerify", ...(own === null ? {} : { homeId: own }) });
+            void bridge.send({ type: "machineVerify" });
             setOpen(false);
           }}
-          onAgain={
-            own === null
-              ? prompt.again
-              : () => {
-                  void bridge.send({ type: "machineConnectAgain", homeId: own });
-                  setOpen(false);
-                }
-          }
+          onAgain={prompt.again}
           onClose={() => setOpen(false)}
         />
       )}
@@ -505,35 +489,49 @@ export function TailscaleCheckSheet({
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
 type CheckLine = { line: string; label: string; press: () => void };
 
-/**
- * `own`: one machine's own check (null when it has none), in place of the window's; Verify then
- * opens that check, of the machine `homeId`. `ended`: that machine's session there ended, so once
- * its check ended, Try again runs Connect again for it.
- */
+/** `own`: the check of the computer in use (null when it has none), in place of the window's. */
 function useCheckLine(
   connection: ConnectionState | undefined,
   own?: MachineCheck | null,
-  homeId?: string,
-  ended = false,
 ): CheckLine | null {
   const { show, again } = useContext(CheckPrompt);
-  const bridge = useBridge();
   const check = own === undefined ? connection?.machine?.check : (own ?? undefined);
   if (check === undefined) return null;
   return check.state === "waiting"
     ? {
         line: MACHINES_WORDS.checkWaiting(check.name),
         label: MACHINES_WORDS.verifyShow,
-        press: () => show(own === undefined ? undefined : homeId),
+        press: show,
       }
     : {
         line: MACHINES_WORDS.checkEnded(check.name),
         label: MACHINES_WORDS.checkAgain,
-        press:
-          ended && homeId !== undefined
-            ? () => void bridge.send({ type: "machineConnectAgain", homeId })
-            : again,
+        press: again,
       };
+}
+
+/** This window, as its setup presses name it, so another window can tell a setup isn't its own. */
+export const THIS_WINDOW =
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+
+/** A setup runs that another window pressed: this window's Add and Remove only say so. */
+export function useSetupElsewhere() {
+  const { connection } = useClawtrateState();
+  const setup = connection.machine?.setup;
+  return setup !== undefined && setup.by !== THIS_WINDOW;
+}
+
+/**
+ * The check the card of the computer in use reads: a machine over SSH reads its own only, by its
+ * name, never one another machine's setup holds; a computer by setup code reads none.
+ */
+export function ownCheck(connection: ConnectionState): MachineCheck | null {
+  const machine = connection.machine;
+  if (machine?.kept?.current !== true || machine.check === undefined) return null;
+  const used = machine.list?.find((each) => each.current);
+  return machine.check.name === (used?.target ?? machine.kept.name) ? machine.check : null;
 }
 
 /**
@@ -583,7 +581,11 @@ export function OtherComputerSheetProvider({
   const [adding, setAdding] = useState<CodeAdd | null>(null);
   const add = useCallback(
     (text: string, name: string) => {
-      const held = { text, name, answer: bridge.invoke({ type: "otherComputerConnect", text }) };
+      const held = {
+        text,
+        name,
+        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
+      };
       setAdding(held);
       const done = () => setAdding((now) => (now === held ? null : now));
       held.answer.then(done, done);
@@ -698,7 +700,7 @@ export function ConnectOtherSheet({
       onAdd?.(text, name) ?? {
         text,
         name,
-        answer: bridge.invoke({ type: "otherComputerConnect", text }),
+        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
       },
     );
   };
@@ -982,18 +984,15 @@ export function WaitCard({
   connection,
   restarting = false,
   check,
-  homeId,
 }: {
   connection: ConnectionState;
   restarting?: boolean;
-  /** The machine's own check, in place of the window's (`useCheckLine`). */
+  /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
-  /** The machine over SSH whose own check that is, by its id. */
-  homeId?: string;
 }) {
   const other = connection.otherComputer!;
   const { stage, trying, tryNow } = useWait(connection);
-  const checked = useCheckLine(connection, check, homeId);
+  const checked = useCheckLine(connection, check);
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const restart = restarting && checked === null && unreached === null && !stopped;
@@ -1136,22 +1135,19 @@ export function EndedCard({
   again = true,
   connection,
   check,
-  homeId,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
   connection?: ConnectionState;
-  /** The machine's own check, in place of the window's (`useCheckLine`). */
+  /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
-  /** The machine over SSH that Connect again is for, by its id; without it, the one in use. */
-  homeId?: string;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
-  const checked = useCheckLine(connection, check, homeId, true);
+  const checked = useCheckLine(connection, check);
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -1172,9 +1168,7 @@ export function EndedCard({
             onClick={
               checked?.press ??
               (() =>
-                ssh
-                  ? void bridge.send({ type: "machineConnectAgain", ...(homeId ? { homeId } : {}) })
-                  : open())
+                ssh ? void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW }) : open())
             }
           >
             {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
@@ -1269,17 +1263,6 @@ export function SavedWait({ connection }: { connection: ConnectionState }) {
 }
 
 /**
- * The check an ended card reads: a machine over SSH in use reads its own, by its id, and a computer
- * by setup code reads none. A host that lists no machines gives only the window's.
- */
-const ownCheck = (connection: ConnectionState) => {
-  const machine = connection.machine;
-  if (machine?.kept?.current !== true) return { check: null };
-  const used = machine.list?.find((each) => each.current);
-  return used ? { check: used.check ?? null, homeId: used.id } : {};
-};
-
-/**
  * Where a chat would be while the other computer's bots aren't there to show: they are loading, or
  * it let this computer go. The app's frame stays around it.
  */
@@ -1306,7 +1289,7 @@ export function OtherComputerCover({
             cover
             ssh={connection.machine?.kept?.current === true}
             connection={connection}
-            {...ownCheck(connection)}
+            check={ownCheck(connection)}
           />
         </div>
       ) : (

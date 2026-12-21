@@ -3,7 +3,6 @@
 // while it is still there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
-import { BUSY } from "../host/computers-queue.ts";
 import type { MachinesRuntime } from "../host/machines.ts";
 import { isTailscaleCheckLink } from "./machines/tailscale-check.ts";
 
@@ -55,13 +54,11 @@ export async function answerMachineCommand<C extends MachineCommand>(
   const refused = () =>
     (command.type === "machinesFound"
       ? []
-      : command.type === "machineRemove"
+      : command.type === "machineRemove" || command.type === "machineForget"
         ? { state: "remove-failed", at: "no-answer" }
-        : command.type === "machineForget"
-          ? BUSY
-          : command.type === "machinePhoneRemove"
-            ? { kind: "failed" }
-            : undefined) as Answer;
+        : command.type === "machinePhoneRemove"
+          ? { kind: "failed" }
+          : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
@@ -71,9 +68,9 @@ export async function answerMachineCommand<C extends MachineCommand>(
           from: [...found.from],
         })) as Answer;
       case "machineAdd":
-        return machines.add(command.name) as Answer;
+        return machines.add(command.name, command.by) as Answer;
       case "machineConnectAgain":
-        return machines.connectAgain(command.homeId) as Answer;
+        return machines.connectAgain(command.by) as Answer;
       case "machineRemove":
         return (await machines.remove(command.homeId)) as Answer;
       case "machineForget":
@@ -81,7 +78,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink(command.homeId);
+        const link = machines.checkLink();
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }

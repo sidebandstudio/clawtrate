@@ -375,11 +375,9 @@ const sshHome = (id: string, name: string, connected = true): BotHome => ({
   tasksByBot: {},
 });
 const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
-/** A Tailscale check another machine's try waits on. */
-const check = { state: "waiting" as const, name: "mini", key: 1 };
 
 describe("#3973: several computers over SSH", () => {
-  it("a machine whose session ended reads as ended, current or not, so its page offers Connect again", () => {
+  it("#3973: another computer's page says how it is reached and its state, with Switch only while it is connected", () => {
     const list = [
       { id: "box", target: "box", name: "box", current: false, revoked: true, removal: null },
       { id: "mini", target: "mini", name: "mini", current: false, revoked: false, removal: null },
@@ -395,34 +393,16 @@ describe("#3973: several computers over SSH", () => {
       ["box", "ended"],
       ["mini", "connected"],
     ]);
-    // Its page asks to connect it again, for that machine, and offers no Retry.
+    // Not in use: its page says its state, and offers nothing to set it up again or remove it.
     const ended = page(connection, rows[1]);
-    expect(ended).toContain(">Connect again<");
-    expect(ended).not.toContain(">Retry<");
-  });
-
-  it("#3973: a computer by setup code whose session ended reads as ended by its own record, whatever is in use", () => {
-    const list = [
-      { id: "box", target: "box", name: "box", current: true, revoked: false, removal: null },
-    ];
-    const connection: ConnectionState = onBox({ machine: { kept: list[0]!, list, run: null } });
-    const studio: BotHome = {
-      ...sshHome("studio", "studio", false),
-      kind: "code",
-      ended: true,
-    };
-    const rows = machinesOf(connection, [], "darwin", [
-      { ...hereHome, current: false },
-      { ...sshHome("box", "box"), current: true },
-      studio,
-    ]);
-    const row = rows.find((each) => each.homeId === "studio")!;
-    expect(row.state).toBe("ended");
-    // Its page offers only a fresh code: no Retry, no Switch, and no check over SSH.
-    const ended = page({ ...connection, machine: { ...connection.machine!, check } }, row);
-    expect(ended).toContain(">Paste a setup code<");
-    expect(ended).not.toContain(">Retry<");
-    expect(ended).not.toContain(">Verify<");
+    expect(ended).toContain(">Over SSH<");
+    expect(ended).toContain(">Not connected<");
+    for (const button of [">Connect again<", ">Retry<", ">Switch<", "Remove"])
+      expect(ended).not.toContain(button);
+    const connected = page(connection, rows[2]);
+    expect(connected).toContain(">Connected<");
+    expect(connected).toContain(">Switch<");
+    expect(connected).not.toContain("Remove");
   });
 
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {

@@ -1298,7 +1298,6 @@ const connection = object<ConnectionState>()({
         current: FLAG,
         revoked: FLAG,
         removal: json(MAX_MACHINE_RESULTS_CHARS),
-        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1306,8 +1305,10 @@ const connection = object<ConnectionState>()({
       step: ENUM,
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
+      opened: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
+    setup: object<{ by?: string }>()({ by: ID }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

@@ -286,7 +286,7 @@ export type BridgeCommand =
    * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
-  | { type: "otherComputerConnect"; text: string }
+  | { type: "otherComputerConnect"; text: string; by?: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   | { type: "useBotHome"; homeId: string }
@@ -314,14 +314,15 @@ export type BridgeCommand =
    * waits on (`MachineState.check`) in the browser.
    */
   | { type: "machinesFound" }
-  | { type: "machineAdd"; name: string }
+  // `by`: the window that pressed a setup, so another window can say one runs.
+  | { type: "machineAdd"; name: string; by?: string }
+  | { type: "machineConnectAgain"; by?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
-  | { type: "machineConnectAgain"; homeId?: string }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify"; homeId?: string }
+  | { type: "machineVerify" }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -2896,6 +2897,11 @@ function shortText(value: unknown, max: number, what: string): string {
   return value;
 }
 
+/** The window a setup's press came from, when it said: `{ by }`, or nothing. */
+function byOf(value: unknown): { by?: string } {
+  return value === undefined ? {} : { by: shortText(value, MAX_ID_CHARS, "window") };
+}
+
 function macTarget(value: unknown): MacTarget {
   const { key, view } = record(value, "Mac view");
   return { key: sessionKey(key), view: shortText(view, 64, "view") };
@@ -3881,7 +3887,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: command.type, text: command.text };
+      return { type: command.type, text: command.text, ...byOf(command.by) };
     case "otherComputerUse":
       return {
         type: "otherComputerUse",
@@ -3912,7 +3918,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
-      return { type: "machineAdd", name: command.name };
+      return { type: "machineAdd", name: command.name, ...byOf(command.by) };
     case "machineUse":
       return {
         type: "machineUse",
@@ -3943,12 +3949,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: deviceIdOf(command.deviceId),
       };
     case "machineConnectAgain":
+      return { type: command.type, ...byOf(command.by) };
     case "machineRemove":
     case "machineForget":
-    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
+    case "machineVerify":
       return { type: command.type };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
