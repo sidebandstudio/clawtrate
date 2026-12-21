@@ -70,9 +70,6 @@ function argument(value: string): string {
 }
 const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
-// The serial suite compiles just these declarations in the first helper.
-// Later launches get new PowerShell processes and consoles but load the same DLL.
-let consoleLibrary: string;
 const NATIVE = String.raw`
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(int pid);
@@ -95,14 +92,9 @@ function helperScript(launch: string, userData: string): string {
   return String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$library = ${quoted(consoleLibrary)}
-if (Test-Path -LiteralPath $library) {
-  Add-Type -LiteralPath $library
-} else {
-  $null = Add-Type -OutputAssembly $library -PassThru -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
+Add-Type -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
 ${NATIVE}
 '@
-}
 function Say($value) { [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
 $userData = ${quoted(userData)}
 $launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(launch)}'
@@ -379,9 +371,6 @@ let page: Page;
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  // Global teardown removes the run's folder after every helper has exited.
-  const dir = mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "console-"));
-  consoleLibrary = join(dir, "ClawtrateCheck.dll");
   first = await launchFromConsole({ codex: true });
   ({ browser, page } = await appPage(first));
 });
@@ -464,24 +453,38 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
   test.setTimeout(300_000);
   // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
   // after `--` is an argument, not a switch.
-  for (const [args, stays] of [
+  const cases = [
     [["--enable-logging"], true],
     [["--enable-logging", "--log-file=日志.log"], true],
     [["--enable-logging=file"], false],
     [["--", "--enable-logging"], false],
-  ] as const) {
-    const launch = await launchFromConsole({ args: [...args] });
-    await debuggingPort(launch.userData);
-    const mains = appProcesses(launch.userData).filter(isMain);
-    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-    // The debugging port can open before Windows will let us close the window.
-    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
-    const list = await lookAt(launch);
-    expect(
-      list.includes(mains[0]!.pid),
-      `the app launched with ${args.join(" ")} is on its console`,
-    ).toBe(stays);
-    expect(await finish(launch)).toEqual([]);
+  ] as const;
+  // Start two private consoles at a time. Wait for both starts, even if one
+  // fails, so teardown cannot race a launcher. Inspect and close them in order.
+  for (let i = 0; i < cases.length; i += 2) {
+    const starts = await Promise.allSettled(
+      cases.slice(i, i + 2).map(async ([args, stays]) => {
+        const launch = await launchFromConsole({ args: [...args] });
+        await debuggingPort(launch.userData);
+        return { launch, args, stays };
+      }),
+    );
+    for (const start of starts) {
+      if (start.status === "rejected") throw start.reason;
+      const { launch, args, stays } = start.value;
+      const mains = appProcesses(launch.userData).filter(isMain);
+      expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+      // The debugging port can open before Windows will let us close the window.
+      await expect
+        .poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 })
+        .toBe("Clawtrate");
+      const list = await lookAt(launch);
+      expect(
+        list.includes(mains[0]!.pid),
+        `the app launched with ${args.join(" ")} is on its console`,
+      ).toBe(stays);
+      expect(await finish(launch)).toEqual([]);
+    }
   }
 });
 
