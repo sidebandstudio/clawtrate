@@ -1,66 +1,9 @@
-// A message opened from search, while it is the one shown (search.md): marked where it is in its
+// An item opened from search, while it is the one shown (search.md): ringed where it is in its
 // conversation until dismissed, with a line above the composer that goes back to the results or
-// to where the reader was, and the words searched for marked in it. Nothing here touches the
-// draft.
+// to where the reader was. Nothing here touches the draft.
 
-import { createContext, useContext, useLayoutEffect, type RefObject } from "react";
-import { findRanges } from "../Find.tsx";
+import type { Transcript, TranscriptItem } from "@clawtrate/core";
 import { CloseIcon } from "../icons.tsx";
-import { wordsMatcher } from "./match.ts";
-
-/** The term marked in the message found, drawn by `::highlight(clawtrate-found)` (search.css). */
-const MARKS = "clawtrate-found";
-type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
-const highlights = (): Highlights | null =>
-  (globalThis.CSS as unknown as { highlights?: Highlights } | undefined)?.highlights ?? null;
-const HighlightClass = (
-  globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
-).Highlight;
-
-/**
- * Where the term is in a message's own words, as search folds case and accents: its bubbles only.
- * Drawn over the text, so selecting, copying and the reading line are as
- * they were.
- */
-/**
- * What isn't the message's own text: a control's label ("Show all 16 lines"), and text hidden from
- * reading or folded away. Never marked, and never where a message is landed on.
- */
-const NOT_TEXT = [
-  "button",
-  "[role='button']",
-  "[hidden]",
-  "[aria-hidden='true']",
-  ".visually-hidden",
-  "details:not([open]) > :not(summary)",
-].join(", ");
-
-const isText = (range: Range) =>
-  [range.startContainer, range.endContainer].every((node) => {
-    const element = node instanceof Element ? node : node.parentElement;
-    return element !== null && element.closest(NOT_TEXT) === null;
-  });
-
-/**
- * The places `term` is said in the message `unit`, in order: only in its own text. With none, a
- * message is landed on at its top.
- */
-export function termRanges(unit: Element, term: string): Range[] {
-  const match = wordsMatcher(term);
-  return [...unit.querySelectorAll(".bubble")]
-    .flatMap((bubble) => findRanges(bubble, term, match))
-    .filter(isText);
-}
-
-/** The term marked in the message found while it is: gone with the mark. */
-export function useTermMarks(unit: RefObject<Element | null>, term: string | null): void {
-  useLayoutEffect(() => {
-    const registry = highlights();
-    if (term === null || !unit.current || !registry || !HighlightClass) return;
-    registry.set(MARKS, new HighlightClass(...termRanges(unit.current, term)));
-    return () => registry.delete(MARKS);
-  }, [unit, term]);
-}
 
 export const FOUND_WORDS = {
   region: "Found in search",
@@ -70,23 +13,78 @@ export const FOUND_WORDS = {
   dismiss: "Dismiss",
 } as const;
 
-export type Found = {
-  /** The message marked, by the gateway's id of it. */
-  messageId: string;
-  /** The words searched for, trimmed. */
-  term: string;
-};
-
-/** The message found in the conversation shown, or null. */
-export const FoundContext = createContext<Found | null>(null);
-
-/** Whether the message `messageId` is the one found, and the words to mark in it. */
-export function useFoundAt(messageId: string | undefined): Found | null {
-  const found = useContext(FoundContext);
-  return found !== null && messageId !== undefined && found.messageId === messageId ? found : null;
+/**
+ * The element a search hit's item is drawn as, found by its id and never by its words: the message
+ * itself (a bubble, a call's line, a note), or else the item of the record that holds the id, such
+ * as a file delivery, by its own row. Null when the chat draws neither.
+ */
+export function foundElement(
+  scope: Element,
+  transcript: Transcript | undefined,
+  messageId: string,
+): HTMLElement | null {
+  const own = scope.querySelector<HTMLElement>(
+    `.transcript [data-message="${CSS.escape(messageId)}"]`,
+  );
+  if (own) return own;
+  const item = itemOf(transcript, messageId);
+  return item
+    ? scope.querySelector<HTMLElement>(`.transcript [data-item="${CSS.escape(item.id)}"]`)
+    : null;
 }
 
-/** Above the composer while a message from search is shown: back to the results, or to before. */
+/** The item of the record that holds `messageId`: by its own id, its row's, or a bubble's. */
+export function itemOf(
+  transcript: Transcript | undefined,
+  messageId: string,
+): TranscriptItem | undefined {
+  return transcript?.items.find(
+    (item) =>
+      item.id === messageId ||
+      item.messageId === messageId ||
+      item.blocks.some((block) => block.kind === "text" && block.messageId === messageId),
+  );
+}
+
+/**
+ * What the ring is drawn round, where it can sit on the found element as a whole: a message's one
+ * bubble, when that is all it draws; for an item's row, its drawn body, the innermost box it holds
+ * alone (a delivery's card). Null where it can't, and for a call's line, which keeps its own ring.
+ */
+export function ringTarget(element: HTMLElement): HTMLElement | null {
+  if (element.matches(".call-line")) return null;
+  if (element.matches(".msg-unit")) {
+    const bubbles = element.querySelectorAll<HTMLElement>(".bubble");
+    const body = element.querySelector(".msg");
+    if (bubbles.length !== 1 || !body) return null;
+    const bubble = bubbles[0]!;
+    return bubble.getBoundingClientRect().height >= body.getBoundingClientRect().height - 2
+      ? bubble
+      : null;
+  }
+  let body = element;
+  while (body.childElementCount === 1 && body.firstElementChild instanceof HTMLElement)
+    body = body.firstElementChild;
+  return body;
+}
+
+/** The found element, and the box ringed in it, no longer marked. */
+export function unfound(element: HTMLElement): void {
+  delete element.dataset.found;
+  const ring = element.matches("[data-found-ring]")
+    ? element
+    : element.querySelector<HTMLElement>("[data-found-ring]");
+  if (ring) delete ring.dataset.foundRing;
+}
+
+/** Whether `element` shows in the chat `scroller` now: some of it within its box. */
+export function onScreen(element: Element, scroller: Element): boolean {
+  const box = element.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+}
+
+/** Above the composer while an item from search is shown: back to the results, or to before. */
 export function FoundLine({
   term,
   onResults,

@@ -11,7 +11,6 @@ import {
   rankGroups,
   rankRows,
   textRank,
-  wordsMatcher,
 } from "../src/search/match.ts";
 
 const transcript = (text: string) =>
@@ -72,22 +71,6 @@ describe("exact matches", () => {
       "b1",
       "b2",
     ]);
-  });
-});
-
-describe("wordsMatcher", () => {
-  it("finds the term as search folds it, case and accents, in the words' own places", () => {
-    const next = wordsMatcher("CAFE creme")("Le café crème, then the Café Crème again");
-    expect(next(0)).toEqual([3, 13]);
-    expect(next(13)).toEqual([24, 34]);
-    expect(next(34)).toBeNull();
-  });
-
-  it("keeps a character outside the basic plane whole, and a mark written apart with its letter", () => {
-    expect(wordsMatcher("\u{10428}")("A\u{10400}Z")(0)).toEqual([1, 3]);
-    // "é" as "e" and a combining accent: the match starts at the "e".
-    expect(wordsMatcher("cafe")("Le cafe\u0301!")(0)).toEqual([3, 7]);
-    expect(wordsMatcher(" ")("anything")(0)).toBeNull();
   });
 });
 

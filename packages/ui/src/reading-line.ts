@@ -42,27 +42,15 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
 }
 
 /**
- * A message landed on, with room above and below it: centred while it takes up to two thirds of
- * the chat. A taller one is landed on at `mark`, the first place the words searched for are, a
- * quarter of the chat below its band; without one, at its top, with its scroll margin above it
- * (search.css).
+ * An item landed on, with room above and below it: centred while it takes up to two thirds of
+ * the chat; a taller one at its top, with its scroll margin above it (search.css).
  */
-export function landOn(target: Element, mark: Range | null = null): void {
+export function landOn(target: Element): void {
   prepareHistoryJump(target);
   const scroller = target.closest<HTMLElement>(".transcript");
-  if (!scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3) {
-    target.scrollIntoView({ block: "center" });
-    return;
-  }
-  const at = mark?.getBoundingClientRect();
-  if (!at || at.height === 0) {
-    target.scrollIntoView({ block: "start" });
-    return;
-  }
-  const inner = scroller.firstElementChild;
-  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
-  const line = scroller.getBoundingClientRect().top + band + scroller.clientHeight / 4;
-  scroller.scrollTop += at.top - line;
+  const fits =
+    !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
+  target.scrollIntoView({ block: fits ? "center" : "start" });
 }
 
 /**

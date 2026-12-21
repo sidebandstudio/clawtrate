@@ -75,7 +75,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(result).toHaveAttribute("aria-selected", "true");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("search-palette")).toHaveCount(0);
-      await expect(page.locator(`[data-message="row-${FOUND}"]`)).toHaveAttribute("data-found", "");
+      await expect(page.locator(`[data-message="row-${FOUND}"]`)).toHaveAttribute(
+        "data-found",
+        "ring",
+      );
       const bubble = page.locator(`[data-message="row-${FOUND}"] .bubble`);
       await settle(page);
       // The ring is drawn just outside the bubble: a few pixels of clearance keep it in view.

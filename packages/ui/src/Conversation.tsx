@@ -180,7 +180,6 @@ import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { onReturn, tookReturn, waitingFor } from "./return-place.ts";
-import { FoundContext, type Found } from "./search/found.tsx";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -2087,7 +2086,6 @@ export function Conversation({
   machine = null,
   revealing = false,
   found = null,
-  foundAt = null,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -2098,10 +2096,8 @@ export function Conversation({
   machine?: string | null;
   /** A search result is being brought into view in this task. */
   revealing?: boolean;
-  /** A message opened from search is marked here: its line, above the composer (`FoundLine`). */
+  /** An item opened from search is shown here: its line, above the composer (`FoundLine`). */
   found?: ReactNode;
-  /** That message, by its id, and what is said at it (`FoundContext`). */
-  foundAt?: Found | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -3016,9 +3012,7 @@ export function Conversation({
           notice: addNotice,
         }}
       >
-        <FoundContext.Provider value={foundAt}>
-          <ReplyCache.Provider value={replyCache}>{body}</ReplyCache.Provider>
-        </FoundContext.Provider>
+        <ReplyCache.Provider value={replyCache}>{body}</ReplyCache.Provider>
       </SentLinkActionsContext.Provider>
       {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}

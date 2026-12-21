@@ -412,7 +412,7 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
     .locator(".transcript .msg-unit")
     .filter({ hasText: "Yes, clear the transcode cache." });
   await expect(unit).toBeInViewport();
-  await expect(unit).toHaveAttribute("data-found", "");
+  await expect(unit).toHaveAttribute("data-found", "ring");
   const turn = page.locator(".turn[data-search-focus]");
   await expect(turn).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");

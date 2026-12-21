@@ -89,6 +89,7 @@
       - button "More for Otto's message"
     - group: 2 actions · 1 unknown
     - status
+  - button "Jump to latest"
   - region "Found in search":
     - paragraph: Found “pruning unused images”
     - button "Back to results"

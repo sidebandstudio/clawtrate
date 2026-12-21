@@ -136,7 +136,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { FoundLine, termRanges, type Found } from "./search/found.tsx";
+import { foundElement, FoundLine, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
 import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -485,13 +485,9 @@ export function Shell({
       });
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
-  const [reveal, setReveal] = useState<{
-    key: string;
-    messageId: string;
-    said: string;
-    /** The words searched for: a tall message is landed on where they are first. */
-    term?: string;
-  } | null>(null);
+  const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
+    null,
+  );
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /**
@@ -507,6 +503,8 @@ export function Shell({
     from: { botId: string; key: string; place: ReturnPlace } | null;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
+    /** Its item was drawn and brought on screen: only then is its Found line shown. */
+    placed: boolean;
   } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
@@ -1457,13 +1455,9 @@ export function Shell({
           typed: term,
           from,
           shown: false,
+          placed: false,
         });
-        setReveal({
-          key: target.key,
-          messageId: target.messageId,
-          said: target.said,
-          term: term.trim(),
-        });
+        setReveal({ key: target.key, messageId: target.messageId, said: target.said });
         // As a drawer Work closes, so the message can be seen and take focus.
         if (drawerOpen) {
           keepFocus.current = true;
@@ -1496,6 +1490,13 @@ export function Shell({
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
+  /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
+  const shownTranscript = useRef(transcript);
+  useEffect(() => {
+    shownTranscript.current = transcript;
+  });
+  /** The element a search hit landed on, ringed while its Found line shows. */
+  const foundElementRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
     const still = stillOnMachine;
@@ -1503,24 +1504,43 @@ export function Shell({
     let raf = 0;
     const find = () => {
       if (!still()) return;
-      const unit = mainRef.current?.querySelector<HTMLElement>(
-        `.transcript [data-message="${CSS.escape(reveal.messageId)}"]`,
-      );
-      if (!unit) {
+      // The hit's item, by its id: the message's own element, or the item's row (`foundElement`).
+      const main = mainRef.current;
+      const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
+      const scroller = main?.querySelector(".transcript");
+      if (unit && scroller) {
+        openFoldsAround(unit);
+        // Kept clear of the header as it is brought into view (search.css), ringed only where the
+        // ring sits on it whole.
+        const ring = ringTarget(unit);
+        unit.dataset.found = ring ? "ring" : "";
+        if (ring) ring.dataset.foundRing = "";
+        // With room above and below it: centred when it fits in the chat, else at its top.
+        landOn(unit);
+      }
+      if (!unit || !scroller || !onScreen(unit, scroller)) {
+        if (unit) unfound(unit);
         if ((frames += 1) < 60) raf = requestAnimationFrame(find);
-        else setReveal(null);
+        else {
+          // Not drawn, or never on screen: no Found line, and the chat as it opened.
+          setReveal(null);
+          setLanded((now) => (now?.messageId === reveal.messageId ? null : now));
+        }
         return;
       }
       setReveal(null);
-      openFoldsAround(unit);
-      // With room above and below it: centred when it fits in the chat, else at the first place the
-      // words are, with room above them.
-      landOn(unit, reveal.term ? (termRanges(unit, reveal.term)[0] ?? null) : null);
+      foundElementRef.current = unit;
+      // On screen: only now does its Found line show.
+      setLanded((now) =>
+        now?.key === reveal.key && now.messageId === reveal.messageId
+          ? { ...now, placed: true }
+          : now,
+      );
       // A message said on a call is its line under the call's row.
       const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
-      // A message is marked until the search line is dismissed (`FoundContext`); a call's line has
-      // a ring on its words. The turn takes focus for the screen reader.
+      // The item is ringed until its Found line goes; a call's line has a ring on its words. The
+      // turn takes focus for the screen reader.
       turn.dataset.searchFocus = "";
       turn.focus({ preventScroll: true });
       const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
@@ -1557,14 +1577,18 @@ export function Shell({
       if (!landed.shown) setLanded({ ...landed, shown: true });
     } else if (landed.shown) setLanded(null);
   }, [landed, taskKey]);
-  const foundHere = landed !== null && landed.key === taskKey ? landed : null;
-  const foundId = foundHere?.messageId ?? null;
-  const foundTerm = foundHere?.term ?? null;
-  const foundAt = useMemo(
-    (): Found | null =>
-      foundId === null || foundTerm === null ? null : { messageId: foundId, term: foundTerm },
-    [foundId, foundTerm],
-  );
+  const foundHere = landed !== null && landed.key === taskKey && landed.placed ? landed : null;
+  // The ring goes with its Found line, and with an item the record no longer holds.
+  const ringed = foundHere?.messageId ?? null;
+  const itemHeld =
+    ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
+  useEffect(() => {
+    if (ringed !== null && itemHeld) return;
+    if (ringed !== null) setLanded(null);
+    const element = foundElementRef.current;
+    if (element) unfound(element);
+    foundElementRef.current = null;
+  }, [ringed, itemHeld]);
   /** The chat whose composer takes focus once it shows: where "Back to where you were" went. */
   const composerFor = useRef<string | null>(null);
   useEffect(() => {
@@ -2151,7 +2175,6 @@ export function Shell({
                       <Conversation
                         onCalling={onCalling}
                         found={foundLine}
-                        foundAt={foundAt}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}

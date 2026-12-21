@@ -321,16 +321,17 @@
   outline: none;
 }
 
-/* A message opened from search: marked, still, until the search line above the composer is
-   dismissed, with room kept above and below it as it is brought into view. The mark is drawn the
-   way a card is, in the card's radius, about 10 px clear of the words without moving them. */
-.msg-unit[data-found] {
+/* An item opened from search: kept clear of the header as it is brought into view, and ringed,
+   still, until its Found line goes, where the ring sits on the item whole (`ringTarget`): a
+   message's one bubble, or the body of an item's own row, such as a delivery's card. The ring is
+   drawn the way a card is, in the card's radius, about 10 px clear without moving anything. */
+.transcript [data-found] {
   scroll-margin-block: 64px;
 }
-.msg-unit[data-found] .bubble {
+.transcript [data-found-ring] {
   position: relative;
 }
-.msg-unit[data-found] .bubble::after {
+.transcript [data-found-ring]::after {
   content: "";
   position: absolute;
   inset: -10px;
@@ -338,16 +339,11 @@
   border-radius: var(--radius-lg);
   pointer-events: none;
 }
-/* Your message's bubble has its own padding round the words: the mark sits just outside it. */
-.msg-unit[data-found] .msg[data-role="user"] .bubble::after {
+/* A bubble or card with its own padding round the words: the ring sits just outside it. */
+.transcript .msg[data-role="user"] .bubble[data-found-ring]::after,
+.transcript .bot-file[data-found-ring]::after {
   inset: -4px;
   border-radius: calc(var(--radius-lg) + 4px);
-}
-
-/* The words searched for, in the message found: on the text's own surface, as Find's matches. */
-.transcript::highlight(clawtrate-found),
-:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
-  background-color: color-mix(in srgb, currentColor 22%, transparent);
 }
 
 /* The search line's term: one line, cut with "…" at a narrow width. */
