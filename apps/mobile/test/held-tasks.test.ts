@@ -5,25 +5,20 @@
 // hold is the press-in and the long press iOS reports for it, and a swipe is a horizontal
 // pan. Beside the list, the chat's real read of the open task (`useGatewayRead`), as on
 // iPhone Duo unfolded; or, in its place, the list of every bot the open Duo shows beside a chat.
-// Rename, Settle and Reopen are in engine-held-tasks.test.ts. One check of Mark as unread stays
-// on core's in-memory gateway. Every name and text is invented.
+// Rename, Settle and Reopen are in engine-held-tasks.test.ts. Every name and text is invented.
 
 import { swipeRow } from "./row-gestures.ts";
 import {
   ACTIVE_RUN_MESSAGE,
-  createBridgeSession,
   taskLinkMarkdown,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
-import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, useState } from "react";
+import { type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
-import { until as gatewayUntil } from "../../../packages/core/test/fake-gateway.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -32,10 +27,8 @@ import { createArrangements } from "../src/arrangements.ts";
 import type { Route } from "../src/navigation.ts";
 import { TaskVisit, useGatewayRead, useTaskVisit } from "../src/gateway-read.ts";
 import { REDACTED } from "../src/host/secrets.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
-import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
 import {
@@ -1301,145 +1294,4 @@ it("F-022: another device's Mark as unread stays on the engine task open on the 
   expect(chat.sent("task.mark").slice(before)).toEqual([]);
   expect(chat.task().unread).toBe(true);
   expect(listed()).toBe(true);
-});
-
-describe("Mark as unread and as read (F-022), on a gateway", () => {
-  const DISK = "agent:otto:disk";
-
-  /** A phone paired with write, Otto's Disk space unread on a gateway that keeps the marker. */
-  async function gatewayPhone() {
-    const gateway = grantingGateway();
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
-    const disk: Record<string, unknown> = {
-      key: DISK,
-      agentId: "otto",
-      sessionId: "s-disk",
-      label: "Disk space",
-      updatedAt: 20,
-      unread: true,
-      markedUnreadAt: null,
-    };
-    let at = 1_000;
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "main",
-      agents: [
-        { id: "main", identity: { name: "Juniper" } },
-        { id: "otto", identity: { name: "Otto" } },
-      ],
-    });
-    gateway.handlers["sessions.subscribe"] = () => ({
-      subscribed: true,
-      list: { sessions: [disk], hasMore: false },
-    });
-    gateway.handlers["sessions.list"] = () => ({ sessions: [disk], hasMore: false });
-    gateway.handlers["sessions.describe"] = () => ({ session: disk });
-    gateway.handlers["sessions.patch"] = (params) => {
-      const asked = params as Record<string, unknown>;
-      if (asked.unread === true) Object.assign(disk, { unread: true, markedUnreadAt: (at += 1) });
-      if (asked.unread === false) {
-        // A read that names the marker it saw leaves a later "Mark as unread" alone.
-        if (
-          "expectedMarkedUnreadAt" in asked &&
-          (disk.markedUnreadAt ?? null) !== asked.expectedMarkedUnreadAt
-        )
-          return { ok: true };
-        Object.assign(disk, { unread: false, markedUnreadAt: null });
-      }
-      disk.updatedAt = at += 1;
-      gateway.emit("sessions.changed", { ...disk, sessionKey: DISK });
-      return { ok: true };
-    };
-    const { client } = await openTask({ gateway, key: DISK });
-    onTestFinished(() => client.stop());
-    await gatewayUntil(
-      () =>
-        client.state.connection.gatewayId === "gateway-a" &&
-        (client.state.tasksByBot.otto?.length ?? 0) === 1,
-    );
-    return { client, gateway };
-  }
-
-  /** Otto's list over the gateway's client, and Disk space's chat beside it reading its task. */
-  async function drawOnGateway(client: ClawtrateClient): Promise<Drawn> {
-    const session = createBridgeSession(client);
-    const commands: BridgeCommand[] = [];
-    const send = (command: BridgeCommand) => {
-      commands.push(command);
-      return session.apply(command);
-    };
-    const runtime = {
-      client,
-      send,
-      redact: (text: string) => text,
-      readOn: () => null,
-      drafts: createDrafts(memoryStorage(), client.store),
-      arrangements: createArrangements({ get: () => null, set: () => {} }),
-    } as unknown as Runtime;
-    function Reads({ state }: { state: ClawtrateState }) {
-      const task = state.tasksByBot.otto!.find((each) => each.key === DISK)!;
-      useGatewayRead(state.connection, task, true, send);
-      return null;
-    }
-    function Live() {
-      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-      return createElement(
-        Fragment,
-        null,
-        createElement(BotTasks, {
-          state,
-          bot: state.bots.find((each) => each.id === "otto")!,
-          seen: {},
-          now: Date.now(),
-          openKey: DISK,
-          onBack: () => {},
-          onProfile: () => {},
-          onOpenTask: () => {},
-          onTaskGone: () => {},
-        }),
-        createElement(Reads, { state }),
-      );
-    }
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime },
-          createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-        ),
-      );
-    });
-    onTestFinished(async () => {
-      await act(async () => renderer.unmount());
-    });
-    return { renderer, prefix: "task-", commands, drafts: runtime.drafts, gone: [], opened: [] };
-  }
-
-  it("F-022: marking the open chat's task unread from the list is not undone by the chat's own read", async () => {
-    const { client, gateway } = await gatewayPhone();
-    const drawn = await drawOnGateway(client);
-    // The chat beside the list read its task on opening.
-    await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
-    expect(gateway.calls("sessions.patch")).toEqual([
-      { key: DISK, unread: false, expectedMarkedUnreadAt: null },
-    ]);
-    await choose((await hold(drawn, DISK))!, "Mark as unread");
-    await settle(() => client.state.tasksByBot.otto?.[0]?.unread === true);
-    // A refresh of the row while the chat stays open reads nothing more.
-    await act(() => sleep(100));
-    expect(gateway.calls("sessions.patch")).toEqual([
-      { key: DISK, unread: false, expectedMarkedUnreadAt: null },
-      { key: DISK, unread: true },
-    ]);
-    expect(client.state.tasksByBot.otto?.[0]?.unread).toBe(true);
-    // The row says so, and its sheet now offers Mark as read.
-    expect(row(drawn, DISK).props.accessibilityLabel).toBe(
-      `Disk space, unread, ${timeOf(drawn, DISK)}`,
-    );
-    const sheet = await hold(drawn, DISK);
-    expect(sheet?.titles).toContain("Mark as read");
-    await choose(sheet!, "Mark as read");
-    await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
-    expect(gateway.calls("sessions.patch").at(-1)).toEqual({ key: DISK, unread: false });
-  });
 });

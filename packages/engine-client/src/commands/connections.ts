@@ -1,0 +1,114 @@
+// The owner's choices on a Google account: a bot's abilities set to Allow or Off, and the account's
+// recent attempts. Each is held to the connection the window drew them on.
+import {
+  GOOGLE_ABILITIES,
+  randomId,
+  type GoogleAbility,
+  type GoogleActivity,
+  type HelloStamp,
+} from "@clawtrate/core";
+import type { ConnectionAccess } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { NotAvailable } from "../errors.ts";
+import type { Handlers } from "../session.ts";
+import { heldToHello } from "./bots.ts";
+
+/** Pages of 100 read at most: the engine keeps 1,000 attempts across its accounts. */
+const MAX_PAGES = 10;
+
+/** The account as the owner's state has it now, on the connection the window drew. */
+/**
+ * Said when the account a window drew is no longer in the owner's list, which shows only some:
+ * nothing is sent, and the account may well still be connected.
+ */
+export const ACCOUNT_GONE = "Nothing changed. That account isn't shown here anymore.";
+
+function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: string) {
+  heldToHello(client, stamp);
+  const { connections } = client.state;
+  if (!client.state.connection.scopes.includes("owner") || !connections) throw new NotAvailable();
+  const account = connections.accounts.find((each) => each.id === connectionId);
+  if (!account) throw new Error(ACCOUNT_GONE);
+  return account;
+}
+
+const isAbility = (value: string): value is GoogleAbility =>
+  (GOOGLE_ABILITIES as readonly string[]).includes(value);
+
+/**
+ * The account, on the connection the window drew, whose own shell said its grants are known: a
+ * grant write goes only there. A new connection has no accounts before its first shell.
+ */
+function grantsKnownOn(client: EngineClient, stamp: HelloStamp, connectionId: string) {
+  const account = ownAccount(client, stamp, connectionId);
+  if (!account.grantsKnown) throw new NotAvailable();
+  return account;
+}
+
+/**
+ * A grant write, sent once under its own id: never sent again, here or on a later connection. A
+ * drop before its answer ends it unknown, and nothing goes for it on the next socket.
+ */
+const writeGrant = (
+  client: EngineClient,
+  kind: string,
+  payload: Parameters<EngineClient["commandOnce"]>[1],
+) => client.commandOnce(kind, payload, `grant:${randomId()}`);
+
+export const CONNECTION_COMMANDS = {
+  async setGoogleAccess({ stamp, connectionId, botId, abilities, mode, reviewed }, { client }) {
+    const account = grantsKnownOn(client, stamp, connectionId);
+    // Only a confirmed, connected account offers access, and only what its sign-in holds.
+    if (
+      mode === "allow" &&
+      (!account.confirmed ||
+        account.state !== "connected" ||
+        !abilities.every((each) => account.offered.includes(each)))
+    )
+      throw new NotAvailable();
+    // The first change is held to what the owner saw; each next one to the change before it. Each
+    // is checked again on its own connection first: one cut off, or a connection gone, ends the rest.
+    let seen = reviewed;
+    for (const capability of abilities) {
+      grantsKnownOn(client, stamp, connectionId);
+      const { sequence } = await writeGrant(client, "grant.set", {
+        connectionId,
+        botId,
+        capability,
+        mode,
+        reviewed: seen,
+      });
+      seen = sequence;
+    }
+  },
+  async readGoogleActivity({ stamp, connectionId, since }, { client, signal }) {
+    const found: GoogleActivity[] = [];
+    let before: number | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      ownAccount(client, stamp, connectionId);
+      const answer = (await client.read("connection.log", {
+        connectionId,
+        ...(before !== undefined && { before }),
+      })) as { entries: ConnectionAccess[]; before?: number };
+      if (signal.aborted) break;
+      ownAccount(client, stamp, connectionId);
+      for (const entry of answer.entries) {
+        if (entry.at < since || !isAbility(entry.capability)) continue;
+        // A name only for the bot that tried: a later bot can take its id.
+        const bot = client.bot(entry.botId);
+        found.push({
+          id: entry.id,
+          at: entry.at,
+          botId: entry.botId,
+          botName: bot && bot.botSequence === entry.botSequence ? bot.name : null,
+          ability: entry.capability,
+          outcome: entry.outcome,
+        });
+      }
+      const last = answer.entries.at(-1);
+      if (answer.before === undefined || last === undefined || last.at < since) break;
+      before = answer.before;
+    }
+    return found;
+  },
+} satisfies Handlers;

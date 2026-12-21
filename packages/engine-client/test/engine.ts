@@ -91,6 +91,8 @@ export async function engine(
     importFrom?: ImportFrom;
     trash?: TrashPlace;
     update?: StartEngineOptions["update"];
+    /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
+    google?: StartEngineOptions["google"];
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -110,6 +112,7 @@ export async function engine(
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
+    ...(options.google === undefined ? {} : { google: options.google }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };

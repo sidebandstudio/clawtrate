@@ -250,6 +250,42 @@ describe("a bot's files on the engine", () => {
   });
 });
 
+describe("deleting a bot the dialog no longer shows as it is", () => {
+  it("F-050: anything the dialog showed that changed sends nothing: gone, replaced, renamed", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada");
+    const removals = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+    const reviewed = reviewOf(await me.apply({ type: "readBotDelete", botId }));
+    const remove = {
+      type: "deleteBot",
+      botId,
+      stamp: stamp(me.client),
+      deleteFiles: false,
+      reviewed,
+      typed: "Ada",
+    } as const;
+
+    // A dialog that showed another bot made under the same id.
+    expect(
+      await me.apply({ ...remove, reviewed: { ...reviewed, createdAt: reviewed.createdAt! + 1 } }),
+    ).toMatchObject({ kind: "changed", reason: "replaced" });
+    await me.apply({ type: "renameBot", botId, name: "Bea", seen: "Ada", stamp: stamp(me.client) });
+    await until(me.client, () => me.client.bot(botId)?.name === "Bea");
+    expect(await me.apply(remove)).toMatchObject({ kind: "changed", reason: "changed" });
+    expect(removals()).toEqual([]);
+
+    const fresh = reviewOf(await me.apply({ type: "readBotDelete", botId }));
+    expect(await me.apply({ ...remove, reviewed: fresh, typed: "Bea" })).toMatchObject({
+      kind: "answered",
+    });
+    expect(removals()).toHaveLength(1);
+    expect(await me.apply(remove)).toMatchObject({ kind: "changed", reason: "gone" });
+    expect(removals()).toHaveLength(1);
+  });
+});
+
 describe("where a bot deleted for good left its folder", () => {
   /** Deletes `botId` for good through the session, as the delete dialog does. */
   const deleteForGood = async (me: Peer, botId: string) => {

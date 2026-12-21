@@ -8,8 +8,6 @@
 // It tells a bot where it is. It proves nothing: any client of the gateway may send the same
 // value, so nothing in Clawtrate reads it back as evidence of who sent a message.
 
-import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-
 /**
  * The words OpenClaw 2026.10.6 and 2026.11.10 take as a stop on `chat.send`, the same set in both
  * (`ABORT_TRIGGERS`, `abort-trigger-text`). The list is fixed in the gateway: nothing in its
@@ -94,34 +92,6 @@ export const goesUnmarked = (text: string) => /^\s*[/!]/.test(text) || isAbortWo
 
 /** The marker, fixed: nothing from the conversation, the person or the device. */
 export const CLAWTRATE_WORK_CONTEXT = { page: "Clawtrate" } as const;
-
-/**
- * Whether the gateway refused a `chat.send` because of the marker, and so the same message
- * goes once more without it under the same key:
- * - `message`: this message can't carry it. The gateway takes the field on ordinary chat
- *   messages only, not on a command, `/btw` or a stop word ("Working context is only supported
- *   for ordinary chat messages."). And a replay of the key whose first copy the gateway can't
- *   compare is refused as "The previous mention selections cannot be verified. …": Clawtrate
- *   sends no mentions, so only the marker can cause it, and without the marker the replay is
- *   today's request.
- * - `gateway`: this gateway's schema doesn't take the field: it is an unexpected property, or
- *   its value doesn't fit. Every message would meet the same refusal on this connection.
- * - `null`: anything else, which is the message's own failure and is shown as today.
- * Both answers are the same on OpenClaw 2026.10.6 and 2026.11.10 (`INVALID_REQUEST`).
- */
-export function markerRefusal(error: unknown): "message" | "gateway" | null {
-  if (!(error instanceof GatewayProtocolRequestError) || error.gatewayCode !== "INVALID_REQUEST")
-    return null;
-  const text = error.message;
-  if (text === "Working context is only supported for ordinary chat messages.") return "message";
-  if (text.startsWith("The previous mention selections cannot be verified.")) return "message";
-  if (
-    text.startsWith("invalid chat.send params:") &&
-    (text.includes("unexpected property 'workContext'") || /\bat \/workContext\b/.test(text))
-  )
-    return "gateway";
-  return null;
-}
 
 /**
  * The marker as the gateway's copy of a message ends with it, its line breaks folded to spaces:
@@ -220,89 +190,8 @@ function takeMarker(text: string, lead: number, ending: Ending): { text: string;
   }
   return { text, whole: false };
 }
-
-/** The gateway's cap on a search snippet, after which it adds "…" (`SEARCH_SNIPPET_MAX_CHARS`). */
-const SNIPPET_MAX_CHARS = 500;
 /** The gateway's limit on a title, by its own derivation or a model's (60, both versions). */
 const TITLE_MAX_CHARS = 60;
-
-/**
- * A person's message in a search snippet without the marker the gateway indexed after their
- * words (`sessions.search` indexes the model's copy), and whether the marker was there whole.
- * Both versions excerpt 48 words with " … " where the excerpt stops short of the message
- * (`snippet(…, ' … ', 48)`, and 2026.11.10's own index likewise), and cut a longer one to 500
- * characters, 499 when a character of two units straddles the cut, and "…".
- */
-export function snippetWithoutMarker(snippet: string): { text: string; whole: boolean } {
-  const lead = /^\s*…\s*/.exec(snippet)?.[0].length ?? 0;
-  const capped =
-    snippet.endsWith("…") &&
-    snippet.length >= SNIPPET_MAX_CHARS &&
-    snippet.length <= SNIPPET_MAX_CHARS + 1;
-  const boundary = /\s…\s*$/.exec(snippet)?.[0];
-  const ending: Ending = capped
-    ? { ellipsis: "…", how: "cut" }
-    : boundary
-      ? // An excerpt stops at the end of a word: its last word is whole.
-        { ellipsis: boundary, how: "excerpt", atSpace: true }
-      : { ellipsis: "", how: "whole" };
-  return takeMarker(snippet, lead, ending);
-}
-
-/** The marker's sentences: its own words, then the JSON after the second's colon. */
-const MARKER_SENTENCES = [MARKER_SENTENCE, MARKER_AS_SEARCHED.slice(MARKER_SENTENCE.length + 1)];
-
-/**
- * A search snippet with every exact run of the marker's own text taken out, for telling whether
- * the person's words match the query, and whether there was any. A run is the marker whole, a
- * whole sentence of it, or a long start or a long end of it at the snippet's edge or at an
- * excerpt's "…": at least its first or last three words (`LONG_PIECE`), from a word's start. A
- * shorter start may be the person's own next word and is left in.
- */
-export function markerTextOut(snippet: string): { rest: string; found: boolean } {
-  let found = false;
-  const segments = fold(snippet)
-    // Both versions' excerpts are one window: their "…" stands only at its start and its end (the
-    // cap's may follow the end's), and one inside it is the person's own.
-    .split(/^\s*…\s*|(?:\s*…)+\s*$/)
-    .map((segment) => {
-      let rest = segment.trim();
-      // At the segment's edges first, where a start or an end of the marker runs whole: a
-      // segment ends where the excerpt or the snippet does, at a word's end.
-      const long = (piece: string) => piece.length >= LONG_PIECE - 1;
-      for (let at = 0; at < rest.length; at += 1) {
-        if (at > 0 && rest[at - 1] !== " ") continue;
-        const piece = rest.slice(at);
-        if (long(piece) && MARKER_AS_SEARCHED.startsWith(piece)) {
-          found = true;
-          rest = rest.slice(0, at).trim();
-          break;
-        }
-      }
-      for (let end = rest.length; end > 0; end -= 1) {
-        if (end < rest.length && rest[end] !== " ") continue;
-        const piece = rest.slice(0, end);
-        const start = MARKER_AS_SEARCHED.length - piece.length;
-        if (
-          long(piece) &&
-          MARKER_AS_SEARCHED.endsWith(piece) &&
-          MARKER_AS_SEARCHED[start - 1] === " "
-        ) {
-          found = true;
-          rest = rest.slice(end).trim();
-          break;
-        }
-      }
-      // Then the marker whole, or a whole sentence of it, wherever it is.
-      for (const run of [MARKER_AS_SEARCHED, ...MARKER_SENTENCES]) {
-        if (!rest.includes(run)) continue;
-        found = true;
-        rest = rest.split(run).join(" ").replace(/ +/g, " ").trim();
-      }
-      return rest;
-    });
-  return { rest: segments.join(" … "), found };
-}
 
 /**
  * A task's preview, flattened to one line, without the marker after a person's words. The

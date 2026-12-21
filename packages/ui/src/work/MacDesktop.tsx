@@ -81,6 +81,7 @@ export function MacDesktop({
       draggable={false}
       src={`data:image/jpeg;base64,${jpeg}`}
       tabIndex={active ? 0 : undefined}
+      data-computer-keys={active ? "" : undefined}
       onPointerDown={(event) => {
         if (
           !frameId ||

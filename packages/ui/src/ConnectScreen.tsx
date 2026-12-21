@@ -1,6 +1,6 @@
 import { TROUBLESHOOTING_URL } from "./help-prompt.ts";
 import type { AvatarChoice, ConnectionError, ConnectionState } from "@clawtrate/core";
-import { gatewayWords } from "@clawtrate/core";
+import { gatewayWords, OPENCLAW_PROFILE_LINE } from "@clawtrate/core";
 import { useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Creature } from "./Avatar.tsx";
@@ -9,7 +9,6 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { PROFILE_LINE } from "./tailscale.ts";
 import { CommandText } from "./CommandText.tsx";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 
@@ -57,7 +56,7 @@ export function ApprovalNote({ note, command }: { note: string | null; command: 
   const id = useId();
   if (!note) return null;
   const profile = command?.startsWith("openclaw devices ");
-  const [before, after] = PROFILE_LINE.split("--profile <name>");
+  const [before, after] = OPENCLAW_PROFILE_LINE.split("--profile <name>");
   return (
     <>
       <p className="approve-note">

@@ -10,7 +10,8 @@ export interface Turn {
   started: boolean;
   /** The session said the turn started: once Codex answered `turn/start` or said `turn/started`. */
   announced: boolean;
-  stopWanted: boolean;
+  /** A Stop asked before Codex had the turn, settled once Codex takes it or the turn ends. */
+  stopWanted: { resolve(): void; reject(error: unknown): void } | undefined;
   /** Each streaming message's text so far, by Codex's item id. */
   readonly messages: Map<string, string>;
   /** The paths each file change names, moves' new paths included, by Codex's item id. */
@@ -38,7 +39,7 @@ export function newTurn(id: string): Turn {
     codexId: null,
     started: false,
     announced: false,
-    stopWanted: false,
+    stopWanted: undefined,
     messages: new Map(),
     changes: new Map(),
     startedTasks: 0,

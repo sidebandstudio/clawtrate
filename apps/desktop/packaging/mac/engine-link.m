@@ -4,7 +4,9 @@
 #import "link-channel.h"
 #import "link-trust.h"
 #if LINK_ENABLED
+#ifdef INSTALL_VERSION
 #import "first-app.h"
+#endif
 #import "retire-host.h"
 #import <poll.h>
 #endif
@@ -109,6 +111,9 @@ static int firstUse(Connection *connection, const char *mode) {
         puts(blocked() ?: status);
         return 0;
     }
+#ifndef INSTALL_VERSION
+    return 1;
+#else
     if (strcmp(mode, "--install")) return 1;
     FirstAppChecks checks = {
         .connected = ^BOOL { return connected(connection); },
@@ -126,6 +131,7 @@ static int firstUse(Connection *connection, const char *mode) {
 #error Unsupported Mac target
 #endif
     return installFirstApp(3, @"/Applications", @APP_ID, @INSTALL_VERSION, arch, &checks) ? 0 : 1;
+#endif
 }
 #endif
 

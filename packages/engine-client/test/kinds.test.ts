@@ -1,5 +1,5 @@
 // Every command is answered by this slice or refused with `NotAvailable`: never a silent nothing.
-import type { BridgeCommand, ClawtrateClient } from "@clawtrate/core";
+import type { BridgeCommand } from "@clawtrate/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ANSWERED,
@@ -13,9 +13,8 @@ import {
 /** Every kind of command: the type refuses this list when one is missing. */
 // prettier-ignore
 const EVERY: Record<Kind, 0> = {
-  connect: 0, connectDevGateway: 0, disconnect: 0, nameGateway: 0, setupLook: 0, setupCancel: 0,
-  setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
-  setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
+  connect: 0, disconnect: 0, nameGateway: 0,
+  setupReadCode: 0, setupConnectCode: 0, setupCancelCode: 0,
   otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
   useBotHome: 0, retryBotHome: 0,
   otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, machinesFound: 0, machineAdd: 0,
@@ -44,6 +43,7 @@ const EVERY: Record<Kind, 0> = {
   createClaudeCodeBot: 0, signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
   claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,
   checkEngineUpdate: 0, updateEngine: 0, dismissEngineUpdate: 0,
+  setGoogleAccess: 0, readGoogleActivity: 0,
   askAgent: 0, stopAskingAgent: 0, listAskableSubscriptions: 0,
   importHomes: 0, importPreview: 0, importStart: 0, importStop: 0, importResult: 0, importUndo: 0,
   importStarted: 0, importSettle: 0, importRelease: 0,
@@ -111,8 +111,7 @@ describe("the commands a session answers", () => {
     expect([...session.openTasks()]).toEqual([]);
   });
 
-  it("offers a host what it uses of core's client", () => {
-    expectTypeOf<ClawtrateClient>().toExtend<HostClient>();
+  it("offers a host what it uses of the engine's client", () => {
     expectTypeOf<ReturnType<typeof createEngineClient>>().toExtend<HostClient>();
   });
 });

@@ -18,6 +18,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import {
   ATTEMPT_WORDS,
   attemptDetails,
+  HELP_WORDS,
   helpPrompt,
   OUTCOME_WORDS,
   REPAIR_WORDS,
@@ -41,7 +42,7 @@ export function repairOffered(help: HelpState): boolean {
 
 /** What the panel says it is doing, or how the repair ended. */
 function statusWords(help: HelpState | null): string {
-  if (!help || help.status === "checking") return "Checking…";
+  if (!help || help.status === "checking") return HELP_WORDS.checking;
   if (help.status === "repairing") return "Reconnecting to your gateway…";
   return help.repair ? REPAIR_WORDS[help.repair] : "";
 }
@@ -90,7 +91,7 @@ function CheckRow({
         {check.causes && (
           <p className="help-causes">Possible causes, not confirmed: {check.causes}</p>
         )}
-        <p className="help-source">From: {check.source}</p>
+        <p className="help-source">{HELP_WORDS.from(check.source)}</p>
         {check.words !== null && (
           <p className="help-words" data-testid={`${id}-words`}>
             What the gateway said: “{check.words}”
@@ -196,7 +197,7 @@ export function HelpSheet({
       <header className="b-head">
         <span />
         <h2 id="help-title" tabIndex={-1}>
-          Get help
+          {HELP_WORDS.title}
         </h2>
         <button
           type="button"
@@ -211,7 +212,7 @@ export function HelpSheet({
       <div className="b-body">
         <p className="help-lead">
           {onEngine
-            ? "These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else."
+            ? HELP_WORDS.engineLead
             : botId === null || help?.subject?.desktop
               ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
               : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
@@ -274,7 +275,7 @@ export function HelpSheet({
             if (!busy) void send({ type: "helpCheck" }).catch(() => {});
           }}
         >
-          Check again
+          {HELP_WORDS.checkAgain}
         </button>
         {/* Its prompt describes a gateway's connection, which an engine has none of. */}
         {!onEngine && (

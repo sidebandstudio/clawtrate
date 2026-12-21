@@ -1,13 +1,19 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { COMPUTER_USE, type ComputerHost } from "../computer.ts";
-import { ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION, TEAM_ID_PATTERN } from "../version.ts";
+import { botComputer, COMPUTER_USE, type ComputerHost } from "../computer.ts";
+import {
+  DEFAULT_FEED,
+  ENGINE_FEED,
+  ENGINE_TEAM_ID,
+  ENGINE_VERSION,
+  TEAM_ID_PATTERN,
+} from "../version.ts";
 import { macConnection } from "./connection.ts";
-import { isMacSource, withMacArchive } from "./download.ts";
+import { isMacSource } from "./download.ts";
 import { MAC_COMPUTER_LINK } from "./enabled.ts";
 import { linkedComputer } from "./linked.ts";
 
-/** Only a selected Mac package can wake the installed app. Inspection and downloads
- * are lazy. A service start cannot trigger a permission prompt or an installation. */
+/** The signed service can ask the existing app to act for a bot. No installer,
+ * viewer or input lease is available on either end of this connection. */
 export function packagedMac(
   platform: NodeJS.Platform,
   node: string,
@@ -24,22 +30,28 @@ export function packagedMac(
     node !== join(lib, "node")
   )
     return {};
-  let origin: string;
-  try {
-    origin = new URL(ENGINE_FEED).origin;
-  } catch {
-    return {};
+  const release = /^\d+\.\d+\.\d+$/.test(ENGINE_VERSION) && ENGINE_FEED === DEFAULT_FEED;
+  if (!release) {
+    let origin: string;
+    try {
+      origin = new URL(ENGINE_FEED).origin;
+    } catch {
+      return {};
+    }
+    if (
+      !isMacSource({ origin, version: ENGINE_VERSION, arch: process.arch }) ||
+      ENGINE_FEED !== origin + "/engine/feed.json"
+    )
+      return {};
   }
-  const source = { origin, version: ENGINE_VERSION, arch: process.arch };
-  if (!isMacSource(source) || ENGINE_FEED !== origin + "/engine/feed.json") return {};
   const connection = macConnection(lib, ENGINE_TEAM_ID);
-  const computerHost = linkedComputer(async (signal) => {
+  async function inspect(signal: AbortSignal) {
     const status = await connection.inspect(signal);
-    return { status: status === "missing" ? "failed" : status };
-  }, connection.open);
-  computerHost.installation = {
-    inspect: connection.inspect,
-    install: (signal) => withMacArchive(source, signal, connection.install),
-  };
+    return status === "missing" ? ("failed" as const) : status;
+  }
+  const computerHost = botComputer(
+    linkedComputer(async (signal) => ({ status: await inspect(signal) }), connection.open),
+  );
+  computerHost.installation = { inspect };
   return { computerHost };
 }

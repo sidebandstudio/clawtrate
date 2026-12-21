@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { annotatedDocx, siteNotesDocx } from "../packages/ui/test/docx-fixtures.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { answeredAs, answerFromBoth, watchAnswer } from "./answers.ts";
 import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -52,6 +53,8 @@ const said = (page: Page, text: string) => transcript(page).getByText(text, { ex
 
 async function send(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
+  // After a reconnect the draft is editable while the chat is still syncing.
+  await expect(page.getByTestId("send")).toBeEnabled();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }
@@ -1127,29 +1130,22 @@ test("a question stays open after a reload, keeps its task waiting, and takes on
   await expect(card).toBeVisible();
   await expect(taskRow(page, "Fieldfare", "Needs me")).toHaveAccessibleName(/, needs you$/);
   // Still open after a reload, and the task still waits.
+  const mine = await watchAnswer(page, "North bed");
   await page.reload();
   await botRow(page, "Fieldfare").click();
   await taskRow(page, "Fieldfare", "Needs me").click();
   await expect(card).toBeVisible();
   await expect(transcript(page)).not.toContainText("Expired");
   await expect(taskRow(page, "Fieldfare", "Needs me")).toHaveAccessibleName(/, needs you$/);
-  // Answered from two windows at once: one answer is the agent's, and both show it answered.
   const other = await page.context().newPage();
+  const yours = await watchAnswer(other, "South bed");
   await openTask(other, "Fieldfare", "Needs me");
-  const theirs = other.getByTestId("question-card");
-  await expect(theirs).toBeVisible();
-  await Promise.all([
-    card
-      .getByRole("radio", { name: /North bed/ })
-      .click({ timeout: 10_000 })
-      .catch(() => {}),
-    theirs
-      .getByRole("radio", { name: /South bed/ })
-      .click({ timeout: 10_000 })
-      .catch(() => {}),
-  ]);
-  for (const on of [page, other])
+  await expect(other.getByTestId("question-card")).toBeVisible();
+  const choice = await answerFromBoth(mine, yours);
+  for (const on of [page, other]) {
+    await answeredAs(on, "Which bed should I water?", choice);
     await expect(said(on, "Watered the bed you chose.")).toHaveCount(1);
+  }
   expect(
     await recorded(
       key,

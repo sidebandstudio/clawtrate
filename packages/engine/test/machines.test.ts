@@ -18,6 +18,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
 import { createDevices, deviceCalls } from "../src/devices/devices.ts";
 import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
+import { runServe } from "../src/serve.ts";
 import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
@@ -32,6 +33,7 @@ import {
   joinHome,
   LOCK_FILE,
   leaveHome,
+  MAX_SESSIONS,
   NOT_JOINED,
   readWork,
   RECONNECT_FIRST_MS,
@@ -41,6 +43,7 @@ import {
   startWork,
   stricter,
   SWITCH_OFF,
+  TOO_MANY_SESSIONS,
   type WorkClock,
 } from "../src/work.ts";
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
@@ -164,6 +167,7 @@ async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named:
   const clock = manualClock();
   const running = await startEngine({
     home: engineHome,
+    remoteTurns: true,
     ownerSecret: SECRET,
     agents: new Map([
       ["codex", adapter(true)],
@@ -941,9 +945,15 @@ describe("what the machine keeps for itself", () => {
     const running = working(work, { agents });
     await connected(at.me);
     const { session } = await running.open(asked);
-    const cwd = join(work, "bots", botId);
+    // Under the home's own id: a bot of another home with the same id has a folder of its own.
+    const cwd = join(work, "bots", readWork(work).home!.engineId, botId);
     expect(agent.opened).toEqual([
-      { cwd, instructions: "Helps.", env: { PATH: "/usr/bin", HOME: "/machine/own" } },
+      {
+        cwd,
+        instructions: "Helps.",
+        env: { PATH: "/usr/bin", HOME: "/machine/own" },
+        beforeActing: expect.any(Function),
+      },
     ]);
     expect(statSync(cwd).isDirectory()).toBe(true);
     for (const other of ["../pip", "pip/files", "", "Pip", "con"]) {
@@ -966,13 +976,37 @@ describe("what the machine keeps for itself", () => {
     await connected(at.me);
   });
 
+  it("#2531: holds a place for each session still opening, whichever link asked, and frees it when its open fails", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const program = new ScriptedAgent({ turns: [] });
+    const waits: { reject(error: Error): void }[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: () => new Promise<AgentSession>((_, reject) => void waits.push({ reject })),
+    };
+    onTestFinished(() => {
+      for (const wait of waits) wait.reject(new Error("Ended."));
+    });
+    const running = working(work, { agents: new Map([["codex", agent]]) });
+    const opens = Array.from({ length: MAX_SESSIONS }, () => running.open(asked));
+    for (const each of opens) void each.catch(() => {});
+    await vi.waitFor(() => expect(waits).toHaveLength(MAX_SESSIONS));
+    await expect(running.open(asked)).rejects.toThrow(TOO_MANY_SESSIONS);
+    waits[0]!.reject(new Error("Couldn't start."));
+    await expect(opens[0]).rejects.toThrow("Couldn't start.");
+    void running.open(asked).catch(() => {});
+    await vi.waitFor(() => expect(waits).toHaveLength(MAX_SESSIONS + 1));
+  });
+
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
     const at = await home();
     const work = await joined(at);
     expect(readWork(work).limit).toBeNull();
     const modes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
     const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: modes } });
-    // As Codex offers them: no `auto-edit`.
+    // As Codex offers them: no `auto-edit`. Each under an agent kind a build offers.
     const fewer = new ScriptedAgent({
       turns: [],
       capabilities: { permissionModes: ["read-only", "ask", "full-access"] },
@@ -981,8 +1015,8 @@ describe("what the machine keeps for itself", () => {
     const running = working(work, {
       agents: new Map([
         ["codex", agent],
-        ["fewer", fewer],
-        ["none", none],
+        ["claude", fewer],
+        ["opencode", none],
       ]),
     });
     const open = async (permissionMode?: PermissionMode, on = "codex") => {
@@ -1024,11 +1058,13 @@ describe("what the machine keeps for itself", () => {
     ]);
     // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
     await run(["limit", "auto-edit"]);
-    expect(await open("full-access", "fewer")).toEqual(["ask", true]);
-    expect(await open(undefined, "fewer")).toEqual(["ask", true]);
-    expect(await open("read-only", "fewer")).toEqual(["read-only", false]);
+    expect(await open("full-access", "claude")).toEqual(["ask", true]);
+    expect(await open(undefined, "claude")).toEqual(["ask", true]);
+    expect(await open("read-only", "claude")).toEqual(["read-only", false]);
     expect(fewer.opened.map((input) => input.permissionMode)).toEqual(["ask", "ask", "read-only"]);
-    await expect(open("ask", "none")).rejects.toThrow(`"none" here offers no mode within ask.`);
+    await expect(open("ask", "opencode")).rejects.toThrow(
+      `"opencode" on the machine this bot works on offers no mode within ask.`,
+    );
     expect(none.opened).toEqual([]);
     await run(["limit", "ask"]);
     await expect(run(["limit", "everything"])).rejects.toThrow("Use: clawtrate-engine work");
@@ -1057,6 +1093,71 @@ describe("after a machine is removed", () => {
     const task = await command(me, "task.create", { botId, title: "Plan" });
     return { botId, taskId: (task.made as string[])[0]! };
   };
+
+  it("#2531: serve takes no work link and explains why waiting and new turns cannot run on another computer", async () => {
+    const personHome = tempDir("serve-", process.platform === "darwin" ? "/tmp" : undefined);
+    const home = join(personHome, "home");
+    const first = await engineAt(home);
+    first.clock.jump(Date.now());
+    const joined = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const { id, token } = joined.frame.machine as { id: string; token: string };
+    const { botId, taskId } = await newBot(first.me, "Pip");
+    await first.running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(id, botId);
+    db.close();
+    const enabled = await engineAt(home);
+    await command(enabled.me, "message.send", { taskId, text: "Before" });
+    await enabled.running.close();
+
+    const stop = new AbortController();
+    const agent = new ScriptedAgent({ turns: [] });
+    const serving = await runServe({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      agents: new Map([["codex", agent]]),
+      env: {},
+      setUp: {
+        home: personHome,
+        start: () => {
+          throw new Error("No program here.");
+        },
+      },
+      stdout: lines().stdout,
+      stop: stop.signal,
+      makeSecret: () => SECRET,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await serving.closed;
+    });
+    const { port } = serving.engine;
+    const { peer, frame } = await hello(port, { credential: token });
+    expect(frame).toMatchObject({ t: "welcome", scopes: ["work"] });
+    peer.send({ t: "work", body: { kind: "agents", agents: { codex: agent.capabilities() } } });
+    // A work link would answer an unknown session's tool call with a 401 before the pong.
+    peer.send({ t: "work", body: { kind: "tool", id: "probe" } });
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toEqual({ t: "pong" });
+
+    const me = await owner(port);
+    await command(me, "message.send", { taskId, text: "After" });
+    const failed = {
+      worksOn: id,
+      status: "failed",
+      failureMessage: "Running a bot on another computer isn't turned on yet.",
+    };
+    await vi.waitFor(async () => {
+      me.send({ t: "follow", stream: "task", taskId });
+      const shown = await until(me, (frame) => frame.t === "task.snapshot");
+      me.send({ t: "unfollow", stream: "task", taskId });
+      expect(shown.turns).toMatchObject([failed, failed]);
+    });
+  });
 
   it("#3610: skills show only the assigned worker to a manager and never admit a work session", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");

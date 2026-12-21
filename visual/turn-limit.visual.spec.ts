@@ -1,7 +1,6 @@
 // The "Turn time limit" setting in the fixture mode (parity F-100): where it is,
-// its default, and that a change reaches the host. The engine's half is
-// packages/core/test/turn-limit.test.ts; the card it leads to is checked in
-// live.behaviour.visual.spec.ts.
+// its default, and that a change reaches the host. The card it leads to is
+// checked in live.behaviour.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,

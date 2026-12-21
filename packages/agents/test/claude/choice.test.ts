@@ -58,6 +58,8 @@ function standIn(
     endsOnChange?: boolean;
     /** A live change is never answered. */
     hangs?: boolean;
+    /** A live change is answered once this settles. */
+    holds?: Promise<void>;
     clock?: Clock;
   } = {},
 ) {
@@ -94,6 +96,7 @@ function standIn(
     const live = async (name: "setModel" | "applyFlagSettings", value: unknown) => {
       calls.push({ [name]: value });
       if (options.hangs) return new Promise<void>(() => {});
+      if (options.holds) await options.holds;
       if (options.endsOnChange) {
         // The rejection comes first; the end of the program's output just after it.
         setTimeout(() => out.end(), 1);
@@ -217,6 +220,24 @@ describe("a live change that does not go through", () => {
       outcome: "failed",
       failure: { kind: "process_ended" },
     });
+  });
+
+  it("#2531: sends no prompt that waited on a change of model once the session may no longer act", async () => {
+    let release = (): void => {};
+    const holding = standIn({ holds: new Promise<void>((resolve) => (release = resolve)) });
+    let left = false;
+    const session = await holding.open({
+      model: "opus",
+      beforeActing: () => {
+        if (left) throw new Error("Not here now.");
+      },
+    });
+    const ended = turn(session, "t1", { model: "sonnet", fast: false });
+    await vi.waitFor(() => expect(holding.calls).toContainEqual({ setModel: "sonnet" }));
+    left = true;
+    release();
+    expect(await ended).toMatchObject({ outcome: "failed", failure: { message: "Not here now." } });
+    expect(holding.calls).not.toContain("prompt");
   });
 
   it("fails the turn plainly at its deadline, and a stop of it returns at once", async () => {

@@ -358,7 +358,8 @@ export function createBotResolver(options: {
         seeMemory({ record, botsRoot, ...(profile !== undefined && { profile }) }, botId, taskId);
       }
       parts = turnParts(botsRoot, botId, {
-        agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+        // A folder on another machine has no copy of it yet (#2531), so its program is given it.
+        agentsMd: row.worksOn !== null || !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && profile !== undefined && { profile }),
       });

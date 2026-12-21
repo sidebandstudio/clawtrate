@@ -67,7 +67,11 @@ type Computers = KeptComputer & { others?: KeptComputer[] };
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
   load(): Promise<Computers | null>;
-  save(kept: Computers | null): Promise<void>;
+  /**
+   * Whether it is kept as this store keeps anything: false when a store that keeps a file couldn't
+   * write it now. A store with no secure storage keeps nothing past the run, so it says true.
+   */
+  save(kept: Computers | null): Promise<boolean>;
 }
 
 const isKept = (value: unknown): value is KeptComputer => {
@@ -84,16 +88,46 @@ const isKept = (value: unknown): value is KeptComputer => {
   );
 };
 
+/** The computers kept, the first and then the others. */
+const listOf = (kept: Computers | null): KeptComputer[] => {
+  if (kept === null) return [];
+  const { others = [], ...first } = kept;
+  return [first, ...others];
+};
+
 /**
  * The kept computer sealed by the system's secure storage in one file of the app's data folder,
- * never in plain text. Without secure storage it is kept only while the app runs.
+ * never in plain text. Without secure storage it is kept only while the app runs. A file a launch
+ * passed over, secure storage not available then, is read at the first write once it is, and the
+ * computers in it are kept.
  */
 export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
   let held: Computers | null = null;
   let writes: Promise<void> = Promise.resolve();
+  /** The first load takes the list for the run; a later one, such as Try now's, only looks. */
+  let loaded = false;
+  /** That first load passed over the file, and no write has read it since. */
+  let skipped = false;
+  /** The computers that file held, none of them this run's. */
+  let carried: KeptComputer[] = [];
+  /** Each pairing and engine this run saved, written or not: none of them is carried back. */
+  const devices = new Set<string>();
+  const engines = new Set<string>();
   const sealed = async () => box !== null && (await box.available().catch(() => false));
+  const unseal = async (): Promise<Computers | null> => {
+    try {
+      const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
+      if (!isKept(kept)) return null;
+      const { others } = kept as Computers;
+      return others === undefined || (Array.isArray(others) && others.every(isKept)) ? kept : null;
+    } catch {
+      return null;
+    }
+  };
   return {
     async load() {
+      const first = !loaded;
+      loaded = true;
       // With no secure storage there is nothing to unseal: kept only while the app runs.
       if (box === null) return held;
       // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
@@ -106,30 +140,52 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
         );
         if (missing) return null;
       }
-      if (!(await sealed())) return held;
-      try {
-        const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
-        if (!isKept(kept)) return null;
-        const { others } = kept as Computers;
-        return others === undefined || (Array.isArray(others) && others.every(isKept))
-          ? kept
-          : null;
-      } catch {
-        return null;
+      if (!(await sealed())) {
+        if (first) skipped = true;
+        return held;
       }
+      return unseal();
     },
     // One write at a time, in the order asked: a later one is never overtaken by an earlier.
     save(kept) {
       held = kept;
+      const here = listOf(kept);
+      for (const { host, device, engineId } of here) {
+        devices.add(device.id);
+        if (engineId !== undefined) engines.add(JSON.stringify([host, engineId]));
+      }
       const write = async () => {
-        if (!(await sealed())) return;
-        if (kept === null) return rm(path, { force: true });
-        const next = `${path}.next`;
-        await writeFile(next, await box!.encrypt(JSON.stringify(kept)), { mode: 0o600 });
-        await rename(next, path);
+        // Kept only while the app runs, as always without secure storage: no file to protect.
+        if (box === null) return true;
+        if (!(await sealed())) return false;
+        if (skipped) {
+          // Read as a launch reads it: a file it can't unseal or use is replaced, as then.
+          carried = listOf(await unseal()).map((each) => ({ ...each, current: false }));
+          skipped = false;
+        }
+        // One this run saved, by its pairing, or by its engine at the same address, takes a
+        // carried one's place for good, even when it was since forgotten. Any other stays: an
+        // engine id alone, or an address alone, doesn't say it is the same computer.
+        carried = carried.filter(
+          ({ host, device, engineId }) =>
+            !devices.has(device.id) &&
+            (engineId === undefined || !engines.has(JSON.stringify([host, engineId]))),
+        );
+        const [first, ...others] = [...here, ...carried];
+        const all = carried.length === 0 ? kept : { ...first, ...(others.length && { others }) };
+        if (all === null) await rm(path, { force: true });
+        else {
+          const next = `${path}.next`;
+          await writeFile(next, await box!.encrypt(JSON.stringify(all)), { mode: 0o600 });
+          await rename(next, path);
+        }
+        return true;
       };
       const written = writes.then(write);
-      writes = written.catch(() => {});
+      writes = written.then(
+        () => {},
+        () => {},
+      );
       return written;
     },
   };
@@ -236,17 +292,32 @@ export async function withOtherComputer(
     const { others = [], ...first } = saved;
     return [first, ...others];
   };
+  /**
+   * Pairings a new code for the same engine replaced, still let in there: each is let go once a
+   * save asked after it was replaced is kept, so the next launch never reads one already revoked.
+   */
+  const replaced = new Set<Remote>();
   const save = () => {
+    const going = [...replaced];
     const records = [...remotes.values()].filter((remote) => !ended(remote));
     const first = last && records.includes(last) ? last : records[0];
-    if (!first) return kept$.save(null);
     const others = records
       .filter((each) => each !== first)
       .map(({ kept }) => ({ ...kept, current: false }));
-    return kept$.save({
-      ...first.kept,
-      current: first === focused,
-      ...(others.length && { others }),
+    const saved = !first
+      ? kept$.save(null)
+      : kept$.save({
+          ...first.kept,
+          current: first === focused,
+          ...(others.length && { others }),
+        });
+    return saved.then((written) => {
+      for (const each of written ? going : []) {
+        if (!replaced.delete(each)) continue;
+        if (ended(each)) each.client.stop();
+        else void revoke(each.client, each.kept.device.id);
+      }
+      return written;
     });
   };
   /**
@@ -563,6 +634,9 @@ export async function withOtherComputer(
       remote.stop();
       remote.client.stop();
     }
+    // Not let go: the next launch reads them as the disk has them.
+    for (const remote of replaced) remote.client.stop();
+    replaced.clear();
   };
 
   const runtime: OtherComputerRuntime = {
@@ -624,12 +698,17 @@ export async function withOtherComputer(
       if (!("device" in outcome)) return outcome;
       seen.delete(link.code);
       const { device, engineId } = outcome;
-      // A second code for the same engine replaces only that pairing.
-      const before = [...remotes.values()].find((each) => each.kept.engineId === engineId);
+      // A second code for the same engine at the same address replaces only that pairing: an engine
+      // id alone doesn't say it is the same computer. It is let go there once this pairing is kept;
+      // until then, it is what the next launch reads.
+      const before = [...remotes.values()].find(
+        (each) => each.kept.engineId === engineId && each.kept.host === link.host,
+      );
       if (before) {
         before.stop();
         remotes.delete(before.id);
-        if (!ended(before)) void revoke(before.client, before.kept.device.id);
+        if (ended(before)) before.client.stop();
+        else replaced.add(before);
       }
       const next = startRemote({ host: link.host, device, engineId, name: null, current: true });
       focus(next);

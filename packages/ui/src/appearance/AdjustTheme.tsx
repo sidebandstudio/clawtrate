@@ -41,7 +41,7 @@ import {
   sceneDraft,
   framingOf,
 } from "./layout.ts";
-import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
+import { SceneFrame, SceneWeather, useScenePicture } from "./SceneFrame.tsx";
 import { artStrength } from "./art-contrast.ts";
 import { previewScene, renderWallpaper } from "./scene.ts";
 import { previewWallpaper } from "./wallpaper.ts";
@@ -211,7 +211,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   // Settings covers the chat. Show the chosen light or weather in the sample too, over the
   // whole canvas when the side has no layout. None on both rows leaves only the canvas.
   const alive = !presentation && (own === undefined ? scene && theme.alive?.[mode] : own);
-  const pictureUrl = useScenePicture(presentation || alive ? image?.canvas : undefined);
+  const framePicture = useScenePicture(presentation ? image?.canvas : undefined);
   // Cropping repositions the same picture. Contrast depends on its
   // framing and strength, and stays the same as the focal point moves.
   const frame = framingOf(presentation);
@@ -323,7 +323,11 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
             style={style as CSSProperties}
           >
             <canvas width="900" height="600" ref={sample} />
-            {(presentation || alive) && <SceneFrame picture={pictureUrl} layout={presentation} />}
+            {presentation ? (
+              <SceneFrame picture={framePicture} layout={presentation} />
+            ) : alive && image ? (
+              <SceneWeather />
+            ) : null}
           </div>
           {presentation ? (
             <strong>Morning notes</strong>

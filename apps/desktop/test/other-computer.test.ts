@@ -6,6 +6,7 @@ import {
   createEngineSession,
   createStartRecovery,
   engineLink,
+  RETRY_FIRST_MS,
   START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
   type EngineClient,
@@ -17,7 +18,7 @@ import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -614,25 +615,43 @@ describe("bots on another computer", () => {
     await connectedTo(made.runtime, "studio");
     await until(made.runtime.client.store, (state) => state.bots.length === 1);
     await other.owner.stop();
-    await other.engine.close();
     const since = clock.at;
-    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 1);
-    // A try that fails a minute and a half in: it keeps trying, in the same wait.
-    clock.at += 90_000;
-    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 2);
-    expect(made.runtime.client.state.connection.wait).toEqual({ since, failed: 2 });
-    // The next try that fails, five minutes in, is the last by itself.
-    clock.at = since + GIVE_UP_MS;
+    const { client } = made.runtime;
+    const retryAfter = (ms: number) => {
+      const before = made.dialled.length;
+      vi.advanceTimersByTime(ms - 1);
+      expect(made.dialled).toHaveLength(before);
+      vi.advanceTimersByTime(1);
+      expect(made.dialled).toHaveLength(before + 1);
+    };
+    // Only advance a retry once the real socket has reported the last drop.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+    try {
+      await other.engine.close();
+      await until(client.store, (state) => state.connection.wait?.failed === 0);
+      retryAfter(RETRY_FIRST_MS);
+      await until(client.store, (state) => state.connection.wait?.failed === 1);
+      // A try that fails a minute and a half in stays in the same wait.
+      clock.at += 90_000;
+      retryAfter(RETRY_FIRST_MS * 2);
+      await until(client.store, (state) => state.connection.wait?.failed === 2);
+      expect(client.state.connection.wait).toEqual({ since, failed: 2 });
+      // Let the last retry start. Its socket fails on the next turn, back on real timers.
+      clock.at = since + GIVE_UP_MS;
+      retryAfter(RETRY_FIRST_MS * 4);
+    } finally {
+      vi.useRealTimers();
+    }
     const gaveUp = await until(
-      made.runtime.client.store,
+      client.store,
       (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
     );
     expect(gaveUp.wait).toEqual({ since, failed: 3, gaveUp: { why: "unreachable" } });
-    await until(made.runtime.client.store, (state) => state.connection.status === "disconnected");
+    await until(client.store, (state) => state.connection.status === "disconnected");
     return { ...made, other, session };
   }
 
-  it("keeps trying through a drop of a minute or two; once it gave up, still tries quietly, and the card goes once a try gets in", async () => {
+  it("#2761: each retry waits twice as long, then a quiet retry reconnects and clears the card", async () => {
     const clock = { at: 1_000_000 };
     const { runtime, dialled, other } = await goneAway(clock);
     // A quiet try that fails: the card stays through it, and its bots stay.
@@ -652,7 +671,7 @@ describe("bots on another computer", () => {
     expect(runtime.client.state.connection.wait).toBeUndefined();
   });
 
-  it("once it gave up, Try now starts a new wait at once, which connects once it is back", async () => {
+  it("#2761: after the client gives up, Try now starts a new wait and reconnects when the computer returns", async () => {
     const clock = { at: 1_000_000 };
     const { runtime, other, session } = await goneAway(clock);
     clock.at += 60_000;

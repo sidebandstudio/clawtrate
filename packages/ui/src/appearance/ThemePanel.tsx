@@ -18,6 +18,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, MinusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -98,15 +99,27 @@ export function startingDraft(view: PanelView): PanelDraft {
   };
 }
 
-/** The window's room, followed as it is resized. */
-function useRoom(): Room {
-  const read = () => ({ width: window.innerWidth, height: window.innerHeight });
-  const [room, setRoom] = useState(read);
+function readRoom(titlebar: Element | null): Room {
+  return {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    ...(titlebar && { titlebarHeight: titlebar.getBoundingClientRect().height }),
+  };
+}
+
+/** At a new zoom the Windows row can change height after the window resizes. */
+function useRoom(titlebar: Element | null): Room {
+  const [room, setRoom] = useState(() => readRoom(titlebar));
   useEffect(() => {
-    const resize = () => setRoom(read());
+    const resize = () => setRoom(readRoom(titlebar));
+    const row = titlebar && new ResizeObserver(resize);
+    if (titlebar) row?.observe(titlebar);
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
+    return () => {
+      row?.disconnect();
+      window.removeEventListener("resize", resize);
+    };
+  }, [titlebar]);
   return room;
 }
 
@@ -298,8 +311,11 @@ function Editor({
     else themePanel.close();
   };
 
-  // Where it sits on a desktop window, and how a drag or a resize moves it.
-  const room = useRoom();
+  // On Windows the title row makes room for the pill beside the native caption buttons.
+  const [titlebar] = useState(() =>
+    document.querySelector(':root[data-host="desktop"][data-platform="win32"] .app > .titlebar'),
+  );
+  const room = useRoom(titlebar);
   const sheet = room.width < ONE_PANE_BELOW;
   const [place, setPlace] = useState<Place>(() => keptPlace(room));
   const shown = clampPlace(place, room);
@@ -348,6 +364,24 @@ function Editor({
   // desktop window it rests in the title band; at phone width, just above the composer.
   const unnamed = view.kind === "add" && !name.trim();
   const pillBottom = useRestingPlace(minimized && sheet, pill);
+  const restore = (
+    <button
+      inert={!minimized}
+      ref={pill}
+      type="button"
+      className="tp-pill"
+      data-sheet={sheet ? "" : undefined}
+      data-testid="theme-panel-pill"
+      aria-label={unnamed ? `Show ${title}` : `Show ${title}: ${shownName}`}
+      style={sheet && pillBottom !== null ? { bottom: pillBottom } : undefined}
+      onClick={() => themePanel.minimize(false)}
+    >
+      <span className="ap-pearl" data-side={side} aria-hidden="true">
+        <span style={previewStyle(palettes[side], side)} />
+      </span>
+      <span>{unnamed ? title : `${title} · ${shownName}`}</span>
+    </button>
+  );
 
   return (
     <>
@@ -367,8 +401,8 @@ function Editor({
       <section
         ref={panel}
         className="theme-panel"
-        role="dialog"
-        aria-modal="false"
+        // A minimized Windows editor leaves the row free to drag (open-over-window.ts).
+        role={titlebar && minimized ? undefined : "dialog"}
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-who`}
         data-testid="theme-panel"
@@ -581,22 +615,8 @@ function Editor({
           />
         )}
       </section>
-      <button
-        inert={!minimized}
-        ref={pill}
-        type="button"
-        className="tp-pill"
-        data-sheet={sheet ? "" : undefined}
-        data-testid="theme-panel-pill"
-        aria-label={unnamed ? `Show ${title}` : `Show ${title}: ${shownName}`}
-        style={sheet && pillBottom !== null ? { bottom: pillBottom } : undefined}
-        onClick={() => themePanel.minimize(false)}
-      >
-        <span className="ap-pearl" data-side={side} aria-hidden="true">
-          <span style={previewStyle(palettes[side], side)} />
-        </span>
-        <span>{unnamed ? title : `${title} · ${shownName}`}</span>
-      </button>
+      {/* Keep one button mounted so crossing the sheet breakpoint preserves keyboard focus. */}
+      {titlebar ? createPortal(restore, titlebar) : restore}
     </>
   );
 }

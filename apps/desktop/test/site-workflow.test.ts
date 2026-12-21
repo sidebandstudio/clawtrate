@@ -121,7 +121,7 @@ function runtimeImports(path: string): string[] {
 function loaded(entry: string) {
   const files = new Set<string>();
   const packages = new Set<string>();
-  const queue = [join(ROOT, entry)];
+  const queue = [resolve(ROOT, entry)];
   while (queue.length) {
     const file = queue.pop()!;
     if (files.has(file)) continue;
@@ -159,7 +159,7 @@ describe("the Site workflow and the feed assembler", () => {
       );
       writeFileSync(join(dir, "a.ts"), 'export const a = await import("./b.ts");\n');
       writeFileSync(join(dir, "b.ts"), "export {};\n");
-      const found = loaded(relative(ROOT, entry));
+      const found = loaded(entry);
       expect(found.packages.map((each) => each.split(": ")[1])).toEqual([
         "pkg",
         "js-yaml",

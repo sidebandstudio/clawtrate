@@ -122,7 +122,12 @@ export function makeView(db: DatabaseSync): MakeView {
  */
 export function markClientUse(db: DatabaseSync, command: Command, events: StoredEvent[]): void {
   if (command.id.startsWith(REPORT_ID_PREFIX) || commandScope(command.kind) === undefined) return;
-  if (command.kind === "bot.make.undo" || command.kind === "grant.set") return;
+  if (
+    command.kind === "bot.make.undo" ||
+    command.kind === "grant.set" ||
+    command.kind === "grant.remove"
+  )
+    return;
   const bots: unknown[] = [command.payload.botId];
   const tasks: unknown[] = [command.payload.taskId];
   const checkIns: unknown[] = [command.payload.checkInId];

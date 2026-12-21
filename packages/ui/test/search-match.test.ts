@@ -1,7 +1,17 @@
 // What the palette matches itself (search.md §5).
 import type { Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { findIn, indexLinks } from "../src/search/match.ts";
+import {
+  exactFirst,
+  findIn,
+  hasWords,
+  indexLinks,
+  isExactName,
+  nameRank,
+  rankGroups,
+  rankRows,
+  textRank,
+} from "../src/search/match.ts";
 
 const transcript = (text: string) =>
   ({
@@ -35,5 +45,66 @@ describe("indexLinks", () => {
         role: "user",
       },
     ]);
+  });
+});
+
+describe("exact matches", () => {
+  it("finds the words as typed, not inside a longer word", () => {
+    expect(hasWords("Meet at the beacon.", "beacon")).toBe(true);
+    expect(hasWords("Two beacons by the door", "beacon")).toBe(false);
+    expect(hasWords("beacons, then a beacon", "beacon")).toBe(true);
+    expect(hasWords("The café opens at nine", " CAFE ")).toBe(true);
+    expect(hasWords("anything", "  ")).toBe(false);
+  });
+
+  it("takes a name that is the query itself, ignoring case, accents and spaces around it", () => {
+    expect(isExactName(" Pip ", "pip")).toBe(true);
+    expect(isExactName("Pippa", "pip")).toBe(false);
+    expect(isExactName("Renée", "renee")).toBe(true);
+    expect(isExactName("Pip", "")).toBe(false);
+  });
+
+  it("puts exact rows first, keeping each part's order", () => {
+    expect(exactFirst(["b1", "a1", "b2", "a2"], (row) => row.startsWith("a"))).toEqual([
+      "a1",
+      "a2",
+      "b1",
+      "b2",
+    ]);
+  });
+});
+
+describe("ranking", () => {
+  const group = (id: string, ...rows: object[]) => ({ id, sections: [{ rows }] });
+
+  it("puts a group holding a task named by the query before a bot that only has its words", () => {
+    const bots = group("bots", {
+      name: "Reviewplace Annex",
+      ...nameRank("Reviewplace Annex", "reviewplace"),
+    });
+    const tasks = group("tasks", {
+      name: "Reviewplace",
+      ...nameRank("Reviewplace", "reviewplace"),
+    });
+    const messages = group("messages", { ...textRank("the reviewplace notes", "reviewplace") });
+    expect(rankGroups([bots, tasks, messages]).map((each) => each.id)).toEqual([
+      "tasks",
+      "bots",
+      "messages",
+    ]);
+  });
+
+  it("ranks nothing by a single character, so the sidebar's order stands", () => {
+    const names = ["Zed", "Z", "Ziggy z"];
+    const rows = names.map((name) => ({ name, ...nameRank(name, "z") }));
+    expect(rankRows(rows).map((row) => row.name)).toEqual(names);
+    expect(nameRank("Z", " z ")).toEqual({});
+    expect(textRank("z is a letter", "z")).toEqual({});
+  });
+
+  it("puts rows named by the query first, then those with its words, then the rest", () => {
+    const names = ["Pippa", "Pip helper", "Pip", "Garden"];
+    const rows = names.map((name) => ({ name, ...nameRank(name, "pip") }));
+    expect(rankRows(rows).map((row) => row.name)).toEqual(["Pip", "Pip helper", "Pippa", "Garden"]);
   });
 });

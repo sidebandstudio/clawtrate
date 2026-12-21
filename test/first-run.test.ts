@@ -26,6 +26,7 @@ import {
   REQUIRED_SCOPES,
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
+import { reached, tracked } from "./ci-gate.ts";
 import { tempDir } from "./temp-dir.ts";
 import { RESULT_RESERVE_MS, WALK_BUDGET_MS } from "../e2e-packaged/first-run/patience.ts";
 import {
@@ -676,9 +677,11 @@ describe("Packaged first run artifact", () => {
       ]),
     );
     expect(workflow.on.push.branches).toEqual(["main"]);
-    expect(pr.indexOf("!packages/engine/test/**/*.test.ts")).toBeGreaterThan(
+    expect(pr.indexOf("!packages/engine/test/**")).toBeGreaterThan(
       pr.indexOf("packages/engine/**"),
     );
+    const walk = reached(tracked("e2e-packaged/first-run"), { packages: true });
+    expect([...walk].filter((file) => file.startsWith("packages/engine/test/"))).toEqual([]);
     expect(workflow.on.push.paths).toEqual([...pr, "pnpm-lock.yaml"]);
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);

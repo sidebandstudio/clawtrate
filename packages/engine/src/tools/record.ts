@@ -8,6 +8,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
+import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
 import { TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
@@ -580,15 +581,28 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     );
   },
   "task.origin"(db, event) {
+    // The task it was started from, then the tasks above that one as it keeps them: nearest first,
+    // so a task deleted later leaves the chain as it was. A routine's run starts under the chain
+    // the routine kept when it was scheduled, never a look-up of the task that scheduled it.
+    const from = String(event.payload.taskId);
+    const routine =
+      typeof event.payload.checkInId === "string"
+        ? db.prepare("SELECT chain_json FROM check_ins WHERE id = ?").get(event.payload.checkInId)
+        : undefined;
+    const chain =
+      routine?.chain_json != null
+        ? tidy(chainOf(routine.chain_json), event.taskId)
+        : chainFrom(db, event.taskId, from, String(event.payload.botId));
     const changed = db
       .prepare(
-        `UPDATE tasks SET started_by_bot = ?, started_by_task = ?, chain_depth = ?,
+        `UPDATE tasks SET started_by_bot = ?, started_by_task = ?, chain_depth = ?, chain_json = ?,
            updated_at = ?, last_sequence = ? WHERE id = ?`,
       )
       .run(
         String(event.payload.botId),
-        String(event.payload.taskId),
+        from,
         Number(event.payload.depth ?? 0),
+        chainText(chain),
         event.occurredAt,
         event.sequence,
         event.taskId,

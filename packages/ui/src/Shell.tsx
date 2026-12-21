@@ -15,7 +15,7 @@ import {
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
-import { scrollToMessage } from "./reading-line.ts";
+import { landOn, scrollToMessage } from "./reading-line.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -30,6 +30,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
@@ -136,6 +137,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
+import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -474,23 +476,32 @@ export function Shell({
     setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
-    setPalette(null);
     const opener = searchOpener.current;
     searchOpener.current = null;
-    if (refocus)
-      requestAnimationFrame(() => {
-        if (canFocus(opener)) opener.focus();
-      });
+    if (!refocus) return setPalette(null);
+    // Closed within the press, and focus given back in it, once the dialog is gone: never later.
+    flushSync(() => setPalette(null));
+    if (canFocus(opener)) opener.focus();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
   const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
+  /** The words typed when a result was opened: Search opens with them again, until closed. */
+  const [searchTerm, setSearchTerm] = useState("");
+  /** The message last opened from search, ringed in its chat while that chat is shown. */
+  const [landed, setLanded] = useState<{
+    key: string;
+    messageId: string;
+    /** Its chat has been shown since: leaving it then ends the mark. */
+    shown: boolean;
+  } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
     setChatNote("");
     setReveal(null);
+    setLanded(null);
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
@@ -1368,7 +1379,8 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
-    (target: SearchTarget) => {
+    (target: SearchTarget, term = "", pressed = true) => {
+      setSearchTerm(term);
       if (target.kind === "theme") {
         const store = appearanceStore();
         store.themeRevision();
@@ -1409,19 +1421,37 @@ export function Shell({
         setPanel(true);
         return;
       }
-      if (settingsShown) leaveSettings();
+      // Settings closes with no focus of its own a frame later: focus is given below, in the press.
+      if (settingsShown) closeSettingsNow.current?.();
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
+        setLanded({ key: target.key, messageId: target.messageId, shown: false });
         setReveal({ key: target.key, messageId: target.messageId, said: target.said });
-        // As a drawer Work closes, so the message can be seen and take focus.
+        // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
           keepFocus.current = true;
           setPanel(false);
         }
+        openDetail();
+        // Opened within the press: Search closes in it, and the chat's transcript takes focus as it
+        // shows. Opened once its history loaded, after the press, it moves no focus.
+        if (!pressed) return closePalette(false);
+        flushSync(() => closePalette(false));
+        const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+        if (canFocus(shown)) shown.focus({ preventScroll: true });
+        return;
       }
       openDetail();
-      closePalette(target.kind !== "message" && !onePane);
+      if (onePane) return closePalette(false);
+      closePalette(true);
+      // What opened Search can have gone with Settings: then the composer, or the page's heading.
+      const main = mainRef.current;
+      if (main && !canFocus(document.activeElement as HTMLElement | null))
+        (
+          main.querySelector<HTMLElement>(".composer-input") ??
+          main.querySelector<HTMLElement>(".conversation h1")
+        )?.focus();
     },
     // openRoutines and leaveSettings are redefined each render and read only refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1442,6 +1472,13 @@ export function Shell({
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
+  /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
+  const shownTranscript = useRef(transcript);
+  useEffect(() => {
+    shownTranscript.current = transcript;
+  });
+  /** The element a search hit landed on, ringed while its chat is shown. */
+  const foundElementRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
     const still = stillOnMachine;
@@ -1449,24 +1486,35 @@ export function Shell({
     let raf = 0;
     const find = () => {
       if (!still()) return;
-      const unit = mainRef.current?.querySelector<HTMLElement>(
-        `.transcript [data-message="${CSS.escape(reveal.messageId)}"]`,
-      );
-      if (!unit) {
+      // The hit's item, by its id: the message's own element, or the item's row (`foundElement`).
+      const main = mainRef.current;
+      const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
+      const scroller = main?.querySelector(".transcript");
+      if (unit && scroller) {
+        openFoldsAround(unit);
+        // Kept clear of the header as it is brought into view (search.css), ringed only where the
+        // ring sits on it whole.
+        const ring = ringTarget(unit);
+        unit.dataset.found = ring ? "ring" : "";
+        if (ring) ring.dataset.foundRing = "";
+        // With room above and below it: centred when it fits in the chat, else at its top.
+        landOn(unit);
+      }
+      if (!unit || !scroller || !onScreen(unit, scroller)) {
+        if (unit) unfound(unit);
         if ((frames += 1) < 60) raf = requestAnimationFrame(find);
-        else setReveal(null);
+        else {
+          // Not drawn, or never on screen: no ring, and the chat as it opened.
+          setReveal(null);
+          setLanded((now) => (now?.messageId === reveal.messageId ? null : now));
+        }
         return;
       }
       setReveal(null);
-      openFoldsAround(unit);
-      scrollToMessage(unit, "nearest");
-      // A message said on a call is its line under the call's row.
-      const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
-      if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
-      // The ring on its bubbles marks it; the turn takes focus for the screen reader.
-      turn.dataset.searchFocus = "";
-      turn.focus({ preventScroll: true });
-      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble, .call-line-words")];
+      // On screen, and ringed while its chat is shown. A call's line has a ring on its words. The
+      // landing only scrolls and rings: it never moves focus, which the person may have moved.
+      foundElementRef.current = unit;
+      const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
         void bubble.offsetWidth;
@@ -1492,6 +1540,26 @@ export function Shell({
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
   }, [revealReady, reveal, stillOnMachine]);
+
+  // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
+  // opened after it ends it, and coming back shows none.
+  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
+  useEffect(() => {
+    if (!landed || taskKey === null) return;
+    if (landed.key === taskKey && chatShown) {
+      if (!landed.shown) setLanded({ ...landed, shown: true });
+    } else if (landed.shown) setLanded(null);
+  }, [landed, taskKey, chatShown]);
+  // The ring goes with the mark, and with an item the record no longer holds; nothing restores it.
+  const ringed = landed !== null && landed.key === taskKey ? landed.messageId : null;
+  const itemHeld =
+    ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
+  useEffect(() => {
+    if (ringed !== null && itemHeld) return;
+    const element = foundElementRef.current;
+    if (element) unfound(element);
+    foundElementRef.current = null;
+  }, [ringed, itemHeld]);
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2198,10 +2266,15 @@ export function Shell({
         {searchOpen && (
           <SearchPalette
             themesFirst={palette === "themes"}
+            term={palette === "search" ? searchTerm : ""}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
-            onClose={() => closePalette(true)}
+            onClose={() => {
+              // Closed without a result: the words go with it.
+              setSearchTerm("");
+              closePalette(true);
+            }}
           />
         )}
         {newBot && (
