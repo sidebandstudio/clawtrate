@@ -85,14 +85,18 @@ function Side({
   still,
 }: {
   side: "left" | "right";
-  picture: CSSProperties;
-  still: boolean;
+  picture?: CSSProperties;
+  still?: boolean;
 }) {
   return (
     <div className={"scene-side scene-" + side}>
-      <i className="scene-middle" style={picture} />
-      <i className="scene-portrait" style={picture} />
-      <i className="scene-ground" style={picture} />
+      {picture && (
+        <>
+          <i className="scene-middle" style={picture} />
+          <i className="scene-portrait" style={picture} />
+          <i className="scene-ground" style={picture} />
+        </>
+      )}
       {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
       {!still && (
         <div className="scene-motion">
@@ -104,6 +108,52 @@ function Side({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function useMotionFrame(active: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Weather and light move only while the frame is seen (in view, in a visible window, its chat
+  // not covered by Settings or a pane over the whole window), they have room beside the column to
+  // show in, and the host asks for no hold: the Mac running hot or in Low Power Mode (#3406), by
+  // the moving wallpaper's own rule.
+  const bridge = useBridgeIfAny();
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame || !active) return;
+    let shown = false;
+    let room = false;
+    let held = false;
+    const update = () => frame.toggleAttribute("data-moving", shown && room && !held);
+    const stopWatching = watchShown(frame, (now) => {
+      shown = now;
+      update();
+    });
+    const stopRoom = watchRoom(frame, (now) => {
+      room = now;
+      update();
+    });
+    const stopHolding = watchHostHold(bridge, (now) => {
+      held = now;
+      update();
+    });
+    return () => {
+      stopWatching();
+      stopRoom();
+      stopHolding();
+    };
+  }, [active, bridge]);
+  return ref;
+}
+
+/** Without a layout the canvas itself is the whole picture. Only the weather sits over it. */
+export function SceneWeather() {
+  const ref = useMotionFrame(true);
+  return (
+    <div ref={ref} className="scene-frame" aria-hidden="true" inert>
+      <Side side="left" />
+      <Side side="right" />
     </div>
   );
 }
@@ -127,7 +177,7 @@ export const SceneFrame = memo(function SceneFrame({
   motion?: ReactNode;
 }) {
   const url = typeof picture === "string" ? pictureUrl(picture) : picture?.css;
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useMotionFrame(!!url && !still);
   const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
   useLayoutEffect(() => {
     const frame = ref.current;
@@ -140,36 +190,6 @@ export const SceneFrame = memo(function SceneFrame({
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
   }, [url, still]);
-  // Weather and light move only while the frame is seen (in view, in a visible window, its chat
-  // not covered by Settings or a pane over the whole window), they have room beside the column to
-  // show in, and the host asks for no hold: the Mac running hot or in Low Power Mode (#3406), by
-  // the moving wallpaper's own rule.
-  const bridge = useBridgeIfAny();
-  useEffect(() => {
-    const frame = ref.current;
-    if (!frame || still) return;
-    let shown = false;
-    let room = false;
-    let held = false;
-    const update = () => frame.toggleAttribute("data-moving", shown && room && !held);
-    const stopWatching = watchShown(frame, (now) => {
-      shown = now;
-      update();
-    });
-    const stopRoom = watchRoom(frame, (now) => {
-      room = now;
-      update();
-    });
-    const stopHolding = watchHostHold(bridge, (now) => {
-      held = now;
-      update();
-    });
-    return () => {
-      stopWatching();
-      stopRoom();
-      stopHolding();
-    };
-  }, [url, bridge, still]);
   if (!url) return null;
   // Set the image once per layer. Substituting it into the background shorthand
   // alongside the changing crop makes the browser parse the whole picture on every move.
