@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   globSync,
   lstatSync,
   mkdirSync,
@@ -122,6 +123,35 @@ const FILE_TESTS = new Map([
   ],
 ]);
 
+// These walk the source folders or check who reads what, so no import leads to
+// them from the file that breaks them. Together they take a few seconds.
+export const RULE_TESTS = [
+  "test/addresses.test.ts",
+  "test/ci-engine-gate.test.ts",
+  "test/ci-ios-gate.test.ts",
+  "test/ci-macos-gate.test.ts",
+  "test/ci-plan.test.ts",
+  "test/ci-windows-gate.test.ts",
+  "test/fast-mode-writes.test.ts",
+  "test/no-machine-openclaw.test.ts",
+  "test/parity.test.ts",
+  "test/reader-tools.test.ts",
+  "test/require-cycles.test.ts",
+  "test/run-temp.test.ts",
+  "test/sandboxed-launches.test.ts",
+  "test/send-marker-sources.test.ts",
+  "apps/desktop/test/no-home-paths.test.ts",
+  "apps/desktop/test/secret-box.test.ts",
+  "apps/desktop/test/site-workflow.test.ts",
+  "apps/mobile/test/presses.test.ts",
+  "apps/mobile/test/screen-frame-boundary.test.ts",
+  "apps/mobile/test/sheet-turns.test.ts",
+  "packages/agents/test/marks.test.ts",
+  "packages/engine/test/agent-kinds.test.ts",
+  "packages/engine/test/older-releases.test.ts",
+  "tools/credits/test/credits.test.ts",
+];
+
 function readers(file: string): string[] {
   return [...sharedReaders(file), ...(FILE_TESTS.get(file) ?? [])];
 }
@@ -177,6 +207,56 @@ function sharedReaders(file: string): string[] {
 }
 
 type Changes = ReturnType<typeof changes>;
+
+// Nothing links a source file to the browser specs that show it. The specs that
+// past merges changed with it are the best guess. Filling the
+// list to six named a real failure in 15 of 42 failed runs. The edited specs
+// alone named one in 9.
+const LIKELY_SPECS = 6;
+export function likelySpecs(cwd: string, { base, files, deleted }: Changes): string[] {
+  const suite = (file: string) => /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file);
+  const edited = files.filter(suite);
+  const sources = new Set(
+    [...files, ...deleted].filter(
+      (file) =>
+        /^(?:(?:apps|packages)\/[^/]+\/src|site)\//.test(file) && !file.startsWith("apps/mobile/"),
+    ),
+  );
+  if (!sources.size) return edited;
+  const log = spawnSync(
+    "git",
+    ["log", "--first-parent", "--no-renames", "--name-only", "--format=%x00", "-n", "1000", base],
+    { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const weights = new Map<string, number>();
+  for (const entry of (log.stdout ?? "").split("\0")) {
+    const paths = entry.split("\n").filter(Boolean);
+    // A sweep across the repository says little about any one file.
+    if (paths.length > 120) continue;
+    const shared = paths.filter((file) => sources.has(file)).length;
+    if (!shared) continue;
+    for (const file of paths.filter(suite))
+      weights.set(file, (weights.get(file) ?? 0) + shared / Math.sqrt(paths.length));
+  }
+  const others = [...weights]
+    .filter(([file]) => !edited.includes(file) && existsSync(join(cwd, file)))
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([file]) => file);
+  return [...edited, ...others.slice(0, Math.max(0, LIKELY_SPECS - edited.length))];
+}
+
+function suggestSpecs(cwd: string, inputs: Changes) {
+  const specs = likelySpecs(cwd, inputs);
+  if (!specs.length) return;
+  console.log("[check:changed] No browser spec ran. Start with these, edited ones first:");
+  for (const [dir, command] of [
+    ["visual/", "pnpm visual"],
+    ["e2e-engine/", "pnpm e2e:engine"],
+  ] as const) {
+    const own = specs.filter((file) => file.startsWith(dir));
+    if (own.length) console.log(`  ${command} ${own.join(" ")}`);
+  }
+}
 
 // A moved helper can be checked through its new path and its edited callers.
 // If Git can't identify the move or any untouched file still names the module,
@@ -362,7 +442,7 @@ function step(cwd: string, label: string, script: string, args: string[], specs?
   if (specs && !result.error && (result.status === 0 || result.stdout)) {
     checkBrowserList(specs, result.stdout);
     const scope = specs.length === 1 ? specs[0] : `${specs.length} browser specs`;
-    console.log(`[check:changed] Collected ${scope}`);
+    console.log(`[check:changed] Listed the tests in ${scope} without running them`);
   }
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
@@ -481,6 +561,10 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     );
   }
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
+  const rules =
+    !direct && [...files, ...deleted].some((file) => scriptFile(file) && !testEntry(file))
+      ? RULE_TESTS.filter((file) => existsSync(join(cwd, file)))
+      : [];
   const targets = [
     ...new Set([
       // The Simulator suite has its own Vitest root. The job check lists it
@@ -489,6 +573,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
       ...files.flatMap(readers),
       ...deleted.flatMap(readers),
       ...guards,
+      ...rules,
     ]),
   ];
   if (!targets.length && !all) return;
@@ -557,6 +642,7 @@ export async function checkChanged(
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
     await check(cwd, inputs, run, preview, direct);
   }
+  if (!direct) suggestSpecs(cwd, inputs);
   if (preview || !key) return;
   if (fingerprint(cwd, changes(cwd, ref)) !== key) {
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
