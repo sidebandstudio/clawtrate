@@ -6011,6 +6011,9 @@ describe("the iOS app", () => {
           tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          // The rows below the hidden bot are still moving up, and a tap aimed at Hidden bots can
+          // open the bot that moves under it (#2236).
+          still,
           tap({ id: "hidden-toggle" }),
           waitFor({ id: `unhide-${id}` }, 10_000),
           homeRow(row!),
