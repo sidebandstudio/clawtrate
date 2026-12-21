@@ -32,7 +32,7 @@ curl -fsSL https://clawtrate.dev/install.sh | sh
 
 ## Install on Windows
 
-Download the [Windows beta](https://clawtrate.dev/download/windows/) for 64-bit Windows 10 and 11. It is not signed yet, so Windows warns you the first time you open it.
+Check the [Windows download page](https://clawtrate.dev/download/windows/) for beta availability on 64-bit Windows 10 and 11. The installer is unsigned, so Windows may warn you when you open it.
 
 ## Install on iPhone
 
