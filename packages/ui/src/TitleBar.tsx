@@ -289,8 +289,9 @@ export type WindowMenu = {
 };
 
 /**
- * The window's menu on Windows, which shows no menu bar: the brand at the start of the title row
- * opens it under itself. It looks as it does elsewhere; only its focus ring shows it is a button.
+ * The window's menu on Windows, which shows no menu bar: the brand at the start of the title row,
+ * or of the rail in one pane, opens it under itself. It looks as it does elsewhere; only its focus
+ * ring shows it is a button.
  * F10 and Alt pressed and let go on its own open the menu from anywhere, the brand shown or not.
  */
 function WindowMenuBrand({ menu, children }: { menu: WindowMenu; children: JSX.Element }) {

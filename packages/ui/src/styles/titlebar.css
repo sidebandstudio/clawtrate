@@ -147,8 +147,8 @@ button.brand {
   -webkit-app-region: no-drag !important;
 }
 
-/* The brand: the mark, the name and, on a Beta build only, the Beta pill. A control only in the
-   Windows title row, where it opens the window's menu. */
+/* The brand: the mark, the name and, on a Beta build only, the Beta pill. A control only on
+   Windows, where it opens the window's menu. */
 .brand {
   display: flex;
   flex: none;
