@@ -2,7 +2,9 @@
 // machine added over SSH and a computer added with a setup code; and a failed removal says what
 // the frame says for its `at`. Every name is made up.
 import {
+  enforceState,
   initialState,
+  type BotHome,
   type ClawtrateBridge,
   type ConnectionState,
   type FoundMachine,
@@ -359,5 +361,74 @@ describe("this computer with no name", () => {
     expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
     expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
     expect(machinesOf(base, [], "linux")[0]!.name).toBe("this Mac");
+  });
+});
+
+/** A home for a computer over SSH, as the host lists it. */
+const sshHome = (id: string, name: string, connected = true): BotHome => ({
+  id,
+  name,
+  kind: "ssh",
+  current: false,
+  connected,
+  bots: [],
+  tasksByBot: {},
+});
+const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
+
+describe("#3973: several computers over SSH", () => {
+  it("a machine whose session ended reads as ended, current or not, so its page offers Connect again", () => {
+    const list = [
+      { id: "box", target: "box", name: "box", current: false, revoked: true, removal: null },
+      { id: "mini", target: "mini", name: "mini", current: false, revoked: false, removal: null },
+    ];
+    const connection: ConnectionState = { ...base, machine: { kept: list[0]!, list, run: null } };
+    const rows = machinesOf(connection, [], "darwin", [
+      hereHome,
+      sshHome("box", "box", false),
+      sshHome("mini", "mini"),
+    ]);
+    expect(rows.map(({ name, state }) => [name, state])).toEqual([
+      ["this Mac", "connected"],
+      ["box", "ended"],
+      ["mini", "connected"],
+    ]);
+    // Its page asks to connect it again, for that machine, and offers no Retry.
+    const ended = page(connection, rows[1]);
+    expect(ended).toContain(">Connect again<");
+    expect(ended).not.toContain(">Retry<");
+  });
+
+  it("#3991: 66 machines over SSH are all listed; the two the window's list leaves out say no way", () => {
+    const names = Array.from({ length: 66 }, (_, i) => `box-${String(i + 1).padStart(2, "0")}`);
+    const list = names.map((name) => ({
+      id: name,
+      target: name,
+      name,
+      current: false,
+      revoked: false,
+      removal: null,
+    }));
+    const homes = [hereHome, ...names.map((name, i) => sshHome(name, name, i !== 1))];
+    // As the window gets it: the newest 64 of the machines' list, every home.
+    const state = enforceState({
+      ...initialState,
+      connection: { ...base, machine: { kept: list[0]!, list, run: null } },
+      botHomes: homes,
+    });
+    expect(state.connection.machine?.list).toHaveLength(64);
+    const rows = machinesOf(state.connection, [], "darwin", state.botHomes);
+    const ssh = rows.filter((row) => row.kind === "ssh");
+    expect(ssh.map((row) => row.name)).toEqual(names);
+    // The earliest two have no list entry: no name `ssh` reaches them by, so no way is said.
+    expect(ssh.slice(0, 2).map(({ target, how }) => [target, how])).toEqual([
+      [undefined, null],
+      [undefined, null],
+    ]);
+    expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
+    // The second's session there ended: it reads Offline.
+    expect(ssh.map((row) => row.state)).toEqual(
+      names.map((_, i) => (i === 1 ? "offline" : "connected")),
+    );
   });
 });

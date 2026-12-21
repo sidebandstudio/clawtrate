@@ -2,7 +2,7 @@
 // one computer added with a setup code; adding a second machine beside the first; and removing one,
 // which leaves the others and says which went. The host is the desktop app; the machine commands are
 // the test's, answered as the host would. Every name is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   BotHome,
   BridgeCommand,
@@ -105,6 +105,11 @@ async function open(page: Page, theme: Theme, machines: string[]) {
       return { state: "removed", lingering: null, lingerOffCommand: null };
     };
     fixture.send = async (command) => {
+      // Recovery presses are only recorded: the test sets what the host would say after.
+      if (command.type === "machineConnectAgain" || command.type === "retryBotHome") {
+        host.machineCalls.push(command);
+        return;
+      }
       if (command.type !== "machineAdd") return send(command);
       host.machineCalls.push(command);
       const run: MachineRun = {
@@ -122,6 +127,11 @@ async function open(page: Page, theme: Theme, machines: string[]) {
       fixture.setState((current) => kept(current, names, run));
     };
   }, machines);
+  return openComputers(page);
+}
+
+/** Settings › Computers, opened from the window. */
+async function openComputers(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -133,6 +143,86 @@ async function open(page: Page, theme: Theme, machines: string[]) {
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as Fixture).machineCalls);
+
+/**
+ * The session `box` had there ended, as the host says it: in use (`current`) or not. `checking`:
+ * meanwhile Tailscale holds a try of `mini`'s for its check, said on mini's own entry.
+ */
+async function endBox(page: Page, { current, checking }: { current: boolean; checking: boolean }) {
+  await page.evaluate(
+    ({ current, checking }) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const machine = state.connection.machine!;
+        const check = { state: "waiting" as const, name: "mini", key: 42 };
+        const list = machine.list!.map((each) =>
+          each.target === "box"
+            ? { ...each, revoked: true, current }
+            : checking && each.target === "mini"
+              ? { ...each, check }
+              : each,
+        );
+        return {
+          ...state,
+          ...(current ? { botHomeId: "home-box" } : {}),
+          botHomes: state.botHomes!.map((home) =>
+            home.id === "home-box"
+              ? { ...home, connected: false, current }
+              : { ...home, ...(current && { current: false }) },
+          ),
+          connection: {
+            ...state.connection,
+            ...(current && {
+              status: "error" as const,
+              error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+              computer: "box",
+              otherComputer: { name: "box", host: "box", current: true, here: "This Mac" },
+            }),
+            machine: { ...machine, kept: list[0]!, list, ...(checking && { check }) },
+          },
+        };
+      });
+    },
+    { current, checking },
+  );
+}
+
+/** The computer by setup code, `studio`, in use, with its session there ended. */
+async function endStudio(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      botHomeId: "home-studio",
+      botHomes: state.botHomes!.map((home) => ({
+        ...home,
+        current: home.id === "home-studio",
+        ...(home.id === "home-studio" && { connected: false }),
+      })),
+      connection: {
+        ...state.connection,
+        status: "error" as const,
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+        computer: "studio",
+        otherComputer: {
+          name: "studio",
+          host: "studio.example.net",
+          current: true,
+          here: "This Mac",
+        },
+      },
+    }));
+  });
+}
+
+/** The machine row for `name` in Computers: its title starts with the name. */
+const row = (settings: Locator, name: string) =>
+  settings
+    .getByTestId("machines")
+    .locator(".mh-row")
+    .filter({
+      has: settings.page().locator(".settings-card-title", { hasText: new RegExp(`^${name}`) }),
+    });
 
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -244,6 +334,91 @@ for (const theme of ["dark", "light"] as const) {
         await expect(row.locator(".mh-end")).toBeHidden();
       }
       await picture(page, `several-computers-alike-${theme}-phone.png`);
+    });
+
+    test("#3973 rule 8: two long names both show their last characters at 390", async ({
+      page,
+    }) => {
+      const prefix = "render-farm-north-america-macos-runner-0";
+      const settings = await open(page, theme, [prefix + "1", prefix + "2"]);
+      const titles = settings
+        .getByTestId("machines")
+        .locator('[data-machine="ssh"] .settings-card-title');
+      const ends = await titles.evaluateAll((nodes) =>
+        nodes.map((title) => {
+          const text = title.firstChild!;
+          const last = document.createRange();
+          last.setStart(text, text.textContent!.length - 1);
+          last.setEnd(text, text.textContent!.length);
+          const end = last.getBoundingClientRect();
+          const box = title.getBoundingClientRect();
+          return {
+            fits: end.right <= box.right + 0.5 && end.bottom <= box.bottom + 0.5,
+            end: [end.right, end.bottom].map(Math.round),
+            box: [box.width, box.height, box.right, box.bottom].map(Math.round),
+          };
+        }),
+      );
+      expect(
+        ends.map((each) => each.fits),
+        JSON.stringify(ends),
+      ).toEqual([true, true]);
+      await picture(page, `several-computers-long-names-${theme}-phone.png`);
+    });
+
+    test("#3973 rule 5: a machine over SSH whose session ended, not in use, offers Connect again", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, ["box", "mini"]);
+      await endBox(page, { current: false, checking: false });
+      const box = row(settings, "box");
+      await expect(box).toContainText("Not connected");
+      await expect(box.getByRole("button", { name: /^(Retry|Switch)/ })).toHaveCount(0);
+      await box.locator(".mh-open").click();
+      const detail = settings.getByTestId("machine-page");
+      await expect(detail.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+      const again = detail.getByRole("button", { name: "Connect again", exact: true });
+      await expect(again).toBeVisible();
+      await picture(page, `several-computers-ended-ssh-${theme}-phone.png`);
+      await again.click();
+      expect(await calls(page)).toEqual([{ type: "machineConnectAgain", homeId: "home-box" }]);
+    });
+
+    test("#3973 rule 5: a computer by setup code whose session ended asks for a fresh code", async ({
+      page,
+    }) => {
+      await open(page, theme, ["mini"]);
+      // In use now: the window goes to it, so Computers is opened again.
+      await endStudio(page);
+      const heading = settingsPage(page).getByRole("heading", { name: "Computers" });
+      const settings = (await heading.isVisible()) ? settingsPage(page) : await openComputers(page);
+      await row(settings, "studio").locator(".mh-open").click();
+      const detail = settings.getByTestId("machine-page");
+      await expect(detail.getByTestId("other-ended")).toContainText(
+        "This Mac is no longer connected to studio",
+      );
+      await expect(detail.getByRole("button", { name: "Paste a setup code" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Connect again" })).toHaveCount(0);
+      await picture(page, `several-computers-ended-code-${theme}-phone.png`);
+    });
+
+    test("#3973 rule 4: another machine's Tailscale check leaves this one's Connect again", async ({
+      page,
+    }) => {
+      await open(page, theme, ["box", "mini"]);
+      // box in use, its session ended, while mini's try waits for Tailscale's check.
+      await endBox(page, { current: true, checking: true });
+      const prompt = page.getByTestId("tailscale-check");
+      const title = prompt.getByRole("heading", { name: "Verify access to mini" });
+      await expect(title).toBeVisible();
+      await prompt.getByRole("button", { name: "Later" }).click();
+      await expect(title).toBeHidden();
+      const settings = await openComputers(page);
+      await row(settings, "box").locator(".mh-open").click();
+      const detail = settings.getByTestId("machine-page");
+      await expect(detail.getByRole("button", { name: "Verify", exact: true })).toHaveCount(0);
+      await detail.getByRole("button", { name: "Connect again", exact: true }).click();
+      expect(await calls(page)).toEqual([{ type: "machineConnectAgain", homeId: "home-box" }]);
     });
   });
 }

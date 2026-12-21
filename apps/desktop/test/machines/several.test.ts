@@ -11,17 +11,17 @@ import {
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import type { Transport } from "@clawtrate/machines";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { sealedMachineStore, withMachines, type KeptMachines } from "../../src/host/machines.ts";
 import {
-  KEPT_REQUESTS,
-  sealedMachineStore,
-  withMachines,
-  type KeptMachines,
-} from "../../src/host/machines.ts";
-import { sealedComputerStore, withOtherComputer } from "../../src/host/other-computer.ts";
+  sealedComputerStore,
+  withOtherComputer,
+  type ComputerStore,
+} from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { pairingId } from "../../src/host/saved-view.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
@@ -140,10 +140,11 @@ async function app(
   local: Awaited<ReturnType<typeof thisMac>>,
   transport: Transport,
   files: ReturnType<typeof keptFiles>,
+  codeStore: ComputerStore = sealedComputerStore(files.computers, fakeBox()),
 ) {
   const computers = await withOtherComputer({
     local,
-    store: sealedComputerStore(files.computers, fakeBox()),
+    store: codeStore,
     open: (url) => new WebSocket(url) as unknown as EngineSocket,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
@@ -172,9 +173,35 @@ async function addMachine(runtime: App, name: string) {
   expect(run.status).toBe("done");
 }
 
+/** Every computer kept here, of either kind, as the window lists them. */
+const entries = (runtime: App) =>
+  (runtime.client.state.botHomes ?? []).flatMap(({ id, kind, name, current, connected }) =>
+    kind === "ssh" || kind === "code" ? [{ id, kind, name, current, connected }] : [],
+  );
+
+/** A press of a button for a machine over SSH, answered as the host answers the window. */
+const press = <C extends Parameters<typeof answerMachineCommand>[0]>(runtime: App, command: C) =>
+  answerMachineCommand(
+    command,
+    runtime,
+    () => true,
+    async () => {},
+  );
+/** A press of a button for a computer by setup code, answered as the host answers the window. */
+const pressCode = <C extends Parameters<typeof answerOtherComputerCommand>[0]>(
+  runtime: App,
+  command: C,
+) => answerOtherComputerCommand(command, runtime, () => true);
+/** The latest run for `name`, once it ended. */
+const ended = (runtime: App, name: string) =>
+  until(runtime.client.store, (state) => {
+    const ran = state.connection.machine?.run;
+    return ran?.name === name && ran.status !== "running" && ran;
+  });
+
 /** The id of the entry named `name`. */
 const idOf = (runtime: App, name: string) => {
-  const entry = runtime.computerCalls.list().find((each) => each.name === name);
+  const entry = entries(runtime).find((each) => each.name === name);
   if (entry === undefined) throw new Error(`no computer is named ${name}`);
   return entry.id;
 };
@@ -183,11 +210,11 @@ const idOf = (runtime: App, name: string) => {
 const connectedEach = (runtime: App) =>
   until(runtime.client.store, () => {
     const clients = runtime.homeClients();
-    const entries = runtime.computerCalls.list();
-    const each = entries.map((entry) => clients.get(entry.id));
+    const kept = entries(runtime);
+    const each = kept.map((entry) => clients.get(entry.id));
     return (
       each.every((client) => client?.state.connection.status === "connected") &&
-      Object.fromEntries(entries.map((entry, i) => [entry.name, each[i]!]))
+      Object.fromEntries(kept.map((entry, i) => [entry.name, each[i]!]))
     );
   });
 
@@ -217,7 +244,7 @@ async function four() {
   expect((await runtime.connect(await office.link())).kind).toBe("connected");
   // Each computer by code is named once its engine has said its name.
   await until(runtime.client.store, () =>
-    NAMES.every((name) => runtime.computerCalls.list().some((each) => each.name === name)),
+    NAMES.every((name) => entries(runtime).some((each) => each.name === name)),
   );
   return { local, box, mini, fakes, studio, office, files, runtime };
 }
@@ -227,14 +254,14 @@ describe("several computers", () => {
     const { box, mini, studio, office, files, runtime } = await four();
 
     // Adding one never replaced another: all four are kept, each its own entry with its own id.
-    const entries = runtime.computerCalls.list();
-    expect(entries.map((each) => [each.name, each.kind]).sort()).toEqual([
+    const kept = entries(runtime);
+    expect(kept.map((each) => [each.name, each.kind]).sort()).toEqual([
       ["box", "ssh"],
       ["mini", "ssh"],
       ["office", "code"],
       ["studio", "code"],
     ]);
-    expect(new Set(entries.map((each) => each.id)).size).toBe(4);
+    expect(new Set(kept.map((each) => each.id)).size).toBe(4);
     expect(runtime.client.state.connection.machine?.list?.map((each) => each.name)).toEqual([
       "box",
       "mini",
@@ -263,7 +290,7 @@ describe("several computers", () => {
     ]);
     const computers = await sealedComputerStore(files.computers, fakeBox()).load();
     expect(1 + (computers?.others?.length ?? 0)).toBe(2);
-    expect(NAMES.every((name) => entries.some((each) => each.name === name))).toBe(true);
+    expect(NAMES.every((name) => kept.some((each) => each.name === name))).toBe(true);
   });
 
   it("switches the current home among them, and back to this Mac", async () => {
@@ -305,8 +332,7 @@ describe("several computers", () => {
     expect(fakes.mini.calls).not.toContain("remove");
     expect(await box.devices()).toEqual([]);
     expect(
-      runtime.computerCalls
-        .list()
+      entries(runtime)
         .map((each) => each.name)
         .sort(),
     ).toEqual(["mini", "office", "studio"]);
@@ -317,8 +343,7 @@ describe("several computers", () => {
     await runtime.forget(idOf(runtime, "studio"));
     expect(await studio.devices()).toEqual([]);
     expect(
-      runtime.computerCalls
-        .list()
+      entries(runtime)
         .map((each) => each.name)
         .sort(),
     ).toEqual(["mini", "office"]);
@@ -355,7 +380,7 @@ describe("several computers", () => {
     const [onStudio] = await studio.devices();
     await studio.owner.call("device.revoke", { deviceId: onStudio!.id });
     await until(runtime.client.store, () =>
-      runtime.computerCalls.list().every((each) => each.name !== "studio"),
+      entries(runtime).every((each) => each.name !== "studio"),
     );
     const clients = runtime.homeClients();
     expect(clients.get(idOf(runtime, "mini"))?.state.connection.status).toBe("connected");
@@ -366,9 +391,7 @@ describe("several computers", () => {
 
   it("renames one entry of each kind, and keeps the names for the next start", async () => {
     const { local, fakes, files, runtime } = await four();
-    const others = Object.fromEntries(
-      runtime.computerCalls.list().map((each) => [each.id, each.name]),
-    );
+    const others = Object.fromEntries(entries(runtime).map((each) => [each.id, each.name]));
     const mini = idOf(runtime, "mini");
     const studio = idOf(runtime, "studio");
 
@@ -378,9 +401,7 @@ describe("several computers", () => {
     expect(await runtime.rename(mini, "   ")).toBe(false);
     expect(await runtime.rename("nobody", "Elsewhere")).toBe(false);
 
-    const renamed = Object.fromEntries(
-      runtime.computerCalls.list().map((each) => [each.id, each.name]),
-    );
+    const renamed = Object.fromEntries(entries(runtime).map((each) => [each.id, each.name]));
     expect(renamed).toEqual({ ...others, [mini]: "Mac mini", [studio]: "Studio Mac Pro" });
     // The machine is still reached by the name it was added by.
     expect(
@@ -390,9 +411,7 @@ describe("several computers", () => {
     await runtime.close();
     await local.stop();
     const again = await app(await thisMac(), routed(fakes), files);
-    const names = Object.fromEntries(
-      again.computerCalls.list().map((each) => [each.id, each.name]),
-    );
+    const names = Object.fromEntries(entries(again).map((each) => [each.id, each.name]));
     expect(names).toEqual(renamed);
   });
 
@@ -405,6 +424,10 @@ describe("several computers", () => {
     const before = await app(local, transport, first);
     await addMachine(before, "box");
     expect((await before.connect(await studio.link())).kind).toBe("connected");
+    // Its engine's name, kept once it said it.
+    await until(before.client.store, () => entries(before).some((each) => each.name === "studio"));
+    while ((await sealedComputerStore(first.computers, fakeBox()).load())?.name !== "studio")
+      await new Promise((done) => setTimeout(done, 20));
     const machine = await sealedMachineStore(first.machines, fakeBox()).load();
     const computer = await sealedComputerStore(first.computers, fakeBox()).load();
     await before.close();
@@ -426,7 +449,7 @@ describe("several computers", () => {
     const runtime = await app(local, transport, files);
     // Each loads as one entry, with the id its home had before, and connects with its own session.
     const id = pairingId({ kind: "machine", device: device.id });
-    expect(runtime.computerCalls.list().map((each) => [each.name, each.kind])).toEqual([
+    expect(entries(runtime).map((each) => [each.name, each.kind])).toEqual([
       ["studio", "code"],
       ["box", "ssh"],
     ]);
@@ -448,8 +471,7 @@ describe("several computers", () => {
 
   it("never loses an entry the new format wrote, across starts and changes", async () => {
     const { local, fakes, files, runtime } = await four();
-    const ids = runtime.computerCalls
-      .list()
+    const ids = entries(runtime)
       .map((each) => each.id)
       .sort();
     await runtime.close();
@@ -459,8 +481,7 @@ describe("several computers", () => {
     const here = await thisMac();
     const again = await app(here, routed(fakes), files);
     expect(
-      again.computerCalls
-        .list()
+      entries(again)
         .map((each) => each.id)
         .sort(),
     ).toEqual(ids);
@@ -497,17 +518,13 @@ describe("several computers", () => {
     // Both engines say the same name.
     await until(
       runtime.client.store,
-      () =>
-        runtime.computerCalls.list().filter((each) => each.name.startsWith("studio · ")).length ===
-        2,
+      () => entries(runtime).filter((each) => each.name.startsWith("studio · ")).length === 2,
     );
     // Both machines over SSH given the same name too.
-    const ssh = runtime.computerCalls.list().filter((each) => each.kind === "ssh");
+    const ssh = entries(runtime).filter((each) => each.kind === "ssh");
     for (const [i, each] of ssh.entries())
-      expect(
-        await runtime.computerCalls.rename({ requestId: `name-${i}`, id: each.id, name: "Garage" }),
-      ).toMatchObject({ kind: "done" });
-    const before = runtime.computerCalls.list();
+      expect(await runtime.rename(each.id, "Garage"), `rename ${i}`).toBe(true);
+    const before = entries(runtime);
     expect(before).toHaveLength(4);
     expect(new Set(before.map((each) => each.id)).size).toBe(4);
     // Shown apart by their ids, as the sidebar says them.
@@ -516,7 +533,7 @@ describe("several computers", () => {
     await local.stop();
 
     const again = await app(await thisMac(), routed(fakes), files);
-    const after = again.computerCalls.list();
+    const after = entries(again);
     expect(after.map((each) => each.id).sort()).toEqual(before.map((each) => each.id).sort());
     await connectedEach(again);
     const clients = again.homeClients();
@@ -535,20 +552,25 @@ describe("several computers", () => {
     await addMachine(runtime, "box");
     await addMachine(runtime, "mini");
     expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    // Every entry settled, by its state: the code entry named by its engine and all connected.
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "studio"),
+    );
+    await connectedEach(runtime);
     await switchTo(runtime, "mini", "Bea");
-    const before = runtime.computerCalls.list();
+    const before = entries(runtime);
     const inUse = runtime.client.state.botHomeId;
 
-    const failed = await runtime.computerCalls.add({ requestId: "attic", ssh: "attic" });
-    expect(failed).toMatchObject({ kind: "failed", why: "stopped" });
+    await press(runtime, { type: "machineAdd", name: "attic" });
+    expect((await ended(runtime, "attic")).status).toBe("stopped");
     // A code nobody made fails too.
-    const refused = await runtime.computerCalls.add({
-      requestId: "bad-code",
-      code: engineLink(`127.0.0.1:${box.engine.port}`, "NOCODEABCDEFGHJKMNPQ"),
+    const refused = await pressCode(runtime, {
+      type: "otherComputerConnect",
+      text: engineLink(`127.0.0.1:${box.engine.port}`, "NOCODEABCDEFGHJKMNPQ"),
     });
-    expect(refused.kind).toBe("failed");
+    expect(refused.kind).not.toBe("connected");
 
-    expect(runtime.computerCalls.list()).toEqual(before);
+    expect(entries(runtime)).toEqual(before);
     expect(runtime.client.state.botHomeId).toBe(inUse);
     expect(botNames(runtime.client.state)).toEqual(["Bea"]);
     expect(runtime.client.state.connection.machine?.list?.map((each) => each.target)).toEqual([
@@ -559,181 +581,392 @@ describe("several computers", () => {
     expect((await mini.devices()).length).toBe(1);
   });
 
-  it("an add tried again under the same request id gives one entry, even after its reply was lost", async () => {
-    const local = await thisMac();
-    const { fakes, transport } = await twoBoxes();
-    const studio = await codeComputer("studio", "Cy");
-    const runtime = await app(local, transport, keptFiles());
-
-    // The first reply never reached the caller; it asks again, during the run and after it.
-    const first = runtime.computerCalls.add({ requestId: "add-box", ssh: "box" });
-    const during = runtime.computerCalls.add({ requestId: "add-box", ssh: "box" });
-    const outcome = await first;
-    expect(outcome).toMatchObject({ kind: "done", computer: { name: "box", kind: "ssh" } });
-    expect(await during).toEqual(outcome);
-    expect(await runtime.computerCalls.add({ requestId: "add-box", ssh: "box" })).toEqual(outcome);
-    expect(fakes.box.calls.filter((call) => call === "pair")).toHaveLength(1);
-
-    const code = await studio.link();
-    const byCode = await runtime.computerCalls.add({ requestId: "add-studio", code });
-    expect(byCode).toMatchObject({ kind: "done", computer: { kind: "code" } });
-    expect(await runtime.computerCalls.add({ requestId: "add-studio", code })).toEqual(byCode);
-    expect(await studio.devices()).toHaveLength(1);
-    expect(
-      runtime.computerCalls
-        .list()
-        .map((each) => each.kind)
-        .sort(),
-    ).toEqual(["code", "ssh"]);
-  });
-
-  it("never removes this computer, and Only remove it from leaves Clawtrate and its bots there", async () => {
-    const { box, fakes, studio, runtime } = await four();
-    await connectedEach(runtime);
-    const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
-    expect(await runtime.computerCalls.remove({ requestId: "here", id: here })).toEqual({
-      kind: "failed",
-      why: "not-found",
-    });
-    expect(runtime.computerCalls.list()).toHaveLength(4);
-
-    const id = idOf(runtime, "box");
-    const removed = await runtime.computerCalls.remove({
-      requestId: "forget-box",
-      id,
-      only: "here",
-    });
-    expect(removed).toMatchObject({ kind: "removed", computer: { id, name: "box" } });
-    expect(
-      await runtime.computerCalls.remove({ requestId: "forget-box", id, only: "here" }),
-    ).toEqual(removed);
-    // Clawtrate and its bots stay on box: nothing was removed there.
-    expect(fakes.box.calls).not.toContain("remove");
-    expect(fakes.box.calls).not.toContain("uninstall");
-    expect(botNames(box.owner.state)).toEqual(["Ada"]);
-    expect(
-      runtime.computerCalls
-        .list()
-        .map((each) => each.name)
-        .sort(),
-    ).toEqual(["mini", "office", "studio"]);
-    const forgotten = await runtime.computerCalls.remove({
-      requestId: "forget-studio",
-      id: idOf(runtime, "studio"),
-    });
-    expect(forgotten.kind).toBe("removed");
-    expect(botNames(studio.owner.state)).toEqual(["Cy"]);
-    await connectedEach(runtime);
-  });
-
-  it("keeps the latest 64 requests' outcomes, the oldest dropped first", async () => {
-    const { runtime } = await four();
-    const mini = idOf(runtime, "mini");
-    const first = await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "One" });
-    expect(first).toMatchObject({ kind: "done", computer: { name: "One" } });
-    // Room for KEPT_REQUESTS in all: r0 and 63 more, and r0 is still answered as it was.
-    expect(KEPT_REQUESTS).toBe(64);
-    for (let i = 1; i < KEPT_REQUESTS; i++)
-      await runtime.computerCalls.check({ requestId: `filler-${i}`, id: "nobody" });
-    expect(await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "Two" })).toEqual(
-      first,
-    );
-    expect(idOf(runtime, "One")).toBe(mini);
-    // One more drops the oldest, r0: asked again, it is a request of its own.
-    await runtime.computerCalls.check({ requestId: `filler-${KEPT_REQUESTS}`, id: "nobody" });
-    expect(
-      await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "Two" }),
-    ).toMatchObject({ kind: "done", computer: { name: "Two" } });
-  });
-
-  describe("remove: the button and the seam are one action", () => {
+  describe("Remove, through its buttons: the bots stay on that computer every time", () => {
     /** What `fake` ran from now on. */
     const from = (fake: { calls: string[] }) => {
       const at = fake.calls.length;
       return () => fake.calls.slice(at);
     };
-    const press = (runtime: App, command: Parameters<typeof answerMachineCommand>[0]) =>
-      answerMachineCommand(
-        command,
-        runtime,
-        () => true,
-        async () => {},
-      );
 
-    it("removes Clawtrate from a machine over SSH, its bots staying there", async () => {
+    it("removes Clawtrate from a machine over SSH", async () => {
       const { box, mini, fakes, runtime } = await four();
       await connectedEach(runtime);
       const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
-      const button = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
-      const id = idOf(runtime, "mini");
-      const seam = await runtime.computerCalls.remove({ requestId: "remove-mini", id });
-      expect(button).toMatchObject({ state: "removed" });
-      expect(seam).toEqual({
-        kind: "removed",
-        computer: expect.objectContaining({ id }),
-        result: button,
-      });
-      expect(onMini()).toEqual(onBox());
+      const removed = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
+      expect(removed).toMatchObject({ state: "removed" });
       expect(onBox()).toContain("remove");
-      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["code", "code"]);
+      expect(onMini()).toEqual([]);
+      expect(entries(runtime).map((each) => each.name)).not.toContain("box");
       expect(botNames(box.owner.state)).toEqual(["Ada"]);
       expect(botNames(mini.owner.state)).toEqual(["Bea"]);
     });
 
-    it("keeps a machine it couldn't remove from, with the same result", async () => {
+    it("keeps machines it couldn't remove from, each with the same result", async () => {
       const { box, mini, fakes, runtime } = await four();
       await connectedEach(runtime);
       fakes.box.say.down = true;
       fakes.mini.say.down = true;
       const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
-      const button = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
-      const id = idOf(runtime, "mini");
-      const seam = await runtime.computerCalls.remove({ requestId: "remove-mini", id });
-      expect((button as { state: string }).state).not.toBe("removed");
-      expect(seam).toEqual({ kind: "failed", why: "not-removed", result: button });
+      const first = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
+      const second = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "mini") });
+      expect((first as { state: string }).state).not.toBe("removed");
+      expect(second).toEqual(first);
       expect(onMini()).toEqual(onBox());
       // Both stay here, with the removal's result; Clawtrate and the bots stay there.
-      expect(runtime.computerCalls.list()).toHaveLength(4);
+      expect(entries(runtime)).toHaveLength(4);
       const list = runtime.client.state.connection.machine?.list ?? [];
-      expect(list.map((each) => each.removal)).toEqual([button, button]);
+      expect(list.map((each) => each.removal)).toEqual([first, first]);
       expect(botNames(box.owner.state)).toEqual(["Ada"]);
       expect(botNames(mini.owner.state)).toEqual(["Bea"]);
     });
 
     it("only removes a machine from this Mac, as Only remove it from does", async () => {
-      const { box, mini, fakes, runtime } = await four();
+      const { box, fakes, runtime } = await four();
       await connectedEach(runtime);
-      const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
-      const button = await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") });
-      const id = idOf(runtime, "mini");
-      const seam = await runtime.computerCalls.remove({ requestId: "only-mini", id, only: "here" });
-      expect(button).toBeUndefined();
-      expect(seam).toEqual({ kind: "removed", computer: expect.objectContaining({ id }) });
-      expect(onMini()).toEqual(onBox());
+      const onBox = from(fakes.box);
+      expect(
+        await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") }),
+      ).toBeUndefined();
       expect(onBox()).not.toContain("remove");
-      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["code", "code"]);
+      expect(onBox()).not.toContain("uninstall");
+      expect(entries(runtime).map((each) => each.name)).not.toContain("box");
       expect(botNames(box.owner.state)).toEqual(["Ada"]);
-      expect(botNames(mini.owner.state)).toEqual(["Bea"]);
+      expect(await box.devices()).toHaveLength(1);
     });
 
-    it("removes a computer by setup code from this Mac, its bots staying there", async () => {
-      const { studio, office, runtime } = await four();
+    it("removes a computer by setup code from this Mac", async () => {
+      const { studio, runtime } = await four();
       await connectedEach(runtime);
-      const button = await answerOtherComputerCommand(
-        { type: "otherComputerForget", homeId: idOf(runtime, "studio") },
-        runtime,
-        () => true,
-      );
-      const id = idOf(runtime, "office");
-      const seam = await runtime.computerCalls.remove({ requestId: "remove-office", id });
-      expect(button).toBeUndefined();
-      expect(seam).toEqual({ kind: "removed", computer: expect.objectContaining({ id }) });
-      // Each let this device go there, and nothing else.
+      await pressCode(runtime, { type: "otherComputerForget", homeId: idOf(runtime, "studio") });
+      // It let this device go there, and nothing else.
       expect(await studio.devices()).toEqual([]);
-      expect(await office.devices()).toEqual([]);
-      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["ssh", "ssh"]);
+      expect(entries(runtime).map((each) => each.name)).not.toContain("studio");
       expect(botNames(studio.owner.state)).toEqual(["Cy"]);
-      expect(botNames(office.owner.state)).toEqual(["Dee"]);
     });
+  });
+});
+
+describe("#3973: one rule per class, on the buttons' paths", () => {
+  it("rule 1: a setup code waits while an SSH setup runs, and nothing is made", async () => {
+    const local = await thisMac();
+    const { promise: answered, resolve: approve } = Promise.withResolvers<"approved" | "expired">();
+    const { transport } = await twoBoxes({
+      box: { check: { at: "true", link: "https://login.tailscale.com/a/made-up-box", answered } },
+    });
+    const studio = await codeComputer("studio", "Cy");
+    const runtime = await app(local, transport, keptFiles());
+    await press(runtime, { type: "machineAdd", name: "box" });
+    await until(runtime.client.store, () => runtime.checkLink() !== null);
+
+    const answer = await pressCode(runtime, {
+      type: "otherComputerConnect",
+      text: await studio.link(),
+    });
+    expect(answer).toMatchObject({ kind: "failed" });
+    expect(entries(runtime)).toEqual([]);
+    expect(await studio.devices()).toEqual([]);
+    approve("approved");
+    expect((await ended(runtime, "box")).status).toBe("done");
+    expect(entries(runtime).map((each) => each.kind)).toEqual(["ssh"]);
+  });
+
+  it("rule 2: a save that fails changes neither the list nor the current computer", async () => {
+    const local = await thisMac();
+    const { mini, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(local, transport, files);
+    await addMachine(runtime, "box");
+    await connectedEach(runtime);
+    const before = entries(runtime);
+    const focused = runtime.client.state.botHomeId;
+    const onDisk = await readFile(files.machines);
+    // The sealed file's next copy can't be written: every save fails.
+    await mkdir(files.machines + ".next");
+
+    await press(runtime, { type: "machineAdd", name: "mini" });
+    expect((await ended(runtime, "mini")).status).toBe("stopped");
+    expect(await readFile(files.machines)).toEqual(onDisk);
+    expect({ list: entries(runtime), focused: runtime.client.state.botHomeId }).toEqual({
+      list: before,
+      focused,
+    });
+    // Nor is this device left let in there.
+    expect(await mini.devices()).toEqual([]);
+  });
+
+  it("rule 2: a next file an interrupted write left behind never takes the kept one's place", async () => {
+    const local = await thisMac();
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(local, transport, files);
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    const ids = entries(runtime)
+      .map((each) => each.id)
+      .sort();
+    await runtime.close();
+    await writeFile(files.machines + ".next", Buffer.from([0, 1, 2]));
+    const again = await app(await thisMac(), routed(fakes), files);
+    expect(
+      entries(again)
+        .map((each) => each.id)
+        .sort(),
+    ).toEqual(ids);
+  });
+
+  it("rule 3: a setup code's add keeps its own entry, whatever is chosen while it is saved", async () => {
+    const local = await thisMac();
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    const disk = sealedComputerStore(files.computers, fakeBox());
+    const { promise: writing, resolve: saving } = Promise.withResolvers<void>();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    let hold = true;
+    const codeStore: ComputerStore = {
+      load: () => disk.load(),
+      async save(kept) {
+        if (hold && kept?.current) {
+          hold = false;
+          saving();
+          await held;
+        }
+        return disk.save(kept);
+      },
+    };
+    const runtime = await app(local, transport, files, codeStore);
+    await addMachine(runtime, "box");
+    const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
+
+    const adding = pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
+    await writing;
+    // The person goes back to this Mac while the new entry is being saved.
+    expect(runtime.useBotHome(here)).toBe(true);
+    release();
+    const answer = await adding;
+    const [device] = await studio.devices();
+    const id = pairingId({ kind: "computer", device: device!.id });
+    expect(answer).toEqual({ kind: "connected" });
+    // Its own entry, by its id, is the one kept: never whichever home is current now.
+    expect(entries(runtime).find((each) => each.id === id)).toMatchObject({ kind: "code" });
+    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
+    expect(pairingId({ kind: "computer", device: kept!.device.id })).toBe(id);
+  });
+
+  it("rule 4: a drop and a Tailscale check in the background stay with their own entry", async () => {
+    const local = await thisMac();
+    const { box, mini, fakes, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const boxId = idOf(runtime, "box");
+    const miniId = idOf(runtime, "mini");
+    const boxClient = runtime.homeClients().get(boxId);
+    const { promise: answered, resolve: expire } = Promise.withResolvers<"expired">();
+    const link = "https://login.tailscale.com/a/made-up-mini-check";
+    fakes.mini.say.check = { link, answered };
+    await fakes.mini.drop();
+    await until(runtime.client.store, () => runtime.checkLink() === link);
+    expect(runtime.homeClients().get(boxId)).toBe(boxClient);
+    expect(runtime.client.state.botHomeId).toBe(boxId);
+
+    // The machine in use, box, has its session ended meanwhile.
+    await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+    const list = await until(runtime.client.store, (state) => {
+      const machines = state.connection.machine?.list;
+      return machines?.find((each) => each.id === boxId)?.revoked && machines;
+    });
+    // Each entry says its own: box ended, with no check; mini's check, with no end.
+    expect(list.find((each) => each.id === boxId)).toMatchObject({ revoked: true });
+    expect(list.find((each) => each.id === boxId)?.check).toBeUndefined();
+    expect(list.find((each) => each.id === miniId)).toMatchObject({
+      revoked: false,
+      check: { state: "waiting", name: "mini" },
+    });
+    const opened: string[] = [];
+    await answerMachineCommand(
+      { type: "machineVerify" },
+      runtime,
+      () => true,
+      async (href) => {
+        opened.push(href);
+      },
+    );
+    expect(opened).toEqual([link]);
+    expire("expired");
+    expect(await mini.devices()).toHaveLength(1);
+  });
+
+  it("rule 5: a machine over SSH whose session ended connects again by its id, without a switch", async () => {
+    const local = await thisMac();
+    const { box, fakes, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    const id = idOf(runtime, "box");
+    const inUse = runtime.client.state.botHomeId;
+    await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+    await until(runtime.client.store, (state) =>
+      state.connection.machine?.list?.some((each) => each.id === id && each.revoked),
+    );
+    // A Retry would make no SSH call for it: only Connect again recovers it.
+    const before = fakes.box.calls.length;
+    await pressCode(runtime, { type: "retryBotHome", homeId: id });
+    expect(fakes.box.calls).toHaveLength(before);
+
+    await press(runtime, { type: "machineConnectAgain", homeId: id });
+    expect((await ended(runtime, "box")).status).toBe("done");
+    expect(fakes.box.calls.filter((call) => call === "pair")).toHaveLength(2);
+    expect(runtime.client.state.botHomeId).toBe(inUse);
+    expect(
+      runtime.client.state.connection.machine?.list?.find((each) => each.id === id),
+    ).toMatchObject({ revoked: false, current: false });
+    await until(runtime.client.store, () => entries(runtime).every((each) => each.connected));
+  });
+
+  it("rule 5: a computer by setup code whose session ended is never said to be connected again", async () => {
+    const local = await thisMac();
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const runtime = await app(local, transport, keptFiles());
+    await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
+    await until(runtime.client.store, (state) => state.connection.status === "connected");
+    const id = runtime.client.state.botHomeId!;
+    await studio.owner.call("device.revoke", { deviceId: (await studio.devices())[0]!.id });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.error?.code === "DEVICE_SESSION_ENDED",
+    );
+    await pressCode(runtime, { type: "retryBotHome", homeId: id });
+    expect(runtime.client.state.connection.error?.code).toBe("DEVICE_SESSION_ENDED");
+    expect(runtime.homeClients().has(id)).toBe(false);
+    expect(await studio.devices()).toEqual([]);
+  });
+
+  it("rule 6: a Remove after Only remove it from here says the entry is gone, and removes nothing", async () => {
+    const local = await thisMac();
+    const { box, fakes, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    const id = idOf(runtime, "box");
+    const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
+
+    await press(runtime, { type: "machineForget", homeId: id });
+    expect(await press(runtime, { type: "machineRemove", homeId: id })).toEqual({
+      state: "not-found",
+    });
+    // This computer is never an entry Remove can touch.
+    expect(await press(runtime, { type: "machineRemove", homeId: here })).toEqual({
+      state: "not-found",
+    });
+    expect(await box.devices()).toHaveLength(1);
+    expect(fakes.box.calls).not.toContain("uninstall");
+    expect(fakes.box.calls).not.toContain("remove");
+    expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
+  });
+
+  it("rule 7: a damaged entry is set aside, the others load, and the next save keeps it as it was", async () => {
+    const local = await thisMac();
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(local, transport, files);
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    const ids = { box: idOf(runtime, "box"), mini: idOf(runtime, "mini") };
+    await runtime.close();
+    const sealed = fakeBox();
+    const stored = JSON.parse(await sealed.decrypt(await readFile(files.machines))) as KeptMachines;
+    delete (stored.others![0]!.device as { token?: string }).token;
+    const damaged = structuredClone(stored.others![0]);
+    await writeFile(files.machines, await sealed.encrypt(JSON.stringify(stored)));
+
+    const again = await app(await thisMac(), routed(fakes), files);
+    expect(entries(again).map((each) => each.id)).toEqual([ids.box]);
+    expect(again.client.state.connection.machine?.list?.map((each) => each.target)).toEqual([
+      "box",
+    ]);
+    // A save after it holds the damaged entry, unchanged.
+    expect(await again.rename(ids.box, "Workshop")).toBe(true);
+    const written = JSON.parse(
+      await sealed.decrypt(await readFile(files.machines)),
+    ) as KeptMachines;
+    expect(written).toMatchObject({ id: ids.box, label: "Workshop" });
+    expect(written.others).toEqual([damaged]);
+  });
+
+  it("a fresh code for the same computer keeps the name it was given here", async () => {
+    const local = await thisMac();
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const runtime = await app(local, transport, keptFiles());
+    await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "studio"),
+    );
+    expect(await runtime.rename(idOf(runtime, "studio"), "Studio Mac Pro")).toBe(true);
+
+    await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.kind === "code" && each.connected),
+    );
+    expect(entries(runtime).map((each) => [each.kind, each.name])).toEqual([
+      ["code", "Studio Mac Pro"],
+    ]);
+  });
+
+  it("rule 9: the task a relaunch restored stays selected before the engine says anything", async () => {
+    const local = await thisMac();
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    const first = await app(local, transport, files);
+    await first.connect(await studio.link());
+    await until(first.client.store, (state) => state.connection.status === "connected");
+    const kept = (await sealedComputerStore(files.computers, fakeBox()).load())!;
+    await first.close();
+
+    // Its engine never answers: no event comes before the saved view is read.
+    const computers = await withOtherComputer({
+      local,
+      store: { load: async () => kept, save: async () => {} },
+      open: () =>
+        ({
+          readyState: 0,
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          send() {},
+          close() {},
+        }) as unknown as EngineSocket,
+      deviceName: "Studio Mac",
+    });
+    const selected = "relaunch-task";
+    const started = await withMachines({
+      computers,
+      transport,
+      store: sealedMachineStore(files.machines, fakeBox()),
+      pkg: PKG,
+      deviceName: "Studio Mac",
+      views: {
+        load: async () => ({
+          at: 1,
+          engineId: studio.engine.engineId,
+          url: null,
+          bots: [],
+          tasksByBot: {},
+          selected,
+          chat: null,
+          place: null,
+        }),
+        keep() {},
+        clear: async () => {},
+        forget: async () => {},
+        flush: async () => {},
+      } as never,
+    });
+    onTestFinished(() => started.close());
+    expect(started.client.state.connection.saved?.tasks).toEqual([selected]);
   });
 });

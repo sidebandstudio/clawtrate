@@ -10,6 +10,7 @@ import {
   type ChatLinkDelivery,
   type ConnectionState,
   type DiscoveryState,
+  type MachineCheck,
   type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
@@ -484,9 +485,18 @@ export function TailscaleCheckSheet({
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
 type CheckLine = { line: string; label: string; press: () => void };
 
-function useCheckLine(connection: ConnectionState | undefined): CheckLine | null {
+/**
+ * `own`: one machine's own check (null when it has none), in place of the window's; its Try again
+ * then tries that machine, `homeId`, again.
+ */
+function useCheckLine(
+  connection: ConnectionState | undefined,
+  own?: MachineCheck | null,
+  homeId?: string,
+): CheckLine | null {
   const { show, again } = useContext(CheckPrompt);
-  const check = connection?.machine?.check;
+  const bridge = useBridge();
+  const check = own === undefined ? connection?.machine?.check : (own ?? undefined);
   if (check === undefined) return null;
   return check.state === "waiting"
     ? {
@@ -497,7 +507,8 @@ function useCheckLine(connection: ConnectionState | undefined): CheckLine | null
     : {
         line: MACHINES_WORDS.checkEnded(check.name),
         label: MACHINES_WORDS.checkAgain,
-        press: again,
+        press:
+          homeId === undefined ? again : () => void bridge.send({ type: "retryBotHome", homeId }),
       };
 }
 
@@ -900,13 +911,16 @@ export const waitLine = (stage: WaitStage, name: string) =>
 export function WaitCard({
   connection,
   restarting = false,
+  check,
 }: {
   connection: ConnectionState;
   restarting?: boolean;
+  /** The machine's own check, in place of the window's (`useCheckLine`). */
+  check?: MachineCheck | null;
 }) {
   const other = connection.otherComputer!;
   const { stage, trying, tryNow } = useWait(connection);
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(connection, check);
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const restart = restarting && checked === null && unreached === null && !stopped;
@@ -1048,17 +1062,23 @@ export function EndedCard({
   ssh = false,
   again = true,
   connection,
+  check,
+  homeId,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
   connection?: ConnectionState;
+  /** The machine's own check, in place of the window's (`useCheckLine`). */
+  check?: MachineCheck | null;
+  /** The machine over SSH that Connect again is for, by its id; without it, the one in use. */
+  homeId?: string;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(connection, check, homeId);
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -1078,7 +1098,10 @@ export function EndedCard({
             ref={main}
             onClick={
               checked?.press ??
-              (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open()))
+              (() =>
+                ssh
+                  ? void bridge.send({ type: "machineConnectAgain", ...(homeId ? { homeId } : {}) })
+                  : open())
             }
           >
             {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}

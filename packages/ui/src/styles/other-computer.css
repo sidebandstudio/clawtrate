@@ -440,6 +440,22 @@
   .mh-sub {
     display: inline;
   }
+
+  /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
+  .mh-cards .settings-card-row.mh-row {
+    gap: 8px;
+  }
+
+  /* A name wraps before it is cut: up to two lines, cut only at the end of the second. */
+  .mh-row .settings-card-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    /* Lines filled to the end, so a long name's last characters, which tell it apart, still fit. */
+    word-break: break-all;
+  }
 }
 
 .mh-tag {

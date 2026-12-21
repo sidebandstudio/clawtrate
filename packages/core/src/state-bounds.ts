@@ -1298,6 +1298,7 @@ const connection = object<ConnectionState>()({
         current: FLAG,
         revoked: FLAG,
         removal: json(MAX_MACHINE_RESULTS_CHARS),
+        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
       }),
     ),
     run: object<MachineRun>()({

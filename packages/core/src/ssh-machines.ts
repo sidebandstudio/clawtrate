@@ -56,6 +56,8 @@ export type KeptMachineEntry = KeptMachineState & {
   id: string;
   /** The name `ssh` reaches it by, which `name` shows in place of once it is renamed. */
   target: string;
+  /** Tailscale holds this machine's own try for its check, or that try ended unanswered. */
+  check?: MachineCheck;
 };
 
 /** The machines on the connection the window draws. */

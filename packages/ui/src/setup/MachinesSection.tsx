@@ -7,6 +7,7 @@ import type {
   ConnectionState,
   FoundMachine,
   KeptMachineEntry,
+  MachineCheck,
   MachineResult,
   OtherComputer,
   OtherComputerPhoneCode,
@@ -63,6 +64,8 @@ export type Machine = {
   name: string;
   /** For one added over SSH, the name `ssh` reaches it by, when it is shown by another. */
   target?: string;
+  /** For one added over SSH, Tailscale's check for a try of its own: never another machine's. */
+  check?: MachineCheck;
   /** Where the bots live: the app works with this one's bots now. */
   current: boolean;
   /** How it connects; null for this computer. */
@@ -95,6 +98,7 @@ export function machinesOf(
       ...(each.id ? { homeId: each.id } : {}),
       name: each.name,
       target: each.target,
+      ...(each.check ? { check: each.check } : {}),
       current: each.current,
       how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
       state:
@@ -126,13 +130,18 @@ export function machinesOf(
         kind,
         name: home.name,
         ...(existing?.target ? { target: existing.target } : {}),
+        ...(existing?.check ? { check: existing.check } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),
+        // A machine over SSH whose session ended reads as such, in use or not: its page connects
+        // it again.
         state: home.connected
           ? "connected"
-          : home.current && existing?.state
-            ? existing.state
-            : "offline",
+          : kind === "ssh" && existing?.state === "ended"
+            ? "ended"
+            : home.current && existing?.state
+              ? existing.state
+              : "offline",
       };
     });
     // Removal can stop an SSH machine's client before the machine answers.
@@ -218,8 +227,10 @@ function SubState({ machine, waiting }: { machine: Machine; waiting: string | nu
   return (
     state && (
       <span className="mh-sub">
-        {" · "}
+        {" "}
+        {/* The separator stays with the state when the line wraps. */}
         <span className="mh-sub-word">
+          {"· "}
           <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
           {state.word}
         </span>
@@ -367,19 +378,22 @@ function MachinesList({
               ) : (
                 <>
                   {listState(machine, null)}
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    aria-label={
-                      machine.homeId
-                        ? `${machine.state === "offline" ? "Retry" : "Switch to"} ${machine.name}`
-                        : undefined
-                    }
-                    onClick={() => use(machine)}
-                  >
-                    {machine.state === "offline" ? "Retry" : W.switch}
-                  </button>
+                  {/* One whose session ended is connected again from its page, never from here. */}
+                  {machine.state !== "ended" && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      aria-label={
+                        machine.homeId
+                          ? `${machine.state === "offline" ? "Retry" : "Switch to"} ${machine.name}`
+                          : undefined
+                      }
+                      onClick={() => use(machine)}
+                    >
+                      {machine.state === "offline" ? "Retry" : W.switch}
+                    </button>
+                  )}
                 </>
               )}
               {opens && <ChevronIcon className="mh-chev" aria-hidden="true" />}
@@ -687,13 +701,21 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      <WaitCard connection={connection} restarting={engineUpdate?.phase === "restarting"} />
+      <WaitCard
+        connection={connection}
+        restarting={engineUpdate?.phase === "restarting"}
+        {...(machine.kind === "ssh" ? { check: machine.check ?? null } : {})}
+      />
     ) : machine.state === "ended" ? (
+      // Over SSH, Connect again for this machine, in use or not; by code, a fresh code.
       <EndedCard
         other={card}
         ssh={machine.kind === "ssh"}
-        again={machine.current}
+        again={machine.kind === "ssh" || machine.current}
         connection={connection}
+        {...(machine.kind === "ssh"
+          ? { check: machine.check ?? null, ...(machine.homeId ? { homeId: machine.homeId } : {}) }
+          : {})}
       />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
