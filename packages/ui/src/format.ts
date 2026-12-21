@@ -89,6 +89,15 @@ export function machineName(connection: { computer?: string | undefined }, start
   return start ? atStart(name) : name;
 }
 
+/**
+ * This computer as Settings › Computers names it: "this Mac", "this PC"; with no name, by the
+ * host's platform.
+ */
+export const hereOf = (connection: ConnectionState, platform?: string): string =>
+  connection.otherComputer?.here ??
+  connection.computer ??
+  (platform === "darwin" ? "this Mac" : "this computer");
+
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>
   (computer ?? "this computer").replace(/^this /, "This ");
