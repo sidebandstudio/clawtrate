@@ -114,6 +114,18 @@ try {
 `;
 }
 
+/** PowerShell's arguments for the helper, whose launcher starts `exe` with `args` by the shell. */
+function helperArgs(exe: string, args: string[]): string[] {
+  const line = args.map(argument).join(" ");
+  const launch = `Start-Process -FilePath ${quoted(exe)} -ArgumentList ${quoted(line)}; Start-Sleep -Seconds 900`;
+  return [
+    "-NoProfile",
+    "-NonInteractive",
+    "-EncodedCommand",
+    encoded(helperScript(launch, userData)),
+  ];
+}
+
 /** The stand-in for Codex: it writes its PID and its console's window, 0 for none, and exits. */
 function codexStandIn(bin: string, record: string): void {
   mkdirSync(bin, { recursive: true });
@@ -228,27 +240,16 @@ test.beforeAll(async () => {
   const bin = join(dir, "bin");
   codexStandIn(bin, record);
   const pathKey = Object.keys(place.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  const env = {
-    ...place.env,
-    [pathKey]: `${bin};${place.env[pathKey] ?? ""}`,
-    CLAWTRATE_REAL_AGENTS: "codex",
-  };
+  place.env[pathKey] = `${bin};${place.env[pathKey] ?? ""}`;
+  place.env.CLAWTRATE_REAL_AGENTS = "codex";
   const exe = packagedExecutable(process.env.CLAWTRATE_PACKAGED_APP!);
-  const line = launchArgs(userData, sandbox.file, CHECKOUT).map(argument).join(" ");
-  const launch = `Start-Process -FilePath ${quoted(exe)} -ArgumentList ${quoted(line)}; Start-Sleep -Seconds 900`;
-  helper = spawn(
-    "powershell.exe",
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-EncodedCommand",
-      encoded(helperScript(launch, userData)),
-    ],
-    { cwd: place.cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-  );
+  // The helper's environment and folder reach the app through the launcher's shell unchanged.
+  helper = spawn("powershell.exe", helperArgs(exe, launchArgs(userData, sandbox.file, CHECKOUT)), {
+    cwd: place.cwd,
+    env: place.env,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
   helper.stderr.resume();
   said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
   console_ = await next<Console>(120_000);
