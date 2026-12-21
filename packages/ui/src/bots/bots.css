@@ -346,10 +346,11 @@ button.b-job-text {
   max-height: 35vh;
 }
 
+/* It grows with its words, and scrolls once a long request reaches the field's cap. */
 .b-job[data-grow] {
   min-height: 0;
   resize: none;
-  overflow-y: hidden;
+  overflow-y: auto;
 }
 
 .b-job {

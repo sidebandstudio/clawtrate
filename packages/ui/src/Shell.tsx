@@ -116,11 +116,12 @@ import {
   askBecame,
   askTaken,
   createsLeftFor,
+  draftHere,
   heldAskFor,
   madeBotNow,
   madeBotOf,
   type HeldAsk,
-  type UnsentDraft,
+  type HeldDraft,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -521,9 +522,8 @@ export function Shell({
   // request not sent yet is kept for its engine and bot (#3734): another bot never clears it.
   const [setupAsks, setSetupAsks] = useState<readonly HeldAsk[]>([]);
   // Words typed in New bot's request that no press sent: put in that conversation's message field
-  // once, never sent (#3734). Kept apart by engine as the asks are.
-  const [unsentDraft, setUnsentDraft] = useState<UnsentDraft | null>(null);
-  const [unsentOn, setUnsentOn] = useState<string | null>(null);
+  // once, never sent (#3734). Kept for the bot as its engine made it, as the asks are.
+  const [heldDraft, setHeldDraft] = useState<HeldDraft | null>(null);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
@@ -531,7 +531,7 @@ export function Shell({
   // Another home can have the same bot and task ids before the first message goes out.
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
     setSetupAsks([]);
-    setUnsentDraft(null);
+    setHeldDraft(null);
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });
@@ -2136,15 +2136,7 @@ export function Shell({
                               }
                             : null
                         }
-                        unsentDraft={
-                          unsentDraft &&
-                          task &&
-                          bot?.id === unsentDraft.botId &&
-                          task.isMain &&
-                          state.connection.gatewayId === unsentOn
-                            ? unsentDraft
-                            : null
-                        }
+                        unsentDraft={task?.isMain ? draftHere(heldDraft, bot?.id, state) : null}
                       />
                     </WorkLinksContext.Provider>
                   </ThreadLinksContext.Provider>
@@ -2267,8 +2259,7 @@ export function Shell({
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
               setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
-              setUnsentDraft(unsent ?? null);
-              setUnsentOn(state.connection.gatewayId);
+              setHeldDraft(unsent ? { draft: unsent, bot: madeBot } : null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);

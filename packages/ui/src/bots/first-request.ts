@@ -338,6 +338,23 @@ export const madeBotOf = (botId: string, on: string | null, now: Listing): MadeB
   made: now.bots.find((each) => each.id === botId)?.createdAt,
 });
 
+/** Words the shell holds for a new bot's message field, with the bot they are for. */
+export type HeldDraft = { draft: UnsentDraft; bot: MadeBot };
+
+/**
+ * The words for the main conversation of `botId` now: only the bot they were typed for, listed on
+ * its engine as it was made (`madeBotNow`). A bot made again under its id gets none.
+ */
+export function draftHere(
+  held: HeldDraft | null,
+  botId: string | undefined,
+  now: Listing,
+): UnsentDraft | null {
+  return held !== null && held.bot.botId === botId && madeBotNow(held.bot, now) === "here"
+    ? held.draft
+    : null;
+}
+
 /** An ask the shell holds for a bot's main conversation, with the bot it is for. */
 export type HeldAsk = { ask: SetupAsk; bot: MadeBot };
 

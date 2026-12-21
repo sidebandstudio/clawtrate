@@ -32,12 +32,14 @@ import {
   CREATE,
   CREATE_AND_ASK,
   createOutcome,
+  draftHere,
   FILL_EXAMPLE,
   FIRST_REQUEST_EXAMPLE,
   firstRequestAsk,
   heldAskFor,
   keptAttempt,
   madeBotNow,
+  type HeldDraft,
   type Listing,
   type MadeBot,
   listedSince,
@@ -623,6 +625,22 @@ describe("A held Create's bot and a kept ask's bot: one bot on one engine", () =
     expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }], ON, "another"))).toBe("unknown");
     // With no list read, the connection's engine is the list's.
     expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }], ON, null))).toBe("here");
+  });
+
+  it("#3734: words a press didn't send go only to the bot they were typed for: one made again under its id gets an empty message field", () => {
+    const held: HeldDraft = { draft: unsentDraft("ada", "", "Plan my week.")!, bot };
+    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 5 }]))).toBe(held.draft);
+    // Made again under its id, or removed: its message field stays empty.
+    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 9 }]))).toBeNull();
+    expect(draftHere(held, "ada", listing([]))).toBeNull();
+    // Another bot's conversation, another engine's list, or nothing held.
+    const both = [
+      { id: "ada", createdAt: 5 },
+      { id: "bo", createdAt: 6 },
+    ];
+    expect(draftHere(held, "bo", listing(both))).toBeNull();
+    expect(draftHere(held, "ada", listing(both, "another"))).toBeNull();
+    expect(draftHere(null, "ada", listing(both))).toBeNull();
   });
 
   it("#3734: where a gateway keeps no record of when it made a bot, its id alone is matched", () => {
