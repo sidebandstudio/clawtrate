@@ -25,7 +25,7 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
   // With a layout the picture shows only through the frame: it is drawn once its picture is in.
   const framed = !!theme.layout;
   // Cleanup needs the picture actually shown, even when the next drawing isn't encoded yet.
-  const shownFrame = useRef<string | undefined>(undefined);
+  const shownFrame = useRef<typeof picture>(undefined);
   useLayoutEffect(() => {
     shownFrame.current = picture;
   }, [picture]);
@@ -117,7 +117,7 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
       } else if (shownFrame.current) {
         hold.leave({
           kind: "frame",
-          url: shownFrame.current,
+          picture: shownFrame.current,
           layout: theme.layout,
           look: theme.look,
           ink: wallpaperColours(theme, mode)[0],

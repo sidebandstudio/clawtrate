@@ -10,53 +10,59 @@ import {
 } from "react";
 import { pictureUrl, styleFocus } from "./layout.ts";
 import { artStrength, artHaze } from "./art-contrast.ts";
-import type { Still } from "./wallpaper-hold.ts";
+import type { FramePicture, Still } from "./wallpaper-hold.ts";
 import type { Layout } from "./theme-settings.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { watchHostHold } from "./moving-play.ts";
 import { watchRoom, watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
-const encoded = new WeakMap<HTMLCanvasElement, Promise<string | undefined>>();
+const encoded = new WeakMap<HTMLCanvasElement, Promise<Blob | null>>();
 
-/** A drawn scene as a picture CSS can crop. Encoding runs off the page's own work. */
-export function pictureOf(canvas: HTMLCanvasElement): Promise<string | undefined> {
+function pictureOf(canvas: HTMLCanvasElement) {
   let data = encoded.get(canvas);
   if (!data) {
-    data = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94))
-      .then(
-        (blob) =>
-          blob &&
-          new Promise<string | undefined>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve(typeof reader.result === "string" ? reader.result : undefined);
-            reader.onerror = () => resolve(undefined);
-            reader.readAsDataURL(blob);
-          }),
-      )
-      .then((url) => url ?? undefined)
-      .catch(() => undefined);
+    data = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94)).catch(
+      () => null,
+    );
     encoded.set(canvas, data);
   }
   return data;
 }
 
-/** The picture behind a framed scene, once it is ready. */
-export function useScenePicture(source: HTMLCanvasElement | string | undefined) {
-  const [shown, setShown] = useState<{ source: typeof source; url: string }>();
+/** The JPEG belongs to the canvas. Its short address lasts only while a view needs it. */
+export function useScenePicture(source: HTMLCanvasElement | undefined) {
+  const [shown, setShown] = useState<{ source: HTMLCanvasElement; picture: FramePicture }>();
   useEffect(() => {
     if (!source) return;
-    if (typeof source === "string") return setShown({ source, url: source });
     let current = true;
-    void pictureOf(source).then((url) => {
-      if (current && url) setShown({ source, url });
+    let release: (() => void) | undefined;
+    void pictureOf(source).then((blob) => {
+      if (!current || !blob) return;
+      const url = URL.createObjectURL(blob);
+      let users = 1;
+      const drop = () => {
+        if (--users === 0) URL.revokeObjectURL(url);
+      };
+      release = drop;
+      setShown({
+        source,
+        picture: {
+          css: `url("${url}")`,
+          keep() {
+            users++;
+            return drop;
+          },
+        },
+      });
     });
     return () => {
       current = false;
+      release?.();
+      setShown(undefined);
     };
   }, [source]);
-  return shown && shown.source === source ? shown.url : undefined;
+  return shown && shown.source === source ? shown.picture : undefined;
 }
 
 // Twelve small pieces of weather per side, each with its own place, size, delay, pace and drift.
@@ -113,14 +119,14 @@ export const SceneFrame = memo(function SceneFrame({
   still,
   motion = null,
 }: {
-  picture: string | undefined;
+  picture: FramePicture | undefined;
   layout: Layout | undefined;
   /** The outgoing frame owns its crops only. The incoming one owns the chat and motion. */
   still?: Extract<Still, { kind: "frame" }>;
   /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
   motion?: ReactNode;
 }) {
-  const url = pictureUrl(picture);
+  const url = typeof picture === "string" ? pictureUrl(picture) : picture?.css;
   const ref = useRef<HTMLDivElement>(null);
   const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
   useLayoutEffect(() => {
@@ -165,7 +171,7 @@ export const SceneFrame = memo(function SceneFrame({
     };
   }, [url, bridge, still]);
   if (!url) return null;
-  // Parse the data URL once per layer. Substituting it into the background shorthand
+  // Set the image once per layer. Substituting it into the background shorthand
   // alongside the changing crop makes the browser parse the whole picture on every move.
   const image = { backgroundImage: url };
   return (
