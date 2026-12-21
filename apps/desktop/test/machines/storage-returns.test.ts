@@ -26,13 +26,20 @@ import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-b
 
 /** A sealing by XOR with `key` that secure storage says is there while `state.available` says so. */
 function switchable(key = 0x5a) {
-  const state = { available: true, refuse: false, asked: 0, decrypted: 0 };
+  const state = {
+    available: true,
+    refuse: false,
+    asked: 0,
+    decrypted: 0,
+    hold: Promise.resolve() as Promise<unknown>,
+  };
   const box: SecretBox = {
     available: async () => {
       state.asked += 1;
       return state.available;
     },
     encrypt: async (text) => {
+      await state.hold;
       if (state.refuse) throw new Error("Secure storage refused.");
       return Buffer.from(text, "utf8").map((byte) => byte ^ key);
     },
@@ -120,6 +127,14 @@ describe("the computers' store, after a launch that couldn't read it", () => {
     await store.save(null);
     expect(onDisk(path)).toEqual(computer(2));
     expect(await sealedComputerStore(path, box).load()).toEqual(computer(2));
+  });
+
+  it("#3872: a computer paired in that run at another address doesn't take a carried one's place for its engine id alone", async () => {
+    const { path, store, state } = await skipped();
+    state.available = true;
+    const elsewhere = { ...computer(9, true), host: "elsewhere.example.net", engineId: "engine-1" };
+    await store.save(elsewhere);
+    expect(onDisk(path)).toEqual({ ...elsewhere, others: [computer(1), computer(2)] });
   });
 
   it("#3872: a refused write changes nothing, and the next save still keeps them", async () => {
@@ -263,6 +278,7 @@ async function computerWith(name: string) {
   await seedBox(owner, name);
   return {
     id: owner.state.connection.gatewayId,
+    name: owner.state.connection.gatewayName,
     url: `ws://127.0.0.1:${engine.port}/ws`,
     link: async () => {
       const { code } = (await owner.call("device.code.create", {})) as { code: string };
@@ -287,8 +303,10 @@ const profile = () => {
 type Profile = ReturnType<typeof profile>;
 
 /**
- * One launch of the app's host on `kept`, over a fresh engine for this Mac. `quit` stops it once
- * every save asked of the computers' store has landed, so the next launch reads them all.
+ * One launch of the app's host on `kept`, over a fresh engine for this Mac. `settle` waits for every
+ * save asked of the computers' store so far, including any asked while it waits. `quit` stops the
+ * host first, so no callback asks for another, then settles: the next launch reads them all. A save
+ * asked after that fails the test.
  */
 async function launch(
   kept: Profile,
@@ -296,10 +314,13 @@ async function launch(
   open: (url: string) => EngineSocket = (url) => new WebSocket(url) as unknown as EngineSocket,
 ) {
   let saving: Promise<unknown> = Promise.resolve();
+  let stopped = false;
+  let late = 0;
   const inner = sealedComputerStore(kept.computer, kept.box);
   const store: ComputerStore = {
     load: () => inner.load(),
     save(next) {
+      if (stopped) late += 1;
       const written = inner.save(next);
       saving = Promise.all([saving, written.catch(() => {})]);
       return written;
@@ -321,10 +342,21 @@ async function launch(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
   });
-  let stopped: Promise<void> | null = null;
-  const quit = () => (stopped ??= (async () => (await saving, await runtime.stop()))());
-  onTestFinished(quit);
-  return { runtime, quit };
+  const settle = async () => {
+    for (let seen: Promise<unknown> | null = null; seen !== saving;) await (seen = saving);
+  };
+  let quitting: Promise<void> | null = null;
+  const quit = () =>
+    (quitting ??= (async () => {
+      await runtime.stop();
+      stopped = true;
+      await settle();
+    })());
+  onTestFinished(async () => {
+    await quit();
+    expect(late, "saves asked after the host stopped").toBe(0);
+  });
+  return { runtime, quit, settle };
 }
 
 /** The homes a launch shows once each is connected and each other computer's has its bots. */
@@ -440,6 +472,19 @@ const codeHomesOnce = (runtime: Awaited<ReturnType<typeof launch>>["runtime"]) =
     const code = (state.botHomes ?? []).filter((home) => home.kind === "code");
     return code.length > 0 && code.every((home) => home.connected) && code;
   });
+
+type Host = Awaited<ReturnType<typeof launch>>;
+/** The home of the pairing with `device` in a launch. */
+const homeIdOf = (host: Host, device: string) =>
+  [...host.runtime.pairings()].find(([, each]) => each === device)?.[0];
+/** The home in use. */
+const currentHome = (host: Host) =>
+  host.runtime.client.state.botHomes?.find((home) => home.current)?.id;
+/** Once the pairing with `device` is let in. */
+const connectedOnce = (host: Host, device: string) =>
+  until(host.runtime.client.store, (state) =>
+    (state.botHomes ?? []).some((home) => home.id === homeIdOf(host, device) && home.connected),
+  );
 
 /**
  * A computer paired by code, kept as a build before engine ids kept it, then a launch that
@@ -625,98 +670,79 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     expect(engines.sort()).toEqual([b.id, c.id].sort());
   }, 30_000);
 
-  it("#3872: a computer kept before engines had ids and paired again is one computer once both are let in", async () => {
-    const ssh = boxTransport(await engineBox()).transport;
-    const a = await computerWith("Ada");
-    const kept = profile();
-    const first = await launch(kept, ssh);
-    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
-    await homesOnce(first.runtime, ["here", "code"]);
-    await first.quit();
-    const older = await asOlderBuild(kept);
-
-    kept.state.available = false;
-    const second = await launch(kept, ssh);
-    kept.state.available = true;
-    expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
-    await second.quit();
-    // Both are kept: nothing in that run can tell that the older record is the same engine.
-    expect(onDisk(kept.computer)?.others).toEqual([{ ...older, current: false }]);
-    expect(await a.devices()).toBe(2);
-
-    // Once both sessions are let in, the engine's own id says so: the older one is let go there.
-    const third = await launch(kept, ssh);
-    const homes = await until(third.runtime.client.store, (state) => {
-      const code = (state.botHomes ?? []).filter((home) => home.kind === "code");
-      return code.length > 0 && code.every((home) => home.connected) && code;
-    });
-    expect(homes.map((home) => home.gatewayId)).toEqual([a.id]);
-    expect(third.runtime.client.state.connection.otherComputer?.current).toBe(true);
-    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
-      await new Promise((done) => setTimeout(done, 100));
-    expect(await a.devices()).toBe(1);
-    await third.quit();
-    expect(onDisk(kept.computer)?.others).toBeUndefined();
-    expect(onDisk(kept.computer)?.device.id).not.toBe(older.device.id);
-  }, 30_000);
-  it("#3872: a computer kept before engines had ids stays the older one through a launch where only it was let in", async () => {
+  it("#3872: a computer kept before engines had ids and paired again stays its own entry, saves the id it learns, and is let go only by Forget", async () => {
     const a = await computerWith("Ada");
     const kept = profile();
     const { ssh, older, newer } = await olderAndNewer(kept, a);
 
-    // The newer pairing is turned away for one launch; the older one is let in, and is saved.
+    // Both let in on one engine id: nothing proves they are one computer, so both stay, neither is
+    // revoked, and the newer one stays in use.
+    const third = await launch(kept, ssh);
+    const homes = await codeHomesOnce(third.runtime);
+    expect(homes.map((home) => home.gatewayId)).toEqual([a.id, a.id]);
+    expect(third.runtime.client.state.connection.otherComputer?.current).toBe(true);
+    expect(homeIdOf(third, newer.device.id)).toBe(currentHome(third));
+    await third.quit();
+    expect((await a.deviceIds()).sort()).toEqual([older.device.id, newer.device.id].sort());
+    expect(recordsOf(kept).map((each) => [each.device.id, each.engineId, each.current])).toEqual([
+      [newer.device.id, a.id, true],
+      [older.device.id, a.id, false],
+    ]);
+
+    // The person forgets the older entry: that one is revoked and gone; the other stays.
+    const fourth = await launch(kept, ssh);
+    await codeHomesOnce(fourth.runtime);
+    await fourth.runtime.forget(homeIdOf(fourth, older.device.id)!);
+    await fourth.quit();
+    expect(await a.deviceIds()).toEqual([newer.device.id]);
+    const fifth = await launch(kept, ssh);
+    expect([...fifth.runtime.pairings().values()]).toEqual([newer.device.id]);
+  }, 40_000);
+
+  it("#3872: an older record let in while its newer pairing is turned away saves the id it learns, and a later launch turns away another engine for it", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const { ssh, older, newer } = await olderAndNewer(kept, a);
     const turnedAway = relay(a.url);
     turnedAway.refuse.add(newer.device.token);
     const third = await launch(kept, ssh, turnedAway.open);
-    await until(third.runtime.client.store, (state) =>
-      (state.botHomes ?? []).some((home) => home.kind === "code" && home.connected),
-    );
+    await connectedOnce(third, older.device.id);
     await third.quit();
-    // It doesn't yet say which engine it is: the next launch still knows it is the older one.
-    const saved = recordsOf(kept);
-    expect(saved.find((each) => each.device.id === older.device.id)?.engineId).toBeUndefined();
-    expect(saved.find((each) => each.device.id === newer.device.id)).toMatchObject({
-      engineId: a.id,
-      current: true,
-    });
-    expect(await a.devices()).toBe(2);
+    expect(recordsOf(kept).find((each) => each.device.id === older.device.id)?.engineId).toBe(a.id);
 
-    // Both let in: the older one is let go there, and the newer one stays, in use.
-    const fourth = await launch(kept, ssh);
-    expect((await codeHomesOnce(fourth.runtime)).map((home) => home.gatewayId)).toEqual([a.id]);
-    expect(fourth.runtime.client.state.connection.otherComputer?.current).toBe(true);
-    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
-      await new Promise((done) => setTimeout(done, 100));
-    expect(await a.devices()).toBe(1);
+    // Another engine answers for it at the next launch: it is turned away there, not taken.
+    const swapped = relay(a.url);
+    swapped.answer.set(older.device.token, "another-engine");
+    const fourth = await launch(kept, ssh, swapped.open);
+    await connectedOnce(fourth, newer.device.id);
+    await until(fourth.runtime.client.store, () =>
+      [...fourth.runtime.pairings().values()].every((device) => device !== older.device.id),
+    );
     await fourth.quit();
-    expect(recordsOf(kept)).toEqual([{ ...newer, name: expect.any(String) }]);
-
-    const fifth = await launch(kept, ssh);
-    expect([...fifth.runtime.pairings().values()]).toEqual([newer.device.id]);
-    expect((await codeHomesOnce(fifth.runtime)).map((home) => home.gatewayId)).toEqual([a.id]);
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
   }, 40_000);
 
-  it("#3872: the newer pairing let in later in the same launch lets the older one go then", async () => {
+  it("#3872: the newer pairing let in later in the same launch leaves the older one connected, and nothing moves", async () => {
     const a = await computerWith("Ada");
     const kept = profile();
     const { ssh, older, newer } = await olderAndNewer(kept, a);
     const later = relay(a.url);
     later.refuse.add(newer.device.token);
     const third = await launch(kept, ssh, later.open);
-    await until(third.runtime.client.store, (state) =>
-      (state.botHomes ?? []).some((home) => home.kind === "code" && home.connected),
-    );
+    await connectedOnce(third, older.device.id);
     later.refuse.clear();
-    const home = [...third.runtime.pairings()].find(([, device]) => device === newer.device.id)![0];
-    await third.runtime.retryBotHome(home);
-    expect((await codeHomesOnce(third.runtime)).map((each) => each.gatewayId)).toEqual([a.id]);
-    expect([...third.runtime.pairings().values()]).toEqual([newer.device.id]);
-    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
-      await new Promise((done) => setTimeout(done, 100));
-    expect(await a.devices()).toBe(1);
+    await third.runtime.retryBotHome(homeIdOf(third, newer.device.id)!);
+    expect((await codeHomesOnce(third.runtime)).map((home) => home.gatewayId)).toEqual([
+      a.id,
+      a.id,
+    ]);
+    expect(currentHome(third)).toBe(homeIdOf(third, newer.device.id));
     await third.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
-    expect(recordsOf(kept).some((each) => each.device.id === older.device.id)).toBe(false);
+    expect((await a.deviceIds()).sort()).toEqual([older.device.id, newer.device.id].sort());
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([
+      newer.device.id,
+      older.device.id,
+    ]);
   }, 40_000);
 
   it("#3872: an older record of another engine stays its own computer and keeps the id it learns", async () => {
@@ -762,54 +788,200 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     await third.quit();
     expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
   }, 40_000);
-  it("#3872: pairing a computer again while its older record is in use and its newer pairing turned away keeps only the new pairing", async () => {
+
+  it("#3872: pairing a computer again while one of its two pairings is turned away replaces the first, once the new one is on disk", async () => {
     const a = await computerWith("Ada");
     const kept = profile();
     const { ssh, older, newer } = await olderAndNewer(kept, a);
     const turnedAway = relay(a.url);
     turnedAway.refuse.add(newer.device.token);
-    const homeOf = (host: Awaited<ReturnType<typeof launch>>, device: string) =>
-      [...host.runtime.pairings()].find(([, each]) => each === device)?.[0];
-    const connected = (host: Awaited<ReturnType<typeof launch>>, device: string) =>
-      until(host.runtime.client.store, (state) =>
-        (state.botHomes ?? []).some((each) => each.id === homeOf(host, device) && each.connected),
-      );
 
-    // The older one let in and put in use: saved first, so the next launch starts with it.
+    // The older one let in and put in use: saved first, with the id it learned.
     const third = await launch(kept, ssh, turnedAway.open);
-    await connected(third, older.device.id);
-    expect(third.runtime.useBotHome(homeOf(third, older.device.id)!)).toBe(true);
+    await connectedOnce(third, older.device.id);
+    expect(third.runtime.useBotHome(homeIdOf(third, older.device.id)!)).toBe(true);
     await third.quit();
     expect(recordsOf(kept).map((each) => [each.device.id, each.engineId, each.current])).toEqual([
-      [older.device.id, undefined, true],
+      [older.device.id, a.id, true],
       [newer.device.id, a.id, false],
     ]);
 
-    // Still turned away, it is paired again: the new pairing takes the newer one's place, and the
-    // older one is let go once the new one is let in.
+    // Still turned away, it is paired again: the new pairing takes the place of the first kept for
+    // that engine, the one in use, and is in use; the turned-away one stays.
     const fourth = await launch(kept, ssh, turnedAway.open);
-    await connected(fourth, older.device.id);
+    await connectedOnce(fourth, older.device.id);
     expect(await fourth.runtime.connect(await a.link())).toEqual({ kind: "connected" });
-    const [paired] = [...fourth.runtime.pairings().values()].filter(
+    const paired = [...fourth.runtime.pairings().values()].find(
       (device) => device !== older.device.id && device !== newer.device.id,
+    )!;
+    await connectedOnce(fourth, paired);
+    expect([...fourth.runtime.pairings().values()].sort()).toEqual(
+      [newer.device.id, paired].sort(),
     );
-    await connected(fourth, paired!);
-    expect([...fourth.runtime.pairings().values()]).toEqual([paired]);
-    expect(fourth.runtime.client.state.connection.otherComputer?.current).toBe(true);
+    expect(currentHome(fourth)).toBe(homeIdOf(fourth, paired));
     await fourth.quit();
-    expect(recordsOf(kept)).toEqual([expect.objectContaining({ engineId: a.id, current: true })]);
-    expect(recordsOf(kept)[0]!.device.id).toBe(paired);
+    expect(recordsOf(kept).map((each) => [each.device.id, each.current])).toEqual([
+      [paired, true],
+      [newer.device.id, false],
+    ]);
+    // The new pairing reached the disk, so the one it replaced was let go there.
+    for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(older.device.id); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect((await a.deviceIds()).sort()).toEqual([newer.device.id, paired].sort());
 
-    // Both reachable, then once more: the new pairing alone, in use.
+    // Both reachable, then once more: the same two, the new pairing in use.
     for (let reopen = 0; reopen < 2; reopen++) {
       const next = await launch(kept, ssh);
-      expect([...next.runtime.pairings().values()]).toEqual([paired]);
-      expect((await codeHomesOnce(next.runtime)).map((home) => home.gatewayId)).toEqual([a.id]);
-      expect(next.runtime.client.state.connection.otherComputer?.current).toBe(true);
+      expect([...next.runtime.pairings().values()].sort()).toEqual(
+        [newer.device.id, paired].sort(),
+      );
+      expect((await codeHomesOnce(next.runtime)).map((home) => home.gatewayId)).toEqual([
+        a.id,
+        a.id,
+      ]);
+      expect(currentHome(next)).toBe(homeIdOf(next, paired));
       await next.quit();
     }
-    const registered = await a.deviceIds();
-    expect(registered).toContain(paired);
-    expect(registered).not.toContain(older.device.id);
+  }, 40_000);
+
+  for (const way of ["writes nothing", "refuses the write", "holds the write"] as const)
+    it(`#3872: pairing again while secure storage ${way} revokes nothing until the new pairing is on disk`, async () => {
+      const a = await computerWith("Ada");
+      const kept = profile();
+      const { ssh, older, newer } = await olderAndNewer(kept, a);
+      const third = await launch(kept, ssh);
+      await codeHomesOnce(third.runtime);
+      await third.settle();
+      const held = Promise.withResolvers<void>();
+      if (way === "writes nothing") kept.state.available = false;
+      if (way === "refuses the write") kept.state.refuse = true;
+      if (way === "holds the write") kept.state.hold = held.promise;
+      const pairing = third.runtime.connect(await a.link());
+      if (way === "writes nothing") expect(await pairing).toEqual({ kind: "connected" });
+      if (way === "refuses the write") await expect(pairing).rejects.toThrow("refused");
+      const fresh = () =>
+        [...third.runtime.pairings().values()].find(
+          (device) => device !== older.device.id && device !== newer.device.id,
+        );
+      await until(third.runtime.client.store, () => fresh() !== undefined);
+      const paired = fresh()!;
+      await connectedOnce(third, paired);
+      // Let in before anything reached the disk: both earlier sessions still work there.
+      expect((await a.deviceIds()).sort()).toEqual(
+        [older.device.id, newer.device.id, paired].sort(),
+      );
+      if (way === "holds the write") {
+        held.resolve();
+        expect(await pairing).toEqual({ kind: "connected" });
+      }
+      await third.quit();
+      kept.state.available = true;
+      kept.state.refuse = false;
+
+      const fourth = await launch(kept, ssh);
+      const survivors =
+        way === "holds the write" ? [older.device.id, paired] : [older.device.id, newer.device.id];
+      expect([...fourth.runtime.pairings().values()].sort()).toEqual(survivors.sort());
+      expect((await codeHomesOnce(fourth.runtime)).map((home) => home.gatewayId)).toEqual([
+        a.id,
+        a.id,
+      ]);
+      await fourth.quit();
+      // Once the new pairing was on disk, and only then, the one it replaced was let go there.
+      if (way === "holds the write") {
+        for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(newer.device.id); tries++)
+          await new Promise((done) => setTimeout(done, 100));
+        expect((await a.deviceIds()).sort()).toEqual([older.device.id, paired].sort());
+      } else expect((await a.deviceIds()).includes(older.device.id)).toBe(true);
+    }, 40_000);
+
+  it("#3872: two endpoints answering with one engine id both stay, neither is revoked, and the one in use stays in use", async () => {
+    const [a, b] = await Promise.all([computerWith("Ada"), computerWith("Bea")]);
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+    const older = await asOlderBuild(kept);
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    kept.state.available = true;
+    expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await second.quit();
+    const newer = recordsOf(kept).find((each) => each.device.id !== older.device.id)!;
+
+    // B's endpoint answers with A's engine id. The older record there is put in use.
+    const sameId = relay(b.url);
+    sameId.answer.set(older.device.token, a.id!);
+    const third = await launch(kept, ssh, sameId.open);
+    await codeHomesOnce(third.runtime);
+    expect(third.runtime.useBotHome(homeIdOf(third, older.device.id)!)).toBe(true);
+    const homes = await codeHomesOnce(third.runtime);
+    expect(homes.map((home) => home.gatewayId)).toEqual([a.id, a.id]);
+    expect(currentHome(third)).toBe(homeIdOf(third, older.device.id));
+    await third.quit();
+    expect([await a.deviceIds(), await b.deviceIds()]).toEqual([
+      [newer.device.id],
+      [older.device.id],
+    ]);
+    expect(recordsOf(kept).map((each) => [each.device.id, each.engineId, each.current])).toEqual([
+      [older.device.id, a.id, true],
+      [newer.device.id, a.id, false],
+    ]);
+
+    // B answers with its own id at the next launch: the id it saved turns that away.
+    const fourth = await launch(kept, ssh);
+    await connectedOnce(fourth, newer.device.id);
+    // It is in use, so the window says so; its session there counts as ended here.
+    await until(
+      fourth.runtime.client.store,
+      (state) => state.connection.error?.message === "Another engine answered.",
+    );
+    expect([...fourth.runtime.pairings().values()]).toEqual([newer.device.id]);
+    await fourth.quit();
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(await b.deviceIds()).toEqual([older.device.id]);
+  }, 40_000);
+
+  it("#3872: a pairing made while an older record of its engine is kept shows and saves its engine's name from its first connection", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const { ssh, older, newer } = await olderAndNewer(kept, a);
+    // The newer pairing turned away, so the older record is still kept, and let in, when the new
+    // pairing first connects.
+    const turnedAway = relay(a.url);
+    turnedAway.refuse.add(newer.device.token);
+    const third = await launch(kept, ssh, turnedAway.open);
+    await connectedOnce(third, older.device.id);
+    const shown: { id: string; name: string; connected: boolean }[][] = [];
+    const stop = third.runtime.client.store.subscribe(() =>
+      shown.push(
+        (third.runtime.client.state.botHomes ?? []).map(({ id, name, connected }) => ({
+          id,
+          name,
+          connected,
+        })),
+      ),
+    );
+    expect(await third.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const paired = [...third.runtime.pairings().values()].find(
+      (device) => device !== older.device.id && device !== newer.device.id,
+    )!;
+    await connectedOnce(third, paired);
+    stop();
+    const home = homeIdOf(third, paired)!;
+    const whenConnected = shown.flat().filter((each) => each.id === home && each.connected);
+    expect(whenConnected.length).toBeGreaterThan(0);
+    // Its engine's name, told apart from the older record's with the same name by a short id.
+    for (const { name } of whenConnected) expect(name.startsWith(a.name!)).toBe(true);
+    await third.quit();
+    expect(recordsOf(kept).find((each) => each.device.id === paired)?.name).toBe(a.name);
+
+    const fourth = await launch(kept, ssh);
+    const before = fourth.runtime.client.state.botHomes ?? [];
+    expect(
+      before.find((each) => each.id === homeIdOf(fourth, paired))?.name.startsWith(a.name!),
+    ).toBe(true);
   }, 40_000);
 });

@@ -67,7 +67,8 @@ type Computers = KeptComputer & { others?: KeptComputer[] };
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
   load(): Promise<Computers | null>;
-  save(kept: Computers | null): Promise<void>;
+  /** Whether it reached the disk: false when it is kept only while the app runs. */
+  save(kept: Computers | null): Promise<boolean>;
 }
 
 const isKept = (value: unknown): value is KeptComputer => {
@@ -146,33 +147,40 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
     save(kept) {
       held = kept;
       const here = listOf(kept);
-      for (const { device, engineId } of here) {
+      for (const { host, device, engineId } of here) {
         devices.add(device.id);
-        if (engineId !== undefined) engines.add(engineId);
+        if (engineId !== undefined) engines.add(JSON.stringify([host, engineId]));
       }
       const write = async () => {
-        if (!(await sealed())) return;
+        if (!(await sealed())) return false;
         if (skipped) {
           // Read as a launch reads it: a file it can't unseal or use is replaced, as then.
           carried = listOf(await unseal()).map((each) => ({ ...each, current: false }));
           skipped = false;
         }
-        // One this run saved, by its pairing or its engine, takes a carried one's place for good,
-        // even when it was since forgotten. One with no engine id stays: its address alone doesn't
-        // say which engine it is.
+        // One this run saved, by its pairing, or by its engine at the same address, takes a
+        // carried one's place for good, even when it was since forgotten. Any other stays: an
+        // engine id alone, or an address alone, doesn't say it is the same computer.
         carried = carried.filter(
-          ({ device, engineId }) =>
-            !devices.has(device.id) && (engineId === undefined || !engines.has(engineId)),
+          ({ host, device, engineId }) =>
+            !devices.has(device.id) &&
+            (engineId === undefined || !engines.has(JSON.stringify([host, engineId]))),
         );
         const [first, ...others] = [...here, ...carried];
         const all = carried.length === 0 ? kept : { ...first, ...(others.length && { others }) };
-        if (all === null) return rm(path, { force: true });
-        const next = `${path}.next`;
-        await writeFile(next, await box!.encrypt(JSON.stringify(all)), { mode: 0o600 });
-        await rename(next, path);
+        if (all === null) await rm(path, { force: true });
+        else {
+          const next = `${path}.next`;
+          await writeFile(next, await box!.encrypt(JSON.stringify(all)), { mode: 0o600 });
+          await rename(next, path);
+        }
+        return true;
       };
       const written = writes.then(write);
-      writes = written.catch(() => {});
+      writes = written.then(
+        () => {},
+        () => {},
+      );
       return written;
     },
   };
@@ -263,8 +271,6 @@ export async function withOtherComputer(
     triedAt: number | null;
     retrying: boolean;
     freshTried: boolean;
-    /** Kept before engines had ids: its engine says which one it is once it is let in. */
-    older: boolean;
     quiet?: ReturnType<typeof setTimeout>;
     stop(): void;
   };
@@ -281,25 +287,32 @@ export async function withOtherComputer(
     const { others = [], ...first } = saved;
     return [first, ...others];
   };
+  /**
+   * Pairings a new code for the same engine replaced, still let in there: each is let go once a
+   * save that leaves it out reaches the disk, so the next launch never reads one already revoked.
+   */
+  const replaced = new Set<Remote>();
   const save = () => {
+    const going = [...replaced];
     const records = [...remotes.values()].filter((remote) => !ended(remote));
     const first = last && records.includes(last) ? last : records[0];
-    if (!first) return kept$.save(null);
-    // One kept before engines had ids keeps its engine's id here only while a newer pairing of
-    // that engine is kept too: saved without it, the next launch still knows which is older.
-    const keptOf = ({ kept, older }: Remote) => {
-      if (!older || !records.some((each) => !each.older && each.kept.engineId === kept.engineId))
-        return kept;
-      const { engineId: _, ...rest } = kept;
-      return rest;
-    };
     const others = records
       .filter((each) => each !== first)
-      .map((each) => ({ ...keptOf(each), current: false }));
-    return kept$.save({
-      ...keptOf(first),
-      current: first === focused,
-      ...(others.length && { others }),
+      .map(({ kept }) => ({ ...kept, current: false }));
+    const saved = !first
+      ? kept$.save(null)
+      : kept$.save({
+          ...first.kept,
+          current: first === focused,
+          ...(others.length && { others }),
+        });
+    return saved.then((written) => {
+      for (const each of written ? going : []) {
+        if (!replaced.delete(each)) continue;
+        if (ended(each)) each.client.stop();
+        else void revoke(each.client, each.kept.device.id);
+      }
+      return written;
     });
   };
   /**
@@ -415,28 +428,6 @@ export async function withOtherComputer(
     }
     remote.triedAt = retryAt;
   };
-  /**
-   * One engine let in twice, by a computer kept before engines had ids and by the same computer
-   * paired again: the older pairing is let go there, and the newer stays, in use if the older was.
-   */
-  const letGoOlder = (remote: Remote, engineId: string) => {
-    const twin = [...remotes.values()].find(
-      (each) =>
-        each !== remote &&
-        each.older !== remote.older &&
-        !ended(each) &&
-        each.client.state.connection.status === "connected" &&
-        each.client.state.connection.gatewayId === engineId,
-    );
-    if (!twin) return false;
-    const [older, newer] = remote.older ? [remote, twin] : [twin, remote];
-    older.stop();
-    remotes.delete(older.id);
-    if (last === older) last = newer;
-    if (focused === older) focus(newer);
-    void revoke(older.client, older.kept.device.id);
-    return true;
-  };
   const startRemote = (kept: KeptComputer) => {
     const id = pairingId({ kind: "computer", device: kept.device.id });
     const client = createEngineClient({
@@ -453,7 +444,6 @@ export async function withOtherComputer(
       triedAt: null,
       retrying: false,
       freshTried: false,
-      older: kept.engineId === undefined,
       stop() {
         unsubscribe();
         clearTimeout(remote.quiet);
@@ -481,8 +471,6 @@ export async function withOtherComputer(
           remotes.delete(id);
           if (last === remote) last = remotes.values().next().value ?? null;
         }
-        void save().catch(() => {});
-      } else if (status === "connected" && gatewayId && letGoOlder(remote, gatewayId)) {
         void save().catch(() => {});
       } else if (
         status === "connected" &&
@@ -641,6 +629,9 @@ export async function withOtherComputer(
       remote.stop();
       remote.client.stop();
     }
+    // Not let go: the next launch reads them as the disk has them.
+    for (const remote of replaced) remote.client.stop();
+    replaced.clear();
   };
 
   const runtime: OtherComputerRuntime = {
@@ -702,14 +693,14 @@ export async function withOtherComputer(
       if (!("device" in outcome)) return outcome;
       seen.delete(link.code);
       const { device, engineId } = outcome;
-      // A second code for the same engine replaces only that pairing: the newer one when a
-      // computer kept before engines had ids has it too, which goes once the new one is let in.
-      const same = [...remotes.values()].filter((each) => each.kept.engineId === engineId);
-      const before = same.find((each) => !each.older) ?? same[0];
+      // A second code for the same engine replaces only that pairing. It is let go there once
+      // this pairing is on disk; until then, it is what the next launch reads.
+      const before = [...remotes.values()].find((each) => each.kept.engineId === engineId);
       if (before) {
         before.stop();
         remotes.delete(before.id);
-        if (!ended(before)) void revoke(before.client, before.kept.device.id);
+        if (ended(before)) before.client.stop();
+        else replaced.add(before);
       }
       const next = startRemote({ host: link.host, device, engineId, name: null, current: true });
       focus(next);
