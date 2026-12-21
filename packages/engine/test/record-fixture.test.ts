@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
-import { recordPath, testRecord } from "./helpers.ts";
+import { openTestRecord, recordPath, testRecord } from "./helpers.ts";
 
 it("#2761: fresh test records reuse the schema but keep separate identities and data", () => {
   const path = recordPath();
@@ -23,4 +23,15 @@ it("#2761: fresh test records reuse the schema but keep separate identities and 
   const reopened = testRecord(path);
   expect(reopened.engineId).toBe(id);
   expect(reopened.rememberedPort()).toBe(4567);
+});
+
+it("#2761: an import starts with no bots and reopens its own record", () => {
+  testRecord();
+  const path = recordPath();
+  const record = openTestRecord(path);
+  expect(record.shell().bots).toEqual([]);
+  record.rememberPort(4567);
+  record.close();
+  expect(openTestRecord(path).rememberedPort()).toBe(4567);
+  expect(openTestRecord(recordPath()).rememberedPort()).toBeUndefined();
 });
