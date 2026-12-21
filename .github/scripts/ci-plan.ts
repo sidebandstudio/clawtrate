@@ -585,7 +585,9 @@ const PHONE_JOBS_TEST = "test/ios-jobs.test.ts";
 const phoneInput = (file: string) =>
   /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
   PHONE_TEST_PROJECTS.has(file) ||
-  file === PHONE_JOBS_TEST;
+  file === PHONE_JOBS_TEST ||
+  file === "test/ci-ios-gate.test.ts" ||
+  file === ".github/workflows/ios.yml";
 const clientSource = (file: string) =>
   /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
   /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
