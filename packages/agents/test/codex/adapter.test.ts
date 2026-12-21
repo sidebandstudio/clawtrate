@@ -358,6 +358,42 @@ describe("the Codex adapter", () => {
     expect(JSON.stringify(reports)).not.toContain("Private label");
   });
 
+  it("#3891: a usage limit keeps its reset time when another quota reports after it", async () => {
+    const original = loadRecording("usage_limit/codex_transcript.ndjson");
+    const other = {
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId: "other-quota",
+            limitName: null,
+            normalModelSlug: null,
+            primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            credits: null,
+            individualLimit: null,
+            spendControlReached: null,
+            planType: null,
+            rateLimitReachedType: null,
+          },
+        },
+      },
+    };
+    const entries = original.entries.flatMap((each) =>
+      each.type === "emit_inbound" && each.label === "account/rateLimits/updated"
+        ? [each, other]
+        : [each],
+    );
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt: new Date(1790310000 * 1000).toISOString() },
+    });
+  });
+
   it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {
     // Hand-made: the first update arrives before the conversation is started.
     const play = playCodex("limits_at_open");

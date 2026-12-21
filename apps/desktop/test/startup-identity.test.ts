@@ -300,7 +300,6 @@ vi.mock("../src/host/runtime.ts", async () => {
     });
   return {
     selectInstance: () => null,
-    readDevConnection: () => null,
     startHostRuntime: () => {
       const store = createStore<ClawtrateState>({
         ...initialState,

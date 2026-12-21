@@ -218,7 +218,15 @@ export function oldestPending(
   input: Pick<TaskActivity, "approvals" | "questions">,
   may: { canApprove: boolean; canAnswer: boolean },
 ): CardRef | null {
-  const pending = [
+  return pendingCards(input, may)[0] ?? null;
+}
+
+/** The pending cards this connection can act on, the oldest first, as `oldestPending` picks from. */
+export function pendingCards(
+  input: Pick<TaskActivity, "approvals" | "questions">,
+  may: { canApprove: boolean; canAnswer: boolean },
+): CardRef[] {
+  return [
     ...input.approvals
       .filter((card) => may.canApprove && card.status === "pending")
       .map((card) => ({
@@ -232,8 +240,9 @@ export function oldestPending(
         at: card.createdAt ?? 0,
         ref: { kind: "question", id: card.id } as CardRef,
       })),
-  ].sort((a, b) => a.at - b.at);
-  return pending[0]?.ref ?? null;
+  ]
+    .sort((a, b) => a.at - b.at)
+    .map((each) => each.ref);
 }
 
 /** The DOM id a card is drawn under, so a control elsewhere can bring it into view. */

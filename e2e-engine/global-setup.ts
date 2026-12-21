@@ -64,8 +64,8 @@ export async function startEngineHost(
     record.instances.push({ name: instance, runId: newRunId() });
   record.hostPending = true;
   saveRecord(RECORDS, record);
-  const started = startHost(instance, staticDir, null, {
-    env: { CLAWTRATE_ENGINE: "1", ...more.env },
+  const started = startHost(instance, staticDir, {
+    ...(more.env === undefined ? {} : { env: more.env }),
     ...(more.port === undefined ? {} : { port: more.port }),
   });
   const found = processIdentity(started.host.pid!);

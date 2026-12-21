@@ -1316,6 +1316,8 @@ function ArchivedGroup({
   const shown = open ? rows : null;
   const count = shown ? shown.length : (bot.archivedTasks ?? 0);
   const counted = count > 0 ? `${count}${shown && list?.more ? "+" : ""}` : null;
+  // Nothing settled: no group, until a settled task makes the engine count one.
+  if (!open && count === 0) return null;
   return (
     <View testID="archived-group" style={{ marginTop: S["space-2"] }}>
       <Pressable

@@ -182,6 +182,7 @@ describe("system notifications on the engine", () => {
       taskKey: key,
       sessionId: key,
       card: "question",
+      requestId: expect.any(String),
     });
   });
 

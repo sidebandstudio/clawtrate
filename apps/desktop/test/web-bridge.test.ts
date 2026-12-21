@@ -3,6 +3,7 @@
 // host's room for files.
 
 import {
+  createBridgeSession,
   AttachmentStore,
   BRIDGE_PATCHES_PARAM,
   createRemoteBridge,
@@ -21,7 +22,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import WebSocket from "ws";
-import type { HostRuntime } from "../src/host/runtime.ts";
 import {
   ACCESS_COOKIE,
   createViewerChannel,
@@ -32,6 +32,7 @@ import {
   createSnapshotGate,
   viewerState,
   startWebHost,
+  type WebHostOptions,
 } from "../src/web-host/server.ts";
 
 const TOKEN = "test-access-token";
@@ -41,7 +42,7 @@ afterEach(async () => {
 });
 
 async function host(
-  policy: HostRuntime["policy"] = {},
+  policy: WebHostOptions["runtime"]["policy"] = {},
   options: { snapshotDrainTimeoutMs?: number } = {},
 ) {
   const staticDir = tempDir("clawtrate-static-");
@@ -69,8 +70,9 @@ async function host(
     },
     withdraw: () => {},
   } as unknown as ClawtrateClient;
-  const runtime: HostRuntime = {
-    client,
+  const runtime: WebHostOptions["runtime"] = {
+    client: client as unknown as WebHostOptions["runtime"]["client"],
+    session: (policy) => createBridgeSession(client, policy),
     info: { kind: "web", version: "test", devGateway: null },
     policy,
   };

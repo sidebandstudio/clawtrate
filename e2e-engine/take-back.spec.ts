@@ -44,7 +44,7 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await field(page).press("Alt+Enter");
   const row = page.getByTestId("shelf-row");
   await expect(row).toContainText("Sends when it's done");
-  await expect(row.getByRole("button")).toHaveText(["Edit", "Tell it now", "Cancel"]);
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(attached(page)).toHaveCount(0);
 
   // A draft of its own, then Edit: nothing typed is lost.
@@ -95,7 +95,7 @@ test("a reply in a thread queued from another window keeps the message it answer
     });
     const row = page.getByTestId("shelf-row");
     await expect(row).toContainText("Which part?");
-    await expect(row.getByRole("button")).toHaveText(["Tell it now", "Cancel"]);
+    await expect(row.getByRole("button")).toHaveText(["Cancel"]);
     // Once the turn ahead of it stops, the reply goes as it was queued, naming what it answers.
     await page.getByRole("button", { name: "Stop Greycap" }).click();
     await expect(row).toHaveCount(0);

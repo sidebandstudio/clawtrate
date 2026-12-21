@@ -686,16 +686,15 @@ describe("the circle's moment, ended by another way (#3602)", () => {
   });
 
   it("#3602: the folded Settled group counts a task settled after it was opened and closed", async () => {
-    const made = await phone();
+    const made = await phone({ archived: true });
     const drawn = await draw(made);
     await press(one(drawn, "archived-toggle"));
     await settle(() => all(drawn, "archived-list").length === 1);
     await act(() => sleep(50));
     await press(one(drawn, "archived-toggle"));
-    expect(all(drawn, "archived-count")).toHaveLength(0);
-    await choose((await hold(drawn, made.disk))!, "Settle");
-    await settle(() => all(drawn, "archived-count").length === 1);
     expect(textOf(one(drawn, "archived-count"))).toBe("1");
+    await choose((await hold(drawn, made.disk))!, "Settle");
+    await settle(() => textOf(one(drawn, "archived-count")) === "2");
   });
 });
 
@@ -1192,7 +1191,7 @@ describe("every word handed to the system is scrubbed", () => {
   });
 
   it("an Archived group that can't be read says so in the composer's bounded, scrubbed words", async () => {
-    const made = await phone();
+    const made = await phone({ archived: true });
     const drawn = await draw(made, {
       refuse: (command) =>
         command.type === "listArchived"

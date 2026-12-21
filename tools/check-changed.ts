@@ -79,12 +79,20 @@ function readers(file: string): string[] {
   if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
     return ["apps/mobile/test/document-previews.test.ts"];
   // The recovery check reads each spec and setup file for its instance names.
+  if (/^e2e-engine\/.+\.spec\.ts$/.test(file))
+    return ["tools/dev-gateway/test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
   if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
     return ["tools/dev-gateway/test/e2e-record.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
     return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
+  if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
+    return file === "playwright.visual.config.ts"
+      ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]
+      : ["test/playwright-configs.test.ts"];
+  if (file === "visual/durations.json" || file === "e2e-engine/durations.json")
+    return ["test/playwright-shard.test.ts"];
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];

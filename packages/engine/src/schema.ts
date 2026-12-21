@@ -1238,6 +1238,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // when it was set after the bot's last relevant change. A grant from before carries 0.
     sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    version: 73,
+    // The line a make says once its bot's creation settles: that it was made, or that it could
+    // not be. A make from before has its line already.
+    sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

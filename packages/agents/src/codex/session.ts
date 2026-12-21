@@ -18,7 +18,7 @@ import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
-import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
+import { codexLimits, DEFAULT_QUOTA, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
 import { turnInput } from "./items.ts";
 import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
@@ -53,8 +53,11 @@ export class CodexSession implements AgentSession {
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
-  /** The program's snapshot for a refused turn, independent of the readings shown in Usage. */
-  #limits: RateLimitSnapshot | null = null;
+  /**
+   * The program's snapshot of each quota by its `limitId`, for a refused turn, independent of the
+   * readings shown in Usage. Each update is sparse, and folds only into its own quota's.
+   */
+  readonly #limits = new Map<string, RateLimitSnapshot>();
   /** A session can report several different quotas before anyone subscribes. */
   readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
@@ -105,7 +108,9 @@ export class CodexSession implements AgentSession {
     this.#listeners.add(listener);
     listener(this.#state);
     // What Codex has said of its limits so far, sent before anyone was listening included.
-    const plan = this.#limits?.planType;
+    const plan =
+      this.#limits.get(DEFAULT_QUOTA)?.planType ??
+      [...this.#limits.values()].find((quota) => quota.planType != null)?.planType;
     if (this.#windows.size > 0 || plan != null) {
       const windows = [...this.#windows.values()];
       listener({ type: "limits", limits: plan == null ? { windows } : { windows, plan } });
@@ -238,7 +243,8 @@ export class CodexSession implements AgentSession {
     });
     if (!effect) return;
     if (effect.limits) {
-      this.#limits = mergeLimits(this.#limits, effect.limits);
+      const quota = effect.limits.limitId || DEFAULT_QUOTA;
+      this.#limits.set(quota, mergeLimits(this.#limits.get(quota) ?? null, effect.limits));
       // What this update said, and nothing it left out: the engine keeps the rest.
       const limits = codexLimits(effect.limits);
       const shown = JSON.stringify(limits);
@@ -271,7 +277,10 @@ export class CodexSession implements AgentSession {
       const { status, error } = effect.ended;
       if (status === "completed") this.#end(turn, { outcome: "finished" });
       else if (status === "interrupted") this.#end(turn, { outcome: "stopped" });
-      else this.#end(turn, { failure: turnFailure(error ?? turn.lastError, this.#limits) });
+      else
+        this.#end(turn, {
+          failure: turnFailure(error ?? turn.lastError, [...this.#limits.values()]),
+        });
     }
   }
 
