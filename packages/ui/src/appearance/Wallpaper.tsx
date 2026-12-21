@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
 import { renderWallpaper, wallpaperColours, type Picture } from "./scene.ts";
-import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
+import { SceneFrame, SceneWeather, useScenePicture } from "./SceneFrame.tsx";
 import { PLAIN_BACKGROUND, stillMotion, type Hold } from "./wallpaper-hold.ts";
 import type { Mode } from "./colour.ts";
 import type { Theme } from "./themes.ts";
@@ -19,13 +19,11 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   // The drawing for this theme and side only: another's never shows while the next one draws.
   const [drawn, setDrawn] = useState<{ canvas: HTMLCanvasElement; theme: Theme; mode: Mode }>();
-  const picture = useScenePicture(
-    drawn?.theme === theme && drawn.mode === mode ? drawn.canvas : undefined,
-  );
-  // With a layout the picture shows only through the frame: it is drawn once its picture is in.
+  const canvas = drawn?.theme === theme && drawn.mode === mode ? drawn.canvas : undefined;
   const framed = !!theme.layout;
+  const picture = useScenePicture(framed ? canvas : undefined);
   // Cleanup needs the picture actually shown, even when the next drawing isn't encoded yet.
-  const shownFrame = useRef<string | undefined>(undefined);
+  const shownFrame = useRef<typeof picture>(undefined);
   useLayoutEffect(() => {
     shownFrame.current = picture;
   }, [picture]);
@@ -117,7 +115,7 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
       } else if (shownFrame.current) {
         hold.leave({
           kind: "frame",
-          url: shownFrame.current,
+          picture: shownFrame.current,
           layout: theme.layout,
           look: theme.look,
           ink: wallpaperColours(theme, mode)[0],
@@ -138,7 +136,11 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
         if (event.target === event.currentTarget) delete event.currentTarget.dataset.arriving;
       }}
     >
-      <SceneFrame picture={picture} layout={theme.layout} />
+      {framed ? (
+        <SceneFrame picture={picture} layout={theme.layout} />
+      ) : canvas && theme.alive?.[mode] ? (
+        <SceneWeather />
+      ) : null}
     </div>
   );
 }

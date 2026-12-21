@@ -139,9 +139,6 @@ import {
   markWords,
   neighbour,
   pinWords,
-  SETTLE_FAILED,
-  SETTLE_MENU_WORDS,
-  SETTLE_SAID,
   SETTLED_WORDS,
   SETTLE_BUSY,
   settleNote,
@@ -155,9 +152,20 @@ import {
   UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import {
+  footWords,
+  loadingWord,
+  machineView,
+  OTHER_WORDS,
+  useHeldChatLink,
+  useWait,
+} from "./OtherComputer.tsx";
+import { addLinkWords } from "./Composer.tsx";
+import { chatLinkTarget, LINK_WORDS } from "./chat-links.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
+import { NeedsYou } from "./needs-you/NeedsYou.tsx";
+import { railTaskTitle } from "./rail-task-title.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -582,8 +590,7 @@ function TaskRows({
         const settling = local?.settling.has(task.key) === true;
         // Something runs, is queued or waits: the circle settles nothing, and says why.
         const busy = isActive(task);
-        // The bot's own conversation reads "Main", whatever the engine or gateway titled it.
-        const title = task.isMain ? "Main" : task.title;
+        const title = railTaskTitle(task);
         const spoken =
           title +
           (task.pinned ? ", pinned" : "") +
@@ -1384,7 +1391,7 @@ export const Rail = memo(function Rail({
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
         tone: "info",
-        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         action: {
           label: UNDO_SETTLE,
           undo: true,
@@ -1415,7 +1422,7 @@ export const Rail = memo(function Rail({
     // and refuses with its kind (`refusedActiveRun`), never told by its words. From the circle the
     // person gets the same ordinary notice, from the menu the same question, as for a task that
     // was already working. Any other refusal is a failure.
-    void runner.run(SETTLE_FAILED.archive(task.title), async () => {
+    void runner.run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
@@ -1475,12 +1482,12 @@ export const Rail = memo(function Rail({
     open = false,
   ) => {
     notSettling(task.key);
-    void runner.run(SETTLE_FAILED.restore(task.title), async () => {
+    void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);
-      setAnnouncement(SETTLE_SAID.restored(task.title));
+      setAnnouncement(TASK_SAID.restored(task.title));
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -1601,10 +1608,12 @@ export const Rail = memo(function Rail({
     task?: Task;
     menu?: { trigger: HTMLElement; x: number; y: number };
     action?: "create" | "rename" | "settle";
+    /** A chat link's words, added to the task's draft once it is open. */
+    words?: string;
     focus: "row" | "composer" | null;
   };
   const [visit, setVisit] = useState<Visit | null>(null);
-  const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action"> = {}) => {
+  const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
     const home = homes.get(bot);
     if (!home) return false;
     if (!home.connected) return true;
@@ -2549,7 +2558,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: settleWords(task),
-              ...(settleNote(task) === null ? {} : { note: settleNote(task)! }),
+              note: settleNote(task),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 close();
@@ -2584,7 +2593,7 @@ export const Rail = memo(function Rail({
     return [
       {
         kind: "item",
-        label: SETTLE_MENU_WORDS.restore,
+        label: TASK_MENU_WORDS.restore,
         icon: <RestoreIcon />,
         onSelect: () => {
           setMenu(null);
@@ -2628,6 +2637,11 @@ export const Rail = memo(function Rail({
       : [...tasks, botMainConversation(bot.id, tasks)];
   };
 
+  const addWords = (gatewayId: string, taskKey: string, text: string) => {
+    addLinkWords({ gatewayId, taskKey, text });
+    runner.tell({ text: LINK_WORDS.added, tone: "info" });
+  };
+
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
     const bot = bots.find((each) => each.id === visit.bot.id);
     if (!bot)
@@ -2654,6 +2668,8 @@ export const Rail = memo(function Rail({
       if (task?.isMain) openMain(bot);
       else if (task) openTask(bot.id, task.key);
       else resumeHere(bot, true);
+      if (task && visit.words !== undefined && home.gatewayId)
+        addWords(home.gatewayId, task.key, visit.words);
       if (!onePane && visit.focus === "row") setFocusTask({ key: task?.key ?? null, bot: bot.id });
       if (!onePane && visit.focus === "composer") {
         requestAnimationFrame(() => {
@@ -2663,6 +2679,33 @@ export const Rail = memo(function Rail({
       }
     }
   });
+
+  const heldLink = useHeldChatLink();
+  // A chat link opens its task as a press on its row does, on its own machine, and only adds its
+  // words to the draft: sending them is the person's press. What it can't open, it says.
+  const openChatLink = useEffectEvent((delivery: NonNullable<typeof heldLink.link>) => {
+    const target = chatLinkTarget(
+      delivery,
+      botHomes,
+      connection.gatewayId,
+      (home) => (home ? [...homes].flatMap(([bot, at]) => (at === home ? [bot] : [])) : bots),
+      withMain,
+    );
+    if ("refusal" in target) return runner.tell({ text: target.refusal, tone: "danger" });
+    const { link, bot, task } = target;
+    if (request(bot, { task, words: link.text })) return;
+    if (task.isMain) openMain(bot);
+    else openTask(bot.id, task.key);
+    addWords(link.gateway, task.key, link.text);
+  });
+  // Until the machine on screen has read its bots and tasks, a link waits rather than miss them.
+  const linkReady = botsShown !== null && !!discovery.tasksRead;
+  useEffect(() => {
+    const delivery = heldLink.link;
+    if (!delivery || !linkReady) return;
+    heldLink.done(delivery.id);
+    openChatLink(delivery);
+  }, [heldLink, linkReady]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -2743,7 +2786,7 @@ export const Rail = memo(function Rail({
             actions={
               !away
                 ? taskActions
-                : !away.connected || bridge.info.readOnly
+                : !away.connected
                   ? null
                   : {
                       onRename: (task) => request(bot, { task, action: "rename" }),
@@ -2879,7 +2922,7 @@ export const Rail = memo(function Rail({
               }}
             />
           )}
-          {inline && !offline && (away ? !bridge.info.readOnly : interactive) && (
+          {inline && !offline && (!!away || interactive) && (
             <NewTaskButton
               bot={bot}
               machine={home?.name}
@@ -3072,6 +3115,14 @@ export const Rail = memo(function Rail({
           hidden={settings}
           aria-busy={discovery.status === "loading" && !hasBots ? true : undefined}
         >
+          {query === null && !pictures && !allBots.open && (
+            <NeedsYou
+              bots={bots}
+              tasksByBot={tasksByBot}
+              place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
+              onOpen={openTask}
+            />
+          )}
           {!pinnedFirst && botsHead}
           {!hasBots &&
             offlineHomes.length === 0 &&

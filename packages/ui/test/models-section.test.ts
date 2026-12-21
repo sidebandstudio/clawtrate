@@ -21,7 +21,7 @@ import {
   defaultModelName,
 } from "../src/bots/ModelsSection.tsx";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
@@ -109,7 +109,6 @@ function render(state: AccountsState, connection: ConnectionState = admin): stri
         { id: "otto", name: "Otto" },
       ] as never,
       connection,
-      info,
       announce: () => {},
       toNav: null,
     });

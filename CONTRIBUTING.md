@@ -26,16 +26,20 @@ pnpm exec playwright install chromium   # once, for the end-to-end and visual te
 pnpm preview:web                        # the interface on an engine of its own
 ```
 
-[docs/development](docs/development/README.md) covers the web preview, the desktop app, the tests and packaging. On Windows, clone with `git clone -c core.autocrlf=false` so that Prettier sees the LF line endings it checks for.
+[docs/development](docs/development/README.md) covers the web preview, the desktop app, the tests and packaging. On Windows, clone with `git clone -c core.autocrlf=false` to keep the LF line endings that oxfmt checks.
 
 Never point a check or a development run at your own agent programs, their homes or their sign-ins. Stop only processes you started, by PID.
 
 ## Checks
 
-All of these must pass before work is handed over:
+Run `pnpm check:changed` while you work. It checks the files on your branch, including edits you haven't committed. Use `pnpm check:changed --plan` to see the commands first.
+
+Run `pnpm ci:plan --committed` before you push to see which GitHub jobs your commits will start and why. Leave out `--committed` to include local edits and new files.
+
+Run the full checks before handing over your work.
 
 ```bash
-pnpm lint        # ESLint and Prettier
+pnpm lint        # oxlint and oxfmt
 pnpm typecheck
 pnpm test        # unit tests
 pnpm e2e:engine  # end-to-end tests: the app on an engine of its own, with the scripted agent
@@ -59,6 +63,8 @@ CI packages macOS builds with an ad hoc signature and Windows builds without a s
 
 One issue, one pull request. Start the body with `Closes #123`, or `Part of #123` when the issue needs more than one pull request. Smaller pull requests merge sooner. Every pull request gets a `size:` label, from XS to XXL, so you can see how big yours is.
 
+Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. You can leave your branch alone when `main` moves. If GitHub reports a conflict, merge `main` into your branch, resolve the conflict and run the checks again. If a queue check fails, open the failed run on the queue commit. The branch can still show green.
+
 `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. Write the title for someone reading the history a year from now, who sees nothing else.
 
 The title says what changes for the person using Clawtrate, in plain words and under 72 characters, after a type: `feat`, `fix`, `docs`, `test`, `ci`, `refactor` or `chore`.
@@ -74,8 +80,6 @@ Describe the problem in a sentence or two, then explain the change and how you c
 CodeRabbit reviews every pull request into `main` that is not a draft. Its comments are advice: check each one against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
 
 You are responsible for every line you submit. Read the diff before opening the pull request. Keep co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
-
-Keep your branch mergeable. When `main` moves under it and it conflicts, merge `main` into it and run the checks again.
 
 ## Publication
 

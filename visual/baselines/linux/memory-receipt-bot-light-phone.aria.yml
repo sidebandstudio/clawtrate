@@ -1,0 +1,37 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: It's Friday at two, not Thursday.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: I've noted the correction.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group: Updated “The piano tuner comes Friday at 2 PM.” 0:02
+    - region "A memory Otto updated":
+      - paragraph: Otto updated what it remembers.
+      - term: Before
+      - definition: The piano tuner comes Thursday morning.
+      - definition: You saved this yesterday.
+      - term: Now
+      - definition: The piano tuner comes Friday at 2 PM.
+      - status: Only Otto gets this, from its next run.
+      - 'button "Undo: Otto updated The piano tuner comes Friday at 2 PM."': Undo
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: I've noted the correction."
+- status

@@ -567,7 +567,7 @@ export type TurnFailure =
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended";
+      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
       readonly message?: string;
     }
   | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }

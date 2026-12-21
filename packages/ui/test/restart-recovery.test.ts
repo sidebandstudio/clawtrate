@@ -1,8 +1,4 @@
-// What a restart did to a run, as the desktop draws it from the record's summary (`Run.recovery`):
-// a run whose message never reached its agent that a limit kept back keeps its note and Try again,
-// with why under it; work whose outcome is unknown says it couldn't continue, offers Review work
-// and, for an action with no result, to check it; a question waits for its answer; a run its agent
-// took again says it picked up where it left off. Mounted with a stand-in bridge.
+// The desktop draws a stopped run with or without the engine's recovery summary.
 import {
   emptyActivity,
   type ApprovalCard,
@@ -10,14 +6,15 @@ import {
   newRun,
   type BridgeCommand,
   type ClawtrateBridge,
+  type QuestionCard,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { resolvedView } from "../src/cards/model.ts";
+import { questionNote, resolvedView } from "../src/cards/model.ts";
 import { recoveryReasonLine, restartNoteOf } from "../src/live.ts";
 import { ResumedNote, RunEnding } from "../src/LiveTurn.tsx";
 
@@ -34,8 +31,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const NOW = 1_795_000_000_000;
 const KEY = "task-1";
 const OTTO = { id: "otto", name: "Otto" };
@@ -64,7 +59,7 @@ const transcript = (run: Run) =>
     hasMore: false,
   }) as unknown as Transcript;
 
-function mount(run: Run) {
+async function mount(run: Run) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -85,7 +80,7 @@ function mount(run: Run) {
     },
   } as unknown as ClawtrateBridge;
   let renderer!: Renderer;
-  void act(() => {
+  await act(() => {
     renderer = create(
       createElement(BridgeProvider, {
         bridge,
@@ -98,6 +93,7 @@ function mount(run: Run) {
       }),
     );
   });
+  onTestFinished(() => act(() => renderer.unmount()));
   return { renderer, invoked };
 }
 
@@ -110,6 +106,59 @@ const words = (node: unknown): string =>
         ? node.map(words).join("")
         : words((node as Instance).props.children);
 
+describe("a run the engine stopped when it restarted", () => {
+  it("F-755: says once, in plain words, that the bot stopped when Clawtrate restarted", async () => {
+    const { renderer } = await mount(stopped(true));
+    const notes = renderer.root.findAllByProps({ "data-testid": "stop-note" });
+    expect(notes).toHaveLength(1);
+    // One row: the line, then its Try again.
+    const lines = notes[0]!.findAllByType("p");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.findAllByType("b").map(words)).toEqual([
+      "Otto stopped when Clawtrate restarted.",
+    ]);
+    expect(lines[0]!.findAllByType("button").map(words)).toEqual(["Try again"]);
+  });
+
+  it("F-755: Try again sends the run's own message again, through the engine's send again", async () => {
+    const { renderer, invoked } = await mount(stopped(true));
+    const buttons = renderer.root.findAllByType("button");
+    expect(buttons.map(words)).toEqual(["Try again"]);
+    await act(() => (buttons[0]!.props.onClick as () => void)());
+    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+  });
+
+  it("F-755: one with no message of its own here says the same line, with nothing to send again", async () => {
+    const { renderer } = await mount({ ...stopped(true), anchorItemId: null });
+    const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
+    expect(words(note)).toBe("Otto stopped when Clawtrate restarted.");
+    expect(renderer.root.findAllByType("button")).toHaveLength(0);
+  });
+
+  it("F-755: a run stopped any other way keeps its own note, with no Try again", async () => {
+    const { renderer } = await mount(stopped(false));
+    const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
+    expect(words(note)).toContain("Stopped after 2m 12s");
+    expect(renderer.root.findAllByType("button")).toHaveLength(0);
+  });
+
+  it("F-755: an approval it was waiting on is closed by the restart, and says no more", () => {
+    const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
+    const view = resolvedView(approval, [OTTO as never], OTTO as never, stopped(true));
+    expect(view.tag).toBe("Closed");
+    expect(view.sentence).toBe("Closed when the engine restarted.");
+    // Never that nothing was done: what happened is not known.
+    expect(view.sentence).not.toContain("Nothing was done");
+    // A question stays open for its answer; one closed any other way keeps its words.
+    const question = { status: "closed" } as QuestionCard;
+    expect(questionNote(question, stopped(true))).toBe("Closed: the run ended");
+    // Any other ended run keeps its words.
+    expect(resolvedView(approval, [OTTO as never], OTTO as never, stopped(false)).tag).toBe(
+      "Closed: the run ended",
+    );
+  });
+});
+
 const recovered = (
   recovery: NonNullable<Run["recovery"]>,
   state: Run["state"] = "stopped",
@@ -120,8 +169,10 @@ const recovered = (
 });
 
 describe("a run a restart found at work", () => {
-  it("whose message never reached its agent, kept back by a limit: today's note and Try again, and why under it", () => {
-    const { renderer } = mount(recovered({ outcome: "not-resumed", reasons: ["model", "folder"] }));
+  it("whose message never reached its agent, kept back by a limit: today's note and Try again, and why under it", async () => {
+    const { renderer } = await mount(
+      recovered({ outcome: "not-resumed", reasons: ["model", "folder"] }),
+    );
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
     const lines = note.findAllByType("p");
     expect(lines[0]!.findAllByType("b").map(words)).toEqual([
@@ -133,11 +184,10 @@ describe("a run a restart found at work", () => {
     ]);
     // The reason is in view: nothing points to Details for it.
     expect(words(note)).not.toContain("The reason is under Details.");
-    renderer.unmount();
   });
 
-  it("whose outcome is unknown: it couldn't continue, to check the last action, with Review work and no Try again", () => {
-    const { renderer } = mount(
+  it("whose outcome is unknown: it couldn't continue, to check the last action, with Review work and no Try again", async () => {
+    const { renderer } = await mount(
       recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
     );
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
@@ -148,26 +198,23 @@ describe("a run a restart found at work", () => {
       "Check whether the last action finished.",
     ]);
     expect(renderer.root.findAllByType("button").map(words)).toEqual(["Review work"]);
-    renderer.unmount();
   });
 
-  it("whose outcome is unknown with no action left open: no line about one; a reason reads as its own sentence", () => {
-    const { renderer } = mount(
+  it("whose outcome is unknown with no action left open: no line about one; a reason reads as its own sentence", async () => {
+    const { renderer } = await mount(
       recovered({ outcome: "unknown", reasons: ["model"], target: { kind: "reply", id: "u1/r1" } }),
     );
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Its model changed while the engine was off.",
     ]);
     expect(renderer.root.findAllByType("button").map(words)).toEqual(["Review work"]);
-    renderer.unmount();
   });
 
-  it("asking a question: no line of its own, as its card and the bar that says it asked show it", () => {
-    const { renderer } = mount(recovered({ outcome: "waiting" }));
+  it("asking a question: no line of its own, as its card and the bar that says it asked show it", async () => {
+    const { renderer } = await mount(recovered({ outcome: "waiting" }));
     expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" })).toHaveLength(0);
     expect(renderer.root.findAllByType("button")).toHaveLength(0);
-    renderer.unmount();
   });
 
   it("an approval the restart closed: in the one short sentence, whatever the outcome; any other keeps its own words", () => {
@@ -192,16 +239,15 @@ describe("a run a restart found at work", () => {
         renderer = create(createElement(ResumedNote, { run, bot: OTTO }));
       });
       const json = JSON.stringify(renderer.toJSON());
-      renderer.unmount();
+      await act(() => renderer.unmount());
       return json;
     };
     const took = await drawn(recovered({ outcome: "resumed" }, "completed"));
     expect(took).toContain("Otto picked up where it left off after the engine restarted.");
     expect(took).toContain('"data-testid":"restart-note"');
     expect(await drawn({ ...stopped(false), state: "running" })).toBe("null");
-    const { renderer } = mount(recovered({ outcome: "resumed" }, "completed"));
+    const { renderer } = await mount(recovered({ outcome: "resumed" }, "completed"));
     expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(0);
-    renderer.unmount();
   });
 });
 

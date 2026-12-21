@@ -28,7 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { listMemory } from "../src/memory/index.ts";
+import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
@@ -1752,6 +1752,7 @@ if (process.argv[2] === "serve") {
       "publish_brief",
       "remember",
       "forget",
+      "replace_memory",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -1853,6 +1854,46 @@ if (process.argv[2] === "serve") {
       error: true,
     });
     expect(listMemory(place, "bo").items.filter((item) => item.scope === "personal")).toEqual([]);
+  });
+
+  it("#3736: replaces an item in place in its own scope, as the bot in its turn, and refuses one it can't find", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+    await call("remember", { scope: "bot", text: "The piano tuner comes Thursday morning." });
+    expect(
+      await call("replace_memory", {
+        scope: "bot",
+        item: "The piano tuner comes Thursday morning.",
+        text: "The piano tuner comes Friday at 2 PM.",
+      }),
+    ).toEqual({
+      text: "Replaced in your memory: “The piano tuner comes Thursday morning.” is now “The piano tuner comes Friday at 2 PM.”",
+      error: false,
+    });
+    expect(readFileSync(join(e.root, "ada", "MEMORY.md"), "utf8")).toBe(
+      "- The piano tuner comes Friday at 2 PM.\n",
+    );
+    expect(listMemory(place, "ada").items).toMatchObject([
+      {
+        scope: "bot",
+        text: "The piano tuner comes Friday at 2 PM.",
+        source: { by: "bot", taskId },
+      },
+    ]);
+    // Never in another scope than the one it is in, and never into the profile on its own.
+    expect(
+      await call("replace_memory", {
+        scope: "personal",
+        item: "The piano tuner comes Friday at 2 PM.",
+        text: "The piano tuner comes Friday.",
+      }),
+    ).toEqual({
+      text: "Nothing like that is in the person's profile, so nothing was replaced. Ask the person which item to change.",
+      error: true,
+    });
+    expect(existsSync(join(e.home, "profile", "USER.md"))).toBe(false);
   });
 
   it("#3546: keeps the profile from a bot that does not use it", async () => {
@@ -4153,5 +4194,146 @@ describe("proof that a call is the engine's own", () => {
         { id: "d", engineTool: "read_task", engineTitle: expect.any(String) },
       ]),
     );
+  });
+
+  it("#3736: tells a correction its call's work item, by its ticket or as its receipt is taken, and its receipt finds it by that alone", async () => {
+    for (const receipts of [false, true]) {
+      const e = await engine({ receipts });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: "Tunes the piano on Thursday." });
+      const fix = {
+        scope: "bot",
+        item: "Tunes the piano on Thursday.",
+        text: "Tunes the piano on Friday.",
+      };
+      report({ id: "fix-1", status: "running", title: "clawtrate: replace_memory" });
+      if (receipts) {
+        const result = await mcp.callTool({ name: "replace_memory", arguments: fix });
+        const receipt = String((result._meta as Record<string, unknown>)[ENGINE_RECEIPT]);
+        report({ id: "fix-1", status: "completed", engineReceipt: receipt });
+      } else {
+        const ticket = input.toolServer!.ticket!(turnId, "fix-1");
+        await mcp.callTool({
+          name: "replace_memory",
+          arguments: { ...fix, [ENGINE_TICKET_ARGUMENT]: ticket },
+        });
+      }
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      // Named by a title that is not its own: only its work item finds it.
+      const ref = { turnId, itemId: "fix-1", title: "Something else." };
+      await vi.waitFor(() =>
+        expect(memoryChange(place, "ada", ref)).toMatchObject({
+          text: "Tunes the piano on Friday.",
+          state: "done",
+        }),
+      );
+    }
+  });
+
+  it("#3736: a correction that keeps an item's words but gives it another link or marks is a change its answer, receipt and Undo all agree on", async () => {
+    const saved = "- [Route](https://example.com/first)\n";
+    const cases = [
+      {
+        text: "[Route](https://example.com/second)",
+        file: "- [Route](https://example.com/second)\n",
+        answer: "Replaced in your memory: “Route” now reads “[Route](https://example.com/second)”",
+      },
+      {
+        text: "**Route**",
+        file: "- **Route**\n",
+        answer: "Replaced in your memory: “Route” now reads “**Route**”",
+      },
+      // The item's words alone say nothing new: the file stays as it was.
+      { text: "Route", file: saved, answer: "Already says that in your memory: Route" },
+    ];
+    for (const [at, { text, file, answer }] of cases.entries()) {
+      const e = await engine();
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: "[Route](https://example.com/first)" });
+      const memory = join(e.root, "ada", "MEMORY.md");
+      expect(readFileSync(memory, "utf8")).toBe(saved);
+      const itemId = `fix-${at}`;
+      report({ id: itemId, status: "running", title: "clawtrate: replace_memory" });
+      const result = await mcp.callTool({
+        name: "replace_memory",
+        arguments: {
+          scope: "bot",
+          item: "Route",
+          text,
+          [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, itemId),
+        },
+      });
+      expect((result.content as { text: string }[])[0]?.text).toBe(answer);
+      expect(readFileSync(memory, "utf8")).toBe(file);
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      const ref = { turnId, itemId, title: "Route" };
+      if (file === saved) {
+        expect(() => memoryChange(place, "ada", ref)).toThrow(
+          "that change is no longer in the archive",
+        );
+        continue;
+      }
+      expect(memoryChange(place, "ada", ref)).toMatchObject({
+        was: { text: "Route" },
+        text: "Route",
+        state: "done",
+        current: "Route",
+      });
+      revert(place, "ada", ref, Date.now());
+      expect(readFileSync(memory, "utf8")).toBe(saved);
+      expect(memoryChange(place, "ada", ref)).toMatchObject({ state: "undone", current: "Route" });
+    }
+  });
+  it("#3736: a correction whose write a later one replaced reads changed even once the item reads as it wrote it, and only the latest Undo works", async () => {
+    const one = "[Route](https://example.com/one)";
+    const two = "[Route](https://example.com/two)";
+    const three = "[Route](https://example.com/three)";
+    for (const away of [three, "**Route**"]) {
+      const e = await engine();
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: one });
+      const memory = join(e.root, "ada", "MEMORY.md");
+      const fix = async (itemId: string, text: string) => {
+        report({ id: itemId, status: "running", title: "clawtrate: replace_memory" });
+        await mcp.callTool({
+          name: "replace_memory",
+          arguments: {
+            scope: "bot",
+            item: "Route",
+            text,
+            [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, itemId),
+          },
+        });
+        return { turnId, itemId, title: "Route" };
+      };
+      // Away and back to what the first wrote: the same bytes, by the same saved item.
+      const first = await fix("fix-first", two);
+      await fix("fix-away", away);
+      const last = await fix("fix-back", two);
+      expect(readFileSync(memory, "utf8")).toBe(`- ${two}\n`);
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      expect(memoryChange(place, "ada", first)).toMatchObject({
+        state: "changed",
+        current: "Route",
+      });
+      expect(() => revert(place, "ada", first, Date.now())).toThrow(
+        "that memory changed since: it now says “Route”, so nothing was put back",
+      );
+      expect(readFileSync(memory, "utf8")).toBe(`- ${two}\n`);
+      expect(memoryChange(place, "ada", last)).toMatchObject({
+        state: "done",
+        differs: away === three ? "link" : "both",
+      });
+      revert(place, "ada", last, Date.now());
+      expect(readFileSync(memory, "utf8")).toBe(`- ${away}\n`);
+      expect(memoryChange(place, "ada", last)).toMatchObject({ state: "undone" });
+      expect(memoryChange(place, "ada", first)).toMatchObject({ state: "changed" });
+    }
   });
 });

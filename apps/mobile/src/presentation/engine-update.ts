@@ -9,7 +9,10 @@ export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
 export const restartingOn = (computer: string) => `${atStart(computer)} is restarting Clawtrate…`;
 export const UPDATE_COMMAND = "clawtrate-engine update";
 
-export type UpdatePress = { type: "updateEngine"; now?: true } | { type: "dismissEngineUpdate" };
+export type UpdatePress =
+  | { type: "checkEngineUpdate" }
+  | { type: "updateEngine"; now?: true }
+  | { type: "dismissEngineUpdate" };
 export type UpdateButton = { id: string; label: string; press: UpdatePress };
 
 export type UpdateView = {
@@ -24,6 +27,11 @@ export type UpdateView = {
   busy?: true;
 };
 
+const CHECK: UpdateButton = {
+  id: "engine-update-check",
+  label: "Check again",
+  press: { type: "checkEngineUpdate" },
+};
 const AGAIN: UpdateButton = {
   id: "engine-update-again",
   label: "Try again",
@@ -112,7 +120,7 @@ export const workingBots = ({ bots, tasksByBot }: Pick<ClawtrateState, "bots" | 
     )
     .map((bot) => bot.name);
 
-/** Whether an update was asked for: only that says why it failed, never a check alone. */
+/** A check must never offer to retry an installation. */
 export function updateAsked(update: EngineUpdateState | undefined) {
   if (update?.phase === "failed" || update?.phase === "current") return update.asked === true;
   return update !== undefined && update.phase !== "checking" && update.phase !== "available";
@@ -136,19 +144,14 @@ const named = ([first, second, ...rest]: string[]) =>
       ? `${first} and ${second}`
       : `${first}, ${second} and ${rest.length} more`;
 
-/**
- * What the sheet says and offers in `update`'s phase, or null while there is nothing to say: a
- * check under way, or a check that found the engine on the newest release. `computer` is the
- * machine's name and `working` the bots at work.
- */
 export function updateView(
   update: EngineUpdateState,
   { computer, working }: { computer: string; working: string[] },
-): UpdateView | null {
+): UpdateView {
   const one = working.length === 1;
   switch (update.phase) {
     case "checking":
-      return null;
+      return { title: `Checking for updates on ${computer}…`, busy: true, secondary: [] };
     case "current":
       return update.asked
         ? {
@@ -156,7 +159,12 @@ export function updateView(
             line: "A newer one isn't out yet.",
             secondary: [],
           }
-        : null;
+        : {
+            title: `Clawtrate on ${computer} is up to date.`,
+            line: `Version ${update.current}`,
+            primary: CHECK,
+            secondary: [],
+          };
     case "available": {
       const title = `Clawtrate ${update.newest} is available for ${computer}`;
       if (working.length === 0)
@@ -205,6 +213,13 @@ export function updateView(
       };
     case "failed": {
       const { line, then } = FAILURES[update.reason];
+      if (!update.asked)
+        return {
+          title: `Couldn't check for updates on ${computer}.`,
+          ...(update.reason !== "failed" && { line: line(computer) }),
+          ...(then === "again" && { primary: CHECK }),
+          secondary: [],
+        };
       return {
         title: `Couldn't update Clawtrate on ${computer}.`,
         line: line(computer),

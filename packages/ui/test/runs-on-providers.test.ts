@@ -197,7 +197,6 @@ const tab = (state: ClawtrateState, bot: Bot) =>
       tasks: [],
       transcripts: {},
       connection,
-      info,
       visible: true,
       announce: () => {},
       task: null,

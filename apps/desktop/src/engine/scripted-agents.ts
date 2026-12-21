@@ -45,6 +45,8 @@ export const SCRIPTED_TOOLS = [
 
 /** What a bot says once it has forgotten something about the person. */
 export const FORGOTTEN = "I've let that go.";
+/** What a bot says once a call of `replace_memory` has ended, whatever it changed. */
+export const CORRECTED = "I've noted the correction.";
 /** The needs-you row of a brief written from the questions waiting, which lets the person answer the first. */
 export const BRIEF_QUESTION_ROW = "A bot asks which bed to water.";
 /** What a steered bot that narrates says after each of its two commands. */
@@ -88,6 +90,30 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
     return [
       { type: "tool", id: "forget", tool: "forget", input: { scope: "personal", item: forgetMe } },
       { type: "say", pieces: [FORGOTTEN] },
+    ];
+  // "remember for you: <words>": the words saved to the bot's own memory, then a line.
+  const forYou = /^remember for you: (.+)$/i.exec(text)?.[1];
+  if (forYou)
+    return [
+      { type: "tool", id: "remember", tool: "remember", input: { scope: "bot", text: forYou } },
+      { type: "say", pieces: [REMEMBERED] },
+    ];
+  // "correct about me: <was> => <now>", or "correct for you: …": the item that reads <was>
+  // replaced in place with `replace_memory`, in the profile or the bot's own memory, then a line.
+  const correct = /^correct (about me|for you): (.+?) => (.+)$/i.exec(text);
+  if (correct)
+    return [
+      {
+        type: "tool",
+        id: "replace-memory",
+        tool: "replace_memory",
+        input: {
+          scope: correct[1]!.toLowerCase() === "about me" ? "personal" : "bot",
+          item: correct[2],
+          text: correct[3],
+        },
+      },
+      { type: "say", pieces: [CORRECTED] },
     ];
   // "write this morning's brief from its sources": a brief routine's run that publishes one
   // overnight row citing the first reply its list hands it, the reply's id as the list gives it.

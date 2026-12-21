@@ -18,8 +18,9 @@ import {
 } from "@clawtrate/core";
 import { createEngineSession } from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
+import { act, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
 import { onTestFinished } from "vitest";
+import { mount } from "./render.ts";
 import {
   bot as makeBot,
   engine,
@@ -280,16 +281,10 @@ export async function drawAppearing(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(Live)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      tree(options.dark ? "dark" : "light"),
-      options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
-    );
-  });
-  onTestFinished(async () => {
-    await act(async () => renderer.unmount());
-  });
+  const renderer = await mount(
+    tree(options.dark ? "dark" : "light"),
+    options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
+  );
   return {
     renderer,
     appearance: (scheme) => act(async () => renderer.update(tree(scheme))),

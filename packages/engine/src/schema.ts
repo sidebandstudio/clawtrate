@@ -1194,6 +1194,61 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // Keep line_json empty for missed runs. A reader that sees an unfamiliar line hides its text.
     sql: "ALTER TABLE messages ADD COLUMN missed_run_json TEXT;",
   },
+  {
+    version: 71,
+    // Allow busy as in 35. Dropping turns now cascades to its attempts even with deferred keys.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE attempts_old AS SELECT * FROM turn_attempts;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'busy', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT,
+        works_on TEXT,
+        recovery_json TEXT
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO turn_attempts SELECT * FROM attempts_old;
+      DROP TABLE attempts_old;
+    `,
+  },
+  {
+    version: 72,
+    // The sequence of the `grant.changed` that set each grant. A bot's use of it is current only
+    // when it was set after the bot's last relevant change. A grant from before carries 0.
+    sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
+  },
+  {
+    version: 73,
+    // The line a make says once its bot's creation settles: that it was made, or that it could
+    // not be. A make from before has its line already.
+    sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
+  },
+  {
+    version: 74,
+    // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
+    sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

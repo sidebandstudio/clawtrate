@@ -182,6 +182,8 @@ test.describe("sending", () => {
     await page.keyboard.press("Enter");
     await expect.poll(sent).toEqual(["First words", "Second words"]);
     await expect(field(page)).toHaveValue("");
+    // The draft went: the notice that it was still in the composer goes with it.
+    await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 
   test("F-074: Enter while a file is still being added leaves the draft with an explicit notice", async ({
@@ -228,6 +230,7 @@ test.describe("sending", () => {
     await field(page).focus();
     await page.keyboard.press("Enter");
     await expect.poll(sent).toEqual(["With the notes"]);
+    await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 
   test("F-073: a refused send gives its words and files back, ahead of anything typed since", async ({
@@ -1000,7 +1003,28 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply the gateway reported complete is never called Incomplete when the run then fails", async ({
+  test("#3080: while the reply is written the line says Writing and the dots pulse; under reduced motion they hold still", async ({
+    page,
+  }) => {
+    await open(page, "run-streaming");
+    const phrase = page.getByTestId("status-phrase");
+    await expect(phrase).toHaveText("Writing");
+    await expect(page.locator(".status-line")).toHaveAccessibleName("Otto, thinking: Writing.");
+    const motion = () =>
+      page
+        .getByTestId("reply-writing")
+        .locator("i")
+        .evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).animationName));
+    expect(await motion()).toEqual(["breathe", "breathe", "breathe"]);
+    await setRun(page, { textComplete: true });
+    await expect(phrase).toHaveText("Thinking");
+
+    await open(page, "run-streaming", "&motion=reduce");
+    await expect(phrase).toHaveText("Writing");
+    expect(await motion()).toEqual(["none", "none", "none"]);
+  });
+
+  test("F-433: a reply the gateway reported complete is never captioned Couldn't finish when the run then fails", async ({
     page,
   }) => {
     await open(page, "run-streaming");
@@ -1014,7 +1038,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Incomplete, a stop's ends in its note alone", async ({
+  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Couldn't finish, a stop's ends in its note alone", async ({
     page,
   }) => {
     for (const [scene, incomplete, stopNote] of [
@@ -1112,6 +1136,65 @@ test.describe("Stop", () => {
     expect(await stopsSent(page)).toBe(0);
     await expect(field(page)).toHaveValue("Then send me a summary");
     await field(page).fill("");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape in the field closes the Sort bots menu left open in the rail, focus stays in the field, and the next Escape stops", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: a menu left open in a rail the window narrowed out of sight doesn't keep Escape from stopping", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await page.setViewportSize({ width: 620, height: 720 });
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toBeHidden();
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape in the field closes the Model or Effort menu left open in the docked Work pane, then stops", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=run-working&${OTTO_DISK}&access=admin&panel=open&tab=settings`,
+      "light",
+    );
+    for (const [select, name] of [
+      ["model-select", "Model"],
+      ["effort-select", "How hard it thinks"],
+    ] as const) {
+      await page.getByTestId(select).click();
+      const menu = page.getByRole("menu", { name });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+i");
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(field(page)).toBeFocused();
+      expect(await stopsSent(page)).toBe(0);
+    }
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1884,12 +1967,6 @@ test.describe("access", () => {
     await expect(page.getByRole("region", { name: "Access" })).toContainText(
       "Waiting for the gateway's owner.",
     );
-  });
-
-  test("a host pinned to the read tier never offers to ask for access", async ({ page }) => {
-    await open(page, "access-pinned");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText("Read-only.");
-    await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
   });
 });
 

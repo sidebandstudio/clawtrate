@@ -41,13 +41,11 @@ describe("the words", () => {
 });
 
 describe("who may change bots", () => {
-  it("is a connected admin on a host that writes", () => {
+  it("is a connected admin", () => {
     const admin = { status: "connected", canAdmin: true } as const;
-    expect(canChangeBots(admin, false)).toBe(true);
-    expect(canChangeBots(admin, undefined)).toBe(true);
-    expect(canChangeBots(admin, true)).toBe(false);
-    expect(canChangeBots({ ...admin, canAdmin: false }, false)).toBe(false);
-    expect(canChangeBots({ ...admin, status: "reconnecting" }, false)).toBe(false);
+    expect(canChangeBots(admin)).toBe(true);
+    expect(canChangeBots({ ...admin, canAdmin: false })).toBe(false);
+    expect(canChangeBots({ ...admin, status: "reconnecting" })).toBe(false);
   });
 });
 

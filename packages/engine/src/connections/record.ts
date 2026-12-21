@@ -64,8 +64,25 @@ export class NewConnection extends ConnectionPerson {
   readonly connectionId = randomUUID();
 }
 
+/** Why a bot may not use a capability on an account now, or "allow" when it may. */
+export type GrantUse =
+  | "allow"
+  | "ask"
+  | "off"
+  | "stale"
+  | "unconfirmed"
+  | "disconnected"
+  | "missing-scope";
+
 export interface ConnectionView {
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
+  /** Read at the moment of use. A sign-in alone is never a grant. */
+  grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
+  /**
+   * Which grant this is: the sequence that set it, or null with none. A grant turned off and on
+   * again, or set again after the account was reconnected, is another grant.
+   */
+  grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   connection(id: string): ShellConnection | undefined;
   connectionReport(id: string): number | undefined;
   connectionBySubject(key: string): { id: string; reported: number } | undefined;
@@ -111,6 +128,33 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       WHERE c.id = ? AND b.id = ? AND ? BETWEEN MAX(c.revision, b.bot_sequence, b.grant_since)
       AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
       .get(connectionId, botId, reviewed) !== undefined,
+  // The bot's half of the owner's window: a grant set before the bot's last relevant change is
+  // stale. The account's revision moves with every grant edit on it, so it cannot judge one grant.
+  grantUse: (connectionId, botId, capability) => {
+    const account = db
+      .prepare("SELECT state, scopes_json, subject_key FROM connections WHERE id = ?")
+      .get(connectionId);
+    if (!account || account.state !== "connected") return "disconnected";
+    if (account.subject_key === null) return "unconfirmed";
+    const scopes = JSON.parse(String(account.scopes_json)) as ConnectionScope[];
+    if (!scopes.includes(required[capability])) return "missing-scope";
+    const grant = db
+      .prepare(`SELECT g.mode, g.since >= MAX(b.bot_sequence, b.grant_since) AS current
+      FROM connection_grants g JOIN bots b ON b.id = g.bot_id
+      WHERE g.connection_id = ? AND g.bot_id = ? AND g.capability = ?`)
+      .get(connectionId, botId, capability);
+    if (!grant) return "off";
+    if (grant.current !== 1) return "stale";
+    return grant.mode === "allow" ? "allow" : "ask";
+  },
+  grantSince: (connectionId, botId, capability) => {
+    const row = db
+      .prepare(
+        "SELECT since FROM connection_grants WHERE connection_id = ? AND bot_id = ? AND capability = ?",
+      )
+      .get(connectionId, botId, capability);
+    return row ? Number(row.since) : null;
+  },
   connection: (id) => shellConnections(db, id)[0],
   connectionReport: (id) => {
     const row = db.prepare("SELECT reported FROM connections WHERE id = ?").get(id);
@@ -295,11 +339,17 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
       return;
     }
     const insert =
-      "INSERT INTO connection_grants (connection_id, bot_id, capability, mode) VALUES (?, ?, ?, ?)";
+      "INSERT INTO connection_grants (connection_id, bot_id, capability, mode, since) VALUES (?, ?, ?, ?, ?)";
     if (capability === "send")
-      db.prepare(`${insert} ON CONFLICT DO NOTHING`).run(connectionId, botId, "draft", "ask");
+      db.prepare(`${insert} ON CONFLICT DO NOTHING`).run(
+        connectionId,
+        botId,
+        "draft",
+        "ask",
+        sequence,
+      );
     db.prepare(
-      `${insert} ON CONFLICT (connection_id, bot_id, capability) DO UPDATE SET mode = excluded.mode`,
-    ).run(connectionId, botId, capability, mode);
+      `${insert} ON CONFLICT (connection_id, bot_id, capability) DO UPDATE SET mode = excluded.mode, since = excluded.since`,
+    ).run(connectionId, botId, capability, mode, sequence);
   },
 };

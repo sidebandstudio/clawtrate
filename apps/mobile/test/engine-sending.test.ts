@@ -9,9 +9,10 @@
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
-import type { ReactElement } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactElement } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
@@ -96,15 +97,12 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 beforeEach(() => {
   native.sheets = [];
   vi.mocked(impactAsync).mockClear();
   vi.mocked(notificationAsync).mockClear();
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
@@ -263,12 +261,14 @@ describe("your message on its way to the engine", () => {
 
   it("refused, gives the words, files and links back ahead of a draft typed since", async () => {
     const { chat, renderer, runtime, draft, send } = await drawn([[]]);
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Roof",
-    });
-    runtime.drafts.set(draft(), "", null, [other]);
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Roof",
+      }),
+    );
+    await act(async () => runtime.drafts.set(draft(), "", null, [other]));
     await act(async () =>
       one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
     );
@@ -324,13 +324,15 @@ describe("your message on its way to the engine", () => {
       [[{ type: "say", pieces: ["Looking at them."] }, PAUSE], []],
       { agent: { clock: pace.clock, capabilities: { canSteer } } },
     );
-    await chat.session.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: "Clean the gutters",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Clean the gutters",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => all(renderer, "turn-bot").length === 1);
     chat.held.hold(answersAndEvents);
     await send(NEXT);
@@ -347,13 +349,15 @@ describe("your message on its way to the engine", () => {
       [{ type: "ask", id: "bed", kind: "question", prompt: "Which bed?" }],
       [],
     ]);
-    await chat.session.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: "Plant the seeds",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Plant the seeds",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => all(renderer, "question-card").length === 1);
     chat.held.hold(answersAndEvents);
     // Sent from the session: a press of Send while the card waits answers it (F-067).
@@ -400,7 +404,7 @@ describe("your message on its way to the engine", () => {
       const { chat, renderer, runtime, draft } = await drawn([[]]);
       const made = where === "the new task";
       // Made first, only the message's answers are lost; with a link, one task.create's are.
-      if (!made) runtime.drafts.set(draft(), "", null, [chat.key]);
+      if (!made) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
       const ids = () => new Set(sendIds(chat).map((frame) => frame.id));
       chat.held.hold((frame) =>
         made

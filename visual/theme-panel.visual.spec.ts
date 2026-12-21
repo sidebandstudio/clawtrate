@@ -1202,7 +1202,7 @@ for (const mode of ["dark", "light"] as const) {
       });
     }
 
-    test("#3438: only Bot messages gives a disabled button its own label, role edits keep Muted text", async ({
+    test("#3438 #3447: edited themes keep disabled button labels readable while untouched themes keep Muted text", async ({
       page,
     }) => {
       await openFixture(page, SCENE, mode);
@@ -1232,17 +1232,101 @@ for (const mode of ["dark", "light"] as const) {
         // The browser can round a half channel either way when resolving color-mix.
         for (const channel of ["r", "g", "b"] as const)
           expect(Math.abs(fill[channel] - expected[channel]), name).toBeLessThanOrEqual(1);
-        if (name === "Bot messages") {
-          expect(painted.label).toBe(painted.dedicated);
-          expect(contrastOf(painted.label, painted.fill)).toBeGreaterThanOrEqual(4.5);
+        if (name === "Cards and menus") {
+          expect(painted.dedicated, `${name} ${color}`).toBe("");
+          expect(painted.label, `${name} ${color}`).toBe(painted.muted);
         } else {
-          expect(painted.dedicated, name).toBe("");
-          expect(painted.label, name).toBe(painted.muted);
+          expect(
+            contrastOf(painted.label, painted.fill),
+            `${name} ${color}`,
+          ).toBeGreaterThanOrEqual(4.5);
+          const needsLift =
+            name === "Bot messages" ||
+            contrastOf(painted.muted, mix(painted.bubble, painted.text, 0.1)) < 4.5;
+          if (needsLift) {
+            expect(painted.label, `${name} ${color}`).toBe(painted.dedicated);
+          } else {
+            expect(painted.dedicated, `${name} ${color}`).toBe("");
+            expect(painted.label, `${name} ${color}`).toBe(painted.muted);
+          }
         }
         await reset.click();
         await expect.poll(() => disabledButton(editor)).toEqual(before);
       }
     });
+
+    if (mode === "dark") {
+      test("#3447: editing Background or Text keeps a standard button readable at rest, hovered and disabled", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          "scene=load-failed&bot=otto&task=agent:otto:dns-blocklist&panel=closed",
+          mode,
+        );
+        await shortcut(page);
+        const editor = panel(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        const button = page.getByRole("button", { name: "Try again" });
+        await expect(button).toBeVisible();
+        const readButton = (disabled = false) =>
+          button.evaluate((element: HTMLButtonElement, isDisabled: boolean) => {
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            const hex = (color: string) => {
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+              return (
+                "#" +
+                Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (c) =>
+                  c.toString(16).padStart(2, "0"),
+                ).join("")
+              );
+            };
+            const was = element.disabled;
+            if (isDisabled) element.disabled = true;
+            try {
+              const style = getComputedStyle(element);
+              return {
+                label: hex(style.color),
+                fill: hex(style.backgroundColor),
+                hover: element.matches(":hover"),
+              };
+            } finally {
+              element.disabled = was;
+            }
+          }, disabled);
+        for (const [name, color] of [
+          ["Background", "#ffffff"],
+          ["Text", "#000000"],
+          ["Text", "#ffffff"],
+        ] as const) {
+          await editor.getByRole("searchbox").fill(name);
+          await editor.getByLabel(name + " color", { exact: true }).fill(color);
+          const reset = editor.getByRole("button", { name: "Reset " + name, exact: true });
+          await expect(editor.getByText(/^Set here/)).toHaveCount(1);
+          await page.mouse.move(0, 0);
+          const rest = await readButton();
+          expect(rest.hover).toBe(false);
+          expect(contrastOf(rest.label, rest.fill), `${name} ${color} rest`).toBeGreaterThanOrEqual(
+            4.5,
+          );
+          await button.hover();
+          const hovered = await readButton();
+          expect(hovered.hover).toBe(true);
+          expect(
+            contrastOf(hovered.label, hovered.fill),
+            `${name} ${color} hover`,
+          ).toBeGreaterThanOrEqual(4.5);
+          const disabled = await readButton(true);
+          expect(
+            contrastOf(disabled.label, disabled.fill),
+            `${name} ${color} disabled`,
+          ).toBeGreaterThanOrEqual(4.5);
+          await reset.click();
+        }
+      });
+    }
   });
 }
 

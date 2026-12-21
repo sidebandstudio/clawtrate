@@ -110,7 +110,6 @@ vi.mock("../src/host/runtime.ts", async () => {
   // The engine's state as it is at start, as the real client's is.
   const { initialState } = await import("@clawtrate/core");
   return {
-    readDevConnection: () => null,
     selectInstance: () => undefined,
     startHostRuntime: async () => ({
       client: {

@@ -20,15 +20,18 @@ type Instance = {
   children: (Instance | string)[];
   findAll(test: (node: Instance) => boolean): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown; update(element: unknown): void };
+type Renderer = {
+  root: Instance;
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
@@ -114,14 +117,14 @@ const element = (phoneAsk: number, active = true) =>
 let shown: Renderer;
 const mount = async (at: ConnectionState) => {
   connection = at;
-  await act(() => {
+  await act(async () => {
     shown = create(element(0));
   });
 };
 /** Settings after `phoneAsk` presses of Your iPhone, on `at` (unchanged if not given). */
 const press = async (phoneAsk: number, at: ConnectionState = connection, active = true) => {
   connection = at;
-  await act(() => shown.update(element(phoneAsk, active)));
+  await act(async () => shown.update(element(phoneAsk, active)));
 };
 const text = () => JSON.stringify(shown.toJSON());
 const textOf = (node: Instance | string): string =>
@@ -129,7 +132,8 @@ const textOf = (node: Instance | string): string =>
 const button = (label: string) =>
   shown.root.findAll((node) => node.type === "button" && textOf(node).includes(label))[0]!;
 
-afterEach(() => {
+afterEach(async () => {
+  await act(() => shown?.unmount());
   asks = [];
   sent = [];
 });
@@ -142,7 +146,7 @@ describe("#3737: Your iPhone makes a code only from a row offering Make a code",
     await press(2);
     await act(() => (button("Make a code").props.onClick as () => void)());
     expect(codes()).toHaveLength(1);
-    await act(() => codes()[0]!.answer({ kind: "failed" }));
+    await act(async () => codes()[0]!.answer({ kind: "failed" }));
     await press(3);
     expect(codes()).toHaveLength(2);
   });
@@ -165,7 +169,7 @@ describe("#3737: Your iPhone makes a code only from a row offering Make a code",
     async (stopped, label) => {
       await mount(onBox());
       await press(1);
-      await act(() => codes()[0]!.answer(stopped));
+      await act(async () => codes()[0]!.answer(stopped));
       expect(button(label)).toBeDefined();
       await press(2);
       expect(codes()).toHaveLength(1);

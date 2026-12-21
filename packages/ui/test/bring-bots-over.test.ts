@@ -321,6 +321,11 @@ describe("what came over", () => {
       expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);
+    // An older line a correction here replaced is kept out on purpose, not left behind (#3736).
+    expect(leftGroups({ memoryCorrected: 2, filesKept: 1 }, "hermes")).toEqual({
+      groups: [],
+      total: 0,
+    });
   });
 });
 

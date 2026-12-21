@@ -8,7 +8,7 @@
 // conversation holds both for the part it has loaded. Pictures are left out
 // here: they open in the picture viewer, from the conversation.
 
-import { MAX_HANDED_FILES, type FileReaderContext } from "./files.ts";
+import { MAX_HANDED_FILES } from "./files.ts";
 import type { ChatDocument } from "./types.ts";
 import { cleanFileName } from "./file-names.ts";
 
@@ -77,13 +77,4 @@ export function handedFileList(answer: unknown, maxChars?: number): HandedFileLi
     files.push(entry);
   }
   return { files, total: newest.length };
-}
-
-/** The task's handed-over files, read fresh from the gateway. */
-export async function listHandedFiles(
-  ctx: FileReaderContext,
-  key: string,
-): Promise<HandedFileList> {
-  const answer = await ctx.request("artifacts.list", { sessionKey: key, messageRole: "assistant" });
-  return handedFileList(answer, ctx.maxChars);
 }

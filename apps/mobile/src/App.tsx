@@ -363,6 +363,7 @@ function Screens({
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsComputer = useRef<Runtime | null>(null);
   // Held here, not in Home: folding the Duo swaps Home's screen, and the sheet stays open.
   const [duplicating, setDuplicating] = useState<Bot | null>(
     destination?.name === "duplicate" ? destination.bot : null,
@@ -399,6 +400,10 @@ function Screens({
       nav.resetRoot({ ...now!, routes, index: routes.length - 1 });
   };
   const goTo = (route: Route) => jump(nav, route, split, client.store.get());
+  const openFromSettings = (computer: Runtime, route: Route) => {
+    if (computer === runtime) goTo(route);
+    else visitMachine(computer, route);
+  };
   /** Opens a screen from the list: on the open Duo, in the chat pane in place of what it showed. */
   const open = (route: Route & Visit) => {
     if (!split) return push(route);
@@ -407,21 +412,24 @@ function Screens({
     const root = forPosture((nav.getRootState()?.routes ?? []) as StackRoute[], true)[0]!;
     nav.resetRoot({ index: 1, routes: [root, { name: route.name, params: route }] });
   };
-  const navigateLeft = (action: LeftPage | "back" | "home") => {
-    const now = leftNav.isReady() ? leftNav.getRootState() : undefined;
-    if (!now) return;
-    if (action === "back" || action === "home") {
-      if (now.index > 0)
-        leftNav.dispatch(action === "home" ? StackActions.popToTop() : StackActions.pop());
-      return;
-    }
-    // More stays available on the right. Choosing the same page again returns to it.
-    leftNav.dispatch(
-      now.routes.some((route) => route.name === action.name)
-        ? StackActions.popTo(action.name, action)
-        : StackActions.push(action.name, action),
-    );
-  };
+  const navigateLeft = useCallback(
+    (action: LeftPage | "back" | "home") => {
+      const now = leftNav.isReady() ? leftNav.getRootState() : undefined;
+      if (!now) return;
+      if (action === "back" || action === "home") {
+        if (now.index > 0)
+          leftNav.dispatch(action === "home" ? StackActions.popToTop() : StackActions.pop());
+        return;
+      }
+      // More stays available on the right. Choosing the same page again returns to it.
+      leftNav.dispatch(
+        now.routes.some((route) => route.name === action.name)
+          ? StackActions.popTo(action.name, action)
+          : StackActions.push(action.name, action),
+      );
+    },
+    [leftNav],
+  );
   const pushLeft = (page: LeftPage) => {
     setListHidden(false);
     setPaneSearching(false);
@@ -488,7 +496,7 @@ function Screens({
     const next = { index: routes.length - 1, routes };
     if (nav.isReady()) nav.resetRoot(next);
     else kept.current = next as PartialState<NavigationState>;
-  }, [split, duo, nav, client, visits]);
+  }, [split, duo, nav, client, visits, navigateLeft]);
 
   // A made line's Open hands its ask here, as the desktop's shell takes it: the new bot's main
   // conversation opens on it, as `openBot` opens one.
@@ -1674,12 +1682,13 @@ function Screens({
               // seen all the same. Taken away by anything else, it is not.
               listeners={({ route }) => ({
                 beforeRemove: ({ data: { action } }) => {
+                  const computer = settingsComputer.current ?? runtime;
                   if (
                     action.type === "POP" &&
                     action.source === route.key &&
-                    updateEnded(client.store.get().engineUpdate)
+                    updateEnded(computer.client.store.get().engineUpdate)
                   )
-                    void send({ type: "dismissEngineUpdate" }).catch(() => {});
+                    void computer.send({ type: "dismissEngineUpdate" }).catch(() => {});
                 },
               })}
             >
@@ -1688,6 +1697,7 @@ function Screens({
                   () => (
                     <Settings
                       onStack
+                      stackComputer={settingsComputer}
                       onAddMachine={addMachine}
                       appearance={appearance}
                       state={state}
@@ -1695,7 +1705,7 @@ function Screens({
                       visible
                       layout={panes(shape)}
                       onClose={() => navigation.goBack()}
-                      onOpenBot={(botId) => goTo(mainRoute(state, botId))}
+                      onOpen={openFromSettings}
                     />
                   ),
                   navigation,
@@ -1777,7 +1787,7 @@ function Screens({
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onOpenBot={(botId) => goTo(mainRoute(state, botId))}
+          onOpen={openFromSettings}
         />
       )}
       {duplicating && (

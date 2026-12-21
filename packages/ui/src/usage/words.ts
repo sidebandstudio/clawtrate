@@ -23,6 +23,7 @@ import {
   type UsageReport,
   type UsageSources,
   type UsageState,
+  type WorkCounts,
 } from "@clawtrate/core";
 import { subscriptionGroups, subscriptionName } from "../bots/runs-on-words.ts";
 import { clock, ENGINE_AGENT_NAMES, PLAN_SERVICES } from "../bots/words.ts";
@@ -534,4 +535,147 @@ export function budgetFailure(op: "set" | "remove", message: string): string {
 /** A meter's tone: a warning's from 80 percent, at 100 percent and past it too, never a stop's. */
 export function meterTone(used: number, limit: number): "warn" | undefined {
   return limit > 0 && Math.floor((used / limit) * 100) >= 80 ? "warn" : undefined;
+}
+
+/**
+ * A limit read longer ago than this is too old to go by: said so, with no figure. So is one whose
+ * shown reset has passed, whichever comes first.
+ */
+export const LIMIT_STALE_MS = 6 * 3_600_000;
+
+/** When a figure was read: "8:22 PM" the same day, else "Dec 18, 8:22 PM". */
+export function readWhen(at: number, now: number): string {
+  const day = new Date(at);
+  return day.toDateString() === new Date(now).toDateString()
+    ? clock(at)
+    : `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock(at)}`;
+}
+
+/**
+ * What a plan's card says on the engine: its figures with when they were read, or, with no figure,
+ * why there is none: the computer out of reach, signed out, its program not there, nothing ever
+ * reported, or a reading too old to go by.
+ */
+export type PlanState =
+  | { kind: "shown"; card: NonNullable<ReturnType<typeof planCard>>; read: string | null }
+  | { kind: "offline" | "signed-out" | "not-installed" | "missing" | "stale"; line: string };
+
+export function planState({
+  name,
+  provider,
+  status,
+  windows,
+  online,
+  machine,
+  now,
+}: {
+  name: string;
+  provider: string;
+  /** The account's status: `missing` or `expired` signed out, `not-found` no program. */
+  status: string | null;
+  windows: readonly LimitWindow[];
+  online: boolean;
+  machine: string;
+  now: number;
+}): PlanState {
+  const service = PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider;
+  const times = windows.flatMap((each) => (each.readAt === undefined ? [] : [each.readAt]));
+  const last = times.length === 0 ? null : readWhen(Math.max(...times), now);
+  if (!online)
+    return {
+      kind: "offline",
+      line: `Can't reach ${machine}, so no limits are shown now.${last ? ` Last read ${last}.` : ""}`,
+    };
+  if (status === "missing" || status === "expired")
+    return { kind: "signed-out", line: `Signed out of ${service}, so its limits can't be read.` };
+  if (status === "not-found")
+    return {
+      kind: "not-installed",
+      line: `${ENGINE_AGENT_NAMES[provider] ?? service} isn't on ${machine}, so its limits can't be read.`,
+    };
+  if (windows.length === 0) return { kind: "missing", line: noPlanLimits(provider) };
+  const card = planCard(name, windows, now);
+  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  const oldest = Math.min(...live.map((each) => each.readAt ?? now));
+  // The figure the card leads with is the most used: once its reset has passed, it is no longer
+  // the plan's, and no other window stands in for it. So is a reading older than the limit.
+  const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  const reset = card === null || (most.resetAt !== null && most.resetAt <= now);
+  const tooOld = live.filter(
+    (each) => each.readAt !== undefined && now - each.readAt > LIMIT_STALE_MS,
+  );
+  // The reading that makes it stale is the one the line names: the leading window's whose reset
+  // passed, else the oldest of those read too long ago. A fresher window beside it is never it.
+  const cause = reset
+    ? most
+    : tooOld.reduce<LimitWindow | null>(
+        (a, b) => (a === null || (b.readAt ?? 0) < (a.readAt ?? 0) ? b : a),
+        null,
+      );
+  if (card === null || cause !== null) {
+    const read = (cause ?? most).readAt;
+    return {
+      kind: "stale",
+      line: `${read === undefined ? "Its last reading is too old to go by." : `Last read ${readWhen(read, now)}, too long ago to go by.`} It's read again when a bot next runs on this plan.`,
+    };
+  }
+  return {
+    kind: "shown",
+    card,
+    read: live.some((each) => each.readAt !== undefined) ? `Read ${readWhen(oldest, now)}` : null,
+  };
+}
+
+/** The runs counted, apart from the limits: the last week's, from the engine's own record. */
+export const RUNS_HEADING = "Recorded runs";
+export const RUNS_DAYS = 7;
+export const runsTotal = (runs: number): string =>
+  `${full(runs)} ${runs === 1 ? "run" : "runs"} in the last ${RUNS_DAYS} days`;
+export const RUNS_NOTE =
+  "Counted from this computer's own record. A count says how much work ran, never how much of a plan a bot used.";
+export const RUNS_LOADING = "Counting the runs…";
+export const RUNS_NONE = `No runs in the last ${RUNS_DAYS} days.`;
+export const runsFailed = (machine: string): string => `Couldn't count the runs on ${machine}.`;
+export const runsOffline = (machine: string): string =>
+  `Can't reach ${machine}, so the runs can't be counted now.`;
+
+export type RunGrouping = "bot" | "routine" | "source";
+export const RUN_GROUPINGS: Array<[RunGrouping, string]> = [
+  ["bot", "Bot"],
+  ["routine", "Routine"],
+  ["source", "Source"],
+];
+const RUN_SOURCE_NAMES: Record<WorkCounts["rows"][number]["source"], string> = {
+  person: "Your messages",
+  routine: "Routines",
+  bot: "Messages from other bots",
+  other: "Other work",
+};
+
+/**
+ * The counted runs summed by one grouping, the most first: each bot by its name, each routine by
+ * its name (work no routine started together), or each source.
+ */
+export function groupRuns(
+  rows: WorkCounts["rows"],
+  by: RunGrouping,
+  names: { bot: (id: string) => string | null; routine: (id: string) => string | null },
+): { key: string; name: string; runs: number }[] {
+  const groups = new Map<string, { key: string; name: string; runs: number }>();
+  for (const row of rows) {
+    const key =
+      by === "bot" ? row.botId : by === "source" ? row.source : (row.routineId ?? "\n none");
+    const name =
+      by === "bot"
+        ? (names.bot(row.botId) ?? "A removed bot")
+        : by === "source"
+          ? RUN_SOURCE_NAMES[row.source]
+          : row.routineId === null
+            ? "Not from a routine"
+            : (names.routine(row.routineId) ?? "A removed routine");
+    const group = groups.get(key) ?? { key, name, runs: 0 };
+    group.runs += row.runs;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
 }

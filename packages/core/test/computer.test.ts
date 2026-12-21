@@ -2076,13 +2076,6 @@ describe("closing edits: tab choice, competing takes, confirmation in time, hand
     expect(h.pane()).toMatchObject({ browser: "not-running", tabs: [] });
   });
 
-  it("an exec approval's target is the gateway's machine only when it named the gateway", () => {
-    expect(words.approvalTargetLine("gateway", null)).toBe("the gateway's machine");
-    expect(words.approvalTargetLine(null, null)).toBe("Machine not reported.");
-    expect(words.approvalTargetLine("node", "media-box")).toBe("media-box");
-    expect(words.approvalTargetLine("node", null)).toBe("a node");
-  });
-
   it("a stop whose answer doesn't say whether it aborted anything is unconfirmed, not 'nothing stopped'", () => {
     const stop = { sending: false, runIds: [], runsOmitted: 0, aborted: null, error: null };
     expect(stopProgress(stop, [])).toEqual({ kind: "unconfirmed" });

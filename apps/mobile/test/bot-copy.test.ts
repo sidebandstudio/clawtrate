@@ -6,6 +6,7 @@ import "./row-gestures.ts";
 import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
 import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
@@ -20,7 +21,6 @@ import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
-import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -102,8 +102,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 beforeEach(() => {
   native.sheets = [];
 });
@@ -125,12 +123,6 @@ const one = (renderer: ReactTestRenderer, id: string) => {
 };
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
-}
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
 }
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const type = (node: ReactTestInstance, text: string) =>

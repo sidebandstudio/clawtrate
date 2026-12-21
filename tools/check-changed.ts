@@ -2,10 +2,23 @@
 // passing check. CI and --fresh always run the tools themselves.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import {
+  globSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
-import { IPHONE_SWIFT_INPUTS, TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import {
+  IPHONE_SWIFT_INPUTS,
+  PHONE_TEST_PROJECTS,
+  SIMULATOR_SUITE,
+  TESTED_DOCS,
+} from "../.github/scripts/ci-plan.ts";
 import { checkedTest, checkTitles, unitTestFile } from "../test/parity.ts";
 import { testProjects } from "./typecheck.ts";
 
@@ -24,6 +37,16 @@ function defaultBase(cwd: string): string {
 
 const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
+const PLAYWRIGHT_SUITES = [
+  ["visual/", "playwright.visual.config.ts"],
+  ["e2e-engine/", "playwright.engine.config.ts"],
+  ["e2e-packaged/", "playwright.packaged.config.ts"],
+  ["e2e-updates/", "playwright.updates.config.ts"],
+] as const;
+const browserTestFile = (file: string) =>
+  file.endsWith(".spec.ts") && PLAYWRIGHT_SUITES.some(([dir]) => file.startsWith(dir));
+const testEntry = (file: string) =>
+  unitTestFile(file) || browserTestFile(file) || file === SIMULATOR_SUITE;
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
@@ -34,6 +57,7 @@ const WORKFLOW_TESTS = new Map([
     "ci.yml",
     [
       "test/ci-plan.test.ts",
+      "test/ci-keychain.test.ts",
       "test/ci-engine-gate.test.ts",
       "test/ci-macos-gate.test.ts",
       "test/ci-windows-gate.test.ts",
@@ -41,13 +65,42 @@ const WORKFLOW_TESTS = new Map([
     ],
   ],
   ["ios.yml", ["test/ci-ios-gate.test.ts", "test/ios-jobs.test.ts"]],
-  ["first-run.yml", ["test/first-run.test.ts"]],
+  ["first-run.yml", ["test/first-run.test.ts", "test/ci-keychain.test.ts"]],
+  ["real-update.yml", ["test/ci-keychain.test.ts"]],
   ["engine-real-update.yml", ["test/engine-real-update.test.ts"]],
   ["release-candidate.yml", ["apps/desktop/test/candidate-workflow.test.ts"]],
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
 ]);
 
-const STYLE_TESTS = new Map([
+// Some tests read a file by path or start it in a child process. Keep these
+// checks alongside import discovery and any checks for the whole folder.
+const FILE_TESTS = new Map([
+  ["apps/desktop/vite.fixture.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  ["apps/desktop/vite.web.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  [
+    "apps/desktop/electron.vite.config.ts",
+    ["apps/desktop/test/fixture-isolation.test.ts", "apps/desktop/test/release.test.ts"],
+  ],
+  ["apps/desktop/test/fixtures/stub-host.ts", ["apps/desktop/test/web-host-robustness.test.ts"]],
+  ["apps/desktop/test/fixtures/throwing-host.ts", ["apps/desktop/test/web-host-cleanup.test.ts"]],
+  [SIMULATOR_SUITE, ["test/ios-jobs.test.ts", "test/ci-ios-gate.test.ts"]],
+  ["apps/mobile/scripts/check.ts", ["test/ci-ios-gate.test.ts"]],
+  [
+    "packages/agents/test/acp/fake-acp.mjs",
+    ["packages/agents/test/acp/binding.test.ts", "packages/agents/test/acp/process.test.ts"],
+  ],
+  ["packages/agents/test/acp/fake-kiro.mjs", ["packages/agents/test/acp/kiro.test.ts"]],
+  ["packages/agents/test/codex/fake-codex.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/agents/test/codex/outlived.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/engine/test/held-start-child.ts", ["packages/engine/test/held-start.test.ts"]],
+  ["packages/engine/test/resume-child.ts", ["packages/engine/test/restart-resume.test.ts"]],
+  ["packages/engine/test/start-child.ts", ["packages/engine/test/start.test.ts"]],
+  ["test/gate-worker.ts", ["test/processes.test.ts"]],
+  ["e2e-packaged/first-run/check.ts", ["test/first-run.test.ts"]],
+  ["e2e-packaged/engine-real-update/check.ts", ["test/engine-real-update.test.ts"]],
+  ["e2e-packaged/real-update/summary.ts", ["test/real-update-verdict.test.ts"]],
+  ["playwright.packaged.config.ts", ["test/packaged-overlay-diagnostics.test.ts"]],
+  ["visual/fixture.ts", ["test/visual-pictures.test.ts"]],
   [
     "packages/ui/src/styles/tokens.css",
     [
@@ -70,16 +123,34 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  return [...sharedReaders(file), ...(FILE_TESTS.get(file) ?? [])];
+}
+
+function sharedReaders(file: string): string[] {
+  if (PHONE_TEST_PROJECTS.has(file)) return ["test/ci-plan.test.ts"];
   if (IPHONE_SWIFT_INPUTS.includes(file))
     return file === "apps/mobile/test/fixtures/brief-vector.json"
       ? ["apps/mobile/test/swift.test.ts", "apps/mobile/test/briefs.test.ts"]
       : ["apps/mobile/test/swift.test.ts"];
   if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
     return ["apps/mobile/test/document-previews.test.ts"];
+  // The recovery check reads each spec and setup file for its instance names.
+  if (/^e2e-engine\/.+\.spec\.ts$/.test(file))
+    return ["test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
+  if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file)) return ["test/e2e-record.test.ts"];
+  if (file.startsWith("e2e-packaged/"))
+    return ["test/sandboxed-launches.test.ts", "test/no-machine-openclaw.test.ts"];
+  if (file.startsWith("e2e-updates/")) return ["test/no-machine-openclaw.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
-    return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
+    return ["packages/ui/test/colour-literals.test.ts"];
+  if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
+    return file === "playwright.visual.config.ts"
+      ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]
+      : ["test/playwright-configs.test.ts"];
+  if (file === "visual/durations.json" || file === "e2e-engine/durations.json")
+    return ["test/playwright-shard.test.ts"];
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
@@ -157,9 +228,9 @@ function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolea
   );
 }
 
-/** The merge base identifies untouched files. The first digest covers the complete
- * path list, source bytes, install and runtime. Separate digests for test entries in
- * that same order let us rerun just those whose contents changed. */
+/** The merge base identifies untouched files. Keep source bytes, tracked paths,
+ * the install and runtime together. Identify each test separately so inserting a
+ * new test before a checked one cannot give it the other file's result. */
 function fingerprint(cwd: string, inputs: Changes): string | undefined {
   if (process.env.CI || process.env.CLAWTRATE_TEST_EXCLUDE || process.env.CLAWTRATE_REAL_AGENTS)
     return;
@@ -168,7 +239,16 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
     .sort()
     .map((name) => [name, process.env[name]]);
   const runtime = [cwd, process.version, process.platform, process.arch, env];
-  const common = createHash("sha256").update(JSON.stringify([runtime, inputs]));
+  // Unit tests are entry points. Staging one changes the inventory seen by
+  // repository checks, so keep all tracked paths in the shared key.
+  const additions = new Set(inputs.untracked.filter(unitTestFile));
+  const shared = (file: string) => !additions.has(file);
+  const inventory = {
+    ...inputs,
+    files: inputs.files.filter(shared),
+    untracked: inputs.untracked.filter(shared),
+  };
+  const common = createHash("sha256").update(JSON.stringify([runtime, inventory]));
   const tests: string[] = [];
   try {
     for (const file of [
@@ -179,10 +259,13 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
       const path = join(cwd, file);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return;
-      const hash = unitTestFile(file) ? createHash("sha256") : common;
+      const hash = testEntry(file) ? createHash("sha256") : common;
       const data = readFileSync(path);
       hash.update(`\0${stat.mode}:${data.length}\0`).update(data);
-      if (hash !== common) tests.push(hash.digest("hex"));
+      if (hash !== common) {
+        const name = createHash("sha256").update(file).digest("hex");
+        tests.push(name + " " + hash.digest("hex"));
+      }
     }
     return [common.digest("hex"), ...tests].join("\n");
   } catch {
@@ -190,13 +273,21 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
   }
 }
 
-/** Undefined means run the normal plan. An empty list is an exact repeat. */
-function changedTests(cache: string, key: string, files: string[]): string[] | undefined {
+/** Only a full pass can be reused across test edits. An edit can remove
+ * the last direct import and require discovery for the whole change. */
+function lastPass(cache: string, key: string, files: string[]): string[] | "direct" | undefined {
   try {
-    const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
+    const saved = readFileSync(cache, "utf8");
+    if (saved === `direct\n${key}`) return "direct";
+    const [before, ...prior] = saved.split("\n");
     const [after, ...current] = key.split("\n");
-    if (before !== after || prior.length !== current.length) return;
-    return files.filter(unitTestFile).filter((_, i) => prior[i] !== current[i]);
+    if (before !== after) return;
+    // Removing or renaming a test still requires the normal plan.
+    const name = (entry: string) => entry.split(" ", 1)[0]!;
+    const present = new Set(current.map(name));
+    if (prior.some((entry) => !present.has(name(entry)))) return;
+    const passed = new Set(prior);
+    return files.filter(testEntry).filter((_, i) => !passed.has(current[i]!));
   } catch {
     return;
   }
@@ -218,21 +309,61 @@ function remember(cache: string, key: string): void {
   }
 }
 
-function step(cwd: string, label: string, script: string, args: string[]): void {
+// Playwright accepts a batch as long as one file contains a test. Its JSON
+// reporter names each collected file relative to the suite's test directory.
+export function checkBrowserList(files: string[], output: string) {
+  const { suites, errors } = JSON.parse(output) as {
+    suites: { file: string }[];
+    errors: { message: string }[];
+  };
+  if (errors.length) throw new Error(errors.map((error) => error.message).join("\n"));
+  const listed = new Set(suites.map((suite) => suite.file.replaceAll("\\", "/")));
+  const empty = files.filter((file) => !listed.has(file.slice(file.indexOf("/") + 1)));
+  if (empty.length) throw new Error("Playwright found no tests in " + empty.join(", "));
+}
+
+function counted(count: number, unit: string) {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+function step(cwd: string, label: string, script: string, args: string[], specs?: string[]): void {
   if (label === "vitest") {
     const scope =
       args.length === 1
         ? "all unit tests"
         : args[0] === "related"
-          ? `tests related to ${args.length - 3} paths`
-          : `${args.length - 1} test files`;
+          ? `tests related to ${counted(args.length - 3, "path")}`
+          : counted(args.length - 1, "test file");
     console.log(`[check:changed] Running ${scope}…`);
   }
   const started = performance.now();
-  const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
+  // Positional filters are regular expressions against absolute paths.
+  const filters = specs?.map(
+    (file) => ("/" + file).replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replaceAll("/", "[/\\\\]") + "$",
+  );
+  const result = spawnSync(process.execPath, [join(cwd, script), ...args, ...(filters ?? [])], {
     cwd,
-    stdio: "inherit",
+    encoding: "utf8",
+    stdio: specs ? ["inherit", "pipe", "inherit"] : "inherit",
+    maxBuffer: 64 * 1024 * 1024,
+    env: specs
+      ? {
+          ...process.env,
+          CLAWTRATE_PLAYWRIGHT_SHARD: "1/1",
+          CLAWTRATE_PLAYWRIGHT_SPEC: undefined,
+          CLAWTRATE_VISUAL_LIGHT: undefined,
+          CLAWTRATE_VISUAL_SITE_ONLY: undefined,
+          CLAWTRATE_VISUAL_PICTURES: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
+        }
+      : process.env,
   });
+  if (specs && !result.error && (result.status === 0 || result.stdout)) {
+    checkBrowserList(specs, result.stdout);
+    const scope = specs.length === 1 ? specs[0] : `${specs.length} browser specs`;
+    console.log(`[check:changed] Collected ${scope}`);
+  }
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
     console.error(
@@ -244,9 +375,39 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
   console.log(`[check:changed] ${label} passed (${seconds}s)`);
 }
 
-type Runner = (name: string, script: string, args: string[]) => void;
+type Runner = (name: string, script: string, args: string[], specs?: string[]) => void;
 
-async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
+// A local first pass can stop at tests that import the changed sources. If
+// even one source has no direct test, leave discovery to Vitest for the batch.
+async function directTests(cwd: string, targets: string[]) {
+  const sources = targets.filter((file) => !unitTestFile(file));
+  if (
+    !sources.length ||
+    !sources.every((file) => /^(?:apps|packages|tools)\/[^/]+\/src\/.+\.tsx?$/.test(file))
+  )
+    return;
+  const { readImports } = await import("../test/ci-gate.ts");
+  const wanted = new Set(sources.map((file) => resolve(cwd, file)));
+  const found = new Set<string>();
+  const tests = new Set(targets.filter(unitTestFile));
+  const entries = globSync(["test/**/*.test.ts", "{apps,packages,tools}/*/test/**/*.test.ts"], {
+    cwd,
+    exclude: ["**/node_modules/**"],
+  });
+  for (const entry of entries) {
+    const file = resolve(cwd, entry);
+    const path = entry.split(sep).join("/");
+    if (!lstatSync(file).isFile()) continue;
+    for (const dependency of readImports(file, cwd)) {
+      if (!wanted.has(dependency)) continue;
+      found.add(dependency);
+      tests.add(path);
+    }
+  }
+  if (found.size === wanted.size) return [...tests].sort();
+}
+
+async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean, direct = false) {
   const { files, deleted } = inputs;
   const scripts = files.filter(scriptFile);
   const paths = (list: string[]) => list.map((file) => `./${file}`);
@@ -277,35 +438,70 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
       ...paths(files),
     ]);
 
-  const sources = scripts.filter(typed);
+  // The phone's two test projects split the same tests between runtimes.
+  // Check both when a file moves between them. Vitest uses neither project.
+  const sources = files.filter((file) => typed(file) || PHONE_TEST_PROJECTS.has(file));
   const removed = deleted.some(scriptFile);
   const all =
-    [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
-  const filters = new Set(
-    sources.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
-  );
+    files.some((file) => projectConfig(file) && !PHONE_TEST_PROJECTS.has(file)) ||
+    deleted.some(projectConfig) ||
+    (removed && !coveredRemovals(cwd, inputs));
+  const filters = (paths: string[]) => [
+    ...new Set(
+      paths.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
+    ),
+  ];
   // Test entry points have no downstream consumers. Shared library changes can
   // affect every workspace, so keep checking the full graph in that case.
   const broad =
     all || removed || sources.some((file) => file.startsWith("packages/") && !unitTestFile(file));
   if (sources.length || broad) {
-    let projects = broad ? [] : [...filters];
-    if (!broad && sources.every(unitTestFile) && sources.some((file) => !file.startsWith("test/")))
-      projects = await testProjects(cwd, sources, projects);
+    let projects = broad ? [] : filters(sources);
+    const entries = sources.filter(unitTestFile);
+    if (entries.some((file) => !file.startsWith("test/"))) {
+      // A new test may not be tracked yet, so the repository guard cannot see it.
+      const owners = await testProjects(cwd, entries, filters(entries));
+      if (!broad && entries.length === sources.length) projects = owners;
+    }
     run("typecheck", "tools/typecheck.ts", projects);
   }
 
+  // Collect the edited specs once per suite. Vitest still runs their file readers.
+  const specs = scripts.filter(
+    (file) => browserTestFile(file) && lstatSync(join(cwd, file)).isFile(),
+  );
+  for (const [dir, config] of PLAYWRIGHT_SUITES) {
+    const selected = specs.filter((file) => file.startsWith(dir));
+    if (!selected.length) continue;
+    run(
+      "playwright",
+      "node_modules/@playwright/test/cli.js",
+      ["test", "-c", config, "--list", "--forbid-only", "--reporter=json"],
+      selected,
+    );
+  }
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
-    ...new Set([...scripts, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
+    ...new Set([
+      // The Simulator suite has its own Vitest root. The job check lists it
+      // there, and the CI gate checks its imports. Helpers still use related.
+      ...scripts.filter((file) => file !== SIMULATOR_SUITE && !specs.includes(file)),
+      ...files.flatMap(readers),
+      ...deleted.flatMap(readers),
+      ...guards,
+    ]),
   ];
   if (!targets.length && !all) return;
 
+  const selected = direct && !all && !deleted.length ? await directTests(cwd, targets) : undefined;
+  if (selected)
+    console.log("[check:changed] Direct tests only. Omit --direct for the full related checks.");
+  const entries = selected ?? targets;
   const args = all
     ? ["run"]
-    : targets.every(unitTestFile)
-      ? ["run", ...paths(targets)]
-      : ["related", "--run", "--passWithNoTests", ...paths(targets)];
+    : entries.every(unitTestFile)
+      ? ["run", ...paths(entries)]
+      : ["related", "--run", "--passWithNoTests", ...paths(entries)];
   run("vitest", "node_modules/vitest/vitest.mjs", args);
 }
 
@@ -316,13 +512,15 @@ export async function checkChanged(
 ) {
   const cache = join(cwd, "node_modules/.cache/check-changed");
   const preview = args.includes("--plan");
-  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan");
+  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan" && arg !== "--direct");
   if (refs.length > 1 || refs[0]?.startsWith("-"))
-    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
+    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--direct] [--plan]");
   if (preview) {
     console.log("[check:changed] Preview only. No checks will run.");
-    run = (name, _script, options) => {
-      const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
+    run = (name, _script, options, specs = []) => {
+      const args = [...options, ...specs].map((arg) =>
+        /\s/.test(arg) ? JSON.stringify(arg) : arg,
+      );
       console.log([name, ...args].join(" "));
     };
   }
@@ -334,29 +532,37 @@ export async function checkChanged(
     return;
   }
   const key = fingerprint(cwd, inputs);
-  const tests = key ? changedTests(cache, key, inputs.files) : undefined;
+  const previous = key ? lastPass(cache, key, inputs.files) : undefined;
   const fresh = args.includes("--fresh");
-  if (!preview && fresh && tests) rmSync(cache, { force: true });
+  const direct = !!key && args.includes("--direct") && !fresh;
+  if (direct && previous === "direct") {
+    console.log(
+      "[check:changed] Reusing the direct pass. Omit --direct for the full related checks.",
+    );
+    return;
+  }
+  const tests = previous === "direct" ? undefined : previous;
+  if (!preview && (previous === "direct" || (fresh && tests))) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
-      `[check:changed] Reusing the last pass for ${count} unchanged inputs. Use --fresh to rerun.`,
+      `[check:changed] Reusing the last pass for ${counted(count, "unchanged input")}. Use --fresh to rerun.`,
     );
     return;
   }
   if (!fresh && tests) {
-    console.log(
-      `[check:changed] Rechecking ${tests.length} edited test files since the last pass.`,
-    );
+    const edited = tests.length === 1 ? tests[0] : `${tests.length} edited test files`;
+    console.log(`[check:changed] Rechecking ${edited} since the last pass.`);
     await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
-    await check(cwd, inputs, run, preview);
+    await check(cwd, inputs, run, preview, direct);
   }
   if (preview || !key) return;
   if (fingerprint(cwd, changes(cwd, ref)) !== key) {
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
   }
-  remember(cache, key);
+  if (!direct) remember(cache, key);
+  else if (!tests) remember(cache, `direct\n${key}`);
 }
 
 if (import.meta.main) await checkChanged(ROOT, process.argv.slice(2));

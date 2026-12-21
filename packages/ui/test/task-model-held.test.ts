@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { TaskModel } from "../src/TaskModel.tsx";
 
@@ -20,7 +20,7 @@ type Instance = {
   props: Record<string, unknown>;
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown };
+type Renderer = { root: Instance; toJSON(): unknown; unmount(): void };
 // The renderer the phone app's tests use, taken from where it is installed.
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -28,7 +28,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // The select reads the window's size as it draws.
 vi.stubGlobal("innerHeight", 900);
 vi.stubGlobal("innerWidth", 1440);
@@ -81,7 +80,7 @@ async function changeMidTurn(engine: boolean) {
   } as unknown as ClawtrateBridge;
   const announced: string[] = [];
   let view!: Renderer;
-  await act(() => {
+  await act(async () => {
     view = create(
       createElement(BridgeProvider, {
         bridge,
@@ -97,6 +96,7 @@ async function changeMidTurn(engine: boolean) {
       }),
     );
   });
+  onTestFinished(() => act(() => view.unmount()));
   const [select] = view.root.findAllByProps({ testId: "task-model-select" });
   await act(() => (select!.props.onChoose as (value: string) => void)("dev-2"));
   const [line] = view.root.findAllByProps({ "data-testid": "task-model-line" });

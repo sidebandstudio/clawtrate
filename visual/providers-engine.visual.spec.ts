@@ -1216,6 +1216,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 
+    test("#3828: a busy service names the agent and puts Try again first", async ({ page }) => {
+      await openFixture(page, `scene=run-failed&access=admin&${OTTO_DISK}`);
+      const card = page.getByTestId("turn-error");
+      await expect(card).toBeVisible();
+      await providers(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const error = {
+          kind: "busy",
+          message: "Claude Code is busy right now",
+          detail: "Overloaded",
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) => (run.error ? { ...run, error } : run)),
+              },
+            ]),
+          ),
+        }));
+      });
+      await expect(card.locator(".turn-error-title")).toHaveText("Claude Code is busy right now");
+      const first = card.locator(".turn-error-actions button").first();
+      await expect(first).toHaveText("Try again");
+      await expect(first).toHaveAttribute("data-variant", "primary");
+      await picture(card, `agent-busy-dark-${size.name}.png`);
+    });
+
     test("F-480: a refused model names the model, keeps the program's words in Details, and Change model opens the bot's model menu", async ({
       page,
     }) => {
@@ -1271,9 +1305,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".turn-error-reason")).toHaveText(
         "The agent wouldn't run Quill 9 for this turn.",
       );
-      await expect(card.locator(".turn-error-actions .button")).toHaveText([
+      await expect(card.locator(".turn-error-actions button")).toHaveText([
         "Change model",
         "Try again",
+        "Get help",
         "Details",
       ]);
       await card.getByRole("button", { name: "Details" }).click();

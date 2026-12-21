@@ -130,17 +130,18 @@
       - paragraph: Can you check the backup log from last night too?
     - group "Otto":
       - paragraph: The backup finished at 02:14 and wrote 41 GB. Two folders were skipped because they were
-    - text: Incomplete
+    - text: Couldn't finish
     - alert:
       - paragraph: Otto couldn't finish this turn
       - button "Dismiss this error"
       - paragraph: The agent program stopped before the turn finished.
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - list:
       - listitem: Pip's run for this message stopped.
       - listitem: Couldn't confirm whether Pip's run for this message stopped.
-    - group: Failed after 40s 1 action
+    - group: Couldn't finish after 40s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"

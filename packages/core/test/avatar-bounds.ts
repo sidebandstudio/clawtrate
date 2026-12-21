@@ -327,34 +327,40 @@ export function enclosing(all: Array<[number, number]>): { x: number; y: number;
   return { x, y, r };
 }
 
-const hullsCache = new Map<string, Map<number, Array<[number, number]>>>();
-const movedHullsCache = new Map<string, Map<number, Array<[number, number]>>>();
+/** A scene's outline before it is fitted: hulls of its visible points, by stroke half-width. */
+export type Outline = Map<number, Array<[number, number]>>;
+const hullsCache = new Map<string, Outline>();
+const movedHullsCache = new Map<string, Outline>();
 
-function applyPlacements(
-  own: Map<number, Array<[number, number]>>,
-  shape: AvatarShape,
-  poses: Array<{ m: M; opacity: number }> = placements(shape).map(({ m, opacity }) => ({
-    m,
-    opacity: opacity * ownOpacity(shape),
-  })),
-): Map<number, Array<[number, number]>> {
-  const out = new Map<number, Array<[number, number]>>();
-  const add = (pad: number, points: Array<[number, number]>) => {
-    const list = out.get(pad);
-    if (list) list.push(...points);
-    else out.set(pad, [...points]);
-  };
+function place(
+  own: Outline,
+  poses: Array<{ m: M; opacity: number }>,
+  visit: (width: number, m: M, points: Array<[number, number]>) => void,
+) {
   for (const { m, opacity } of poses) {
     // As in `scenePoints`: a shape's own opacity hides every pose of it, a group's included.
     if (opacity <= 0) continue;
     const s = stretch(m);
     for (const [pad, points] of own)
       // Rounded up, so poses whose stretch differs only in its last digits share a hull.
-      add(
-        pad < 0 ? pad : Math.ceil(pad * s * 1e6) / 1e6,
-        points.map((p) => apply(m, p)),
-      );
+      visit(pad < 0 ? pad : Math.ceil(pad * s * 1e6) / 1e6, m, points);
   }
+}
+
+function applyPlacements(
+  own: Outline,
+  shape: AvatarShape,
+  poses = placements(shape).map(({ m, opacity }) => ({
+    m,
+    opacity: opacity * ownOpacity(shape),
+  })),
+): Outline {
+  const out: Outline = new Map();
+  place(own, poses, (width, m, points) => {
+    const moved = out.get(width) ?? [];
+    for (const point of points) moved.push(apply(m, point));
+    out.set(width, moved);
+  });
   for (const [pad, points] of out) if (points.length > 3) out.set(pad, hull(points));
   return out;
 }
@@ -366,12 +372,12 @@ function applyPlacements(
  * group to hulls before its parents move it keeps nested motions, such as a
  * hat tipping on a hop, from multiplying their poses.
  */
-function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number]>> {
+function hulls(shape: AvatarShape, mode: "outline" | "box" | "part" = "part"): Outline {
   if (shape.clip) return new Map();
-  // At depth 0 (the scene root), distribute the root's own placements across its direct children
+  // At the scene root, distribute the root's own placements across its direct children
   // and memoize each `(child, rootPlacement)` hull: affine transforms distribute over convex-hull
   // unions, so sweeping tens of thousands of outfit combinations reuses every part's moved hull.
-  if (depth === 0 && shape.kind === "group") {
+  if (mode !== "part" && shape.kind === "group") {
     // The root and the body and fit groups that each hold one group (`avatarScene`) place the
     // parts together: their placements, multiplied, are the parts' root placement.
     const chain = [shape];
@@ -392,6 +398,30 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
           opacity: outer.opacity * opacity * ownOpacity(link),
         })),
       );
+    const out: Outline = new Map();
+    if (mode === "box") {
+      // No more rotations after this placement. The extreme coordinates of
+      // the parts give the same box as their combined hull, one per stroke.
+      for (const child of inner.children)
+        place(hulls(child), poses, (width, m, points) => {
+          if (!points.length) return;
+          const corners: Array<[number, number]> = out.get(width) ?? [
+            [Infinity, Infinity],
+            [-Infinity, -Infinity],
+          ];
+          const low = corners[0]!;
+          const high = corners[1]!;
+          for (const p of points) {
+            const [x, y] = apply(m, p);
+            low[0] = Math.min(low[0], x);
+            low[1] = Math.min(low[1], y);
+            high[0] = Math.max(high[0], x);
+            high[1] = Math.max(high[1], y);
+          }
+          out.set(width, corners);
+        });
+      return out;
+    }
     const placementKey = JSON.stringify(
       chain.map((link) => [
         link.motion ?? "",
@@ -401,19 +431,13 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
         link.opacity ?? 1,
       ]),
     );
-    const out = new Map<number, Array<[number, number]>>();
     for (const child of inner.children) {
       if (child.clip) continue;
       const childKey = JSON.stringify(child);
       const movedKey = `${placementKey}|${childKey}`;
       let moved = movedHullsCache.get(movedKey);
       if (!moved) {
-        let base = hullsCache.get(childKey);
-        if (!base) {
-          base = hulls(child, 1);
-          if (hullsCache.size >= 50_000) hullsCache.clear();
-          hullsCache.set(childKey, base);
-        }
+        const base = hullsCache.get(childKey) ?? hulls(child);
         moved = applyPlacements(base, shape, poses);
         if (movedHullsCache.size >= 50_000) movedHullsCache.clear();
         movedHullsCache.set(movedKey, moved);
@@ -427,11 +451,9 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
     for (const [pad, points] of out) if (points.length > 3) out.set(pad, hull(points));
     return out;
   }
-  const cacheKey = depth > 0 ? JSON.stringify(shape) : null;
-  if (cacheKey !== null) {
-    const cached = hullsCache.get(cacheKey);
-    if (cached) return cached;
-  }
+  const cacheKey = JSON.stringify(shape);
+  const cached = hullsCache.get(cacheKey);
+  if (cached) return cached;
   const own = new Map<number, Array<[number, number]>>();
   const add = (map: typeof own, pad: number, points: Array<[number, number]>) => {
     const list = map.get(pad);
@@ -440,26 +462,25 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
   };
   if (shape.kind === "group") {
     for (const child of shape.children)
-      for (const [pad, points] of hulls(child, depth + 1)) add(own, pad, points);
+      for (const [pad, points] of hulls(child)) add(own, pad, points);
     for (const [pad, points] of own) if (points.length > 3) own.set(pad, hull(points));
   } else if (ownOpacity(shape) > 0) {
     const { points, pad } = outline(shape);
     add(own, shape.fixedStroke ? -((shape.strokeWidth ?? 1) * 40) / 18 / 2 : pad, points);
   }
   const out = applyPlacements(own, shape);
-  if (cacheKey !== null) {
-    if (hullsCache.size >= 50_000) hullsCache.clear();
-    hullsCache.set(cacheKey, out);
-  }
+  if (hullsCache.size >= 50_000) hullsCache.clear();
+  hullsCache.set(cacheKey, out);
   return out;
 }
 
-/** A scene's outline before it is fitted: hulls of its visible points, by stroke half-width. */
-export type Outline = Map<number, Array<[number, number]>>;
-
 /** The scene's outline, with each stroke as the round-capped band it is (`hulls`). */
 export function sceneOutline(scene: AvatarScene): Outline {
-  return hulls(creatureOf(scene));
+  return hulls(creatureOf(scene), "outline");
+}
+
+export function sceneBox(scene: AvatarScene) {
+  return fittedBox(hulls(creatureOf(scene), "box"), scene.fit, scene.shift);
 }
 
 /** How far an outline, drawn with this fit and shift, reaches from the grid's centre. */

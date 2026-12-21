@@ -1,6 +1,7 @@
 // Both builds bundle the same application. Only the main process receives the
 // release's selection, update addresses and engine manifest.
 import react from "@vitejs/plugin-react";
+import { interfaceFont } from "../src/renderer/interface-font.ts";
 import { defineConfig } from "electron-vite";
 import { pageDefines } from "../../../packages/engine/pages/build.ts";
 
@@ -48,7 +49,7 @@ export async function desktopEntries() {
     renderer: {
       root: "src/renderer",
       define: await pageDefines(true),
-      plugins: [react()],
+      plugins: [react(), interfaceFont("file")],
       build: {
         minify: true,
         cssMinify: true,

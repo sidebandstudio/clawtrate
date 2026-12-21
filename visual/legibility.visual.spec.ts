@@ -150,9 +150,7 @@ const openEverything = async (page: Page) => {
 };
 
 const SCENES: Scene[] = [
-  { name: "connect", query: "scene=connect" },
-  { name: "connect error", query: "scene=connect-error" },
-  { name: "pairing", query: "scene=pairing" },
+  { name: "connect", query: "scene=connecting&engine=on" },
   {
     name: "conversation with all work open",
     query: `scene=main&${OTTO_DISK}`,
@@ -294,20 +292,21 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 test("the audit reads field values and placeholders, and catches a small, faint one", async ({
   page,
 }) => {
-  await openFixture(page, "scene=connect", "light");
-  const fields = (await page.evaluate(audit)).filter((f) => f.text.startsWith("["));
-  expect(fields.map((f) => f.text)).toEqual([
-    "[value] ws://127.0.0.1:19001",
-    "[placeholder] Gateway token, for pairing",
-  ]);
-  expect(fields.every((f) => f.size >= 12 && f.ratio >= 4.5)).toBe(true);
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=write`, "light");
+  const composer = page.getByTestId("composer-input");
+  const fields = async () => (await page.evaluate(audit)).filter((f) => f.text.startsWith("["));
+  const placeholders = (await fields()).filter((f) => f.text.startsWith("[placeholder]"));
+  expect(placeholders.length).toBeGreaterThan(0);
+  expect(placeholders.every((f) => f.size >= 12 && f.ratio >= 4.5)).toBe(true);
+  await composer.fill("Check the disk");
+  expect((await fields()).map((f) => f.text)).toContain("[value] Check the disk");
+  await composer.fill("");
 
   await page.addStyleTag({
-    content: ".input::placeholder { color: #e4e4e4 !important; font-size: 10px !important; }",
+    content: "textarea::placeholder { color: #e4e4e4 !important; font-size: 10px !important; }",
   });
-  const placeholder = (await page.evaluate(audit)).find((f) => f.text.startsWith("[placeholder]"))!;
-  expect(placeholder.size).toBe(10);
-  expect(placeholder.ratio).toBeLessThan(4.5);
+  const faint = (await fields()).find((f) => f.text.startsWith("[placeholder]") && f.size === 10)!;
+  expect(faint.ratio).toBeLessThan(4.5);
 });
 
 test("the fixture mode makes no request beyond its own files", async ({ page }) => {
@@ -319,7 +318,7 @@ test("the fixture mode makes no request beyond its own files", async ({ page }) 
     }
   });
   page.on("websocket", (socket) => foreign.push(socket.url()));
-  for (const query of ["scene=connect", "scene=pairing", `scene=synced&${OTTO_DISK}&panel=open`]) {
+  for (const query of ["scene=connecting&engine=on", `scene=synced&${OTTO_DISK}&panel=open`]) {
     await openFixture(page, query, "light");
     await settle(page);
   }

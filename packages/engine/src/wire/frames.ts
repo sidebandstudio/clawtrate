@@ -48,6 +48,11 @@ export interface Task {
   titleSource: string | null;
   pinned: boolean;
   unread: boolean;
+  /**
+   * While it stays unread, when a person marked it so: a device that has it open leaves it unread.
+   * Not there when the engine marked it, for a reply nobody saw, or it is read.
+   */
+  markedUnreadAt?: number;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
   /**
@@ -754,6 +759,7 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
  * signed out by it.
  */
 export type FailureKind =
+  | "busy"
   | "usage-limit"
   | "not-found"
   | "not-signed-in"
@@ -858,7 +864,7 @@ export interface Turn {
   failureKind: FailureKind | null;
   failureMessage: string | null;
   /**
-   * For `model-refused`, the program's own words beside `failureMessage`, which is the line a person
+   * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none.
    */
@@ -877,6 +883,11 @@ export interface Turn {
    * from before kept: which one it ran on is not known.
    */
   subscriptionId?: string;
+  /**
+   * The model its latest attempt asked the agent's program for, as the bot or task chose it; on
+   * `turn.began` too. Not there when it asked for none (the program's own default), or never began.
+   */
+  model?: string;
   /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.
@@ -1346,6 +1357,42 @@ export interface MemoryUnread {
   file: string;
   /** Why, as a sentence: "The file is too large." */
   reason: string;
+}
+
+/** What `bot.memory.change` answers: one item a bot's `replace_memory` replaced in place. */
+export interface MemoryChange {
+  scope: MemoryScope;
+  /** The task whose notes hold it, for scope `task`. */
+  taskId?: string;
+  /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
+  file: string;
+  /** What it was, with who saved that and when. */
+  was: { text: string; source: MemorySource; updatedAt: number };
+  /** What the bot replaced it with, in its turn (`source`), and when. */
+  text: string;
+  source: MemorySource;
+  at: number;
+  /**
+   * Where the bot's change stands: `done` while the very item it wrote is there, `undone`, `changed`
+   * by a newer edit since, or `gone`. The item is followed by who saved it and when, so one removed
+   * and saved again with the same words is `gone`, and one edited away and back is `changed`.
+   */
+  state: "done" | "undone" | "changed" | "gone";
+  /**
+   * What the item reads now: `text` while it holds it, `was.text` once undone, another text when it
+   * was changed since, null when it is gone.
+   */
+  current: string | null;
+  /**
+   * Whether the next turn of the task it was replaced in is given `current`, as the turn builds its
+   * start text: false when the size limit leaves it out, or the bot no longer uses the profile.
+   */
+  reaches: boolean;
+  /**
+   * For a change that kept the item's words: what it changed in how the file holds the item, its
+   * link addresses, its other marks, or both. Left out for a change of words.
+   */
+  differs?: "link" | "formatting" | "both";
 }
 
 /** What the shell carries of a bot. */
@@ -1851,6 +1898,31 @@ export interface WorkCountRow {
 export interface WorkCounts {
   since: number;
   rows: WorkCountRow[];
+}
+
+/** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
+export interface HelpProgram {
+  agent: BotAgent;
+  /** For a bot, its subscription's own sign-in; `unknown` where the engine looks at no programs. */
+  state: AgentState;
+  version?: string;
+  /** The command a person runs to sign in, where it is the program's own; null otherwise. */
+  signInCommand: string | null;
+}
+
+/**
+ * What `help.check` answers: every agent program, or, asked about a bot, its program, its folder
+ * and its subscription, and the run asked about with it.
+ */
+export interface HelpAnswer {
+  agents: HelpProgram[];
+  bot?: {
+    id: string;
+    folderMissing: boolean;
+    /** Null when the subscription it names is gone. */
+    subscription: Pick<ShellSubscription, "id" | "name" | "homeChanged" | "out"> | null;
+  };
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
 }
 
 export const googleScopes = [

@@ -8,6 +8,7 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
+import { readHelp } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -15,7 +16,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
-import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
 import {
   AGENTS,
   CALL_DROP_MS,
@@ -369,6 +370,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
     "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
   const startId = randomUUID();
@@ -498,6 +500,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
     if (kind === "import.undo.task" && !scopes.includes("operate"))
+      return { t: "result", id, ok: false, reason: "not allowed" };
+    // A folder of the person's choosing lets a program run on it, as a confirm does: the owner's
+    // alone. With none given, the engine makes the subscription's own, which `manage` may ask for.
+    if (kind === "subscription.add" && payload.home != null && !scopes.includes("owner"))
       return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
@@ -749,10 +755,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const sent = events.map((event) => viewEvent(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
-    const { sequence, task, ...rest } = result.snapshot;
+    sendSnapshot(connection, taskId, result.snapshot);
+  };
+
+  /** The task as it is now. One that is gone is followed no more, as after its deletion. */
+  const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
+    const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
+    if (task === undefined) unfollowTask(connection, taskId);
+  };
+
+  /**
+   * A bot's purge took its tasks with it, and no event names each one: whoever follows one is sent
+   * it as a follow of it is answered now, the task gone.
+   */
+  const tasksGone = (): void => {
+    for (const connection of connections) {
+      for (const taskId of [...connection.tasks.keys()]) {
+        if (record.view((state) => state.task(taskId)) !== undefined) continue;
+        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
+      }
+    }
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -1337,7 +1362,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
-    if (event.kind === "bot.purged") purged(event.payload);
+    if (event.kind === "bot.purged") {
+      purged(event.payload);
+      tasksGone();
+    }
     queueShell();
     markUnread(event);
     notify(event);

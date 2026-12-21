@@ -286,6 +286,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
+  const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
@@ -396,9 +397,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const outbox = going.map((each) => each.row);
       return setTranscript(taskId, { ...loadingTranscript(taskId), outbox });
     }
-    const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
+    const { turnLimitMinutes: limit, connection, bots, tasksByBot, transcripts } = store.get();
     const shown = shownRecord(record, hideOwn);
-    const transcript = transcriptOf(taskId, shown, clock.now(), limit, bots, tasksByBot);
+    const transcript = transcriptOf(
+      taskId,
+      shown,
+      clock.now(),
+      limit,
+      bots,
+      tasksByBot,
+      transcripts[taskId],
+    );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
     setTranscript(taskId, {
       ...transcript,
@@ -526,7 +535,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
-        return requests.settle(frame);
+        // A refusal can quote what it was sent, this device's own credential too.
+        return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
@@ -873,6 +883,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         connection: {
           ...(fresh ? initialState : state).connection,
           status: "connecting",
+          clientId,
           gatewayUrl: url,
           target,
           error: null,

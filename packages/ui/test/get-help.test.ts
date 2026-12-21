@@ -3,7 +3,6 @@
 // fine; and "Get help" beside a connection failure's Try again.
 import {
   botChecks,
-  createBridgeSession,
   helpChecks,
   initialAccountsState,
   initialState,
@@ -16,14 +15,11 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { accountsClient } from "../../core/test/accounts-fake.ts";
-import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
+import { HelpSheet, repairOffered } from "../src/GetHelp.tsx";
 
 const URL = "ws://127.0.0.1:19940";
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const ORIGIN = { gatewayId: "gw-a", target: 1 };
 
 const down: ConnectionState = {
@@ -185,22 +181,6 @@ describe("F-653: the Get help panel", () => {
       "You disconnected from this gateway, so Help didn&#x27;t reconnect. Choose Reconnect in Settings to connect again.",
     );
   });
-
-  it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
-    const screen = createElement(ConnectScreen, {
-      info,
-      setup: undefined,
-      connection: { ...down, status: "error" as const },
-      discovery: initialState.discovery,
-    });
-    const withHelp = render(
-      createElement(HelpProvider, { open: () => {}, children: screen }),
-      null,
-    );
-    expect(withHelp).toContain("Try again");
-    expect(withHelp).toContain('data-testid="get-help"');
-    expect(render(screen, null)).not.toContain('data-testid="get-help"');
-  });
 });
 
 describe("F-654: Get help on a bot's failure", () => {
@@ -240,46 +220,5 @@ describe("F-654: Get help on a bot's failure", () => {
     const html = render(createElement(HelpSheet, { onClose: () => {} }), menu);
     expect(html).not.toContain('data-testid="help-sign-in-fix"');
     expect(html).toContain("They use no bot and no account");
-  });
-
-  it("#1761: closing Get help before Read again's accounts read ends leaves Help closed, so the next failure's panel has its own subject", async () => {
-    const { client, fake } = await accountsClient({ read: true });
-    try {
-      const session = createBridgeSession(client);
-      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
-      expect(client.state.help?.subject).toEqual({ botId: "otto" });
-      const hold = deferred<void>();
-      const answer = fake.gateway.handlers["models.authStatus"]!;
-      fake.gateway.handlers["models.authStatus"] = async (params) => {
-        await hold.promise;
-        return answer(params);
-      };
-      const reading = session.apply({ type: "helpReadAgain" });
-      await session.apply({ type: "helpClose" });
-      hold.resolve();
-      await reading;
-      expect(client.state.help).toBeNull();
-      fake.gateway.handlers["models.authStatus"] = answer;
-      await session.apply({ type: "helpCheck", subject: { botId: "fern" } });
-      expect(client.state.help?.subject).toEqual({ botId: "fern" });
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("#1761: Read again while Help stays open reads the accounts and checks again, about the same bot", async () => {
-    const { client, fake } = await accountsClient({ read: true });
-    try {
-      const session = createBridgeSession(client);
-      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
-      const before = fake.gateway.requests.length;
-      await session.apply({ type: "helpReadAgain" });
-      const sent = fake.gateway.requests.slice(before).map((each) => each.method);
-      expect(sent).toContain("models.authStatus");
-      expect(sent).toContain("gateway.identity.get");
-      expect(client.state.help).toMatchObject({ status: "ready", subject: { botId: "otto" } });
-    } finally {
-      client.stop();
-    }
   });
 });

@@ -18,7 +18,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { useOpenClawPages } from "../src/bots/OpenClawSection.tsx";
 import { saveLine, settingValueWords } from "../src/bots/SettingsFoot.tsx";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",

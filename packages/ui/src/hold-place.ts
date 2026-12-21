@@ -199,6 +199,12 @@ export function useHoldPlace(
       }
       record();
     });
+    // The resize observer runs at the next frame, and a press released before it lands where the
+    // drawing pushed the rows (#3144). What is drawn into the content while following, such as a
+    // diagram or a page preview, puts the end back in the same task.
+    const drawn = new MutationObserver(() => {
+      if (following.current && !element.querySelector(`[${JUMP_OPENED}]`)) toEnd();
+    });
     // The view still at the end it follows is the end's to keep; any other scroll is checked
     // against the place first, so rows drawn since the last layout don't take the scroll with them.
     // The correction's own scroll then reads as no move at all.
@@ -224,11 +230,14 @@ export function useHoldPlace(
     record();
     observer.observe(element);
     // The call strip can change the space above the first message without resizing the text.
-    if (element.firstElementChild)
+    if (element.firstElementChild) {
       observer.observe(element.firstElementChild, { box: "border-box" });
+      drawn.observe(element.firstElementChild, { childList: true, subtree: true });
+    }
     element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       observer.disconnect();
+      drawn.disconnect();
       element.removeEventListener("scroll", scrolled);
       afterDrawing.current = () => {};
     };

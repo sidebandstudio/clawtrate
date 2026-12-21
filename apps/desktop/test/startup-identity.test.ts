@@ -300,7 +300,6 @@ vi.mock("../src/host/runtime.ts", async () => {
     });
   return {
     selectInstance: () => null,
-    readDevConnection: () => null,
     startHostRuntime: () => {
       const store = createStore<ClawtrateState>({
         ...initialState,
@@ -399,6 +398,34 @@ async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]
   await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
   return [...recorded.calls];
 }
+
+it("#3837: the update handlers are there as the page loads, and an early ask waits for the updater", async () => {
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  const held = Promise.withResolvers<void>();
+  const info = await import("../src/main/update/build-info.ts");
+  const start = info.startDesktopUpdates;
+  vi.spyOn(info, "startDesktopUpdates").mockImplementation(async (...args) => {
+    await held.promise;
+    return start(...args);
+  });
+  onTestFinished(() => {
+    held.resolve();
+    vi.restoreAllMocks();
+  });
+  await import("../src/main/index.ts");
+  await vi.waitFor(() => expect(recorded.loads.length).toBeGreaterThan(0));
+  // The page is loading and the updater hasn't started: the handler is there, and waits for it.
+  expect(recorded.handlers.has("clawtrate:update:get")).toBe(true);
+  let answered: unknown;
+  void Promise.resolve(recorded.handlers.get("clawtrate:update:get")!({})).then((snapshot) => {
+    answered = snapshot;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(answered).toBeUndefined();
+  held.resolve();
+  await vi.waitFor(() => expect(answered).toMatchObject({ state: expect.anything() }));
+});
 
 it("passes the build's engine package to Machines at startup", async () => {
   const pkg = enginePackageText("0.2.0");

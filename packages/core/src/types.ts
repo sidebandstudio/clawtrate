@@ -187,10 +187,9 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
@@ -294,7 +293,7 @@ export type ReadingPlace = { item: string; offset: number };
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
  * that must reach that same gateway carries it back, and the host sends nothing unless both
- * still hold (`ClawtrateClient.requireSameGateway`).
+ * still hold.
  */
 export type GatewayStamp = { gatewayId: string | null; target: number };
 
@@ -320,6 +319,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -441,6 +441,7 @@ export type TaskAskingAction = {
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
 export type TaskAsking = {
+  /** The request's id as its card in the task's transcript is named: a request's own id is only its turn's. */
   requestId: string;
   kind: "approval" | "question";
   prompt: string;
@@ -475,7 +476,7 @@ export type Task = {
   isMain?: boolean;
   /** Pinned on the gateway (`sessions.patch` `pinned`); pinned tasks come first under their bot. */
   pinned?: boolean;
-  /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
+  /** What the task waits on while `status` is `waiting`, and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
   /**
@@ -675,7 +676,7 @@ export type ChatDocument = { id: string; name: string };
 /**
  * A file a person sent with their message, as the gateway's history names it
  * (`__openclaw.media`, OpenClaw 2026.10.6): its name, type and size, never the
- * reference the gateway keeps it under, which stays in the host (`sentSources`).
+ * reference the gateway keeps it under, which stays in the host.
  * A picture shows from the sending app's own copy, or read back from the gateway
  * at a protected address (`readSentPicture`).
  */
@@ -1439,7 +1440,7 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * A read of a task's last rows on the gateway `gatewayId`, asked for while the
  * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
  * read failed.
  */
@@ -1613,7 +1614,7 @@ export type ClawtrateState = {
   openclawUpdating?: OpenClawUpdateState;
   /**
    * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
-   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * quiet line and whose history isn't held, by task: each for the row it was
    * read for. Gone with the rest of the state when the host is pointed at another gateway.
    */
   quietTails?: Record<string, QuietTail>;
@@ -1685,7 +1686,7 @@ export type NameRecordChange = {
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
   /**
-   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * How far a rename that writes its file and its settings apart got:
    * `file` until its file is known to name it, `settings` from then on. Absent in a change an
    * earlier build made with one request, whose bot list alone says whether it landed.
    */

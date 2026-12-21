@@ -231,6 +231,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
 }));
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
+    state,
     onBack,
     onFiles,
     onRoutines,
@@ -243,6 +244,7 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
     return createElement(
       "BotProfile",
       {
+        engineId: state.connection.gatewayId,
         onBack,
         onFiles,
         onRoutines,
@@ -397,8 +399,6 @@ vi.mock("../src/screens/Routines.tsx", async () => {
       ),
   };
 });
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const bot: Bot = {
   id: "spruce",
@@ -897,7 +897,7 @@ describe("F-207: a tapped notification", () => {
       });
     });
 
-  it("#3721: Home and taps distinguish identical bot and task IDs on same-named machines", async () => {
+  it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
     const machines = createStore<readonly Runtime[]>([]);
     const pair = (generation: number) => {
       const gatewayId = `engine-${generation}`;
@@ -953,6 +953,23 @@ describe("F-207: a tapped notification", () => {
     expect(homes.map((home) => home.props.engineId)).toEqual(["engine-1", "engine-2"]);
     expect(machines.get().map(machineLabel)).toEqual(["Forge 1", "Forge 2"]);
     await press(homes[1]!);
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+    await back(root);
+    await press(host(root, "Home")[0]!, "onSettings");
+    const settings = shown(root, "Settings");
+    await act(async () => {
+      settings.props.onClose();
+      settings.props.onOpen(one, {
+        name: "profile",
+        page: "overview",
+        botId: bot.id,
+        fromHome: true,
+        ...gatewayStamp(one.client.state.connection),
+      });
+    });
+    expect(shown(root, "BotProfile").props.engineId).toBe("engine-1");
+    await back(root);
+    await press(host(root, "Home")[1]!);
     expect(shown(root, "Chat").props.engineId).toBe("engine-2");
     for (const shape of [
       duo,

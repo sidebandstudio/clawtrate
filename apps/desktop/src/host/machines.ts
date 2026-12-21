@@ -609,27 +609,51 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   const unfollowComputers = computers.client.store.subscribe(refresh);
   let unfollow = (): void => {};
+  /** Looks again at the client followed, once an SSH try that held its dial is done. */
+  let redial = (): void => {};
   const follow = () => {
     unfollow();
     const followed = client;
-    // The engine's own update restarts it and the forward stays up, so nothing else dials: its
-    // client is dialled again through that forward on an even, short wait, until the engine's
-    // welcome or the restart's wait ends. Any other drop waits as before.
-    let restartDial: ReturnType<typeof setTimeout> | undefined;
-    /** `on` is still the client in use, waiting for its engine's restart through the forward held. */
-    const restarting = (on: EngineClient) =>
-      on === client &&
-      !closed &&
-      forward !== null &&
-      on.state.connection.status === "reconnecting" &&
-      on.state.engineUpdate?.phase === "restarting";
+    // The engine went and the forward stays up, so nothing else dials: its client is dialled again
+    // through that forward, never over a new SSH connection. While the engine restarts on its own
+    // update, on an even, short wait until its welcome or the restart's wait ends; after any other
+    // drop, on the usual waits, each failed dial doubling the next. A drop of the forward itself
+    // reconnects over SSH, as before, and Try now does at once.
+    let dial: ReturnType<typeof setTimeout> | undefined;
+    let failed = 0;
+    let was = followed?.state.connection.status;
+    /** `on` is still the client in use, waiting for its engine through the forward held. */
+    const waiting = (on: EngineClient) =>
+      on === client && !closed && forward !== null && on.state.connection.status === "reconnecting";
+    const restarting = (on: EngineClient) => on.state.engineUpdate?.phase === "restarting";
     const dialAgain = (on: EngineClient) => {
-      if (restartDial !== undefined || !restarting(on)) return;
-      restartDial = setTimeout(() => {
-        restartDial = undefined;
-        // Read again when it is due: the restart's wait may have ended meanwhile.
-        if (restarting(on) && !dialing) on.retry();
-      }, restartRetryMs);
+      const { status } = on.state.connection;
+      if (status === "connected") failed = 0;
+      // The wait begins at the drop, as at a drop of the forward.
+      if (status === "reconnecting" && was === "connected" && forward !== null) {
+        waitSince = Date.now();
+        gaveUp = null;
+      }
+      was = status;
+      if (dial !== undefined || !waiting(on)) return;
+      const forRestart = restarting(on);
+      const wait = forRestart ? restartRetryMs : Math.min(retryFirstMs * 2 ** failed, RETRY_MAX_MS);
+      failed = forRestart ? 0 : failed + 1;
+      dial = setTimeout(() => {
+        dial = undefined;
+        // Read again when it is due. A restart that began or ended meanwhile waits at its own pace.
+        if (!waiting(on)) return;
+        // An SSH try under way: no dial beside it. Once it is done, this wait is taken again.
+        if (dialing) {
+          if (!forRestart) failed -= 1;
+          return;
+        }
+        if (restarting(on) !== forRestart) {
+          if (forRestart) failed = 0;
+          return dialAgain(on);
+        }
+        on.retry();
+      }, wait);
     };
     // Following again (a switch) clears the wait: the client's state now says whether one is due.
     if (followed) dialAgain(followed);
@@ -650,8 +674,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         phoneJoined = { codeId, deviceId, name };
         refresh();
       }) ?? (() => {});
+    redial = () => {
+      if (followed) dialAgain(followed);
+    };
     unfollow = () => {
-      clearTimeout(restartDial);
+      clearTimeout(dial);
+      redial = () => {};
       unsubscribe();
       unpaired();
     };
@@ -1003,6 +1031,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (failed === null) {
           attempt = 0;
           gaveUp = null;
+          // Its client may have gone again while the try finished (a slow save): dialled again
+          // through the forward it holds, at its pace.
+          redial();
         } else if (stops === retryStops) {
           attempt += 1;
           if (failed !== undefined && "why" in failed) gaveUp = failed;

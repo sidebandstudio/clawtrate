@@ -23,7 +23,10 @@ type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
+  keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
+}));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -39,7 +42,11 @@ vi.mock("react-native", async () => {
       createElement("TextInput", { ...props, ref }),
     ),
     Keyboard: {
-      addListener: () => ({ remove: () => {} }),
+      addListener: (event: string, run: (event: unknown) => void) => {
+        const heard = { event, run };
+        native.keyboard.add(heard);
+        return { remove: () => native.keyboard.delete(heard) };
+      },
       metrics: () => undefined,
       dismiss: () => {},
     },
@@ -90,8 +97,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const ASK = "Plan Saturday";
 const BOT_TEXT = "Saturday looks dry.";
 const ROUTE = "Which route should I plan for Saturday?";
@@ -123,10 +128,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const focus = vi.fn();
 const scrollToEnd = vi.fn();
+const scrollTo = vi.fn();
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
-        scrollTo: () => {},
+        scrollTo,
         scrollToEnd,
         measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
       }
@@ -644,6 +650,51 @@ describe("a bot's question card in a chat on the engine", () => {
     await grows(1200);
     expect(transcript.props.maintainScrollAtEnd).toBe(false);
     expect(scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("#3824: the keyboard risen to answer at the chat's end brings the question and its choices into view, and leaves a reader's place above it", async () => {
+    const { renderer } = await asked();
+    const transcript = one(renderer, "transcript");
+    const scrolled = (y: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1000 },
+            layoutMeasurement: { height: 700 },
+          },
+        }),
+      );
+    // The card's row is the last 450 points of the content, its question above the end's view.
+    let row = one(renderer, "question-card").parent!;
+    while (!row.props.onLayout) row = row.parent!;
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript.props.onContentSizeChange(390, 1000);
+      row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height: 450 } } });
+    });
+    const risen = async () => {
+      scrollTo.mockClear();
+      await act(async () => {
+        for (const { event, run } of native.keyboard)
+          if (event === "keyboardWillShow") run({ endCoordinates: { height: 336 } });
+      });
+      await act(async () => {
+        for (const { event, run } of native.keyboard) if (event === "keyboardDidShow") run({});
+      });
+    };
+    await focusField(renderer);
+    expect(one(renderer, "answer-bar")).toBeDefined();
+    await scrolled(300);
+    await risen();
+    expect(scrollTo).toHaveBeenCalledOnce();
+    const { y } = scrollTo.mock.calls[0]![0] as { y: number };
+    expect(y).toBeLessThan(550);
+    expect(y).toBeGreaterThan(550 - 200);
+    // Read up into the choices, the reader keeps the place the keyboard finds them at.
+    await scrolled(450);
+    await risen();
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {

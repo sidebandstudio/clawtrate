@@ -26,11 +26,7 @@ pnpm preview:web
 
 This builds the interface and serves it on `0.0.0.0:5310`, with the engine running inside the host. It prints a link with an access token, for example `http://localhost:5310/?token=…`, plus one per network address. Open that link from any machine that can reach this one. The network links are plain HTTP, so the token and the page cross the network unencrypted; use them only on a network you trust, or reach `localhost` through an SSH tunnel. A browser on plain HTTP has no `crypto.randomUUID`, so ids come from `crypto.getRandomValues` there (`randomId` in `packages/core/src/bytes.ts`), and copying falls back to a selection copy (`packages/ui/src/clipboard.ts`). The token is generated at each start and printed once. Nothing is served without it.
 
-The engine runs the scripted agent in place of Claude Code and Codex, so no agent program runs and no subscription is used ([`apps/desktop/src/engine/scripted-agents.ts`](../../apps/desktop/src/engine/scripted-agents.ts) says what it answers). It keeps its home in this checkout's run folder, `tools/dev-gateway/.run/`, under the instance `--instance <name>` (or `CLAWTRATE_DEV_INSTANCE`) names. `--port` and `--host` change where it listens. `--engine` and `CLAWTRATE_ENGINE=1` are still accepted: they ask for the default, and refuse a flag only a gateway takes.
-
-### The gateway mode
-
-The web preview's gateway mode is being removed with the rest of the legacy gateway code. New work must not use it. It runs only when asked: with `--gateway`, or with a flag that only a gateway takes (`--dev-gateway`, `--no-access-token`, `--read-only`, `--private` or `--data-dir`). [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top.
+The engine runs the scripted agent in place of Claude Code and Codex, so no agent program runs and no subscription is used ([`apps/desktop/src/engine/scripted-agents.ts`](../../apps/desktop/src/engine/scripted-agents.ts) says what it answers). It keeps its home in this checkout's run folder, `.run/`, under the instance `--instance <name>` (or `CLAWTRATE_DEV_INSTANCE`) names. `--port` and `--host` change where it listens. [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top.
 
 ## The desktop app
 

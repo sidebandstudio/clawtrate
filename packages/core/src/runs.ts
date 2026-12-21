@@ -42,7 +42,6 @@ import {
   MAX_STEER_ALIAS_COUNT,
   MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
-  MAX_STOPPED_NAMED,
 } from "./state-bounds.ts";
 
 /** A tool row shows at most this many characters of the title of the record its call acted on. */
@@ -335,74 +334,6 @@ function settleFiles(step: Step, details: RawRecord | null, isError: boolean): S
 }
 
 /**
- * How a run failed. `kind` is the gateway's own classification where it sends
- * one (`chat` `errorKind`, for example `timeout`), never parsed from the text.
- */
-/** Tool calls in a row that time out before this client stops the run (F-101). */
-export const TIMEOUTS_IN_A_ROW = 3;
-
-/** Whether a finished tool step ran out of time, as its own result says. */
-export function timedOut(step: Step): boolean {
-  if (step.kind !== "tool" || step.status === "running") return false;
-  const details = step.details as Record<string, unknown> | null | undefined;
-  return (
-    details?.timedOut === true ||
-    (typeof step.failureKind === "string" && /timeout/i.test(step.failureKind))
-  );
-}
-
-/**
- * How many of a run's latest finished tool calls in a row timed out: counted back from the
- * last one to finish, up to a call that finished in time (F-101). A call still running or
- * waiting for its approval has not finished, so it neither counts nor breaks the count.
- */
-export function timeoutsInARow(run: Run): number {
-  const finished = run.steps
-    .filter((step) => step.kind === "tool" && !isOpenStep(step))
-    .sort((a, b) => (a.endedAt ?? a.startedAt ?? 0) - (b.endedAt ?? b.startedAt ?? 0));
-  let count = 0;
-  for (let i = finished.length - 1; i >= 0 && timedOut(finished[i]!); i -= 1) count += 1;
-  return count;
-}
-
-/** The run is being stopped as the gateway's follow-up to a Stop of this client's (#645). */
-export function markStoppedAsFollowUp(activity: TaskActivity, runId: string): TaskActivity {
-  return updateRun(activity, runId, (run) => ({ ...run, stoppedAsFollowUp: true }));
-}
-
-/**
- * That stop was refused or given up: the turn goes on as it was, with nothing said about it. It
- * was this client's own doing, never the person's Stop, so no error is shown for it (#645).
- */
-export function unmarkStoppedAsFollowUp(activity: TaskActivity, runId: string): TaskActivity {
-  // Only a run still marked: one rebuilt since (the task closed and opened again) may be stopping
-  // for the person's own Stop, which a late answer to this client's abort must not undo.
-  if (!findRun(activity, runId)?.stoppedAsFollowUp) return activity;
-  return updateRun(revertStop(activity, runId, ""), runId, ({ stoppedAsFollowUp: _, ...run }) => ({
-    ...run,
-    stopError: null,
-  }));
-}
-
-/** The run is being stopped because its tool calls kept timing out. */
-export function markStoppedForTimeouts(
-  activity: TaskActivity,
-  runId: string,
-  count: number,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => ({ ...run, stoppedForTimeouts: count }));
-}
-
-/** The run passed the "Turn time limit" of that many minutes, and is being stopped (F-100). */
-export function markTurnLimit(
-  activity: TaskActivity,
-  runId: string,
-  minutes: number,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => ({ ...run, turnLimit: minutes }));
-}
-
-/**
  * On the engine, what a person's Stop of a run did to a run its `message_bot` call started, as the
  * engine's record keeps it. Only `stopped` is a confirmed stop.
  */
@@ -441,63 +372,6 @@ export type StoppedWith = {
   /** The recipients have been asked to stop (once per run). */
   recipientsAsked: boolean;
 };
-
-/** A stop's record before anything is known of what it ended: a new one each time. */
-const noCompanions = (): StoppedWith => ({
-  helpers: 0,
-  bots: [],
-  uncertain: [],
-  refused: [],
-  unanswered: [],
-  followUps: [],
-  omitted: 0,
-  recipientsAsked: false,
-});
-
-/** Record what a Stop also ended, or could not end. */
-export function noteStoppedWith(
-  activity: TaskActivity,
-  runId: string,
-  change: (current: StoppedWith) => StoppedWith,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => {
-    const next = change(run.stoppedWith ?? noCompanions());
-    let omitted = next.omitted;
-    const keep = (list: string[]) => {
-      omitted += Math.max(0, list.length - MAX_STOPPED_NAMED);
-      return list.slice(0, MAX_STOPPED_NAMED);
-    };
-    return {
-      ...run,
-      stoppedWith: {
-        helpers: next.helpers,
-        bots: keep(next.bots),
-        uncertain: keep(next.uncertain),
-        refused: keep(next.refused),
-        unanswered: keep(next.unanswered),
-        followUps: keep(next.followUps),
-        omitted,
-        recipientsAsked: next.recipientsAsked,
-      },
-    };
-  });
-}
-
-/**
- * A `/stop` typed in this task stopped these runs: each counts as stopped by this client, so what
- * it started is stopped too, as after Stop.
- */
-export function markStopAsked(activity: TaskActivity, runIds: string[], now: number): TaskActivity {
-  let next = activity;
-  for (const runId of runIds) {
-    next = updateRun(requestStop(next, runId, now), runId, (run) =>
-      run.state === "stopped" && run.stopRequestedAt === null
-        ? { ...run, stopRequestedAt: now }
-        : run,
-    );
-  }
-  return next;
-}
 
 export type RunError = {
   message: string;
@@ -539,7 +413,7 @@ export type RunError = {
    * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
-  /** On the engine, for a `model-refused` run: its program's own words, when it gave any. */
+  /** On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any. */
   detail?: string;
 };
 
@@ -849,7 +723,7 @@ export type Run = {
   handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
-   * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes
+   * (F-101). 0 once that stop failed (the gateway refused it): the run goes
    * on, it is not stopped for its timeouts again, and a later Stop is not put down to them.
    * Absent otherwise.
    */
@@ -1001,7 +875,7 @@ export type OutgoingMessage = {
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
    * person sends it again (`retryMessage`). Only history of that session settles it by its
-   * sequence number, while its own key settles it in any session of the task (`reconcileOutbox`).
+   * sequence number, while its own key settles it in any session of the task.
    * Empty when that session's id was past the id cap: only its key settles it. Absent when no read
    * had named one; such a message settles as before.
    */
@@ -1163,6 +1037,19 @@ export type TaskActivity = {
    */
   sessionId?: string;
 };
+
+/**
+ * A task holds work that must outlive its viewers: unsent or failed words,
+ * words the gateway accepted that history has not confirmed, or a run this
+ * client started. Cancelled messages are not work.
+ */
+export function hasUnsettledWork(activity: TaskActivity): boolean {
+  return (
+    activity.outbox.some(
+      (message) => message.status !== "cancelled" && message.status !== "handled",
+    ) || activity.runs.some((run) => run.origin === "local" && !isTerminal(run.state))
+  );
+}
 
 export const emptyActivity: TaskActivity = {
   runs: [],
@@ -1590,18 +1477,6 @@ function replaceRun(activity: TaskActivity, run: Run): TaskActivity {
   return { ...activity, runs: activity.runs.map((each) => (each.id === run.id ? run : each)) };
 }
 
-/** The request frame that started a run left with this id (F-301). */
-export function noteRunRequest(
-  activity: TaskActivity,
-  runId: string,
-  requestId: string,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => ({
-    ...run,
-    requestId: capId(requestId, MAX_ID_CHARS),
-  }));
-}
-
 function updateRun(activity: TaskActivity, runId: string, fn: (run: Run) => Run): TaskActivity {
   const run = findRun(activity, runId);
   if (!run) return activity;
@@ -1721,23 +1596,6 @@ export function settleQuietEnds(
   return changed ? settled : runs;
 }
 
-/** The runs of a task whose quiet end waits for a history read (#680). */
-export function quietPending(runs: readonly Run[]): Set<string> {
-  return new Set(runs.filter((run) => run.quietEnd === "pending").map((run) => run.id));
-}
-
-/**
- * The runs of a task a read of its own history may settle: those whose quiet end waits for one,
- * and those a read failed for, which stay the failure until one is made (#767).
- */
-export function quietToRead(runs: readonly Run[]): Set<string> {
-  return new Set(
-    runs
-      .filter((run) => run.quietEnd === "pending" || run.quietEnd === "unread")
-      .map((run) => run.id),
-  );
-}
-
 /**
  * A run whose end this client inferred (`outcomeKnown: false`: nothing showed how it ended),
  * taken back to where it stood before that inference, so that the end the gateway sends or
@@ -1824,73 +1682,6 @@ function upsertStep(run: Run, written: Step): Run {
   return { ...run, steps };
 }
 
-// Local actions -------------------------------------------------------------------
-
-/** "User sends with no active run in the task": a new run in `running`, named by the idempotency key. */
-export function startLocalRun(
-  activity: TaskActivity,
-  message: OutgoingMessage,
-  now: number,
-): TaskActivity {
-  const run = newRun(message.id, { state: "running", origin: "local", messageId: message.id }, now);
-  const queuedAt = activity.runs.findIndex((each) => each.state === "queued");
-  const runs = [...activity.runs];
-  runs.splice(queuedAt === -1 ? runs.length : queuedAt, 0, run);
-  return { ...activity, runs };
-}
-
-/** "Send when it's done", or a send while the active run is `stopping`. */
-export function queueLocalRun(
-  activity: TaskActivity,
-  message: OutgoingMessage,
-  now: number,
-): TaskActivity {
-  const run = newRun(message.id, { state: "queued", origin: "local", messageId: message.id }, now);
-  return { ...activity, runs: [...activity.runs, run] };
-}
-
-/** Whether the gateway is running a run under this message's own id. */
-export function gatewayRunning(activity: TaskActivity, messageId: string): boolean {
-  const run = findRun(activity, messageId);
-  return run !== undefined && isActive(run.state) && (run.bound || run.origin !== "local");
-}
-
-/**
- * A held message goes back to the queue, always with a queued run the scheduler can start, in the
- * place of the run it had, so it stays ahead of messages queued after it and its id names one run.
- * That run may be a local one the gateway never named, or one the gateway named and ended; a run
- * the gateway is still running under the message's id is left as it is (the message is out).
- * A message with no run (held as it was sent, or a steer held after it was sent) gets one ahead of
- * the queued runs of messages written after it.
- */
-export function requeueLocalRun(
-  activity: TaskActivity,
-  message: OutgoingMessage,
-  now: number,
-): TaskActivity {
-  const run = findRun(activity, message.id);
-  if (!run) {
-    const written = (id: string) => activity.outbox.findIndex((each) => each.id === id);
-    const place = written(message.id);
-    const queued = newRun(
-      message.id,
-      { state: "queued", origin: "local", messageId: message.id },
-      now,
-    );
-    const after = activity.runs.findIndex(
-      (each) => each.state === "queued" && written(each.id) > place,
-    );
-    const runs = [...activity.runs];
-    runs.splice(after === -1 ? runs.length : after, 0, queued);
-    return { ...activity, runs };
-  }
-  if (gatewayRunning(activity, message.id)) return activity;
-  return replaceRun(
-    activity,
-    newRun(message.id, { state: "queued", origin: "local", messageId: message.id }, now),
-  );
-}
-
 /**
  * A queued run that is about to be sent goes from `queued` to `running`: the queued one with
  * that id, beside an earlier run of the same message the gateway named. A held steer released
@@ -1907,193 +1698,6 @@ export function startQueuedRun(activity: TaskActivity, runId: string, now: numbe
     runs: activity.runs.map((run) =>
       run === queued ? { ...run, state: "running", startedAt: now } : run,
     ),
-  };
-}
-
-/**
- * "Cancel" on the chip, or the task was archived or deleted: the queued run with that id, beside
- * an earlier run of the same message the gateway named.
- */
-export function cancelQueuedRun(activity: TaskActivity, runId: string, now: number): TaskActivity {
-  const queued = activity.runs.find((run) => run.id === runId && run.state === "queued");
-  if (!queued) return activity;
-  return {
-    ...activity,
-    runs: activity.runs.map((run) =>
-      run === queued ? { ...run, state: "cancelled", endedAt: now } : run,
-    ),
-  };
-}
-
-/**
- * The gateway named the run a local send started. When events for that id
- * arrived first, they made their own run; fold the local one into it.
- */
-export function bindRun(activity: TaskActivity, localId: string, runId: string): TaskActivity {
-  const local = findRun(activity, localId);
-  if (!local) return activity;
-  if (localId === runId)
-    return local.bound ? activity : replaceRun(activity, { ...local, bound: true });
-  const remote = findRun(activity, runId);
-  if (!remote) {
-    const renamed = { ...local, id: runId, bound: true };
-    return { ...activity, runs: activity.runs.map((run) => (run.id === localId ? renamed : run)) };
-  }
-  const merged: Run = {
-    ...remote,
-    origin: "local",
-    messageId: local.messageId,
-    startedAt: local.startedAt ?? remote.startedAt,
-  };
-  return {
-    ...activity,
-    runs: activity.runs
-      .filter((run) => run.id !== localId)
-      .map((run) => (run.id === runId ? merged : run)),
-  };
-}
-
-/**
- * Forget a local run whose send never got an answer. Whether the gateway
- * started it is unknown; if it did, its events or history bring it back.
- */
-export function dropUnboundRun(activity: TaskActivity, runId: string): TaskActivity {
-  const run = findRun(activity, runId);
-  if (!run || run.bound || run.origin !== "local") return activity;
-  return { ...activity, runs: activity.runs.filter((each) => each !== run) };
-}
-
-/**
- * A send whose outcome is not known (no answer, the connection dropped, or an
- * acceptance that named no run): its optimistic run goes, unless the person has
- * asked to stop it. That run stays `stopping`, unnamed, so the Stop is not
- * forgotten: a history read names it (then it is stopped) or settles it
- * (`settleUnboundStops`).
- */
-export function dropUnboundRunUnlessStopping(activity: TaskActivity, runId: string): TaskActivity {
-  return findRun(activity, runId)?.state === "stopping"
-    ? activity
-    : dropUnboundRun(activity, runId);
-}
-
-/**
- * After a history read, the runs the person asked to stop before the gateway
- * named them, whose send is no longer awaiting its answer: one the gateway has
- * in flight under the send's id is now named (and is to be stopped); one
- * history holds is settled by the merge; one nothing shows is settled as
- * stopped with no known outcome, keeping `stopRequestedAt`, so a later read
- * that finds it in flight still stops it.
- */
-export function settleUnboundStops(
-  runs: Run[],
-  inFlightRunId: string | null,
-  historyRunIds: ReadonlySet<string>,
-  awaitingAnswer: ReadonlySet<string>,
-  ctx: EngineContext,
-): Run[] {
-  return runs.map((run) => {
-    if (run.bound || run.state !== "stopping" || run.origin !== "local") return run;
-    if (run.id === inFlightRunId) return { ...run, bound: true };
-    if (historyRunIds.has(run.id) || awaitingAnswer.has(run.id)) return run;
-    return { ...finishRun(run, "stopped", ctx), outcomeKnown: false };
-  });
-}
-
-/** "The gateway refuses to start the run": `running` or `queued` to `failed`, "Couldn't start". */
-export function failRunStart(
-  activity: TaskActivity,
-  runId: string,
-  error: RunError,
-  ctx: EngineContext,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => finishRun(run, "failed", ctx, error));
-}
-
-/** "User presses Stop": `running` or `waiting` to `stopping`; pending cards close as cancelled. */
-export function requestStop(activity: TaskActivity, runId: string, now: number): TaskActivity {
-  return updateRun(activity, runId, (run) => {
-    if (run.state !== "running" && run.state !== "waiting") return run;
-    return {
-      ...run,
-      state: "stopping",
-      stopRequestedAt: now,
-      stopError: null,
-      pendingCards: [],
-      suspendedCards: [...run.suspendedCards, ...run.pendingCards],
-    };
-  });
-}
-
-/**
- * The stop request itself failed (no write access, or the gateway refused it):
- * the run goes on as it was, `waiting` again with its pending cards restored if
- * it had any. This is the one transition outside the §5.6 table; without it a
- * run would show "Stopping…" forever.
- */
-export function revertStop(activity: TaskActivity, runId: string, error: string): TaskActivity {
-  return updateRun(activity, runId, (run) =>
-    run.state === "stopping"
-      ? {
-          ...run,
-          state: run.suspendedCards.length > 0 ? "waiting" : "running",
-          pendingCards: [...run.suspendedCards, ...run.pendingCards],
-          suspendedCards: [],
-          stopRequestedAt: null,
-          ...(run.turnLimit === undefined ? {} : { turnLimit: 0 }),
-          stopError: error,
-        }
-      : run,
-  );
-}
-
-/**
- * A Stop whose first abort had not gone is withdrawn before it went: a run still stopping goes
- * on as `revertStop` leaves it; one settled stopped with no known outcome keeps that inference,
- * unconfirmed, but no read that names it later sends its abort.
- */
-export function retireStopIntent(
-  activity: TaskActivity,
-  runId: string,
-  error: string,
-): TaskActivity {
-  const reverted = revertStop(activity, runId, error);
-  return updateRun(reverted, runId, (run) =>
-    run.state === "stopped" && !run.outcomeKnown && run.stopRequestedAt !== null
-      ? { ...run, stopRequestedAt: null }
-      : run,
-  );
-}
-
-/**
- * A steer was sent into the active run, and the gateway answered with a run id
- * of the steer's own. Whether it joined that run is known only from what comes
- * under that id (`steerOwnRun`); until then its bare acknowledgement is not
- * shown as a run. A steer leaves pending approvals and questions pending
- * (capability map, run behavior), so the joined run's state does not change here.
- */
-export function registerSteerAlias(
-  activity: TaskActivity,
-  aliasId: string,
-  targetId: string,
-): TaskActivity {
-  if (aliasId === targetId) return activity;
-  // Its events or a history read may have come first: a run showing something of its own is its
-  // own run, and no alias is recorded; an empty one (the bare acknowledgement, or history's
-  // in-flight id with nothing under it) is only the steer, and goes.
-  const shown = findRun(activity, aliasId);
-  if (
-    shown &&
-    (shown.steps.length > 0 ||
-      shown.text ||
-      shown.origin === "local" ||
-      // The gateway's events reported its start: a run of its own, if nothing of it shows yet.
-      (shown.origin === "gateway" && shown.reportedStartAt !== null))
-  )
-    return activity;
-  return {
-    ...activity,
-    runs: shown ? activity.runs.filter((run) => run !== shown) : activity.runs,
-    steerAliases: { ...activity.steerAliases, [aliasId]: targetId },
   };
 }
 
@@ -2199,36 +1803,6 @@ export function historyQueuePairs(
 }
 
 /**
- * The gateway's answer to a send names a run that is already over: a send it
- * aborted before the turn ran (`status: "timeout"`, `summary: "aborted"`,
- * from its abort of a send not yet registered), or a send it had already
- * finished (`ok`) or failed (`error`). No event of that run will follow, so the
- * answer settles it. Any other status (`started`, `in_flight`, `accepted`)
- * leaves it to the run's events.
- */
-export function settleRunFromSendAnswer(
-  activity: TaskActivity,
-  runId: string,
-  answer: RawRecord,
-  ctx: EngineContext,
-): TaskActivity {
-  const status = str(answer.status);
-  const endedAt = num(answer.endedAt) ?? ctx.now;
-  return updateRun(activity, runId, (run) => {
-    if (isTerminal(run.state) || run.state === "queued") return run;
-    if (status === "timeout" && answer.summary === "aborted")
-      return finishRun(run, "stopped", ctx, null, endedAt);
-    if (status === "ok") return finishRun(run, "completed", ctx, null, endedAt);
-    if (status === "error") {
-      const message = str(answer.summary) ?? "The gateway reported an error.";
-      const raw = rawEvent(ctx, run.id, "send-answer", answer);
-      return finishRun(run, "failed", ctx, { message, kind: "gateway", raw }, endedAt);
-    }
-    return run;
-  });
-}
-
-/**
  * Whether an active run under a steer's own id holds nothing of its own: no step, no reply text,
  * no pending card, no assistant row in history, no error, and no live `lifecycle start`. A run
  * built only from `chat.history`'s `inFlightRun` carries `startedAt` in `reportedStartAt`
@@ -2264,48 +1838,6 @@ export function settleJoinedSteerRuns(runs: Run[]): Run[] {
   if (joined.size === 0) return runs;
   const stray = (run: Run) => joined.has(run.id) && isEmptySteerRun(run);
   return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
-}
-
-/**
- * #1723: OpenClaw 2026.10.6 registers every admitted steer in `chatAbortControllers` with a newer
- * `startedAtMs` than the run it steers into, so `chat.history` reports the steer's id as
- * `inFlightRun` (with no events or text) while the steer waits to join. Drop that empty
- * history-only run before merging while the run it steered into is active, or once the steer is
- * known to have joined or been withdrawn. A late steer that became its own turn after the joined
- * run ended (and never got a bare `chat final`) is kept.
- */
-export function dropSteerInFlightRuns(
-  fromHistory: Run[],
-  activity: TaskActivity,
-  inFlightRunId: string | null,
-): Run[] {
-  if (inFlightRunId === null) return fromHistory;
-  const candidate = fromHistory.find((run) => run.id === inFlightRunId);
-  if (!candidate || !isEmptySteerRun(candidate)) return fromHistory;
-  const existing = findRun(activity, inFlightRunId);
-  if (existing && !isEmptySteerRun(existing)) return fromHistory;
-  const settled =
-    activity.runs.some((run) => run.steers?.includes(inFlightRunId)) ||
-    activity.outbox.some(
-      (message) =>
-        message.id === inFlightRunId &&
-        (message.steer === "joined" || message.steer === "withdrawn"),
-    );
-  let activeTarget = false;
-  if (!settled && Object.hasOwn(activity.steerAliases, inFlightRunId)) {
-    const targetId = canonicalRunId(activity, activity.steerAliases[inFlightRunId]!);
-    const fromTarget = fromHistory.find((run) => run.id === targetId);
-    const liveTarget = findRun(activity, targetId);
-    const ended =
-      (fromTarget !== undefined && isTerminal(fromTarget.state) && fromTarget.outcomeKnown) ||
-      (liveTarget !== undefined && isTerminal(liveTarget.state) && liveTarget.outcomeKnown);
-    activeTarget =
-      !ended &&
-      ((liveTarget !== undefined && isActive(liveTarget.state)) ||
-        (fromTarget !== undefined && isActive(fromTarget.state)));
-  }
-  if (!settled && !activeTarget) return fromHistory;
-  return fromHistory.filter((run) => run !== candidate);
 }
 
 function settleJoinedSteers(activity: TaskActivity): TaskActivity {
@@ -2526,66 +2058,6 @@ export function applyQuestionRequested(
   });
 }
 
-/**
- * A question in a session nobody here has open, whose run this client follows
- * as a recipient's: the run waits on it, holding only the card's id; the
- * question itself is not kept.
- */
-export function foreignQuestionRequested(
-  activity: TaskActivity,
-  record: RawRecord,
-  ctx: EngineContext,
-): TaskActivity {
-  const next = applyQuestionRequested(activity, record, ctx);
-  return next.questions.length > 0 ? { ...next, questions: [] } : next;
-}
-
-/** The runs that hold a question known only by its id (`questionMarkers`). */
-export function runsWithQuestionMarkers(activity: TaskActivity): Run[] {
-  const ids = new Set(questionMarkers(activity));
-  return activity.runs.filter((run) =>
-    [...run.pendingCards, ...run.suspendedCards].some(
-      (card) => card.kind === "question" && ids.has(card.id),
-    ),
-  );
-}
-
-/**
- * Questions a task's runs wait on that the task holds no record of: a run that
- * waited on a question while nobody here had its task open keeps only the
- * card's id, and keeps it when the task is opened. Each settles through the
- * same rules as a question with its record: `question.resolved`, or a
- * `question.list` read that no longer lists it.
- */
-export function questionMarkers(activity: TaskActivity): string[] {
-  return activity.runs.flatMap((run) =>
-    [...run.pendingCards, ...run.suspendedCards]
-      .filter(
-        (card) =>
-          card.kind === "question" &&
-          !activity.questions.some((question) => question.id === card.id),
-      )
-      .map((card) => card.id),
-  );
-}
-
-/** That question settled: its run goes on. */
-export function foreignQuestionResolved(activity: TaskActivity, payload: RawRecord): TaskActivity {
-  const id = str(payload.id);
-  if (!id || !activity.runs.some((run) => run.pendingCards.some((card) => card.id === id))) {
-    return activity;
-  }
-  const reason: CardCloseReason =
-    payload.status === "answered"
-      ? "answered"
-      : payload.status === "expired"
-        ? "expired"
-        : payload.status === "cancelled"
-          ? "dismissed"
-          : "closed";
-  return { ...activity, runs: activity.runs.map((run) => closeCard(run, id, reason)) };
-}
-
 /** Whether a run of the task settled this question: it is among the run's closed cards. */
 export function questionSettled(activity: TaskActivity, id: string): boolean {
   return activity.runs.some((run) =>
@@ -2696,31 +2168,6 @@ export function markQuestion(
   };
 }
 
-/** After a reload: pending questions the gateway no longer lists were settled elsewhere. */
-export function settleMissingQuestions(
-  activity: TaskActivity,
-  pendingIds: Set<string>,
-  /** Ids pending when the list was asked for; one that arrived since is never settled by it. */
-  pendingBefore?: ReadonlySet<string>,
-): TaskActivity {
-  let next = activity;
-  for (const question of activity.questions) {
-    if (
-      question.status === "pending" &&
-      !pendingIds.has(question.id) &&
-      (pendingBefore === undefined || pendingBefore.has(question.id))
-    ) {
-      next = applyQuestionResolved(next, { id: question.id, status: "closed" });
-    }
-  }
-  for (const id of questionMarkers(activity)) {
-    if (!pendingIds.has(id) && (pendingBefore === undefined || pendingBefore.has(id))) {
-      next = foreignQuestionResolved(next, { id, status: "closed" });
-    }
-  }
-  return next;
-}
-
 // Outbox ---------------------------------------------------------------------------
 
 export function updateMessage(
@@ -2734,10 +2181,6 @@ export function updateMessage(
       message.id === id ? { ...message, ...patch } : message,
     ),
   };
-}
-
-export function removeMessage(activity: TaskActivity, id: string): TaskActivity {
-  return { ...activity, outbox: activity.outbox.filter((message) => message.id !== id) };
 }
 
 // Live events ---------------------------------------------------------------------
@@ -3188,47 +2631,6 @@ function terminalFromLifecycle(
         : finishRun(run, "failed", ctx, error, at);
     }
   }
-}
-
-/**
- * The gateway's `agent.wait` record of a run, asked with no wait. A record of a run that ended
- * (`ok`, `error`, or a `timeout` with an end, as OpenClaw 2026.10.6's `isTerminalAgentWaitTimeout`
- * reads it) settles the run as its terminal lifecycle event would. A bare `timeout` (the run is
- * still going, or the gateway does not know it) and `pending` (still queued) leave it as it is.
- */
-export function settleRunFromWait(
-  activity: TaskActivity,
-  runId: string,
-  answer: RawRecord,
-  ctx: EngineContext,
-): TaskActivity {
-  const status = str(answer.status);
-  const ended =
-    status === "ok" ||
-    status === "error" ||
-    (status === "timeout" &&
-      answer.pendingError !== true &&
-      (num(answer.endedAt) !== null ||
-        str(answer.stopReason) !== null ||
-        str(answer.livenessState) !== null ||
-        classifyLifecycleTerminal("end", answer) === "hard_timeout"));
-  if (!ended) return activity;
-  // OpenClaw reads a run its revoked access cut short as aborted (`resolveAgentRunWaitTerminalFacts`).
-  const facts =
-    status !== "ok" && str(answer.stopReason) === "auth-revoked"
-      ? { ...answer, stopReason: "aborted" }
-      : answer;
-  return updateRun(activity, runId, (run) => {
-    // An end established already is final; an inferred one gives way to the gateway's.
-    if (run.state === "queued" || (isTerminal(run.state) && run.outcomeKnown)) return run;
-    return terminalFromLifecycle(
-      reopenInferred(run),
-      status === "error" ? "error" : "end",
-      facts,
-      num(answer.endedAt) ?? ctx.now,
-      ctx,
-    );
-  });
 }
 
 function endingOf(data: RawRecord, previous: RunEnding | null): RunEnding {
@@ -4439,78 +3841,6 @@ function keepOpenSteps(live: Run, history: Run): Run {
 }
 
 /**
- * Runs that were active before a reload and that the gateway no longer has in
- * flight, with no transcript row, have ended without saying how. They settle
- * (`stopped` if a stop was pending, otherwise `completed`) with
- * `outcomeKnown: false`, so none waits forever; but not while the gateway has a turn of the
- * task in flight or queued (`busy`), since then it has not said that nothing runs.
- */
-export function settleVanishedRuns(
-  runs: Run[],
-  activeBefore: ReadonlySet<string>,
-  historyRunIds: ReadonlySet<string>,
-  inFlightRunId: string | null,
-  ctx: EngineContext,
-  busy = false,
-  /** Runs a terminal `sessions.changed` row named, by id, to the phase it reported. */
-  namedEnded?: ReadonlyMap<string, "end" | "error">,
-  /** Runs whose end history holds only in its rows' shape, never as a reply. */
-  historyInferred?: ReadonlySet<string>,
-): Run[] {
-  return runs.map((run) => {
-    const named = namedEnded?.get(run.id);
-    if (run.state === "queued") return run;
-    // A terminal state history only inferred (its rows' shape, or the vanished
-    // rule) gives way to the phase a terminal row named; an established one is final.
-    if (isTerminal(run.state) && (!named || run.outcomeKnown)) return run;
-    if (!named && !activeBefore.has(run.id)) return run;
-    if (
-      run.id === inFlightRunId ||
-      (historyRunIds.has(run.id) && (!named || !historyInferred?.has(run.id)))
-    )
-      return run;
-    if (!named) {
-      if (busy && run.id !== inFlightRunId && !historyRunIds.has(run.id)) return run;
-      const settled = finishRun(run, run.state === "stopping" ? "stopped" : "completed", ctx);
-      return { ...settled, outcomeKnown: false };
-    }
-    // The row said this run ended and history could not say how: settle it as
-    // the row said, with the reply unknown rather than invented.
-    const to: "failed" | "completed" = named === "error" ? "failed" : "completed";
-    const settled = isTerminal(run.state) ? { ...run, state: to } : finishRun(run, to, ctx);
-    // The row said how it ended; whether it ended with a reply, only history could say.
-    return named === "error"
-      ? { ...settled, outcomeKnown: true }
-      : { ...settled, outcomeKnown: false };
-  });
-}
-
-const sizes = new WeakMap<object, number>();
-
-/** A size measured once per immutable object. */
-export function cachedSize<T extends object>(value: T, measure: (value: T) => number): number {
-  let size = sizes.get(value);
-  if (size === undefined) {
-    size = measure(value);
-    sizes.set(value, size);
-  }
-  return size;
-}
-
-/**
- * Roughly the JSON characters a task's activity takes, for the retention
- * alarm only. The bound itself is the schema's arithmetic (`state-bounds.ts`).
- */
-export function activitySize(activity: TaskActivity): number {
-  let size = 0;
-  for (const run of activity.runs) size += cachedSize(run, jsonLength);
-  for (const message of activity.outbox) size += cachedSize(message, jsonLength);
-  for (const approval of activity.approvals) size += cachedSize(approval, jsonLength);
-  for (const question of activity.questions) size += cachedSize(question, jsonLength);
-  return size;
-}
-
-/**
  * At most `MAX_STEPS_PER_RUN` steps in each run and `MAX_STEPS_PER_TASK` in
  * the task: the oldest finished steps give way first (oldest runs first),
  * then the oldest open ones. Every drop is counted on its run.
@@ -4684,7 +4014,7 @@ function rowIdempotencyKey(message: RawRecord): string | null {
  * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
  * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own
  * copy only; no row is taken as a message's delivery by it, which only the message's own key or a
- * keyless row at its sequence number gives (`reconcileOutbox`). A steer's `runId` is the run it
+ * keyless row at its sequence number gives. A steer's `runId` is the run it
  * joined, another message's, so a steer is named by its own key only.
  */
 export function namesOutgoing(
@@ -4704,132 +4034,6 @@ function gatewayAuthored(message: RawRecord): boolean {
   return provenance?.kind === "internal_system";
 }
 
-/** What a history request keeps of one message, to match it by sequence number (`reconcileOutbox`). */
-export type SequenceEvidence = Pick<OutgoingMessage, "id" | "messageSeq" | "sessionId">;
-
-/**
- * What a history request keeps of the outbox as it is asked: of each message the gateway had
- * accepted with a sequence number, that number, its id and the session it was bound to, and
- * nothing else of it (no words, no files). At most one task's outbox, dropped with the request.
- */
-export function sequenceEvidence(outbox: readonly OutgoingMessage[]): SequenceEvidence[] {
-  return outbox
-    .filter(
-      (message) =>
-        (message.status === "sent" || message.status === "unconfirmed") &&
-        message.messageSeq !== null,
-    )
-    .map((message) => ({
-      id: message.id,
-      messageSeq: message.messageSeq,
-      ...(message.sessionId !== undefined ? { sessionId: message.sessionId } : {}),
-    }));
-}
-
-/**
- * Match outgoing messages to the user rows history now holds, by identifiers
- * only: the row's idempotency key, or the `messageSeq` `chat.send` returned
- * when the row carries no key. Text is never evidence: a message no identifier
- * ties to a row stays visible, to be retried or deleted, rather than being
- * retired by a look-alike. Matched messages leave the outbox, and their runs
- * anchor to the row. A row's key is the id of the message it was sent as, bare
- * or with `:user` after it (`chat.send` keys the row by the send's idempotency
- * key, the message's id), so it is that message in whichever session of the
- * task the gateway wrote it, and no other: a run id a send's answer named, or
- * the run a steer joined, is not a message's identity. A message
- * bound to a session (`sessionId`) is settled by sequence number only from
- * history that names that session (`sessionId` here, null when the read named
- * none or a session past the id cap): another session's row at its number is
- * another message's, and one bound to a session past the id cap (empty) is
- * settled by its key alone. `asked` is
- * what the outbox held when the read was asked (`sequenceEvidence`): only a
- * sequence number a message already held then, bound to the session it is
- * bound to now, is matched, since the read may have been answered from before
- * a number the message was given since, or before a Resend bound it to another
- * session, and a row at that number is then another message's. A key is
- * matched however early the read was asked.
- */
-export function reconcileOutbox(
-  activity: TaskActivity,
-  messages: unknown,
-  sessionId: string | null = null,
-  asked: readonly SequenceEvidence[] = activity.outbox,
-): TaskActivity {
-  const rows = (Array.isArray(messages) ? messages : [])
-    .map((entry, index) => ({ message: asRecord(entry), index }))
-    .filter(
-      (row): row is { message: RawRecord; index: number } =>
-        row.message?.role === "user" && !gatewayAuthored(row.message),
-    );
-  const used = new Set<number>();
-  const anchors = new Map<string, string>();
-  const matchedSteers = new Map<string, string>();
-  const outbox = activity.outbox.filter((outgoing) => {
-    if (
-      outgoing.status !== "sending" &&
-      outgoing.status !== "sent" &&
-      outgoing.status !== "checking" &&
-      outgoing.status !== "unconfirmed" &&
-      outgoing.status !== "unknown" &&
-      outgoing.status !== "failed"
-    ) {
-      return true;
-    }
-    // Bound to a session this history doesn't name: its sequence number is no evidence here.
-    const elsewhere =
-      outgoing.sessionId !== undefined &&
-      (outgoing.sessionId === "" || outgoing.sessionId !== sessionId);
-    const byKey = rows.find((row) => {
-      const key = rowIdempotencyKey(row.message);
-      return !used.has(row.index) && (key === outgoing.id || key === `${outgoing.id}:user`);
-    });
-    const bySeq =
-      byKey ??
-      (!elsewhere &&
-      (outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
-      outgoing.messageSeq !== null &&
-      asked.some(
-        (each) =>
-          each.id === outgoing.id &&
-          each.messageSeq === outgoing.messageSeq &&
-          each.sessionId === outgoing.sessionId,
-      )
-        ? rows.find(
-            (row) =>
-              !used.has(row.index) &&
-              num(meta(row.message).seq) === outgoing.messageSeq &&
-              rowIdempotencyKey(row.message) === null,
-          )
-        : undefined);
-    if (!bySeq) return true;
-    used.add(bySeq.index);
-    anchors.set(outgoing.id, historyItemId(bySeq.message, bySeq.index));
-    // A steer's row matched by its sequence number carries no key of the steer's: the run that took
-    // it in knows it from now on by the row's own id (#1244).
-    const rowId = str(meta(bySeq.message).id);
-    if (bySeq !== byKey && outgoing.mode === "steer" && rowId !== null)
-      matchedSteers.set(outgoing.id, rowId);
-    return false;
-  });
-  if (outbox.length === activity.outbox.length) return activity;
-  const runs = activity.runs.map((each) => {
-    const steers = each.steers?.map((id) => matchedSteers.get(id) ?? id);
-    const run =
-      steers && steers.some((id, i) => id !== each.steers![i]) ? { ...each, steers } : each;
-    const anchor = run.messageId ? anchors.get(run.messageId) : undefined;
-    // This client's own message, matched by its key or the gateway's sequence number: keyed.
-    return anchor
-      ? {
-          ...run,
-          messageId: null,
-          anchorItemId: run.anchorKeyed ? run.anchorItemId : anchor,
-          anchorKeyed: true as const,
-        }
-      : run;
-  });
-  return { ...activity, outbox, runs };
-}
-
 /** Shown on a message the gateway accepted that history does not hold. */
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
@@ -4838,104 +4042,9 @@ export const UNCONFIRMED_ERROR =
 export const STOPPED_BEFORE_IT_REACHED =
   "Stopped before it reached the bot. Send it again if you still want it.";
 
-/** Whether a message is unsent work this client still holds: its frame has not left. */
-/** A message that hasn't left this device: queued, held, or sending before it went. */
-export function notLeft(message: OutgoingMessage): boolean {
-  if (message.status === "queued" || message.status === "held") return true;
-  return (
-    (message.status === "sending" || message.status === "awaiting-access") &&
-    message.leftAt === null
-  );
-}
-
-/**
- * After a confirmed Stop nothing starts by itself (conversation.md §15–16).
- * It is decided per stopped run, at the change that stops it: when a run that
- * was active becomes `stopped`, every message whose frame has not left
- * (`leftAt`) becomes `not-sent`, whatever its status said (queued, held, or
- * released and still waiting in the delivery chain), and their queued runs are
- * cancelled. Another run being active, or ending later, changes nothing. A
- * message whose frame left is not touched; it settles as the gateway answers
- * it. A message sent after the stop, or sent again by the person, was not
- * waiting when it stopped, so it is never parked by it.
- */
-export function parkAfterStop(
-  before: TaskActivity,
-  after: TaskActivity,
-  now: number,
-): TaskActivity {
-  // A turn this client stopped on its own as the gateway's follow-up to a Stop (#645) parks
-  // nothing: what the person sent after their Stop is theirs to send.
-  const stopped = after.runs.some((run) => {
-    const was = findRun(before, run.id)?.state;
-    return run.state === "stopped" && was !== undefined && isActive(was) && !run.stoppedAsFollowUp;
-  });
-  if (!stopped) return after;
-  const parked = after.outbox.filter(notLeft);
-  if (parked.length === 0) return after;
-  let next = after;
-  for (const message of parked) {
-    next = updateMessage(cancelQueuedRun(next, message.id, now), message.id, {
-      status: "not-sent",
-      runId: null,
-    });
-  }
-  return next;
-}
-
-/**
- * Steers the gateway answered it withdrew (`chat.abort` naming their own ids, the messages'
- * ids): never run, so on the shelf, Not sent, as a message a Stop parked is. Only a steer still
- * known by its alias alone qualifies. One whose own run the gateway's events showed (the alias
- * went with them) was delivered, and the answer stopped that run: it is not withdrawn.
- */
-export function markWithdrawn(activity: TaskActivity, ids: readonly unknown[]): TaskActivity {
-  let next = activity;
-  for (const message of activity.outbox)
-    if (
-      // Sent as a steer, by its key's alias; a Resend since may have changed its mode.
-      Object.hasOwn(activity.steerAliases, message.id) &&
-      // A retry may be queued or parked under the same key when the confirmation arrives.
-      // Keep that confirmation unless the steer is settled or the person cancelled the retry.
-      message.steer === undefined &&
-      message.status !== "cancelled" &&
-      message.status !== "handled" &&
-      ids.includes(message.id)
-    )
-      next = {
-        // A Resend's own run under the withdrawn key never ran either.
-        ...updateMessage(next, message.id, { status: "not-sent", steer: "withdrawn", runId: null }),
-        runs: next.runs.filter((run) => run.id !== message.id || run.origin !== "local"),
-      };
-  return next;
-}
-
 /** Shown on a message no answer came for and history does not hold. */
 export const UNKNOWN_ERROR =
   "No answer came from the gateway, and its history does not show this message. Whether it was received is not known.";
-
-/**
- * After a history read: a message the gateway accepted whose run has ended,
- * and that the read did not tie to a row, is `unconfirmed`. Its run ending
- * means history should hold it; without a row nothing establishes delivery.
- * A message no answer came for (`checking`) was never shown to be accepted:
- * the read not finding it makes it `unknown`, never `unconfirmed`.
- */
-export function markUnconfirmed(activity: TaskActivity): TaskActivity {
-  let changed = false;
-  const outbox = activity.outbox.map((message) => {
-    if (message.status === "checking") {
-      changed = true;
-      return { ...message, status: "unknown" as const, error: UNKNOWN_ERROR };
-    }
-    if (message.status !== "sent") return message;
-    const run = message.runId ? findRun(activity, message.runId) : undefined;
-    if (run && !isTerminal(run.state)) return message;
-    changed = true;
-    return { ...message, status: "unconfirmed" as const, error: UNCONFIRMED_ERROR };
-  });
-  return changed ? { ...activity, outbox } : activity;
-}
 
 /**
  * Whether a failed run's card shows `run.error.message` as its reason: a plain failure, not
@@ -5044,7 +4153,7 @@ export function cutRow(
 
 /**
  * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
- * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * "Couldn't finish" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
  * say it.
  */
 export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {

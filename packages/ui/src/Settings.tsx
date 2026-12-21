@@ -43,7 +43,6 @@ import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
-import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
 import {
@@ -692,7 +691,6 @@ export function Settings({
   const usageSection = useUsageSection({
     bots,
     connection,
-    info,
     announce,
     toNav,
     shown: sectionShown,
@@ -708,14 +706,6 @@ export function Settings({
       <BackIcon />
     </button>
   );
-  // The Gateway's first level: the devices asking for approval.
-  const gatewayPane = (
-    <div className="settings-cards">
-      {/* Devices waiting for approval (setup-effortless.md §5). */}
-      <DeviceRequestsList />
-    </div>
-  );
-
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
   const enginePane = useEngineMachines({
     active: engine && section === "gateway" && page === null,
@@ -819,9 +809,7 @@ export function Settings({
           ),
         };
       case "gateway":
-        return engine
-          ? enginePane
-          : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
+        return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
     }
   };
   const connecting =

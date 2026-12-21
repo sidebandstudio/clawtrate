@@ -20,8 +20,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 const BROKEN = new Uint8Array([0, 1, 2, 3]);
 let bytes = PNG;
@@ -84,7 +82,7 @@ describe("F-771: a picture row across its file's versions", () => {
     await settle();
     expect(images()).toHaveLength(0);
     expect(icons()).toHaveLength(1);
-    tree!.unmount();
+    await act(() => tree!.unmount());
   });
 });
 
@@ -96,7 +94,7 @@ describe("F-783: a picture row drawn again", () => {
       first = create(row(3));
     });
     await settle();
-    first!.unmount();
+    await act(() => first!.unmount());
     const before = reads;
     // The same row in another list, as when it is pinned: made once.
     let again: Renderer | undefined;
@@ -108,6 +106,6 @@ describe("F-783: a picture row drawn again", () => {
       "data:image/png;base64,c21hbGw=",
     );
     expect(reads).toBe(before);
-    again!.unmount();
+    await act(() => again!.unmount());
   });
 });

@@ -36,8 +36,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A 1 × 1 PNG. */
 const PNG = Uint8Array.from(
   atob(
@@ -243,6 +241,6 @@ describe("#3063: a Word row", () => {
     expect(drawn()).toHaveLength(0);
     expect(icons()).toHaveLength(1);
     expect(slot().props["data-cover"]).toBe("icon");
-    tree!.unmount();
+    await act(() => tree!.unmount());
   });
 });

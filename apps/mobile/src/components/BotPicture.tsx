@@ -149,6 +149,7 @@ function VisiblePicture({
     inlinePictures,
     slot,
     client,
+    engine,
     send,
     previews,
     taskKey,

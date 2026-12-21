@@ -162,13 +162,14 @@ export const onAttempt = (turn: Turn, messageId: string) =>
 
 /**
  * Whether streamed text is behind what the record holds: its message is stored whole or at least
- * as long, or its turn has ended. Nothing of an ended turn stays streamed.
+ * as long, or its turn has ended. Nothing of an ended turn, or of a task that is gone, stays streamed.
  */
 function stale(record: TaskRecord, piece: LivePiece): boolean {
   const stored = record.messages.find((message) => message.id === piece.messageId);
   const turn = record.turns.find((each) => each.id === piece.turnId);
   return (
-    (record.task !== null && piece.taskId !== record.task.id) ||
+    record.task === null ||
+    piece.taskId !== record.task.id ||
     (turn !== undefined && !onAttempt(turn, piece.messageId)) ||
     (stored !== undefined && (stored.turnId !== piece.turnId || stored.role !== "bot")) ||
     stored?.status === "whole" ||

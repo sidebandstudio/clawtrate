@@ -107,6 +107,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-035:", // not timed
     "on the engine: F-070 F-071:", // not timed
     "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:", // not timed
+    "on the engine: #3783:", // not timed
     "on the engine: F-058:", // not timed
   ],
   [
@@ -141,6 +142,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-670 F-671:", // not timed
     "on the engine: F-423 F-090 F-429:", // not timed
     "on the engine: F-068 F-073 F-097 F-106:", // not timed
+    "on the engine: #3736:", // not timed
   ],
 ];
 
@@ -160,6 +162,8 @@ export const DUO_CHECKS = [
   "on the engine: F-687:",
   "on the engine: F-695 F-696:",
   "on the engine: #3602:",
+  "#3823:",
+  "#3824: on the engine:",
 ] as const;
 
 export function duoPattern(): string {

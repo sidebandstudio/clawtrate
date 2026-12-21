@@ -129,7 +129,6 @@ describe("F-627: the job in Settings, for every bot", () => {
             isDefault: false,
           },
           connection: { status: "connected", canAdmin: true, connectedAt: 1 } as never,
-          info: { readOnly: false } as never,
           visible: true,
           announce: () => {},
         }),
@@ -205,13 +204,11 @@ describe("F-627: the job in Settings, for every bot", () => {
     expect(settlement(account, "otto", drawn(["[data-bs='change']"]))).toBeNull();
   });
 
-  it("F-627: the job can be changed only with admin rights, connected, on a host that isn't read-only", () => {
+  it("F-627: the job can be changed only with admin rights, connected", () => {
     const at = (canAdmin: boolean, status: "connected" | "error") => ({ canAdmin, status });
-    expect(canChangeJob(at(true, "connected"), false)).toBe(true);
-    expect(canChangeJob(at(true, "connected"), undefined)).toBe(true);
-    expect(canChangeJob(at(false, "connected"), false)).toBe(false);
-    expect(canChangeJob(at(true, "error"), false)).toBe(false);
-    expect(canChangeJob(at(true, "connected"), true)).toBe(false);
+    expect(canChangeJob(at(true, "connected"))).toBe(true);
+    expect(canChangeJob(at(false, "connected"))).toBe(false);
+    expect(canChangeJob(at(true, "error"))).toBe(false);
   });
 
   it("F-627: saving a job sends nothing; Ask hands one ask to the shell, on the row's read", () => {

@@ -18,6 +18,7 @@ import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
+  type MemoryChange,
   type MemoryDocument,
   type MemoryItems,
   type MemoryList,
@@ -37,7 +38,7 @@ import {
   type AttachmentInfo,
   type AttachmentStore,
 } from "./attachments.ts";
-import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
+import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
@@ -46,7 +47,7 @@ import {
   type ChatPictureRead,
   type SentPictureRead,
 } from "./pictures.ts";
-import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
+import { type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
   ClaudeCodeCheck,
@@ -82,16 +83,10 @@ import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.t
 import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import {
-  plainDecision,
-  type DeviceDecision,
-  type DeviceListRead,
-  type ShownRequest,
-} from "./device-approval.ts";
+import { type DeviceDecision, type DeviceListRead, type ShownRequest } from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
-  NO_OTHER_COMPUTER,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type OtherComputerRead,
@@ -148,16 +143,14 @@ import type {
   GatewayStamp,
   PhoneStamp,
   HelloStamp,
+  ImportStamp,
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
-  type InstallAction,
-  type InstalledOpenClaw,
   type SetupCodeAnswer,
   type SetupCodeRead,
-  type SetupHost,
   type SetupOffer,
 } from "./setup.ts";
 import {
@@ -202,7 +195,6 @@ import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
 import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
-  CANT_CHANGE_HERE,
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
@@ -240,7 +232,6 @@ import {
   type BotDeleteRead,
   type BotDeleteReview,
 } from "./bot-delete.ts";
-import { fromBase64 } from "./bytes.ts";
 import {
   COPY_ITEMS,
   COPY_ROWS,
@@ -279,18 +270,10 @@ type MacTarget = { key: string; view: string };
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
-  /** Connect to the local development gateway. The host supplies its token. */
-  | { type: "connectDevGateway" }
   /** Forget the gateway at this address, the one the viewer shows; refused if another is selected. */
   | { type: "disconnect"; gatewayUrl: string }
   /** A name for this gateway on this device; empty removes it. Never sent to the gateway. */
   | { type: "nameGateway"; gatewayUrl: string; name: string }
-  /** Setting up on the host's computer (`setup.ts`): look there, stop, pair with what was found, start over. */
-  | { type: "setupLook" }
-  | { type: "setupCancel" }
-  | { type: "setupConnect" }
-  | { type: "setupStart" }
-  | { type: "setupReset" }
   /** A pasted setup code (setup.md §13): the text goes to the host once, which reads it. */
   | { type: "setupReadCode"; text: string }
   /** Connect with the code the read `readId` found, and no other (`SetupCodeRead`). */
@@ -346,17 +329,6 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
-  /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
-  | { type: "setupInstall"; action?: InstallAction }
-  /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
-  | { type: "setupInstalled" }
-  /**
-   * Remove it, after the page's confirmation and then the host's own native one, which the host
-   * asks before anything starts; `keepData` keeps the profile's folder.
-   */
-  | { type: "setupRemove"; keepData: boolean }
-  /** Close the removal's report or refusal. */
-  | { type: "setupCloseRemoval" }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -530,7 +502,7 @@ export type BridgeCommand =
   /**
    * Each answer is text as typed, or a shown option named by its original place (`{option}`).
    * `stamp` is where the card was shown: with it, nothing goes to another gateway, and an earlier
-   * answer whose outcome wasn't read back is read first (`ClawtrateClient.answerQuestion`).
+   * answer whose outcome wasn't read back is read first.
    */
   | {
       type: "answerQuestion";
@@ -838,6 +810,8 @@ export type BridgeCommand =
   | { type: "importPreview"; home: string; path?: string }
   | {
       type: "importStart";
+      /** Chosen before sending so the window can still check if the host's reply is lost. */
+      ref?: string;
       home: string;
       path?: string;
       bots: string[];
@@ -852,12 +826,12 @@ export type BridgeCommand =
    * What became of a start whose answer never came (`importStart`'s `ref`), read once on the
    * connection `stamp` names, on the engine it went to.
    */
-  | { type: "importStarted"; ref: string; stamp: HelloStamp }
+  | { type: "importStarted"; ref: string; stamp: ImportStamp }
   /**
    * Keeps that start from starting later, on the connection `stamp` names. Only a read after it
    * says what became of the start.
    */
-  | { type: "importSettle"; ref: string; stamp: HelloStamp }
+  | { type: "importSettle"; ref: string; stamp: ImportStamp }
   /** The window is done with that start's `ref`: the host forgets it. */
   | { type: "importRelease"; ref: string }
   | { type: "importResult"; importId: string }
@@ -1180,6 +1154,23 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
+   * On the engine: the item a bot replaced in its turn `turnId` (`replace_memory`) in the call of
+   * work item `itemId`, `text` being what it replaced it with, or its start, as its row has it.
+   */
+  | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
+  /**
+   * On the engine: Undo of that replacement, which puts back what the item was only while the very
+   * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
+   */
+  | {
+      type: "undoMemoryChange";
+      botId: string;
+      turnId: string;
+      itemId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
    * field started from: nothing is sent once the gateway holds another.
@@ -1492,14 +1483,8 @@ export type BridgeCommand =
  */
 export type BridgeResultByType<C extends BridgeCommand> = {
   connect: void;
-  connectDevGateway: void;
   disconnect: void;
   nameGateway: void;
-  setupLook: void;
-  setupCancel: void;
-  setupConnect: void;
-  setupStart: void;
-  setupReset: void;
   setupReadCode: SetupCodeRead;
   setupConnectCode: SetupCodeAnswer;
   setupCancelCode: SetupCodeAnswer;
@@ -1526,10 +1511,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
-  setupInstall: void;
-  setupInstalled: InstalledOpenClaw | null;
-  setupRemove: void;
-  setupCloseRemoval: void;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -1727,6 +1708,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoModelAllowed: void;
   undoBotName: void;
   undoForgottenMemory: void;
+  readMemoryChange: MemoryChange;
+  undoMemoryChange: void;
   undoLearnedSkill: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
@@ -1837,25 +1820,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType<C>[C["
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
-  /**
-   * Set when the host was started against the local development gateway.
-   * `cli` is how a command reaches that instance on its machine
-   * (`openclaw --profile <profile>`), for the commands the app shows.
-   */
-  devGateway: { url: string; cli?: string } | null;
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
-  /**
-   * Set when the host pins its connection to the read tier: it never asks for
-   * more access and refuses every command that writes.
-   */
-  readOnly?: boolean;
-  /**
-   * Set when a first pairing over a protected address (`protectedGatewayUrl`) asks for full
-   * control: the packaged Mac app, which keeps credentials in the Keychain. Its address form
-   * shows the consent line above Connect.
-   */
-  fullControl?: boolean;
   /**
    * Set when the host offers setup on its own computer (docs/design/setup.md):
    * the first screen asks where OpenClaw runs. Absent on a host that keeps the
@@ -1948,8 +1914,8 @@ export type ClawtrateBridge = {
   onReopenRefused?(listener: (key: string, error: string) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
-   * as invalid, never the raw link (docs/design/links.md). Absent where the host
-   * receives none: the web preview and the fixture mode.
+   * as invalid, never the raw link (`chat-link.ts`). Absent where the host
+   * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
   /**
@@ -2217,9 +2183,6 @@ const MAX_LABEL_CHARS = 512;
 const MAX_LINKED_TASKS = 200;
 /** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
 const MAX_DESKTOP_WRITE_CHARS = 48_000;
-/** Why a held or queued message cannot be taken back to edit: its files would not fit. */
-export const TAKE_BACK_NO_ROOM =
-  "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
 const MAX_ANSWER_CHARS = 4000;
 
 /** The chips' task keys a message carries, when it carries any. */
@@ -2874,23 +2837,6 @@ function startRefOf(value: unknown): string {
   return value;
 }
 
-/** A host without a dialog of its own (the web host's included) makes and follows no codes. */
-const NO_PHONE_CODES = "This host doesn't make codes for phones.";
-
-/**
- * A device decision as asked: with `plain`, none of the gateway's words (`plainDecision`), and a
- * failure before anything was decided as one fixed sentence.
- */
-function plainly(
-  plain: true | undefined,
-  decided: Promise<DeviceDecision>,
-): Promise<DeviceDecision> {
-  if (!plain) return decided;
-  return decided.then(plainDecision, () => {
-    throw new Error("Clawtrate couldn't send this.");
-  });
-}
-
 /** A phone code's setup id: a bounded string. */
 function setupIdOf(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_PHONE_CODE_ID_CHARS)
@@ -2989,10 +2935,6 @@ function secretText(value: unknown): string {
     throw new Error("invalid entry");
   return value;
 }
-
-/** Why a host other than the Mac app refuses to move a bot onto Claude Code, or undo it. */
-export const CLAUDE_CODE_ELSEWHERE =
-  "This works in Clawtrate for Mac, for a gateway on the same Mac.";
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
@@ -3370,6 +3312,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "importStart",
+        ...(command.ref === undefined ? {} : { ref: startRefOf(command.ref) }),
         home: importHome(command.home),
         ...importPath(command.path),
         bots,
@@ -3389,7 +3332,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ref: startRefOf(command.ref),
-        stamp: phoneStampOf(command.stamp),
+        stamp: {
+          ...phoneStampOf(command.stamp),
+          clientId: id(record(command.stamp, "gateway stamp").clientId, "client"),
+        },
       };
     case "importRelease":
       return { type: command.type, ref: startRefOf(command.ref) };
@@ -3574,6 +3520,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoForgottenMemory",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMemoryChange":
+      return {
+        type: "readMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+      };
+    case "undoMemoryChange":
+      return {
+        type: "undoMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -3901,14 +3864,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
-    case "connectDevGateway":
     case "helpRepair":
     case "helpClose":
-    case "setupLook":
-    case "setupCancel":
-    case "setupConnect":
-    case "setupStart":
-    case "setupReset":
     case "setupCancelCode":
       return { type: command.type };
     case "setupConnectCode":
@@ -3987,17 +3944,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineForget":
     case "machineVerify":
       return { type: command.type };
-    case "setupInstall":
-      if (command.action === undefined) return { type: "setupInstall" };
-      if (command.action === "continue" || command.action === "replace")
-        return { type: "setupInstall", action: command.action };
-      throw new Error("Invalid setup install action.");
-    case "setupInstalled":
-    case "setupCloseRemoval":
-      return { type: command.type };
-    case "setupRemove":
-      if (typeof command.keepData !== "boolean") throw new Error("Invalid removal choice.");
-      return { type: "setupRemove", keepData: command.keepData };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -4964,8 +4910,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
 }
 
 export type BridgePolicy = {
-  /** Connection details for the development gateway, when the host has them. */
-  devGateway?: { url: string; token: string | null } | null;
   /** Files viewers added for their next message. */
   attachments?: AttachmentStore;
   /**
@@ -4976,8 +4920,6 @@ export type BridgePolicy = {
   maxResultChars?: number;
   /** Tasks one viewer may hold open: `MAX_VIEWER_OPEN_TASKS` unless the host sets fewer. */
   maxOpenTasks?: number;
-  /** Setting up on the host's own computer, where the host offers it. */
-  setup?: SetupHost;
 };
 
 /**
@@ -4997,1129 +4939,6 @@ export type BridgeSession = {
 
 /** The refusal of a reread from a view that doesn't hold the task, so the view can open it instead. */
 export const NOT_OPEN_IN_VIEW = "That task isn't open in this view.";
-/** A gateway reads runs a routine at a time: every routine's runs together are the engine's. */
-export const HISTORY_ON_ENGINE = "Run history across routines needs the Clawtrate engine.";
-
-export function createBridgeSession(
-  client: ClawtrateClient,
-  policy: BridgePolicy = {},
-): BridgeSession {
-  return new ViewerSession(client, policy);
-}
-
-/**
- * A viewer's session. Everything it keeps is an own property, so the
- * retention registry (`owners.ts`) can name each collection and a test can
- * find any it does not name.
- */
-class ViewerSession implements BridgeSession {
-  /**
-   * The tasks this viewer has open, at most `openLimit`, each with the owner of what this opening
-   * asked for: closing the task withdraws what the gateway has not been asked yet (a Stop).
-   */
-  private readonly open = new Map<string, object>();
-  /** Task creations under way: they count against this viewer's open tasks before the gateway is asked. */
-  private creating = 0;
-  private disposed = false;
-  private inFlight = 0;
-  /** Names this viewer to the client, so what it asked for is withdrawn when it goes away. */
-  private readonly owner = {};
-  /** This viewer's Computer pane, named the first time this viewer shows the Computer tab. */
-  private viewerId: string | null = null;
-  private readonly client: ClawtrateClient;
-  private readonly policy: BridgePolicy;
-
-  /** Tasks this viewer may hold open: the host's count, at most `MAX_VIEWER_OPEN_TASKS`. */
-  private readonly openLimit: number;
-
-  constructor(client: ClawtrateClient, policy: BridgePolicy) {
-    this.client = client;
-    this.policy = policy;
-    this.openLimit = hostLimit(policy.maxOpenTasks, MAX_VIEWER_OPEN_TASKS, "maxOpenTasks");
-  }
-
-  private get viewer(): string {
-    this.viewerId ??= this.client.computerViewer();
-    return this.viewerId;
-  }
-
-  /** Task commands act only on tasks this viewer has open. */
-  private mine(key: string): string {
-    if (!this.open.has(key)) throw new Error("This task is not open in this view.");
-    return key;
-  }
-
-  /**
-   * File reads answer this viewer: its transfers are its own, sized to its channel. A read for
-   * an open task's conversation answers that task's opening, so closing it withdraws the read.
-   */
-  private fileOptions(key?: string): { owner: object; maxChars?: number } {
-    return {
-      owner: (key !== undefined && this.open.get(key)) || this.owner,
-      ...(this.policy.maxResultChars !== undefined ? { maxChars: this.policy.maxResultChars } : {}),
-    };
-  }
-
-  /** Who holds a transfer: the opening of the task it was read for, or this viewer. */
-  private holder(id: string): object {
-    return (
-      [...this.open.values()].find((opening) => this.client.holdsFile(id, opening)) ?? this.owner
-    );
-  }
-
-  private checkRoom(): void {
-    if (this.open.size + this.creating >= this.openLimit) {
-      throw new Error(`A view can hold ${this.openLimit} tasks open at once.`);
-    }
-  }
-
-  /** A task this viewer asked to create, or to create again, is one of its open tasks from the start. */
-  private async created(make: () => Promise<string>): Promise<{ key: string }> {
-    this.checkRoom();
-    this.creating += 1;
-    let key: string;
-    try {
-      key = await make();
-    } finally {
-      this.creating -= 1;
-    }
-    // The client already counts this viewer's interest in the new task.
-    if (this.disposed || this.open.has(key)) this.client.closeSession(key);
-    else this.open.set(key, {});
-    return { key };
-  }
-
-  /** A full list this view can receive: models after the bound are left out, `total` kept. */
-  private fitList(list: ModelList): ModelList {
-    const max = this.policy.maxResultChars;
-    if (max === undefined || list.status !== "ready") return list;
-    let models = list.models;
-    while (models.length > 0 && JSON.stringify({ ...list, models }).length > max)
-      models = models.slice(0, Math.floor(models.length * 0.9));
-    return { ...list, models };
-  }
-
-  /** Export's read as this view can receive it: a file past the bound is offered unshown. */
-  private exportResult(read: BotExportRead): BotExportRead {
-    const max = this.policy.maxResultChars;
-    if (max === undefined || JSON.stringify(read).length <= max) return read;
-    const files = { ...read.files };
-    for (const name of Object.keys(files) as Array<keyof typeof files>) {
-      const file = files[name];
-      if (file.state === "present") files[name] = { state: "unshown", lines: file.lines };
-      if (JSON.stringify({ ...read, files }).length <= max) break;
-    }
-    return { ...read, files };
-  }
-
-  private routineResult(
-    result: BotRoutines | RoutineRuns | RoutineHistory | CalendarRuns | RunConversation,
-  ) {
-    const max = this.policy.maxResultChars;
-    if (max !== undefined && JSON.stringify(result).length > max)
-      throw new RangeError("The gateway returned more routine data than this view can receive.");
-    return result;
-  }
-
-  private async run(command: BridgeCommand): Promise<unknown> {
-    const { client, policy, owner } = this;
-    if (this.disposed) {
-      if (command.type === "setBotPicture")
-        throw new PictureSaveRefused("this viewer has disconnected");
-      throw new Error("this viewer has disconnected");
-    }
-    switch (command.type) {
-      case "connect":
-        return client.connect({ url: command.url, token: command.token ?? null });
-      case "connectDevGateway":
-        if (!policy.devGateway) {
-          throw new Error("No development gateway is configured on this host.");
-        }
-        return client.connect(policy.devGateway);
-      case "disconnect":
-        return client.disconnect(command.gatewayUrl);
-      case "nameGateway":
-        return client.nameGateway(command.gatewayUrl, command.name);
-      case "setupLook":
-      case "setupCancel":
-      case "setupConnect":
-      case "setupStart":
-      case "setupReset":
-      case "setupInstall": {
-        const setup = policy.setup;
-        if (!setup) throw new Error("This host doesn't set up OpenClaw on its computer.");
-        if (command.type === "setupLook") return setup.look();
-        if (command.type === "setupConnect") return setup.connect();
-        if (command.type === "setupInstall") return setup.install(command.action);
-        if (command.type === "setupStart") return setup.start();
-        if (command.type === "setupCancel") return setup.cancel();
-        return setup.reset();
-      }
-      case "setupInstalled":
-      case "setupRemove":
-      case "setupCloseRemoval": {
-        const setup = policy.setup;
-        if (!setup?.installed || !setup.remove || !setup.closeRemoval)
-          throw new Error("This host doesn't remove OpenClaw from its computer.");
-        if (command.type === "setupInstalled") return setup.installed();
-        if (command.type === "setupRemove") return setup.remove(command.keepData);
-        return setup.closeRemoval();
-      }
-      case "setupReadCode":
-      case "setupConnectCode":
-      case "setupCancelCode": {
-        const setup = policy.setup;
-        if (!setup?.readCode || !setup.connectCode || !setup.cancelCode)
-          throw new Error("This host doesn't take setup codes.");
-        if (command.type === "setupReadCode") return setup.readCode(command.text);
-        if (command.type === "setupConnectCode") return setup.connectCode(command.readId);
-        return setup.cancelCode();
-      }
-      case "suspend":
-        return client.suspend(command.stamp);
-      case "retry":
-        return client.retryNow(command.stamp);
-      case "helpCheck":
-        return client.checkHelp(command.subject);
-      case "helpReadAgain":
-        return client.readHelpAgain();
-      case "helpRepair":
-        return client.repairHelp();
-      case "helpClose":
-        return client.closeHelp();
-      case "openSession":
-        if (!this.open.has(command.key)) {
-          this.checkRoom();
-          client.openSession(command.key);
-          this.open.set(command.key, {});
-        }
-        return;
-      case "closeSession": {
-        const opening = this.open.get(command.key);
-        if (!opening) return;
-        this.open.delete(command.key);
-        client.withdraw(opening);
-        // This viewer's Computer pane on that task is left first: control is given back, the view ends.
-        if (this.viewerId && client.state.computer?.panes[this.viewerId]?.key === command.key)
-          client.computerLeave(this.viewerId);
-        client.closeSession(command.key);
-        return;
-      }
-      case "reloadSession":
-        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
-        return client.reloadSession(command.key, command.failed);
-      case "loadEarlier":
-        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
-        return client.loadEarlier(command.key);
-      case "keepPlace":
-        return;
-      case "requestAccess":
-        return client.requestAccess(command.tier ?? "interactive", false, command.stamp);
-      case "requestFullControl":
-        return client.requestFullControl(command);
-      case "dismissFullControl":
-        return client.dismissFullControl(command);
-      case "refreshRoutines":
-        return client.refreshRoutines();
-      case "readBotRoutines":
-        return this.routineResult(await client.readBotRoutines(command.botId));
-      case "readRoutineRuns":
-        return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
-      case "readCalendarRuns":
-        return this.routineResult(await client.readCalendarRuns(command.from, command.to));
-      case "readRoutineHistory":
-        throw new Error(HISTORY_ON_ENGINE);
-      case "readRunConversation":
-        return this.routineResult(
-          await client.readRunConversation(command.id, {
-            runId: command.runId,
-            runAt: command.runAt,
-            sessionKey: command.sessionKey,
-          }),
-        );
-      case "createRoutine":
-        return client.createRoutine(command.input, command.key, owner, command.stamp);
-      case "readRoutineCreate":
-      case "createBriefRoutine":
-      case "updateBriefRoutine":
-        // Only the engine keeps briefs.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "checkRoutineCreate":
-        return client.checkRoutineCreate(command.key, command.input, command.stamp);
-      case "checkRoutineUpdate":
-        return client.checkRoutineUpdate(command.id, command, command.stamp);
-      case "readRoutine":
-        return client.readRoutine(command.id, command.stamp);
-      case "updateRoutine":
-        return client.updateRoutine(
-          command.id,
-          command.original,
-          command.edit,
-          command.expected,
-          owner,
-          command.stamp,
-        );
-      case "setRoutineEnabled":
-        return client.setRoutineEnabled(
-          command.id,
-          command.enabled,
-          owner,
-          command.listedOn,
-          command.stamp,
-        );
-      case "runRoutineNow":
-        return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
-      case "removeRoutine":
-        if (command.ifChange !== undefined) return { status: "not-sent", reason: "changed" };
-        return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
-      // A gateway deletes a routine at once: there is nothing to put back.
-      case "restoreRoutine":
-        return { status: "unsupported" } satisfies RoutineRestore;
-      case "refreshAccounts":
-        return client.refreshAccounts();
-      // Only a host that can look on its own Mac answers this, before it gets here (#1657).
-      case "checkClaudeCode":
-        return { status: "unavailable", version: null, plan: null } satisfies ClaudeCodeCheck;
-      // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
-      case "useClaudeCode":
-      case "undoClaudeCode":
-      case "createClaudeCodeBot":
-      case "signInClaudeCode":
-      case "setUpClaudeCode":
-        throw new Error(CLAUDE_CODE_ELSEWHERE);
-      // Only the desktop host on its engine works with another computer.
-      case "otherComputerRead":
-      case "otherComputerConnect":
-      case "otherComputerUse":
-      case "otherComputerForget":
-      case "useBotHome":
-      case "retryBotHome":
-      case "otherComputerPhoneCode":
-      case "phoneWifiCode":
-      case "phoneWifiOn":
-      case "phoneAddressCode":
-      case "phoneRemove":
-      case "sharingOff":
-      case "machinesFound":
-      case "machineAdd":
-      case "machineConnectAgain":
-      case "machineRemove":
-      case "machineForget":
-      case "machineUse":
-      case "machinePhoneRemove":
-      case "machineVerify":
-      case "pairedDevices":
-      case "pairedDeviceRename":
-      case "pairedDeviceRemove":
-        throw new Error(NO_OTHER_COMPUTER);
-      case "cancelClaudeCodeSignIn":
-        return;
-      case "claudeCodeSetUp":
-        return { phase: "none", available: false } satisfies ClaudeCodeSetUpState;
-      case "claudeCodeMoves":
-        return [];
-      case "findAccounts":
-        return client.findAccounts();
-      case "installAgent":
-      case "signInAgent":
-      case "stopAgentSignIn":
-      case "sendAgentSignInCode":
-      case "checkEngineUpdate":
-      case "updateEngine":
-      case "dismissEngineUpdate":
-      case "askAgent":
-      case "readWorkCounts":
-      case "stopAskingAgent":
-      case "listAskableSubscriptions":
-      case "importHomes":
-      case "importPreview":
-      case "importStart":
-      case "importStop":
-      case "importStarted":
-      case "importSettle":
-      case "importRelease":
-      case "importResult":
-      case "importUndo":
-        // Only the engine sets its agents' programs up, asks them a question, brings bots over and
-        // updates itself.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "loadModelCatalog":
-        return this.fitList(await client.loadModelCatalog(command.provider));
-      case "refreshModels":
-        return client.refreshModels(command.provider, command.stamp);
-      case "checkLock":
-        return client.checkLock(command.botId);
-      case "startSignIn":
-        return client.startSignIn(command.methodId, command.botId, command.signInId);
-      case "answerSignIn":
-        return client.answerSignIn(command.value, command.setupToken);
-      case "cancelSignIn":
-        return client.cancelSignIn(command.signInId, command.setupToken);
-      case "dismissSignIn":
-        return client.dismissSignIn(command.signInId);
-      case "recheckSignIn":
-        return client.recheckSignIn();
-      case "chooseSignInAccount":
-        return client.chooseSignInAccount(command.profileId);
-      case "saveApiKey":
-        return client.saveApiKey(
-          command.provider,
-          command.key,
-          command.botId,
-          command.stamp,
-          command.signInId,
-        );
-      case "setAccountLabel":
-        return client.setAccountLabel(command.profileId, command.label);
-      case "disconnectAccount":
-        return client.disconnectAccount(command.profileId, command.stamp);
-      case "setNewBotsStart":
-      case "confirmAccountHome":
-        // Only the engine keeps where new bots start, and its subscriptions' folders.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "createBot":
-        return client.createBot(
-          {
-            name: command.name,
-            avatar: command.avatar,
-            account: command.account,
-            provider: command.provider,
-            model: command.model,
-            effort: command.effort,
-            ...(command.verifyAccountModel ? { verifyAccountModel: true } : {}),
-            ...(command.job === undefined ? {} : { job: command.job }),
-          },
-          command.stamp,
-        );
-      case "sendSetupMessage":
-        return client.sendSetupMessage(
-          this.mine(command.key),
-          command.text,
-          command.stamp,
-          command.id,
-        );
-      case "readBotJob":
-        return client.readBotJob(command.botId);
-      case "undoNewBot":
-        return client.undoNewBot(command.run, command.stamp);
-      case "dismissNewBot":
-        return client.dismissNewBot(command.run);
-      case "setBotJob":
-        return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
-      case "dismissBotCreation":
-        return client.dismissBotCreation(command.failedOnly);
-      case "finishBot":
-        return client.finishBot(command.botId, command.stamp, command.account);
-      case "changeBotAccount":
-        return client.changeBotAccount(
-          command.botId,
-          command.account,
-          command.provider,
-          command.model,
-          command.effort,
-          command.stamp,
-        );
-      case "setBotModel":
-        return client.setBotModel(command.botId, command.model, command.effort, command.stamp);
-      case "removeBotFallbacks":
-        return client.removeBotFallbacks(command.botId, command.stamp);
-      case "setModelDefaults":
-        return client.setModelDefaults(
-          command.values,
-          command.restart,
-          command.stamp,
-          command.edit,
-          command.changeId,
-        );
-      case "putBackModelDefaults":
-        return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
-      case "changeGatewaySetting":
-        // Refused unless All OpenClaw settings offers the setting a control, by the very function
-        // its rows were offered by and the schema read on this connection (`changeRefusal`), before
-        // anything is written. The engine doesn't apply it: whoever calls the engine's
-        // `changeGatewaySetting` another way applies `changeRefusal` first.
-        {
-          // Only a switch, a choice or a number is changed here: a value that is not `true`,
-          // `false`, a plain text or a finite number is refused before anything is read; then one
-          // the setting's listed kind doesn't take, and the engine checks it against the fresh
-          // lookup's own list or bounds.
-          const value: unknown = command.value;
-          if (
-            typeof value !== "boolean" &&
-            typeof value !== "string" &&
-            !(typeof value === "number" && Number.isFinite(value))
-          )
-            throw new Error(CANT_CHANGE_HERE);
-          const refused = await client.gatewaySettingRefusal(
-            command.path,
-            command.stamp,
-            command.value,
-          );
-          if (refused) throw new Error(refused);
-        }
-        return client.changeGatewaySetting(
-          command.path,
-          command.value,
-          command.shown,
-          command.stamp,
-          command.label,
-        );
-      case "saveGatewaySettings":
-        return client.saveGatewaySettings(command.stamp);
-      case "searchGatewaySettings":
-        return client.searchGatewaySettings(command.query, command.stamp);
-      case "discardGatewaySettings":
-        return client.discardGatewaySettings();
-      case "settleGatewaySetting":
-        return client.settleGatewaySetting(
-          command.path,
-          command.keep,
-          command.since,
-          command.value,
-          command.stamp,
-        );
-      case "switchToClaudeCode":
-        return client.switchToClaudeCode(command.botId, command.stamp, command.connectedAt);
-      case "putBackModel":
-        return client.putBackModel(command.botId, command.before, command.after, command.stamp);
-      case "setBotEffort":
-        return client.setBotEffort(
-          command.botId,
-          { provider: command.provider, model: command.model },
-          command.effort,
-          command.stamp,
-        );
-      case "setBotFastMode":
-        return client.setBotFastMode(command.botId, command.on, command.stamp);
-      case "viewMac":
-      case "controlMac":
-      case "inputMac":
-      case "setBotComputer":
-      case "setBotPermissions":
-      case "setBotClosedTo":
-      case "setBotUsesProfile":
-      case "setBotRules":
-      case "removeAllowedAction":
-      case "listMemoryItems":
-      case "readTurnContext":
-      case "changeMemoryItem":
-      case "undoForgottenMemory":
-      case "addMemoryItem":
-      case "undoLearnedSkill":
-      case "listBotSkills":
-      case "readBotSkill":
-      case "addBotSkill":
-      case "saveBotSkill":
-      case "removeBotSkill":
-      case "restoreBotSkill":
-        // Only the engine keeps these.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "allowBotModel":
-        return client.allowBotModel(
-          command.botId,
-          { provider: command.provider, model: command.model },
-          command.stamp,
-        );
-      case "undoModelAllowed":
-        return client.undoModelAllowed({ botId: command.botId, id: command.id }, command.stamp);
-      case "undoBotName":
-        return client.undoBotName(command.botId, command.run, command.from, command.stamp);
-      case "dismissBotName":
-        return client.dismissBotName(command.botId, command.run, command.stamp);
-      case "renameBot":
-        return client.renameBot(command.botId, command.name, command.seen, command.stamp);
-      case "setBotLabel":
-        return client.setBotLabel(command.botId, command.label, command.seen, command.stamp);
-      case "readBotInstructions":
-        return client.readBotInstructions(command.botId, command.stamp);
-      case "writeBotInstruction":
-        return client.writeBotInstruction(
-          command.botId,
-          command.name,
-          command.content,
-          command.expectedHash,
-          command.stamp,
-        );
-      case "startOpenClawUpdate":
-        return client.startOpenClawUpdate(command.stamp);
-      case "dismissOpenClawUpdate":
-        return client.dismissOpenClawUpdate();
-      case "checkOpenClawUpdate":
-        return client.checkOpenClawUpdate();
-      case "releaseOpenClawUpdateHold":
-        return client.releaseOpenClawUpdateHold();
-      case "setBotPicture":
-        return client.setBotPicture(
-          command.botId,
-          command.avatar,
-          command.expected,
-          command.stamp,
-          command.read,
-        );
-      case "readBotPicture":
-        return client.readBotPicture(command.botId, command.stamp);
-      case "undoSkillChange":
-        return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
-      case "refreshCheckIns":
-        return client.refreshCheckIns(command.botId);
-      case "saveCheckIn":
-        return client.saveCheckIn(
-          command.saveId,
-          command.botId,
-          {
-            stamp: command.stamp,
-            every: command.every,
-            prompt: command.prompt,
-            was: command.was,
-            kept: command.kept,
-          },
-          owner,
-        );
-      case "dismissCheckInSave":
-        return client.dismissCheckInSave(command.saveId);
-      case "sendMessage": {
-        if (command.quotes?.length)
-          throw new Error("This connection cannot send quotes from replies.");
-        const key = this.mine(command.key);
-        if (command.attachmentIds.length > 0 && !policy.attachments) {
-          throw new Error("This host does not take files.");
-        }
-        // The files leave the store as the message takes them, so they are never counted twice;
-        // a refused message puts them back.
-        const taken = policy.attachments?.take(command.attachmentIds) ?? {
-          attachments: [],
-          restore: () => {},
-        };
-        try {
-          const messageId = client.sendMessage(key, command.text, {
-            mode: command.mode,
-            attachments: taken.attachments,
-            ...(command.replyToId ? { replyToId: command.replyToId } : {}),
-          });
-          return { messageId };
-        } catch (error) {
-          taken.restore();
-          throw error;
-        }
-      }
-      case "answerLateQuestion":
-        return {
-          messageId: await client.answerLateQuestion(
-            this.mine(command.key),
-            { sessionId: command.sessionId, runId: command.runId, toolCallId: command.toolCallId },
-            command.choice,
-            command.stamp,
-          ),
-        };
-      case "retryMessage":
-        return client.retryMessage(this.mine(command.key), command.messageId);
-      case "deleteMessage":
-        return client.deleteMessage(this.mine(command.key), command.messageId);
-      case "cancelQueued":
-        return client.cancelQueued(this.mine(command.key), command.messageId);
-      case "sendQueuedNow":
-        return client.sendQueuedNow(this.mine(command.key), command.messageId);
-      case "sendAgain":
-        return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
-      case "unlinkThread":
-        // Only the engine keeps a sent link apart from the message's words.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "startCall":
-      case "endCall":
-      case "sendSpoken":
-      case "heard":
-      case "callFeedback":
-        // Only the engine keeps calls.
-        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
-      case "changeNotRunComputerUse":
-        return client.changeNotRunComputerUse(
-          this.mine(command.key),
-          command.runId,
-          command.restore,
-          command.stamp,
-          this.open.get(command.key),
-          command.turnOn === true,
-        );
-      case "retryNotRun":
-        client.retryNotRun(this.mine(command.key), command.runId, command.stamp);
-        return;
-      case "dismissNotRun":
-        return client.dismissNotRun(this.mine(command.key), command.runId);
-      case "takeBackMessage": {
-        const key = this.mine(command.key);
-        if (!policy.attachments) {
-          const back = client.takeBack(key, command.messageId);
-          if (back.attachments.length > 0) throw new Error("This host does not take files.");
-          return { text: back.text, attachments: [] };
-        }
-        // All or nothing: the whole batch is checked, bytes and count, before the message
-        // is taken back; when it cannot fit, the message stays exactly as it was.
-        const files = client.peekTakeBack(key, command.messageId).attachments;
-        if (!policy.attachments.fits(files)) throw new Error(TAKE_BACK_NO_ROOM);
-        const back = client.takeBack(key, command.messageId);
-        return { text: back.text, attachments: policy.attachments.restore(back.attachments) };
-      }
-      case "createTask":
-        // Until the gateway is asked, a viewer that goes away takes its request with it.
-        return this.created(() =>
-          client.createTask(command.botId, command.text, {
-            ...(command.label ? { label: command.label } : {}),
-            owner,
-          }),
-        );
-      case "stopRun":
-        return client.stopRun(this.mine(command.key), command.runId, { owner });
-      case "setTurnLimit":
-        return client.setTurnLimit(command.minutes);
-      case "readBotGuides":
-        return client.readBotGuides();
-      case "setShowChannelChats":
-        return client.setShowChannelChats(command.on);
-      case "setShowOtherToolSessions":
-        return client.setShowOtherToolSessions(command.on);
-      case "setShowGatewayBot":
-        return client.setShowGatewayBot(command.on);
-      case "linkTasks":
-        // Other tasks than the open one: what the sidebar lists is what this viewer may link.
-        return client.linkTasks(command.keys);
-      case "readComposerMenu":
-        // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
-        return client.readComposerMenu(
-          command.key === null ? null : this.mine(command.key),
-          command.trigger,
-          command.query,
-        );
-      case "attachLibrarySkill":
-        return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
-      case "detachLibrarySkill":
-        return client.detachLibrarySkill(this.mine(command.key), command.skillId);
-      case "setReaction":
-        return client.setReaction(
-          this.mine(command.key),
-          command.messageId,
-          command.emoji,
-          command.remove,
-          { owner },
-        );
-      // A stamped answer is the task's opening's: leaving the chat ends one that hasn't gone.
-      case "answerQuestion":
-        return client.answerQuestion(this.mine(command.key), command.questionId, command.answers, {
-          owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
-          ...(command.stamp ? { stamp: command.stamp } : {}),
-        });
-      case "dismissQuestion":
-        return client.dismissQuestion(this.mine(command.key), command.questionId, {
-          owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
-          ...(command.stamp ? { stamp: command.stamp } : {}),
-          ...(command.skip ? { skip: true } : {}),
-        });
-      case "resolveApproval":
-        return client.resolveApproval(
-          this.mine(command.key),
-          command.approvalId,
-          command.decision,
-          {
-            expiresInDays: command.expiresInDays,
-            owner,
-            shownDigest: command.shownDigest ?? null,
-          },
-        );
-      case "readApprovalText":
-        return client.readApprovalText(this.mine(command.key), command.approvalId, {
-          owner,
-          ...(policy.maxResultChars !== undefined ? { maxChars: policy.maxResultChars } : {}),
-        });
-      case "checkApproval":
-        return client.checkApproval(this.mine(command.key), command.approvalId);
-      case "readHistoryItem":
-        return client.readHistoryItem(this.mine(command.key), command.itemId, command.priority);
-      case "retryCreation":
-        return this.created(() => client.retryCreation(command.creationId, { owner }));
-      case "dismissCreation":
-        return client.dismissCreation(command.creationId);
-      case "readStepRaw":
-        return client.readStepRaw(this.mine(command.key), command.stepId);
-      case "readRunRaw":
-        return client.readRunRaw(this.mine(command.key), command.runId);
-      case "releaseAttachments":
-        // What a removed chip reserved is free again at once, not when it would expire.
-        this.policy.attachments?.release(command.attachmentIds);
-        return;
-      case "listTaskFiles":
-        return client.listTaskFiles(this.mine(command.key), this.fileOptions());
-      case "listHandedFiles":
-        return client.listHandedFiles(this.mine(command.key), this.fileOptions(), command.stamp);
-      case "readTaskFile":
-        return client.readTaskFile(this.mine(command.key), command.path, this.fileOptions());
-      case "readCheckoutDiff":
-        return client.readCheckoutDiff(this.mine(command.key), command.path, this.fileOptions());
-      case "readChatPicture":
-        return client.readChatPicture(
-          this.mine(command.key),
-          command.artifactId,
-          this.fileOptions(command.key),
-          command.stamp,
-        );
-      case "readChatFile":
-        return client.readChatFile(
-          this.mine(command.key),
-          command.artifactId,
-          this.fileOptions(command.key),
-          command.stamp,
-        );
-      case "readSentPicture":
-        return client.readSentPicture(
-          this.mine(command.key),
-          command.messageKey,
-          command.index,
-          this.fileOptions(command.key),
-          command.stamp,
-        );
-      case "listMemory":
-        return client.listMemory(command.botId);
-      case "readMemory":
-        return client.readMemory(command.botId, command.path);
-      case "writeMemory":
-        return client.writeMemory(
-          command.botId,
-          command.path,
-          command.stamp,
-          command.expectedHash,
-          command.content,
-        );
-      case "listWorkspace":
-        return client.listWorkspace(
-          command.botId,
-          command.path,
-          command.offset,
-          this.fileOptions(),
-        );
-      case "readWorkspaceFile":
-        return client.readWorkspaceFile(
-          command.botId,
-          command.path,
-          command.size,
-          command.key === null ? null : this.mine(command.key),
-          this.fileOptions(),
-        );
-      case "readFileChunk":
-        return client.readFileChunk(command.id, command.index, this.holder(command.id));
-      case "releaseFile":
-        return client.releaseFile(command.id, this.holder(command.id));
-      case "newTask":
-        return { key: await client.newTask(command.botId, { label: command.label, owner }) };
-      case "newMainTask":
-        return { key: await client.newMainTask(command.botId, { owner }) };
-      case "listTaskModels":
-        return client.listTaskModels(command.task, command.stamp);
-      case "setTaskModel":
-        return client.setTaskModel(
-          command.task,
-          command.stamp,
-          command.patch,
-          owner,
-          ...(command.connectedAt === undefined ? [] : [{ connectedAt: command.connectedAt }]),
-        );
-      case "renameTask":
-        return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
-      case "regenerateTaskName":
-        return client.regenerateTaskName(command.key, command.sessionId, {
-          owner,
-          stamp: command.stamp,
-        });
-      case "pinTask":
-        return client.pinTask(command.key, command.pinned, { owner, stamp: command.stamp });
-      case "markTask":
-        return client.markTask(
-          command.key,
-          command.unread,
-          command.opened ? { owner, opened: true } : { owner, stamp: command.stamp },
-        );
-      case "archiveTask":
-        return client.archiveTask(command.key, { stop: command.stop, owner, stamp: command.stamp });
-      case "restoreTask":
-        return client.restoreTask(command.key, {
-          owner,
-          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
-        });
-      case "deleteTask":
-        return client.deleteTask(command.key, { owner, stamp: command.stamp });
-      case "listArchived":
-        return client.listArchived(command.botId);
-      case "changeSidebar":
-        return client.changeSidebar(command.change, command.base, {
-          owner,
-          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
-        });
-      case "computerShow":
-        client.computerShow(this.viewer, this.mine(command.key));
-        return { viewer: this.viewer };
-      case "computerLeave":
-        return client.computerLeave(this.viewer);
-      case "computerTabs":
-        return client.computerTabs(this.viewer);
-      case "computerChoose":
-        return client.computerChoose(this.viewer, command.targetId);
-      case "computerWatch":
-        return client.computerWatch(this.viewer);
-      case "computerStopWatching":
-        return client.computerStopWatching(this.viewer);
-      case "computerFrame":
-        return client.computerFrame(this.viewer, command.n, command.after);
-      case "computerTake":
-        return client.computerTake(this.viewer);
-      case "computerCancelTake":
-        return client.computerCancelTake(this.viewer);
-      case "computerInput":
-        return { sent: client.computerInput(this.viewer, command.input) };
-      case "computerRelease":
-        return client.computerRelease(this.viewer, command.answer);
-      case "computerCheck":
-        return client.computerCheck(this.viewer);
-      case "computerStopTask": {
-        // Only the task of this viewer's pane, while this viewer has that task open.
-        const key = this.viewerId ? client.state.computer?.panes[this.viewerId]?.key : undefined;
-        if (key) this.mine(key);
-        // Asked for this opening of the task: closing it withdraws a Stop not yet sent.
-        return client.computerStopTask(this.viewer, {
-          owner: (key && this.open.get(key)) || owner,
-        });
-      }
-      case "desktopRetry":
-        return client.desktopRetry(this.viewer);
-      case "desktopSetUp":
-        return client.desktopSetUp(this.viewer);
-      case "desktopSignIn":
-        return client.desktopSignIn(this.viewer, {
-          username: command.username,
-          password: command.password,
-        });
-      case "desktopControl":
-        return client.desktopControl(this.viewer, command.control);
-      case "desktopRead":
-        return client.desktopRead(this.viewer, command.n);
-      case "desktopWrite":
-        return client.desktopWrite(this.viewer, command.n, command.data);
-      case "readMachine":
-        return client.readMachine(this.mine(command.key), command.nodes, command.probe);
-      case "readUsage":
-        return client.readUsage(
-          {
-            botId: command.botId,
-            period: command.period,
-            timeZone: command.timeZone,
-            detail: command.detail,
-          },
-          command.stamp,
-        );
-      case "readUsageLimits":
-        return client.readUsageLimits(command.stamp);
-      case "changeBudget":
-        return client.changeBudget(command.change, { owner });
-      case "refreshUsage":
-        return client.refreshUsage();
-      case "listRoutines":
-        return client.listRoutines();
-      case "searchMessages":
-        return client.searchMessages(command.query, command.botId);
-      case "searchRoutines":
-        return client.searchRoutines(command.query, command.offset);
-      case "searchFiles":
-        return client.searchFiles(command.query, command.botId);
-      // The gateway reads each search at once: none waits to be dropped.
-      case "endFileSearches":
-        return;
-      case "readPlacement":
-        return client.readPlacement(command.botId, command.part);
-      case "readMachines":
-        return client.readMachines();
-      case "setCommandMachine":
-        // A machine without its id is refused, never read as the gateway's machine.
-        if (command.host === "node" && !command.nodeId) throw new Error("invalid machine");
-        return client.setCommandMachine(
-          command.botId,
-          command.host === "node" && command.nodeId
-            ? { host: "node", nodeId: command.nodeId }
-            : { host: "gateway" },
-          command.baseHash,
-        );
-      case "setBotWorkspace":
-        return client.setBotWorkspace(command.botId, command.path);
-      case "readBotCopy":
-        return client.readBotCopy(command.botId);
-      case "readBotExport":
-        return this.exportResult(await client.readBotExport(command.botId));
-      case "checkBotImport":
-        return client.checkBotImport(command.model, command.effort);
-      case "importBot": {
-        // The file the viewer attached leaves the store: the host reads it again, in its order.
-        const bytes = (() => {
-          try {
-            const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
-            return taken ? fromBase64(taken.content) : null;
-          } catch {
-            return null;
-          }
-        })();
-        if (!bytes)
-          return {
-            kind: "not-sent",
-            message: "The file is no longer here; choose it again. Nothing was made.",
-          };
-        return client.importBot(
-          bytes,
-          {
-            stamp: command.stamp,
-            name: command.name,
-            ...(command.withoutModel === true ? { withoutModel: true } : {}),
-            job: command.job,
-          },
-          { owner },
-        );
-      }
-      case "duplicateBot":
-        return client.duplicateBot(
-          {
-            botId: command.botId,
-            stamp: command.stamp,
-            name: command.name,
-            copy: command.copy,
-            ...(command.account === undefined ? {} : { account: command.account }),
-            job: command.job,
-          },
-          { owner },
-        );
-      case "checkBotCopy":
-        return client.checkBotCopy(command.plan);
-      case "retryBotCopy":
-        return client.retryBotCopy(command.plan, { owner });
-      case "findBotCopy":
-        return client.findBotCopy(command.name, command.stamp);
-      case "readBotDelete":
-        return client.readBotDelete(command.botId);
-      case "deleteBot":
-        return client.deleteBot(
-          {
-            botId: command.botId,
-            stamp: command.stamp,
-            deleteFiles: command.deleteFiles,
-            reviewed: command.reviewed,
-            typed: command.typed,
-          },
-          { owner },
-        );
-      case "finishBotDelete":
-        return client.finishBotDelete({ botId: command.botId, stamp: command.stamp });
-      case "setMachineDefaults":
-        return client.setMachineDefaults(command.machineId, command.choice, command.expectedHash, {
-          owner,
-        });
-      case "renameMachine":
-        return client.renameMachine(command.nodeId, command.name);
-      case "removeMachine":
-        return client.removeMachine(command.nodeId, command.stamp);
-      case "renameDevice":
-        return client.renameDevice(command.deviceId, command.name, { owner });
-      case "removeDevice":
-        return client.removeDevice(command.deviceId, command.stamp);
-      case "readDeviceRequests":
-        return client.readDeviceRequests();
-      case "makePhoneCode": {
-        // Only a host with its own native dialog makes a code, and only after that dialog; asked
-        // of the host's own object, its receiver.
-        const setup = policy.setup;
-        if (!setup?.phoneCode) throw new Error(NO_PHONE_CODES);
-        return setup.phoneCode(command.stamp);
-      }
-      // Following a code and removing its device are offered only where codes are made.
-      case "readPhoneCodeUse":
-        if (!policy.setup?.phoneCode) throw new Error(NO_PHONE_CODES);
-        return client.readPhoneCodeUse(command.setupId, command.stamp);
-      case "removePhoneCodeDevice":
-        if (!policy.setup?.phoneCode) throw new Error(NO_PHONE_CODES);
-        return client.removePhoneCodeDevice(command.setupId, command.deviceId, command.stamp);
-      case "takeDevicePrompt":
-        return { taken: client.takeDevicePrompt(command.requestId) };
-      case "approveDevice":
-        return plainly(
-          command.plain,
-          client.approveDevice(
-            command.requestId,
-            command.code,
-            command.scopes,
-            command.listedOn,
-            command.stamp,
-          ),
-        );
-      case "approveMoreAccess":
-        return plainly(
-          command.plain,
-          client.approveMoreAccess(
-            command.requestId,
-            command.shown,
-            command.listedOn,
-            command.stamp,
-          ),
-        );
-      case "refuseDevice":
-        return plainly(
-          command.plain,
-          client.refuseDevice(command.requestId, command.why, command.listedOn, command.stamp),
-        );
-    }
-  }
-
-  apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
-    // Giving back control closes the old observer before it waits for anything.
-    if (command.type === "computerLeave" || (command.type === "desktopControl" && !command.control))
-      return this.run(command) as Promise<BridgeResultFor<C>>;
-    if (this.inFlight >= MAX_VIEWER_PENDING_COMMANDS) {
-      const busy = "Too many requests are waiting; try again when they finish.";
-      if (command.type === "setBotPicture") return Promise.reject(new PictureSaveRefused(busy));
-      // A delete refused here never reached the host's client: its outcome says nothing was
-      // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
-      if (
-        command.type === "deleteBot" ||
-        command.type === "finishBotDelete" ||
-        command.type === "duplicateBot" ||
-        command.type === "importBot"
-      )
-        return Promise.resolve({
-          kind: "not-sent",
-          message: `${busy} Nothing was sent.`,
-        } as BridgeResultFor<C>);
-      return Promise.reject(new Error(busy));
-    }
-    this.inFlight += 1;
-    return this.run(command).finally(() => {
-      this.inFlight -= 1;
-    }) as Promise<BridgeResultFor<C>>;
-  }
-
-  openTasks(): ReadonlySet<string> {
-    return new Set(this.open.keys());
-  }
-
-  computerViewer(): string | null {
-    return this.viewerId;
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    // What this viewer asked for and the gateway has not been asked yet goes with it, now.
-    this.client.withdraw(this.owner);
-    // Control is given back and the view ends, as on leaving the tab.
-    const viewer = this.viewerId;
-    if (viewer) this.client.computerDispose(viewer);
-    for (const [key, opening] of this.open) {
-      this.client.withdraw(opening);
-      this.client.closeSession(key);
-    }
-    this.open.clear();
-  }
-}
-
 /**
  * Coalesce rapid store updates into one snapshot per tick, so a burst of
  * streaming events does not flood IPC or the bridge socket.

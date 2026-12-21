@@ -20,6 +20,7 @@ import {
   noticeStillOpens,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
+  requestSettled,
   type ClockTime,
   type Notifier,
   type NoticeState,
@@ -43,8 +44,47 @@ export type SystemNotifier = {
   ): { close(): void } | null;
 };
 
-/** A notification kept for its choice; `up` once the system has made it. */
-type Kept = { handle: { close(): void } | null; up: boolean; gone: boolean };
+/** A notice, with the home it came from when the host follows several. */
+type HomeNotice = TaskNotice & { homeId?: string };
+
+/** What names the request a question's or an approval's notification is about. */
+type RequestOf = Pick<
+  HomeNotice,
+  "homeId" | "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"
+>;
+
+const REQUEST_ID = "clawtrate-request:";
+
+/** What names `notice`'s request, here; none for a notice with no request. */
+const requestIdOf = (notice: RequestOf): string | undefined =>
+  notice.requestId === undefined
+    ? undefined
+    : REQUEST_ID +
+      JSON.stringify([
+        notice.homeId ?? "",
+        notice.gatewayId,
+        notice.botId,
+        notice.taskKey,
+        notice.sessionId,
+        notice.requestId,
+      ]);
+
+/**
+ * A notification kept for its choice; `up` once it may be closed to make room, `made` once the
+ * system has said it made it.
+ */
+type Kept = {
+  handle: { close(): void } | null;
+  up: boolean;
+  made: boolean;
+  gone: boolean;
+  /**
+   * Closed the moment it is made: this notification alone, never another for the same request.
+   * On macOS a close before the system has delivered a notification misses it.
+   */
+  closing: boolean;
+  notice: HomeNotice;
+};
 
 /** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
 export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => null };
@@ -212,6 +252,9 @@ export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
   platform === "darwin" || platform === "win32" ? platform : "other";
 
+/** At most this many question and approval notifications are kept past the bound, on macOS. */
+export const MAX_REQUESTS_KEPT = 64;
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -226,7 +269,7 @@ export function startNotifications(options: {
   };
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
-  /** Whether a task's end is still being checked (`ClawtrateClient.outcomePending`). */
+  /** Whether a task's end is still being checked. */
   settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -245,9 +288,11 @@ export function startNotifications(options: {
   let calling: string | null = null;
   let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
   let loaded = false;
-  // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
-  // `MAX_NOTICES_SHOWN`, the oldest that is up closed first. Kept so each stays alive for its
-  // choice.
+  // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
+  // stays alive for its choice. At most `MAX_NOTICES_SHOWN` count toward the bound, the oldest that
+  // is up closed first. On macOS a question's or an approval's doesn't count toward it: each goes
+  // once its request no longer waits, or once it is chosen, closed or failed, and past
+  // `MAX_REQUESTS_KEPT` of them the oldest is closed (`keepRequests`).
   //
   // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
   // misses it: it still comes up. So one is up only once `shown` says so, and while every one
@@ -256,12 +301,13 @@ export function startNotifications(options: {
   // until it is chosen or closed in its turn.
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
-  // that many notices and that many handles, no more.
-  type HomeNotice = TaskNotice & { homeId?: string };
+  // that many notices and that many handles, no more. On macOS only ones that count toward the
+  // bound wait.
   const waiting: HomeNotice[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
+  const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
   const offFor = (homeId: string | undefined) =>
     off.flatMap((id) => {
@@ -286,17 +332,54 @@ export function startNotifications(options: {
     const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
   };
+  // The notifications marked to close once made (`closing`), held until Electron ends each: made
+  // and closed here, failed, or closed. Electron lets a notification go once nothing holds it and
+  // stops hearing it, and one that comes up then is never closed: dropping one is never how it
+  // ends. At most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers
+  // can't grow it; a home's go with that home, and all at stop.
+  const ending = new Set<Kept>();
+  const endWhenMade = (kept: Kept) => {
+    kept.closing = true;
+    ending.add(kept);
+    for (const oldest of ending) {
+      if (ending.size <= MAX_REQUESTS_KEPT) break;
+      ending.delete(oldest);
+    }
+  };
+  // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
+  const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
   // A new one fits once one kept is up: that one is closed for it.
-  const room = () => shown.length < MAX_NOTICES_SHOWN || shown.some((each) => each.up);
+  const room = (notice: HomeNotice) => {
+    if (!bounded(notice)) return true;
+    const counted = shown.filter((each) => bounded(each.notice));
+    return counted.length < MAX_NOTICES_SHOWN || counted.some((each) => each.up);
+  };
   const trim = () => {
-    while (shown.length > MAX_NOTICES_SHOWN) {
-      const at = shown.findIndex((each) => each.up);
-      if (at === -1) return;
-      shown.splice(at, 1)[0]!.handle!.close();
+    for (;;) {
+      const counted = shown.filter((each) => bounded(each.notice));
+      if (counted.length <= MAX_NOTICES_SHOWN) break;
+      const oldest = counted.find((each) => each.up);
+      if (oldest === undefined) break;
+      forget(oldest);
+      oldest.handle!.close();
+    }
+    keepRequests();
+  };
+  // Those kept outside the bound are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling
+  // here (a computer paired again under a new id, say): past it the oldest is closed, as main closes
+  // one for room at its smaller bound. Every one shown and not closed counts, made or not. One not
+  // made yet is marked to close the moment it is, since a close before delivery misses it, and no
+  // longer counts: whatever order the system makes them in, no more than the limit stay up.
+  const keepRequests = () => {
+    const outside = shown.filter((each) => !bounded(each.notice));
+    for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT))) {
+      forget(kept);
+      if (kept.made) kept.handle!.close();
+      else endWhenMade(kept);
     }
   };
   const next = () => {
-    while (waiting.length > 0 && room()) show(waiting.shift()!);
+    while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
@@ -319,7 +402,7 @@ export function startNotifications(options: {
   const show = (notice: HomeNotice) => {
     if (stopped || !enabled) return;
     if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
-    if (!room()) {
+    if (!room(notice)) {
       waiting.push(notice);
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
@@ -330,12 +413,22 @@ export function startNotifications(options: {
       taskKey: notice.taskKey,
       sessionId: notice.sessionId,
       card: notice.card,
+      ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
     };
     // The events can come before `show` returns.
-    const kept: Kept = { handle: null, up: !windows, gone: false };
+    // A new notification starts with no close of its own, whatever was meant for an earlier one.
+    const kept: Kept = {
+      handle: null,
+      up: !windows,
+      made: false,
+      gone: false,
+      closing: false,
+      notice,
+    };
     const done = () => {
       kept.gone = true;
       forget(kept);
+      ending.delete(kept);
     };
     const handle = options.system.show(
       { title: notice.title, body: notice.body },
@@ -346,11 +439,13 @@ export function startNotifications(options: {
         },
         shown: () => {
           kept.up = true;
-          // Made after the host stopped: closed now that a close reaches it.
-          if (stopped) {
+          kept.made = true;
+          // Made after the host stopped, or once this one was to close (its request no longer
+          // waits, or it was past the limit): closed now that a close reaches it.
+          if (stopped || kept.closing) {
             done();
             kept.handle?.close();
-            return;
+            if (stopped) return;
           }
           setSystem("on");
           next();
@@ -370,6 +465,23 @@ export function startNotifications(options: {
     kept.handle = handle;
     shown.push(kept);
     trim();
+  };
+
+  // On macOS a question's or an approval's notification goes once its request no longer waits in
+  // the home it came from (`requestSettled`): answered here or on another device, refused,
+  // withdrawn, or its task moved past it. Only that one; one still waiting its turn is never shown,
+  // and one not made yet is closed once it is (`shown`). Elsewhere nothing is closed on answer: a Windows toast already in Action Center stays there
+  // when closed.
+  const withdraw = (id: string, state: NoticeState) => {
+    if (!mac) return;
+    const settled = (notice: RequestOf) => notice.homeId === id && requestSettled(notice, state);
+    for (let at = waiting.length - 1; at >= 0; at -= 1)
+      if (settled(waiting[at]!)) waiting.splice(at, 1);
+    for (const kept of shown.filter((each) => settled(each.notice))) {
+      forget(kept);
+      if (kept.made) kept.handle!.close();
+      else endWhenMade(kept);
+    }
   };
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
@@ -400,6 +512,7 @@ export function startNotifications(options: {
       });
     notifiers.set(id, { notifier, state });
     notifier.update(state, live);
+    withdraw(id, state);
   };
   let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {
@@ -415,6 +528,7 @@ export function startNotifications(options: {
       if (homes.has(id)) continue;
       notifier.stop();
       notifiers.delete(id);
+      for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
   };
@@ -575,6 +689,7 @@ export function startNotifications(options: {
       waiting.splice(0);
       for (const { notifier } of notifiers.values()) notifier.stop();
       notifiers.clear();
+      ending.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.
       for (const kept of shown.filter((each) => each.up)) {
         forget(kept);

@@ -6,7 +6,7 @@
 // content only. With a state whose engine keeps briefs, the two brief routine commands are answered
 // here as the engine would; without, each is refused as the engine client refuses it on an engine
 // from before briefs.
-import { nextRun } from "../../../../packages/engine/src/checkins/schedule.ts";
+import { nextRun, parseSchedule } from "../../../../packages/engine/src/checkins/schedule.ts";
 import {
   gatewayStamp,
   sameStamp,
@@ -21,6 +21,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { outsideList, type RoutineParams } from "./routines.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -398,6 +399,27 @@ export function nextBriefAt(schedule: Routine["schedule"], now: number): number 
   return null;
 }
 
+/**
+ * Only the time-of-day forms the card writes, in a zone the engine can read. Checked apart from the
+ * next run, which the engine finds across clock changes.
+ */
+function readable(schedule: Routine["schedule"]): boolean {
+  if (
+    schedule.kind !== "cron" ||
+    !schedule.expr ||
+    !/^\d{1,2} \d{1,2} \* \* (?:\*|1-5|[0-6](?:,[0-6])*)$/u.test(schedule.expr)
+  )
+    return false;
+  const parsed = parseSchedule({
+    kind: "cron",
+    expression: schedule.expr,
+    timeZone: schedule.tz ?? "UTC",
+  });
+  return !("refused" in parsed);
+}
+
+const UNREADABLE = { status: "refused", error: "That cron schedule cannot be read." };
+
 /** The engine client's checks before sending a write from a routine or its list. */
 export function routineBlocked(
   connection: ClawtrateState["connection"],
@@ -420,7 +442,11 @@ export function routineBlocked(
  * another engine than the editor's, and an edit changes only the fields it gives. Undefined for
  * any other command.
  */
-export function briefCommands(turnOn: string | null = null) {
+export function briefCommands(
+  turnOn: string | null = null,
+  params: RoutineParams = { state: "none" },
+  outside = outsideList(Date.now(), params),
+) {
   let made = 0;
   let attempts = 0;
   const omit = turnOn === "omitted" || turnOn === "omitted-edit" || turnOn === "omitted-pause";
@@ -428,34 +454,37 @@ export function briefCommands(turnOn: string | null = null) {
   const removed = turnOn === "removed" || turnOn === "removed-twice";
   const receipts = new Map<string, string>();
   const landing = new Map<string, () => void>();
-  // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
-  let unlisted: Routine[] = [];
   return (
     command: BridgeCommand,
     get: () => ClawtrateState,
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
-    // On an engine that keeps briefs, the bot's routines as the state lists them, read a moment
-    // later; the list is the state's already.
+    // Read the current list along with any routines only the bot's own read can see.
     if (command.type === "readBotRoutines" && get().connection.briefs === true)
       return later(null).then(() => ({
-        routines: [...get().routines.routines, ...(omit ? [] : unlisted)].filter(
-          (each) => each.botId === command.botId,
-        ),
-        omitted: omit ? unlisted.length : 0,
+        routines: [
+          ...get().routines.routines,
+          ...outside.samples,
+          ...(omit ? [] : outside.pending),
+        ].filter((each) => each.botId === command.botId),
+        omitted:
+          (params.botOmitted ?? 0) +
+          (omit ? outside.pending.filter((each) => each.botId === command.botId).length : 0),
       }));
+    // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
     const publish = () => {
       const now = get();
-      if (unlisted.length > 0 || now.routines.listedOn !== now.connection.hello)
-        set({
-          ...now,
-          routines: {
-            ...now.routines,
-            listedOn: now.connection.hello,
-            routines: [...now.routines.routines, ...unlisted],
-          },
-        });
-      unlisted = [];
+      if (outside.pending.length === 0 && now.routines.listedOn === now.connection.hello) return;
+      const pending = outside.pending;
+      outside.pending = [];
+      set({
+        ...now,
+        routines: {
+          ...now.routines,
+          listedOn: now.connection.hello,
+          routines: [...now.routines.routines, ...pending],
+        },
+      });
     };
     if (command.type === "refreshRoutines" && get().connection.briefs === true) {
       publish();
@@ -499,7 +528,9 @@ export function briefCommands(turnOn: string | null = null) {
       if (id) {
         if (lostReplay && attempts === 2)
           return later({ status: "unknown", error: "The engine didn't answer in time." });
-        const routine = [...get().routines.routines, ...unlisted].find((each) => each.id === id);
+        const routine = [...get().routines.routines, ...outside.pending].find(
+          (each) => each.id === id,
+        );
         if (!routine) return later({ status: "deleted" });
         return later(
           {
@@ -531,6 +562,7 @@ export function briefCommands(turnOn: string | null = null) {
           status: "refused",
           error: "A routine that names its chat runs in that chat every time.",
         });
+      if (!readable(input.schedule)) return Promise.resolve(UNREADABLE);
       const madeAs = (id: string): Routine => ({
         ...like,
         ...fields,
@@ -544,31 +576,30 @@ export function briefCommands(turnOn: string | null = null) {
       });
       // Made on another device a moment before this one arrives.
       if (turnOn === "taken" && chat) put([...routines, madeAs("routine-brief-elsewhere")]);
-      if (
+      // One brief routine to a chat, also when two creates for it cross: the later one lands nothing.
+      const taken = () =>
         chat &&
-        get().routines.routines.some(
+        [...get().routines.routines, ...outside.pending].some(
           (each) =>
             each.purpose === "brief" && each.target === "other" && each.sharedSessionKey === taskId,
-        )
-      )
-        return Promise.resolve({
-          status: "refused",
-          error: "That chat already has a brief routine.",
-        });
+        );
+      const occupied = { status: "refused", error: "That chat already has a brief routine." };
+      if (taken()) return Promise.resolve(occupied);
       if (turnOn === "other") {
         // The next read sees another viewer's routine for this brief.
-        unlisted = [madeAs(input.botId === BRIEF_BOT ? BRIEF_ROUTINE : "other-brief")];
+        outside.pending = [madeAs(input.botId === BRIEF_BOT ? BRIEF_ROUTINE : "other-brief")];
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
       const routine = madeAs(`routine-brief-${++made}`);
+      // A write lands once, by its first answer or a retry, and keeps its receipt only if it landed.
       const once = (land: () => void) => {
-        if (!commandId) return land;
         const commit = () => {
-          if (!landing.delete(commandId)) return;
-          receipts.set(commandId, routine.id);
+          if (commandId && !landing.delete(commandId)) return;
+          if (taken()) return;
+          if (commandId) receipts.set(commandId, routine.id);
           land();
         };
-        landing.set(commandId, commit);
+        if (commandId) landing.set(commandId, commit);
         return commit;
       };
       const repurposed = attempts === 1 && (turnOn === "plain" || turnOn === "once");
@@ -596,13 +627,6 @@ export function briefCommands(turnOn: string | null = null) {
           nextRunAt: nextBriefAt(schedule, Date.now()),
         };
       };
-      if (turnOn === "changed") {
-        const laterEdit = edited();
-        return later(
-          { status: "saved", routine: laterEdit, ...(guarded ? { change: routine.id } : {}) },
-          once(() => put([...get().routines.routines, laterEdit])),
-        );
-      }
       if (turnOn === "removed-twice" && attempts > 1) return later({ status: "deleted" });
       if (
         turnOn === "unknown" ||
@@ -620,27 +644,35 @@ export function briefCommands(turnOn: string | null = null) {
           if (removed) return;
           if (turnOn === "unknown" || lostReplay) put([...get().routines.routines, routine]);
           else if (turnOn === "omitted-pause")
-            unlisted.push({ ...routine, enabled: false, change: "later", nextRunAt: null });
-          else unlisted.push(turnOn === "unlisted" || turnOn === "omitted" ? routine : edited());
+            outside.pending.push({ ...routine, enabled: false, change: "later", nextRunAt: null });
+          else
+            outside.pending.push(
+              turnOn === "unlisted" || turnOn === "omitted" ? routine : edited(),
+            );
         });
         if (turnOn === "edited-before-read") land();
         else setTimeout(land, 1_000);
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
-      return later(
-        { status: "saved", routine, ...(guarded ? { change: routine.id } : {}) },
-        once(() => put([...get().routines.routines, routine])),
-      );
+      // With `briefon=changed`, another edit lands on it before its answer comes back.
+      const saved = turnOn === "changed" ? edited() : routine;
+      let landed = false;
+      const land = once(() => {
+        landed = true;
+        put([...get().routines.routines, saved]);
+      });
+      return later(null).then(() => {
+        land();
+        if (!landed) return occupied;
+        return { status: "saved", routine: saved, ...(guarded ? { change: routine.id } : {}) };
+      });
     }
-    // An edit of one landed and not listed yet lists it.
-    const waiting = unlisted.find((each) => each.id === command.id);
-    if (waiting) {
-      unlisted = unlisted.filter((each) => each !== waiting);
-      put([...routines, waiting]);
-    }
+    // An edit of one landed and not listed yet lists it, once it saves: a refused edit leaves it
+    // exactly where it was.
     return later(null).then(() => {
       const all = get().routines.routines;
-      const current = all.find((each) => each.id === command.id);
+      const listed = all.find((each) => each.id === command.id);
+      const current = listed ?? outside.pending.find((each) => each.id === command.id);
       if (command.ifChange !== undefined && command.ifChange !== current?.change)
         return { status: "refused", error: "the routine has changed since." };
       if (!current) return { status: "deleted" };
@@ -648,6 +680,7 @@ export function briefCommands(turnOn: string | null = null) {
         return { status: "saved", routine: current, ...(guarded ? { change: null } : {}) };
       if (current.purpose !== "brief" && (command.edit.reads || command.edit.deliver))
         return { status: "refused", error: "Only a brief says what it reads and where it goes." };
+      if (command.edit.schedule && !readable(command.edit.schedule)) return UNREADABLE;
       const routine: Routine = {
         ...current,
         ...command.edit,
@@ -656,7 +689,11 @@ export function briefCommands(turnOn: string | null = null) {
           ? { nextRunAt: nextBriefAt(command.edit.schedule, Date.now()) }
           : {}),
       };
-      put(all.map((each) => (each.id === command.id ? routine : each)));
+      if (listed) put(all.map((each) => (each === listed ? routine : each)));
+      else {
+        outside.pending = outside.pending.filter((each) => each !== current);
+        put([...all, routine]);
+      }
       return { status: "saved", routine, ...(guarded ? { change: routine.change } : {}) };
     });
   };

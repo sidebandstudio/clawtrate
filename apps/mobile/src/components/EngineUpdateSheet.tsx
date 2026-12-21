@@ -4,6 +4,7 @@ import { repairFor, type EngineUpdateState } from "@clawtrate/core";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import {
   UPDATE_COMMAND,
+  updateAsked,
   updateOn,
   type UpdatePress,
   type UpdateView,
@@ -79,7 +80,9 @@ export function EngineUpdateSheet({
         testID="engine-update-heading"
         style={{ flex: 1 }}
       >
-        {updateOn(computer)}
+        {update.phase === "available" || updateAsked(update)
+          ? updateOn(computer)
+          : "Software update"}
       </Txt>
       <RoundButton label="Close" onPress={onClose} testID="engine-update-close">
         <CloseIcon color={c.text} />
@@ -140,6 +143,11 @@ export function EngineUpdateSheet({
                   >
                     {view.title}
                   </Txt>
+                  {update.phase === "available" && (
+                    <Txt color="text-muted" testID="engine-update-installed">
+                      {`Installed version ${update.current}`}
+                    </Txt>
+                  )}
                   {view.line && <Line text={view.line} centered={!!scene} />}
                 </View>
                 {buttons.length > 0 && (

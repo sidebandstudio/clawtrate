@@ -1704,6 +1704,64 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         expect(await shown(message.getByTestId("message-actions"))).toBe(true);
       }
     });
+
+    test(`#3123: at ${size.name}, a bot message's actions keep off the next message, which moves down only under a short reply with no room for them`, async ({
+      page,
+    }) => {
+      await open(page, "message-actions", "dark");
+      const bots = page
+        .getByTestId("message")
+        .filter({ has: page.locator('[data-role="assistant"]') });
+      // The next message's bubble, and how far below this message's top it starts, which a
+      // scroll leaves as it is.
+      const nextOf = (message: Locator) =>
+        message.evaluate((unit) => {
+          const all = [...unit.closest(".transcript")!.querySelectorAll(".msg-unit")];
+          const box = all[all.indexOf(unit) + 1]!.querySelector(".msg > .bubble")!;
+          const { top, bottom, left, right } = box.getBoundingClientRect();
+          return { top, bottom, left, right, gap: top - unit.getBoundingClientRect().top };
+        });
+      const moved: string[] = [];
+      for (const message of (await bots.all()).slice(0, -1)) {
+        await showBelow(message);
+        const before = await nextOf(message);
+        const bubble = message.locator(".msg > .bubble").last();
+        // Near its foot, under the header, and not with hover(), which can scroll the transcript.
+        const box = (await bubble.boundingBox())!;
+        await page.mouse.move(box.x + 24, box.y + box.height - 8);
+        await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+        const bar = (await message.getByTestId("message-actions").boundingBox())!;
+        const next = await nextOf(message);
+        expect(
+          bar.y + bar.height <= next.top + 0.5 ||
+            bar.y >= next.bottom ||
+            bar.x + bar.width <= next.left ||
+            bar.x >= next.right,
+        ).toBe(true);
+        expect((await barCovers(message)).filter((each) => !each.startsWith("centre"))).toEqual([]);
+        // On the message or flush with it, where the mouse reaches it without leaving the message.
+        const unit = (await message.boundingBox())!;
+        expect(bar.y).toBeLessThanOrEqual(unit.y + unit.height + 0.5);
+        expect(bar.y + bar.height).toBeGreaterThanOrEqual(unit.y);
+        if (next.gap !== before.gap) {
+          moved.push((await bubble.textContent())!);
+          // Only as far as the bar needs, and back once it hides.
+          expect(next.gap - before.gap).toBeLessThanOrEqual(bar.height);
+          await page.mouse.move(1, 1);
+          await expect.poll(async () => (await nextOf(message)).gap).toBe(before.gap);
+        }
+      }
+      expect(moved).toEqual(size.phone ? ["I'll write that down so I don't forget."] : []);
+      // A finger's bar, under the same short reply, keeps off the next message too.
+      const message = progress(page);
+      await showBelow(message);
+      await holdOn(message);
+      await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+      const bar = (await message.getByTestId("message-actions").boundingBox())!;
+      const next = await nextOf(message);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(next.top + 0.5);
+      expect(await barCovers(message)).toEqual([]);
+    });
   });
 }
 

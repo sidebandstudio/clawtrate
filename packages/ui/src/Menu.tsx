@@ -40,6 +40,22 @@ export type MenuEntry =
   | { kind: "panel"; id: string; lines: string[] }
   | { kind: "rule" };
 
+const closers = new Map<Element, () => void>();
+
+/**
+ * How to close the menu the person can see, for Escape pressed outside it (in the message field),
+ * leaving focus where it is. One left mounted in a hidden rail or under a cover is out of sight.
+ * A menu not drawn by `Menu` closes only by its own keys, so it is kept open and still counts.
+ */
+export function menuInSight(): (() => void) | undefined {
+  for (const menu of document.querySelectorAll('[role="menu"]')) {
+    if (menu.getClientRects().length > 0 && !menu.closest("[inert]")) {
+      return closers.get(menu) ?? (() => {});
+    }
+  }
+  return undefined;
+}
+
 /**
  * A menu: role `menu` with `menuitem`s and `menuitemradio`s. It opens with focus
  * on the checked item, or else the first. Up and Down move and wrap, Home and
@@ -141,6 +157,13 @@ export function Menu({
       menu?.querySelector<HTMLElement>(".menu-item")
     )?.focus();
   }, []);
+
+  useEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    closers.set(menu, () => onClose(false));
+    return () => void closers.delete(menu);
+  }, [onClose]);
 
   useEffect(() => {
     const menu = ref.current;

@@ -289,7 +289,7 @@ export const MACHINES_WORDS = {
   yourPhone: "Your iPhone",
   line: "Where your bots live, other computers, and phones",
   /** What else search finds the section by. */
-  foundBy: ["computer", "machine", "server", "SSH", "phone", "pair", "devices"],
+  foundBy: ["computer", "machine", "server", "SSH", "phone", "iPhone", "pair", "devices"],
   yourBots: "Your bots",
   how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
   connected: (how: string) => `Connected · ${how}`,

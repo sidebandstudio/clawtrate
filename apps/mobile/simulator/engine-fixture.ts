@@ -285,6 +285,14 @@ export const ENGINE_KEPT = "I'll remember that you accepted an internship.";
 export const ENGINE_FORGETTER = "Lets go of what is no longer true.";
 export const ENGINE_FORGOTTEN = "Likes oat milk in coffee.";
 export const ENGINE_LET_GO = "I've let that go.";
+/**
+ * The job of a bot whose turn replaces `ENGINE_WAS` in its own memory with `ENGINE_NOW`, with the
+ * engine's `replace_memory`, then says `ENGINE_CORRECTED`.
+ */
+export const ENGINE_CORRECTOR = "Keeps the club's meeting time right.";
+export const ENGINE_WAS = "The club meets on Mondays at noon.";
+export const ENGINE_NOW = "The club meets on Mondays at five.";
+export const ENGINE_CORRECTED = "I've corrected that.";
 
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
@@ -371,6 +379,20 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
           input: { scope: "bot", item: ENGINE_FORGOTTEN },
         },
         say(ENGINE_LET_GO),
+      ],
+    ],
+  ],
+  [
+    ENGINE_CORRECTOR,
+    [
+      [
+        {
+          type: "tool",
+          id: "replace-memory",
+          tool: "replace_memory",
+          input: { scope: "bot", item: ENGINE_WAS, text: ENGINE_NOW },
+        },
+        say(ENGINE_CORRECTED),
       ],
     ],
   ],

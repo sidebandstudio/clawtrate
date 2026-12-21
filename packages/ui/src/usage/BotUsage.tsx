@@ -77,7 +77,6 @@ function UsageRow({ bot, onOpen, visible }: { bot: Bot; onOpen: () => void; visi
 export function BotUsagePage({
   bot,
   task,
-  canSet,
   announce,
   openForm,
   onBack,
@@ -85,7 +84,6 @@ export function BotUsagePage({
 }: {
   bot: Bot;
   task: Task | null;
-  canSet: boolean;
   /** Whether the page is shown: a hidden one asks the host for nothing again. */
   visible: boolean;
   announce: (text: string) => void;
@@ -145,7 +143,6 @@ export function BotUsagePage({
           budget={own?.budget ?? null}
           count={own?.count ?? null}
           usage={state.usage}
-          canSet={canSet}
           announce={announce}
           form={form}
           onForm={setForm}
@@ -372,7 +369,6 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
           <BotUsagePage
             bot={props.bot}
             task={task}
-            canSet={!props.info.readOnly}
             announce={props.announce}
             openForm={page.form ? page.seq : 0}
             onBack={back}

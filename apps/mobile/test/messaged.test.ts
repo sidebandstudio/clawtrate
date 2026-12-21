@@ -133,8 +133,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the gateway echoes back: never shown, spoken nor copied. */
 const SECRET = "device-token-5d1e8a3c";
 const redact = (text: string) => text.replaceAll(SECRET, REDACTED);
@@ -1172,7 +1170,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 
-  it("in dark and at the largest text size: the dark palette, the name whole, the state on a line of its own, 44-point targets", async () => {
+  it("in dark and at the largest text size: the dark palette, the name whole and on the avatar's line, the state on a line of its own, 44-point targets", async () => {
     native.window = { width: 390, height: 844, fontScale: 3.1, scale: 3 };
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO, { dark: true });
@@ -1183,6 +1181,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(styleOf(line).minHeight).toBeGreaterThanOrEqual(44);
     const who = one(drawn, "messaged-who", line);
     expect(who.props.numberOfLines).toBeUndefined();
+    expect(textOf(who)).toContain("\u00a0Marlow");
     expect(all(drawn, "messaged-state", who.parent!)).toHaveLength(0);
     expect(all(drawn, "messaged-state", line)).toHaveLength(1);
     await press(line);

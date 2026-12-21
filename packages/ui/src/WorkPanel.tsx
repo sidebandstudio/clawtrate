@@ -7,7 +7,6 @@ import {
   type Bot,
   type ComputerState,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -120,7 +119,6 @@ export const WorkPanel = memo(function WorkPanel({
   bots,
   tasks,
   transcripts,
-  info,
   edge = null,
   machine = null,
 }: {
@@ -177,7 +175,6 @@ export const WorkPanel = memo(function WorkPanel({
   /** The bot's tasks, for a run in progress when its account changes. */
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
-  info: HostInfo;
 }) {
   const bridge = useBridge();
   // Row times are relative to when the pane opened.
@@ -204,7 +201,7 @@ export const WorkPanel = memo(function WorkPanel({
   // Nothing the pane said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
-  const mayEditHero = connection.canAdmin && online && !info.readOnly;
+  const mayEditHero = connection.canAdmin && online;
   const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
   // A field already open stays when that read goes stale; its press then sends nothing.
@@ -310,6 +307,10 @@ export const WorkPanel = memo(function WorkPanel({
   // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
   // the gear or Back was the way.
   const onSettings = Boolean(bot) && tab === "settings";
+  // Wait for the first visit, then keep the editor and Usage page through
+  // tab and bot switches for the rest of this opening of Work.
+  const [settingsOpened, setSettingsOpened] = useState(onSettings);
+  if (onSettings && !settingsOpened) setSettingsOpened(true);
   const focusAfter = useRef<"title" | "gear" | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -606,7 +607,7 @@ export const WorkPanel = memo(function WorkPanel({
           tabIndex={0}
           hidden={tab !== "settings"}
         >
-          {bot ? (
+          {bot && settingsOpened && (
             <BotSettingsWithUsage
               bot={bot}
               task={task}
@@ -615,7 +616,6 @@ export const WorkPanel = memo(function WorkPanel({
               tasks={tasks}
               transcripts={transcripts}
               connection={connection}
-              info={info}
               visible={tab === "settings"}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
@@ -626,9 +626,8 @@ export const WorkPanel = memo(function WorkPanel({
               wide={widened}
               onWide={setEditorWide}
             />
-          ) : (
-            <p className="work-note">Pick a bot to see its settings.</p>
           )}
+          {!bot && <p className="work-note">Pick a bot to see its settings.</p>}
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">

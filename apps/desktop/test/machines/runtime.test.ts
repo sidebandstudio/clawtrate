@@ -755,8 +755,8 @@ describe("a machine reached over SSH", () => {
     const window = runtime.session({}, recovery);
     onTestFinished(() => window.dispose());
     const stamp = () => {
-      const { gatewayId, target, hello } = runtime.client.state.connection;
-      return { gatewayId, target, hello };
+      const { gatewayId, target, hello, clientId } = runtime.client.state.connection;
+      return { gatewayId, target, hello, clientId: clientId! };
     };
     const startOn = () => {
       const { gatewayId, target } = runtime.client.state.connection;
@@ -1599,14 +1599,15 @@ describe("a machine reached over SSH", () => {
   });
 });
 
-describe("#3744: the machine's engine restarting on its own update", () => {
+describe("#3744 #3772: the machine's engine restarting with the forward up", () => {
   /**
    * In use on a box with Ada, whose update program restarts its engine on the same home and port,
-   * back once `back` resolves, with the forward up all along. Each dial of the machine is counted;
-   * one made while `away.held` goes nowhere, as one to an engine that isn't back yet.
-   * `restartRetryMs` is the wait between dials while it restarts.
+   * back once `back` resolves, with the forward up all along. Each dial of the machine is counted,
+   * and when it went (`at`); one made while `away.held` goes nowhere, as one to an engine that
+   * isn't back yet. `retryFirstMs` is the first of the usual waits, `restartRetryMs` the wait
+   * between dials while it restarts.
    */
-  async function updating(restartRetryMs = 20) {
+  async function updating({ retryFirstMs = 20, restartRetryMs = 20 } = {}) {
     const local = await thisMac();
     const back = Promise.withResolvers<void>();
     const box = await engineBox({
@@ -1617,14 +1618,15 @@ describe("#3744: the machine's engine restarting on its own update", () => {
     });
     await seedBox(box.owner);
     const fake = boxTransport(box, {});
-    const away = { held: false, dials: 0 };
+    const away = { held: false, dials: 0, at: [] as number[] };
     const nowhere = join(tempDir("gone-"), "e.sock");
     const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
     const dial = (socketPath: string, url: string) => {
       away.dials += 1;
+      away.at.push(performance.now());
       return throughSocket(away.held ? nowhere : socketPath, url);
     };
-    const runtime = await app(local, fake.transport, store, 20, dial, restartRetryMs);
+    const runtime = await app(local, fake.transport, store, retryFirstMs, dial, restartRetryMs);
     runtime.add("box");
     expect((await ended(runtime)).status).toBe("done");
     await onMachine(runtime);
@@ -1702,7 +1704,7 @@ describe("#3744: the machine's engine restarting on its own update", () => {
   });
 
   it("keeps dialling the machine after a switch to this Mac's bot while a dial waits, and its home comes back with this Mac in focus", async () => {
-    const { fake, runtime, session, away, back } = await updating(1_000);
+    const { fake, runtime, session, away, back } = await updating({ restartRetryMs: 1_000 });
     const ssh = runtime.client.state.botHomeId!;
     const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
     away.held = true;
@@ -1721,8 +1723,12 @@ describe("#3744: the machine's engine restarting on its own update", () => {
     expect(forwardsOf(fake)).toBe(1);
   });
 
-  it("dials no more once the restart's wait ends, though a dial was already waiting", async () => {
-    const { runtime, session, away } = await updating(500);
+  it("dials at the restart's pace no more once its wait ends, though a dial was already waiting", async () => {
+    // The usual waits begin at a minute here: none of them is due in this test's time.
+    const { runtime, session, away } = await updating({
+      retryFirstMs: 60_000,
+      restartRetryMs: 500,
+    });
     away.held = true;
     // The client's restart wait, held here to end it at once; every other wait as it is.
     const real = globalThis.setTimeout;
@@ -1747,21 +1753,83 @@ describe("#3744: the machine's engine restarting on its own update", () => {
       phase: "failed",
       reason: "not-running",
     });
-    // Three times the dial's wait: it never came.
+    // Three times the dial's wait: it never came, and the usual waits take over from the first.
     await pause(1_500);
     expect(away.dials).toBe(from);
   });
 
-  it("leaves an ordinary restart of that engine, with no update under way, to Try now as before", async () => {
-    const { box, runtime, session, away } = await updating();
-    const before = away.dials;
+  it("dials again through the forward it holds on the usual waits after an ordinary restart, and is back with no press", async () => {
+    const { box, fake, runtime, away } = await updating();
+    const from = away.dials;
+    const back = Promise.withResolvers<void>();
+    const dropped = Date.now();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // The wait begins at the drop.
+    expect(runtime.client.state.connection.wait?.since).toBeGreaterThanOrEqual(dropped);
+    await dials(away, 4);
+    expect(runtime.client.state.engineUpdate).toBeUndefined();
+    // Each wait at least doubles the one before, from the first: a slower runner only lengthens them.
+    const gaps = away.at
+      .slice(from, from + 4)
+      .map((at, i, all) => (i === 0 ? 0 : at - all[i - 1]!));
+    for (const [i, gap] of gaps.entries())
+      if (i > 0) expect(gap).toBeGreaterThanOrEqual(20 * 2 ** i - 2);
+    back.resolve();
+    await restarted;
+    // In at a later dial, through the same forward: no new SSH connection, nothing pressed.
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("reconnects at once on Retry now after an ordinary restart, not waiting for the next dial", async () => {
+    // The usual waits begin at a minute here: only the press brings it back in this test's time.
+    const { box, fake, runtime, session, away } = await updating({ retryFirstMs: 60_000 });
     await box.restart();
     await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
-    // Twenty times the restart's wait between dials: none came.
-    await pause(400);
-    expect(away.dials).toBe(before);
-    expect(runtime.client.state.engineUpdate).toBeUndefined();
+    // Try now connects over SSH again, and the box's answers come from its engine through its
+    // owner's client: once that is back, as the box's own programs are once its engine is.
+    await until(box.owner.store, (state) => state.connection.status === "connected");
+    const from = away.dials;
     await session.apply({ type: "retry" });
     await onMachine(runtime);
+    expect(away.dials).toBeGreaterThan(from);
+    expect(forwardsOf(fake)).toBe(2);
+  });
+
+  it("reconnects over a new SSH connection when the forward itself drops, as before", async () => {
+    const { fake, runtime } = await updating();
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+    expect(fake.calls).toContain("close");
+  });
+
+  it("dials again after its engine goes while the machine of a new SSH connection is being saved, with no press", async () => {
+    const gated = gatedStore();
+    const { box, fake, runtime } = await onBoxWith(gated.store, {});
+    // The forward drops, and the SSH try that follows waits on saving the machine.
+    const saved = Promise.withResolvers<void>();
+    gated.gate = saved.promise;
+    gated.saving = Promise.withResolvers<void>();
+    await fake.drop();
+    await gated.saving.promise;
+    // Its new client is in; then its engine goes and is back, while the save still waits.
+    await onMachine(runtime);
+    const back = Promise.withResolvers<void>();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // Ten times the first of the usual waits: the dial due meanwhile met the try under way.
+    await pause(200);
+    back.resolve();
+    await restarted;
+    gated.gate = null;
+    saved.resolve();
+    // Once the try is done, the client still waiting is dialled through the same forward.
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(2);
   });
 });

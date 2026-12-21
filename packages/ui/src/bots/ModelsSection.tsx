@@ -18,7 +18,6 @@ import {
   type ConnectionState,
   type DefaultsChange,
   type DefaultsValues,
-  type HostInfo,
 } from "@clawtrate/core";
 import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -132,7 +131,6 @@ export function useModelsSection({
   accounts,
   bots,
   connection,
-  info,
   announce,
   toNav,
   showGatewayBot = false,
@@ -142,13 +140,12 @@ export function useModelsSection({
   /** "Show the gateway's own bot" (Advanced): otherwise it is left out, as in every bot list. */
   showGatewayBot?: boolean;
   connection: ConnectionState;
-  info: HostInfo;
   announce: (text: string) => void;
   toNav: ReactNode;
 }): SectionView {
   const bridge = useBridge();
   const granted = useGranted(connection);
-  const admin = connection.canAdmin && !info.readOnly;
+  const admin = connection.canAdmin;
   // Where the values shown were read: a change made from them goes only to that gateway.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const [busy, setBusy] = useState(false);

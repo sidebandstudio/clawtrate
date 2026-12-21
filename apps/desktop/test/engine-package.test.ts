@@ -27,6 +27,7 @@ import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { releaseConnections } from "../packaging/connections.ts";
+import { buildEnvironment } from "../packaging/release-beta.ts";
 import { LINK_FILE, LINK_IDENTIFIER } from "../packaging/computer-link.ts";
 import { Stopping } from "../packaging/engine-stop.ts";
 import * as enginePackaging from "../packaging/engine-package.ts";
@@ -1476,6 +1477,33 @@ describe("a signed package", () => {
       OTHER: "ignored",
     });
     expect(JSON.parse(config)).toEqual({ clientId, groups: ["calendar"] });
+  });
+
+  it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
+    // Made-up public settings, given to the release as the maintainer would.
+    const settings = {
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+    };
+    const w = world();
+    let engineEnv: NodeJS.ProcessEnv | undefined;
+    w.deps.env = { ...w.deps.env, ...settings };
+    w.deps.buildConnections = (file, env) => {
+      engineEnv = env;
+      writeFileSync(file, "native\n", { mode: 0o755 });
+    };
+    await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    const engine = releaseConnections(engineEnv!);
+    expect(JSON.parse(engine)).toEqual({
+      clientId: "test-desktop-client",
+      groups: ["mail", "calendar"],
+    });
+    const app = buildEnvironment(
+      { PATH: "/usr/bin", ...settings },
+      { keychain: "/private/k/release.keychain-db", identity: "0".repeat(40), teamId: TEAM },
+      1_790_000_000,
+    );
+    expect(releaseConnections(app)).toBe(engine);
   });
 
   it("#3633: ships the signed keychain module in both Mac engines alone", async () => {

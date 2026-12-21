@@ -1,0 +1,122 @@
+/* The rail's "Needs you": a short list above the bots, each row a decision waiting. */
+
+.rail-needs {
+  flex: none;
+  margin: 0 0 6px;
+}
+
+.rail-needs-count {
+  min-width: 20px;
+  margin-right: 12px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-soft);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+  text-align: center;
+  color: var(--text);
+}
+
+.rail-needs-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-need {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 12px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.rail-need-kind {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--warn);
+}
+
+.rail-need-decision {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-md);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.rail-need-change,
+.rail-need-from {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rail-need-change {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.rail-need-from {
+  color: var(--text-faint);
+}
+
+/* Answered or closed, here or elsewhere: quiet, still a way back to its task. */
+.rail-need[data-settled] {
+  opacity: 0.62;
+}
+
+.rail-need[data-settled] .rail-need-kind {
+  color: var(--text-muted);
+}
+
+.rail-need[data-settled] .rail-need-decision {
+  -webkit-line-clamp: 1;
+}
+
+.rail-needs-more {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .rail-need:hover,
+  .rail-needs-more:hover {
+    background: var(--bg-hover);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-need {
+    transition: none;
+  }
+}

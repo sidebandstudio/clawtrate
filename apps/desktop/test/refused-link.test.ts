@@ -18,7 +18,7 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 async function windowBridge(failures: Error[]) {
   const api = {
     hello: async () => ({
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       state: {},
     }),
     onState: () => () => {},

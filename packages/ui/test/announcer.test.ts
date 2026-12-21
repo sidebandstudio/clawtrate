@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // No page here: the composer's portal is drawn in place, and the device switches take defaults.
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -84,7 +82,7 @@ vi.stubGlobal("document", {
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
 
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const juniper = { id: "juniper", name: "Juniper", role: "", status: "idle" } as unknown as Bot;
 const otto = { id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot;
 const taskOf = (bot: Bot): Task =>
@@ -233,7 +231,6 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       refreshNote: false,
       interactive: true,
       connection: state.connection,
-      info,
       online: true,
       current: true,
       granted: false,

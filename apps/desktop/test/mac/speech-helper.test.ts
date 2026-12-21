@@ -14,6 +14,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +36,7 @@ import { macVoice } from "../../src/main/call-voice.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
 // Compile both architectures once as fixture setup. The compiler can take longer than a
-// behavioral check on a busy Mac. Each signing case still gets its own untouched copy.
+// behavioral check on a busy Mac. Each case that signs still gets its own untouched copy.
 let speechBinary: string;
 function buildFixture() {
   if (speechBinary) return;
@@ -214,32 +215,29 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
   });
 
   it("stops before signing anything that is not accounted for", () => {
-    const cases: [string, (contents: string) => void, RegExp][] = [
-      [
-        "a helper nobody staged",
-        (c) => copyFileSync("/usr/bin/true", join(c, "Helpers", "Other")),
-        /Helpers: Other/,
-      ],
-      [
-        "a second executable",
-        (c) => copyFileSync("/usr/bin/true", join(c, "MacOS", "Other")),
-        /MacOS: Other/,
-      ],
+    // Nothing is signed before the refusal, as each case checks, so one app serves them all, each
+    // case's addition taken out again. A slow runner can take most of a second to copy an
+    // executable, and an app for each case took this check past its time limit.
+    const { app: bundle, helper } = app();
+    const contents = join(bundle, "Contents");
+    const cases: [string, string, RegExp][] = [
+      ["a helper nobody staged", join(contents, "Helpers", "Other"), /Helpers: Other/],
+      ["a second executable", join(contents, "MacOS", "Other"), /MacOS: Other/],
       [
         "a loose file in Frameworks",
-        (c) => copyFileSync("/usr/bin/true", join(c, "Frameworks", "lib.dylib")),
+        join(contents, "Frameworks", "lib.dylib"),
         /Frameworks: lib\.dylib/,
       ],
-      ["plug-ins", (c) => mkdirSync(join(c, "PlugIns")), /Contents: PlugIns/],
+      ["plug-ins", join(contents, "PlugIns"), /Contents: PlugIns/],
     ];
-    for (const [name, add, message] of cases) {
-      const { app: bundle, helper } = app();
-      add(join(bundle, "Contents"));
+    for (const [name, added, message] of cases) {
+      if (name === "plug-ins") mkdirSync(added);
+      else copyFileSync("/usr/bin/true", added);
       expect(() => signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE]), name).toThrow(message);
       // Nothing was signed: the helper still has only the linker's signature.
       expect(entitlementKeys(helper, "arm64"), name).toEqual([]);
+      rmSync(added, { recursive: true });
     }
-    const { app: bundle } = app();
     expect(() => signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE, "ClawtrateConsole"])).toThrow(
       /Helpers \(missing\): ClawtrateConsole/,
     );

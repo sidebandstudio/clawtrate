@@ -30,8 +30,6 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 async function appGoes(state: "active" | "background") {
   await act(async () => {
     app.state = state;

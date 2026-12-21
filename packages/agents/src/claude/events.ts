@@ -247,6 +247,7 @@ export function failureOf(
   const text = result.subtype === "success" ? result.result : result.errors.join("\n");
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
+  if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
     const resetsAt = isoFromSeconds(limit?.resetsAt);
     return {

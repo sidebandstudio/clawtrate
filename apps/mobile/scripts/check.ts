@@ -14,15 +14,7 @@
 // The checks and the device run in one time zone and locale, whatever the shell's (pin.ts).
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +31,8 @@ import {
   startTime,
   writeRecord,
   type CheckRecord,
+  type DeviceChoice,
+  type EarlyBoot,
 } from "./check-run.ts";
 import {
   CHECKS_ENV,
@@ -98,7 +92,7 @@ function simctl(env: NodeJS.ProcessEnv, ...args: string[]): string {
 }
 
 /** The newest iOS runtime with one of the preferred iPhones, or what CLAWTRATE_IOS_RUNTIME and _DEVICE_TYPE name. */
-function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; label: string } {
+function chooseDevice(env: NodeJS.ProcessEnv): DeviceChoice {
   const runtimes = (
     JSON.parse(simctl(env, "list", "runtimes", "-j")) as {
       runtimes: Array<{
@@ -140,14 +134,25 @@ async function closedPort(): Promise<number> {
 
 function simulatorDevices(env: NodeJS.ProcessEnv) {
   const { devices } = JSON.parse(simctl(env, "list", "devices", "-j")) as {
-    devices: Record<string, Array<{ udid: string; name: string; state: string }>>;
+    devices: Record<
+      string,
+      Array<{
+        udid: string;
+        name: string;
+        state: string;
+        deviceTypeIdentifier?: string;
+        isAvailable?: boolean;
+      }>
+    >;
   };
   if (!devices || typeof devices !== "object" || Array.isArray(devices))
     throw new Error("The Simulator did not return its device list.");
   const lists = Object.values(devices);
   if (!lists.every(Array.isArray))
     throw new Error("The Simulator returned an invalid device list.");
-  const all = lists.flat();
+  const all = Object.entries(devices).flatMap(([runtime, list]) =>
+    list.map((device) => ({ ...device, runtime })),
+  );
   if (all.some((device) => !device?.udid || !device.name || !device.state))
     throw new Error("The Simulator returned an incomplete device list.");
   return all;
@@ -231,15 +236,6 @@ async function maestroLeftoversEnded(temp: string) {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
 }
 
-/** An early boot's device and how its boot went. */
-type EarlyBoot = {
-  run: string;
-  state: "booting" | "booted" | "failed";
-  type?: string;
-  runtime?: string;
-  message?: string;
-};
-
 function readBoot(): EarlyBoot | null {
   try {
     const value = JSON.parse(readFileSync(BOOT, "utf8")) as Partial<EarlyBoot>;
@@ -251,16 +247,8 @@ function readBoot(): EarlyBoot | null {
   }
 }
 
-function writeBoot(boot: EarlyBoot) {
-  writeFileSync(BOOT, `${JSON.stringify(boot, null, 2)}\n`, { mode: 0o600 });
-}
-
 /** Create the run's device of the chosen kind, record it, and boot it. */
-function createAndBoot(
-  record: CheckRecord,
-  choice: ReturnType<typeof chooseDevice>,
-  env: NodeJS.ProcessEnv,
-) {
+function createAndBoot(record: CheckRecord, choice: DeviceChoice, env: NodeJS.ProcessEnv) {
   record.device = simctl(env, "create", record.deviceName!, choice.type, choice.runtime).trim();
   writeRecord(RECORD, record);
   console.log(`Device: ${record.deviceName} (${choice.label}), ${record.device}`);
@@ -271,11 +259,6 @@ function createAndBoot(
     [["ui", record.device, "appearance", "light"], ...localeCommands(record.device)],
     within(env),
   );
-}
-
-/** The device's state as `simctl list` gives it, or undefined when it isn't listed. */
-function deviceState(udid: string, env: NodeJS.ProcessEnv): string | undefined {
-  return simulatorDevices(env).find((device) => device.udid === udid)?.state;
 }
 
 function cleanEarlier(previous: CheckRecord, env: NodeJS.ProcessEnv) {
@@ -309,22 +292,68 @@ export function bootEarly(): number {
   };
   // Named in BOOT before the record, so a run that finds the record knows it for this boot's.
   const boot: EarlyBoot = { run, state: "booting" };
-  writeBoot(boot);
+  writeRecord(BOOT, boot);
   writeRecord(RECORD, record);
   try {
     const choice = chooseDevice(env);
-    Object.assign(boot, { type: choice.type, runtime: choice.runtime });
-    writeBoot(boot);
+    boot.choice = choice;
+    boot.requestedType = env.CLAWTRATE_IOS_DEVICE_TYPE ?? "";
+    writeRecord(BOOT, boot);
     createAndBoot(record, choice, env);
-    writeBoot({ ...boot, state: "booted" });
+    writeRecord(BOOT, { ...boot, state: "booted" });
     console.log("The Simulator device is booted for the checks.");
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    writeBoot({ ...boot, state: "failed", message });
+    writeRecord(BOOT, { ...boot, state: "failed", message });
     console.error(`The early boot failed: ${message}`);
     return 1;
   }
+}
+
+type EarlyResult =
+  | { record: CheckRecord; choice: DeviceChoice }
+  | { failed: string; choice?: DeviceChoice };
+
+function adoptDevice(
+  env: NodeJS.ProcessEnv,
+  previous: CheckRecord,
+  boot: EarlyBoot | null,
+): EarlyResult {
+  if (boot?.state === "failed") return { failed: boot.message ?? "it said no more" };
+  if (boot?.state !== "booted") return { failed: "it ended before it said how it went" };
+  if (!previous.device) return { failed: "it did not record its device" };
+
+  const matches = simulatorDevices(env).filter((d) => d.udid === previous.device);
+  const device = matches[0];
+  if (matches.length > 1 || (device && !ownsDevice(previous, device)))
+    throw new Error("The early boot's device could not be identified.");
+  if (device?.state !== "Booted")
+    return { failed: `its device was ${device?.state ?? "not listed"} afterwards` };
+  if (device.isAvailable === false) return { failed: "its device was no longer available" };
+
+  // CI pins the runtime. Use the earlier selection only while the request
+  // and the live device both match it. A fresh boot always uses discovery.
+  const saved = boot.choice;
+  const choice =
+    saved &&
+    env.CLAWTRATE_IOS_RUNTIME &&
+    saved.runtime === env.CLAWTRATE_IOS_RUNTIME &&
+    boot.requestedType === (env.CLAWTRATE_IOS_DEVICE_TYPE ?? "") &&
+    saved.runtime === device.runtime &&
+    device.deviceTypeIdentifier &&
+    saved.type === device.deviceTypeIdentifier &&
+    typeof saved.label === "string"
+      ? saved
+      : chooseDevice(env);
+  if (device.runtime !== choice.runtime || device.deviceTypeIdentifier !== choice.type)
+    return { failed: `it booted another kind of device than ${choice.label}`, choice };
+
+  const record = { ...previous, pid: process.pid, started: startTime(process.pid) ?? "" };
+  writeRecord(RECORD, record);
+  rmSync(BOOT, { force: true });
+  console.log(`Device: ${record.deviceName} (${choice.label}), ${record.device}, booted early`);
+  return { record, choice };
 }
 
 /**
@@ -333,11 +362,8 @@ export function bootEarly(): number {
  * failed, or a device that is no longer booted, is removed, and why is returned for the boot this
  * run tries once more.
  */
-async function earlyDevice(
-  env: NodeJS.ProcessEnv,
-  choice: ReturnType<typeof chooseDevice>,
-): Promise<{ record: CheckRecord } | { failed: string } | undefined> {
-  const previous = readRecord(RECORD);
+async function earlyDevice(env: NodeJS.ProcessEnv): Promise<EarlyResult | undefined> {
+  let previous = readRecord(RECORD);
   let boot = readBoot();
   if (!previous || boot?.run !== previous.run) {
     if (previous && runnerAlive(previous))
@@ -357,27 +383,37 @@ async function earlyDevice(
       boot = readBoot();
     }
     console.log(`Waited ${Math.round((performance.now() - started) / 1000)} s for it.`);
+    // The boot may have recorded its device identifier while we waited.
+    const latest = readRecord(RECORD);
+    if (
+      latest?.run !== previous.run ||
+      latest.pid !== previous.pid ||
+      latest.started !== previous.started ||
+      (boot ? boot.run !== previous.run : runnerAlive(previous))
+    )
+      throw new Error("The Simulator run changed while waiting for its device.");
+    previous = latest;
   }
-  const state =
-    boot?.state === "booted" && previous.device ? deviceState(previous.device, env) : undefined;
-  let failed: string | undefined;
-  if (boot?.state === "failed") failed = boot.message ?? "it said no more";
-  else if (boot?.state !== "booted") failed = "it ended before it said how it went";
-  else if (boot.type !== choice.type || boot.runtime !== choice.runtime)
-    failed = `it booted another kind of device than ${choice.label}`;
-  else if (state !== "Booted") failed = `its device was ${state ?? "not listed"} afterwards`;
-  if (failed === undefined) {
-    // This run's now: its own PID, so a later run doesn't take it for one that ended.
-    const record = { ...previous, pid: process.pid, started: startTime(process.pid) ?? "" };
-    writeRecord(RECORD, record);
-    rmSync(BOOT, { force: true });
-    console.log(`Device: ${record.deviceName} (${choice.label}), ${record.device}, booted early`);
-    return { record };
+
+  let result: EarlyResult;
+  try {
+    result = adoptDevice(env, previous, boot);
+  } catch (error) {
+    // Cleanup verifies ownership again. Keep the adoption error if cleanup fails too.
+    try {
+      if (clean(previous, env)) rmSync(BOOT, { force: true });
+    } catch (cleanupError) {
+      console.error("Could not clean up the early boot.", cleanupError);
+    }
+    throw error;
   }
-  console.log(`The early boot failed (${failed}). Removing its device and booting once more…`);
+  if ("record" in result) return result;
+  console.log(
+    `The early boot failed (${result.failed}). Removing its device and booting once more…`,
+  );
   if (!clean(previous, env)) throw new Error("The early boot's device could not be removed.");
   rmSync(BOOT, { force: true });
-  return { failed };
+  return result;
 }
 
 export async function main(vitestArgs = process.argv.slice(2)): Promise<number> {
@@ -387,8 +423,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
   const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir, ...SIMULATOR_ENV };
   const { maestro, javaHome } = tools(env);
 
-  const choice = chooseDevice(env);
-  const early = await earlyDevice(env, choice);
+  const early = await earlyDevice(env);
+  const choice = early?.choice ?? chooseDevice(env);
   const adopted = early && "record" in early ? early.record : undefined;
 
   const run = adopted?.run ?? newRun();

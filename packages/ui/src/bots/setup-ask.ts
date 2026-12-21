@@ -54,23 +54,18 @@ export const noJobWords = (bot: string) => `${bot} has no job yet.`;
 export const SET_JOB = "Set what it's for";
 
 /**
- * Whether this window can change a bot's job (#1647): admin rights, connected, on a host that
- * isn't read-only. The Settings row is a field only then, and the conversation's line offers its
+ * Whether this window can change a bot's job (#1647): admin rights and connected. The Settings row is a field only then, and the conversation's line offers its
  * button only then: never a button that can't open the field.
  */
-export const canChangeJob = (
-  connection: Pick<ConnectionState, "canAdmin" | "status">,
-  readOnly: boolean | undefined,
-): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
+export const canChangeJob = (connection: Pick<ConnectionState, "canAdmin" | "status">): boolean =>
+  connection.canAdmin && connection.status === "connected";
 
 /**
- * Whether this window can send the ask to set up (#1743): connected, allowed to write, on a host
- * that isn't read-only. Its button is drawn only then.
+ * Whether this window can send the ask to set up (#1743): connected and allowed to write. Its
+ * button is drawn only then.
  */
-export const canAsk = (
-  connection: Pick<ConnectionState, "canWrite" | "status">,
-  readOnly: boolean | undefined,
-): boolean => connection.status === "connected" && connection.canWrite && !readOnly;
+export const canAsk = (connection: Pick<ConnectionState, "canWrite" | "status">): boolean =>
+  connection.status === "connected" && connection.canWrite;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";

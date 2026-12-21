@@ -46,6 +46,9 @@ export const SAID = {
   tidied: "I tidied the plan.",
 } as const;
 
+/** Why the turn that fails after a step failed. */
+export const FAILED = "The model provider is overloaded.";
+
 /** The file the plan's scripts change, at its path in the bot's folder. */
 export const PLAN = "notes/plan.md";
 
@@ -230,6 +233,12 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         detail: "cat: missing/old-notes.md: No such file or directory",
       }),
       { type: "say", pieces: [SAID.notes] },
+    ];
+  if (/\bfail after a step\b/i.test(text))
+    return [
+      work("read", "command", "cat AGENTS.md", { status: "completed", detail: "# Agents" }),
+      { type: "say", pieces: [SAID.progress] },
+      { type: "end", outcome: "failed", failure: { kind: "other", message: FAILED } },
     ];
   if (/\bstuck call\b/i.test(text))
     return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];

@@ -2,12 +2,13 @@
 // pull_request paths. A pull request's job runs the engine checks jobs.ts's PR_CHECKS names, and
 // starts no development gateway. This checks those paths against what that job loads: every file
 // the workflow's steps run, the app the build bundles, the checks in the Simulator folder (Vitest
-// loads them all for any check), and every file those import. The walk stops at packages/: the
-// paths name the engine's packages, and the nightlies check the rest of the shared code on main.
+// loads them all for any check), and every file those import. The exclusions are checked through
+// the engine packages too. The nightlies check the rest of the shared code on main.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { plan } from "../.github/scripts/ci-plan.ts";
 import { ENGINE_JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
@@ -35,6 +36,7 @@ const workflow = yaml.load(TEXT) as {
   };
   jobs: {
     resolve: Job & { outputs: Record<string, string> };
+    build: Job & { if: string };
     simulator: Job & { strategy: { matrix: { job: string } } };
   } & Record<string, Job>;
 };
@@ -103,6 +105,9 @@ function reachedByChecks(): Set<string> {
 }
 
 describe("the iOS workflow's gate", () => {
+  const files = reachedByChecks();
+  const inputs = reached([...files, ...tracked("apps/mobile/scripts")], { packages: true });
+
   it("runs on a pull request for its paths, and nightly on main", () => {
     expect(PATHS).toContain(".github/workflows/ios.yml");
     expect(PATHS).toContain("apps/mobile/**");
@@ -137,7 +142,6 @@ describe("the iOS workflow's gate", () => {
   });
 
   it("#3707: Simulator checks and their CI triggers are independent of the development gateway", () => {
-    const files = reachedByChecks();
     expect(files.has("apps/mobile/simulator/engine-fixture.ts")).toBe(true);
     for (const paths of [files, covered])
       expect([...paths].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
@@ -154,17 +158,62 @@ describe("the iOS workflow's gate", () => {
       expect(covered.has(file), file).toBe(true);
   });
 
-  it("#2761: the Simulator skips standalone unit tests but keeps fixtures and its own tests", () => {
-    const imports = reached([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)], { packages: true });
-    for (const root of ["apps/mobile", "packages/engine*"]) {
-      const pattern = `${root}/test/**/*.test.ts`;
-      expect(PATHS.indexOf(`!${pattern}`)).toBeGreaterThan(PATHS.indexOf(`${root}/**`));
-      const tests = tracked(`:(glob)${pattern}`);
-      expect(tests.length).toBeGreaterThan(0);
-      expect(tests.filter((file) => covered.has(file) || imports.has(file))).toEqual([]);
+  it("#2761: a Mac driver, packaging or released-client edit keeps its own checks without booting a phone", () => {
+    for (const path of [
+      "packages/engine/src/mac/**/*.ts",
+      "packages/engine/scripts/build.ts",
+      "packages/engine/scripts/computer-build.ts",
+      "packages/engine/third-party-notices.txt",
+      "packages/engine/test/older-client.mjs",
+      "packages/engine/test/older-clients-prepare.sh",
+      "packages/engine/test/older-releases.json",
+    ]) {
+      expect(PATHS.indexOf("!" + path), path).toBeGreaterThan(PATHS.indexOf("packages/engine*/**"));
+      const files = tracked(":(glob)" + path);
+      expect(files.length, path).toBeGreaterThan(0);
+      for (const file of files) {
+        expect(inputs.has(file) || covered.has(file), file).toBe(false);
+        const { plan: jobs } = plan({ event: "pull_request", files: [file] });
+        expect(jobs.test, file).toBe(true);
+        if (file.includes("/test/")) expect(jobs.older, file).toBe(true);
+        else if (file.includes("/src/mac/")) expect(jobs.macos, file).toBe(true);
+        else expect(jobs.engine, file).toBe(true);
+      }
     }
-    expect(covered.has("apps/mobile/test/fixtures/waits.ts")).toBe(true);
-    expect(covered.has("apps/mobile/simulator/ios.test.ts")).toBe(true);
+    for (const file of [
+      "packages/engine/src/start.ts",
+      "packages/engine/src/tools/page-preview.ts",
+      "packages/engine/pages/build.ts",
+      "packages/engine-client/src/index.ts",
+      "apps/mobile/simulator/engine-fixture.ts",
+    ])
+      expect(covered.has(file), file).toBe(true);
+  });
+
+  it("#2761: TypeScript test helpers keep their unit checks without starting a Simulator", () => {
+    const separate = ["apps/mobile/tsconfig.node.json", "apps/mobile/tsconfig.render.json"];
+    for (const file of separate)
+      expect(PATHS.indexOf(`!${file}`)).toBeGreaterThan(PATHS.indexOf("apps/mobile/**"));
+    for (const root of ["apps/mobile", "packages/engine*"]) {
+      const pattern = `${root}/test/**/*.ts`;
+      expect(PATHS.indexOf(`!${pattern}`)).toBeGreaterThan(PATHS.indexOf(`${root}/**`));
+      separate.push(...tracked(`:(glob)${pattern}`));
+    }
+    expect(separate).toContain("apps/mobile/test/fixtures/waits.ts");
+    expect(separate).toContain("packages/engine-client/test/engine.ts");
+    expect(separate.filter((file) => covered.has(file) || inputs.has(file))).toEqual([]);
+    for (const file of separate) {
+      const { plan: jobs } = plan({ event: "pull_request", files: [file] });
+      expect(jobs.lint && jobs.typecheck && jobs.test, file).toBe(true);
+    }
+    for (const file of [
+      "apps/mobile/tsconfig.json",
+      "apps/mobile/test/fixtures/vertical-bar.swift",
+      "apps/mobile/simulator/ios.test.ts",
+      "apps/mobile/simulator/engine-fixture.ts",
+      "packages/engine/src/start.ts",
+    ])
+      expect(covered.has(file), file).toBe(true);
   });
 
   it("lists nothing else that a pull request's checks don't import", () => {
@@ -207,6 +256,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
+      "if: github.event_name != 'pull_request' && !needs.resolve.outputs.check",
       `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}`,
       "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
@@ -248,6 +298,16 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     const run = at((step) => step === checks);
     // The Duo's device type is chosen before the boot, which boots that kind.
     expect([duo < build, build < boot, boot < run]).toEqual([true, true, true]);
+    const shared = workflow.jobs.build;
+    expect(shared.if).toBe("github.event_name != 'pull_request' && !needs.resolve.outputs.check");
+    expect(shared.steps.some((step) => step.run === "pnpm mobile:build")).toBe(true);
+    expect(steps[build]!.if).toBe("needs.build.result == 'skipped'");
+    const download = at((step) => step.uses === "actions/download-artifact@v8");
+    expect(steps[download]!.with?.name).toBe(shared.steps.at(-1)!.with?.name);
+    expect(steps[download]!.if).toBe("needs.build.result == 'success'");
+    expect(steps[download + 1]!.run).toContain("tar -xf");
+    expect(steps[download + 1]!.if).toBe(steps[download]!.if);
+    expect(download + 1).toBeLessThan(boot);
     expect(steps[boot]!.if).toBeUndefined();
     // A failed boot doesn't end the job: the checks boot once more.
     expect(steps[boot]!.run).toBe(

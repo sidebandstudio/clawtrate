@@ -1,5 +1,5 @@
 // Every command is answered by this slice or refused with `NotAvailable`: never a silent nothing.
-import type { BridgeCommand, ClawtrateClient } from "@clawtrate/core";
+import type { BridgeCommand } from "@clawtrate/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ANSWERED,
@@ -13,9 +13,8 @@ import {
 /** Every kind of command: the type refuses this list when one is missing. */
 // prettier-ignore
 const EVERY: Record<Kind, 0> = {
-  connect: 0, connectDevGateway: 0, disconnect: 0, nameGateway: 0, setupLook: 0, setupCancel: 0,
-  setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
-  setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
+  connect: 0, disconnect: 0, nameGateway: 0,
+  setupReadCode: 0, setupConnectCode: 0, setupCancelCode: 0,
   otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
   useBotHome: 0, retryBotHome: 0,
   otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, machinesFound: 0, machineAdd: 0,
@@ -33,7 +32,7 @@ const EVERY: Record<Kind, 0> = {
   createTask: 0, stopRun: 0, answerQuestion: 0, dismissQuestion: 0, resolveApproval: 0,
   readApprovalText: 0, checkApproval: 0, readHistoryItem: 0, readStepRaw: 0, readRunRaw: 0,
   releaseAttachments: 0, retryCreation: 0, dismissCreation: 0, listTaskFiles: 0,
-  listHandedFiles: 0, readTaskFile: 0, listMemory: 0, listMemoryItems: 0, readTurnContext: 0, changeMemoryItem: 0, undoForgottenMemory: 0, addMemoryItem: 0, readMemory: 0, writeMemory: 0,
+  listHandedFiles: 0, readTaskFile: 0, listMemory: 0, listMemoryItems: 0, readTurnContext: 0, changeMemoryItem: 0, undoForgottenMemory: 0, readMemoryChange: 0, undoMemoryChange: 0, addMemoryItem: 0, readMemory: 0, writeMemory: 0,
   listWorkspace: 0, readWorkspaceFile: 0, readCheckoutDiff: 0, readChatPicture: 0, readChatFile: 0,
   readSentPicture: 0, readFileChunk: 0, releaseFile: 0, refreshRoutines: 0, readBotRoutines: 0,
   readRoutineRuns: 0, readRoutineHistory: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
@@ -111,8 +110,7 @@ describe("the commands a session answers", () => {
     expect([...session.openTasks()]).toEqual([]);
   });
 
-  it("offers a host what it uses of core's client", () => {
-    expectTypeOf<ClawtrateClient>().toExtend<HostClient>();
+  it("offers a host what it uses of the engine's client", () => {
     expectTypeOf<ReturnType<typeof createEngineClient>>().toExtend<HostClient>();
   });
 });

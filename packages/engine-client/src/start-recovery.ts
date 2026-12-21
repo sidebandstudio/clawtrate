@@ -31,7 +31,7 @@ export type StartRecovery = {
    * A start whose answer never came, kept: its reference, or null when its document is gone, or
    * when, at the limit, it would be the oldest kept. A newer one at the limit removes the oldest.
    */
-  install(attempt: StartAttempt, startId: string): string | null;
+  install(attempt: StartAttempt, startId: string, ref?: string): string | null;
   /** The start a reference names, while the host holds it. */
   held(ref: string): HeldStart | undefined;
   /** The window is done with it. */
@@ -53,13 +53,12 @@ export function createStartRecovery(newRef: () => string = randomHex): StartReco
   const kept = new Map<string, HeldStart & { turn: number }>();
   return {
     attempt: (engine, target) => ({ document, turn: ++turns, engine, target }),
-    install(attempt, startId) {
-      if (attempt.document !== document) return null;
+    install(attempt, startId, ref = newRef()) {
+      if (attempt.document !== document || kept.has(ref)) return null;
       const older = [...kept].filter(([, start]) => start.turn < attempt.turn);
       // At the limit it would be the oldest: kept, it would go at once. A newer one stays.
       if (kept.size >= MAX_UNRESOLVED_STARTS && older.length === 0) return null;
       if (kept.size >= MAX_UNRESOLVED_STARTS) kept.delete(older[0]![0]);
-      const ref = newRef();
       const { engine, target, turn } = attempt;
       const entries = [...kept, [ref, { startId, engine, target, turn }] as const];
       kept.clear();

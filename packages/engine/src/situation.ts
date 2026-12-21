@@ -286,6 +286,18 @@ export const SPOKEN_NOTE = [
   NOTE_CLOSE,
 ].join("\n");
 
+/**
+ * What a bot is told ahead of a run of a routine the person made or imported, when it is not a
+ * brief: the person reads its reply later, so the reply leads with what needs them. Its own marked
+ * note, after the turn's. The words are the product's to change; nothing checks or trims the reply
+ * against them.
+ */
+export const ROUTINE_REPLY_NOTE = [
+  NOTE_OPEN,
+  "The message below is a routine the person set up, and they will read your reply later. Open your final reply with the one thing they should decide or do, or say plainly that nothing needs them. Name any source you could not check instead of implying everything was checked. Leave out notes on what you are checking or have done: the chat already shows your work as it happens.",
+  NOTE_CLOSE,
+].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {

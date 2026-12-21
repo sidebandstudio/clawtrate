@@ -11,9 +11,10 @@
 // e2e-engine/send-modes.spec.ts.
 
 import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import {
@@ -117,8 +118,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const SECRET = "device-token-7f3a9c2e";
 /** The bot's weather skill as the "/" menu lists it. */
 const WEATHER = {
@@ -140,9 +139,8 @@ beforeEach(() => {
   native.announced = [];
   native.app.currentState = "active";
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /**
  * A task on an engine in this process whose history has your message, "Plan Saturday", and the
@@ -840,7 +838,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     const drawn = await draw(task);
     await working(drawn, task);
     const { session, botId, key } = task.chat;
-    const other = await session.apply({ type: "newTask", botId, label: "Trail map" });
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
     // Sent from another device, with a task it links.
     await act(async () => {
       await session.apply({
@@ -902,7 +900,9 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 0 && running(task) !== undefined);
     await act(async () => edit({ nativeEvent: {} }));
     await settle(() => asked.length === 1);
-    await expect(asked[0]).rejects.toThrow("That message is not waiting.");
+    await act(async () => {
+      await expect(asked[0]).rejects.toThrow("That message is not waiting.");
+    });
     expect(field(drawn).props.value).toBe("");
     expect(all(drawn, "outgoing")).toHaveLength(0);
   });

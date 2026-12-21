@@ -2,6 +2,7 @@ import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type {
   Command,
@@ -173,7 +174,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (unread === undefined) return { refused: "Say whether it is unread." };
     if (unread === task.unread) return NOTHING;
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
-    return { events: [{ kind: "task.marked", taskId: task.id, payload: { unread } }], effects: [] };
+    // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
+    const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
+    const payload = { unread, ...(byPerson ? { byPerson } : {}) };
+    return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
   },
 
   "task.archive"(state, command) {

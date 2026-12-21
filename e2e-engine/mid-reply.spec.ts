@@ -1,8 +1,8 @@
 // A message a person sends while the bot replies, on the engine (#3735), through the screens as
 // they are. On an agent that can steer (steering-engine.ts) it joins the running turn, and says
 // "Telling it now…" until the engine records that the agent's program was given it. On one that
-// can't (the shared web host's scripted agents) it waits on the shelf as "Sends when it's done", with Tell it now and
-// Cancel, and never shows in the reply. Stop, a quote held for the next message and the draft stay
+// can't (the shared web host's scripted agents) it waits on the shelf as "Sends when it's done", with Edit and
+// Cancel but no Tell it now, which the engine would refuse, and never shows in the reply. Stop, a quote held for the next message and the draft stay
 // as they are meanwhile. Sent just before Stop and followed by a retry, it reaches the agent once,
 // and the stopped reply stays above the newer answer, which a quote returns to. One the agent's
 // program refused waits on the shelf; sent now and given, it says so, and a reload agrees.
@@ -316,7 +316,7 @@ test.describe("on an agent that can steer", () => {
   });
 });
 
-test("#3735: on an agent that can't steer, a correction waits on the shelf as Sends when it's done with Tell it now and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
+test("#3735: on an agent that can't steer, a correction waits on the shelf as Sends when it's done with Edit and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
   page,
 }) => {
   await newBot(page, URL, "Angelica");
@@ -335,7 +335,7 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
   await expect(field(page)).toHaveValue("");
   const row = shelf(page).filter({ hasText: CORRECTION });
   await expect(row.locator("b")).toHaveText("Sends when it's done");
-  await expect(row.getByRole("button")).toHaveText(["Edit", "Tell it now", "Cancel"]);
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, CORRECTION)).toHaveCount(0);
   await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
 
@@ -353,4 +353,27 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
   await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
   await leftAsTheyWere(page, null);
+});
+
+test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits as Sends when it's done with Cancel and no Tell it now, as in the composer", async ({
+  page,
+}) => {
+  await newBot(page, URL, "Restharrow");
+  await send(page, "Hello");
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await send(page, "Ask for approval");
+  await expect(page.getByTestId("approval-card")).toContainText("Turn on the hose?");
+
+  const hello = transcript(page).getByTestId("message").filter({ hasText: HELLO });
+  await hello.locator(".msg > .bubble").hover();
+  await hello
+    .getByTestId("message-actions")
+    .getByRole("button", { name: "Reply in a thread" })
+    .click();
+  const thread = page.getByRole("dialog", { name: "Thread" });
+  await thread.getByTestId("thread-input").fill(CORRECTION);
+  await thread.getByTestId("thread-input").press("Enter");
+  const row = thread.getByTestId("shelf-row").filter({ hasText: CORRECTION });
+  await expect(row.locator("b")).toHaveText("Sends when it's done");
+  await expect(row.getByRole("button")).toHaveText(["Cancel"]);
 });

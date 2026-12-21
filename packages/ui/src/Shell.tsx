@@ -120,7 +120,6 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
-import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
@@ -138,7 +137,6 @@ import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.t
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
-import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
@@ -226,31 +224,10 @@ export function Shell({
   const send = useCommand();
   const { botHomeId, botHomes } = state;
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
-  const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
+  const interactive = canWrite(state.connection) && state.connection.saved === undefined;
   // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
   // chat whose engine is coming back keeps its held composer when it is shown again.
   const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
-
-  // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
-  // this window while it is unanswered, stays open while its request runs, and once closed
-  // lives on in Settings only.
-  const [offerFor, setOfferFor] = useState<string | null>(null);
-  const [offerOpen, setOfferOpen] = useState(false);
-  // The waiting device's sheet, opened by itself: it keeps the keyboard while open.
-  const [deviceSheetOpen, setDeviceSheetOpen] = useState(false);
-  const offerUrl = state.connection.gatewayUrl;
-  if (
-    !inert &&
-    !info.readOnly &&
-    state.connection.status === "connected" &&
-    state.connection.fullOffer === "offer" &&
-    // Bound to the gateway's identity, so shown only once it is known (`offerBinding`).
-    state.connection.gatewayId !== null &&
-    offerUrl !== offerFor
-  ) {
-    setOfferFor(offerUrl);
-    setOfferOpen(true);
-  }
 
   // When access arrives, the strip says so for four seconds; the conversation announces it.
   const connectedNow = state.connection.status === "connected";
@@ -406,10 +383,8 @@ export function Shell({
   // While a file is open in a reader, the pane's reading width, kept apart from its own (#1370).
   const [readingKept, setReadingKept] = useState(readReadingWidth);
   const [readerOpen, setReaderOpen] = useState(false);
-  // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
-  // keyboard, not the drawer behind.
-  // Settings over the shell (`inert`) keeps it too.
-  const drawerKeys = drawerOpen && !offerOpen && !deviceSheetOpen && !inert;
+  // Settings over the shell (`inert`) keeps the keyboard, not the drawer behind.
+  const drawerKeys = drawerOpen && !inert;
 
   const setPanel = useCallback((open: boolean) => {
     if (open) {
@@ -519,7 +494,7 @@ export function Shell({
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
-  const canOpenNewBot = interactive || (!info.readOnly && multipleHomes);
+  const canOpenNewBot = interactive || multipleHomes;
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -693,7 +668,6 @@ export function Shell({
   // The first run and Bring your bots over wait out of sight while Settings is shown.
   const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
   const dialogShown =
-    offerOpen ||
     shortcuts ||
     searchOpen ||
     newBot !== null ||
@@ -702,10 +676,8 @@ export function Shell({
     exporting !== null ||
     importing ||
     botComputer !== null ||
-    deviceSheetOpen ||
     (waitingDialogOpen && !settingsShown);
-  // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
-  // another, by a shortcut or by itself.
+  // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
   const shellDialogOpen = dialogShown || waitingDialogOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -1257,7 +1229,7 @@ export function Shell({
         setPanel(false);
       }
       if (settingsShown) onCloseSettings?.();
-      if (opening.card) arriveAtCard(opening.taskKey);
+      if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Drawn again even when the task is already the one open, so its card is reached now.
@@ -1977,11 +1949,9 @@ export function Shell({
               {!railHidden && studioNotice}
               {cover && onePane ? (
                 <div className="rail-cover">{cover}</div>
-              ) : state.connection.engine ? (
+              ) : (
                 // Another engine's welcome puts away a notice of the one before.
                 <EngineUpdatedNotice key={state.connection.gatewayId} />
-              ) : (
-                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
               )}
             </>
           }
@@ -1993,13 +1963,9 @@ export function Shell({
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
-          importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
+          importReason={importUnavailable(copyOffer(state.connection), state.connection)}
           duplicateReason={(name) =>
-            copyUnavailable(
-              name,
-              copyOffer(state.connection, info),
-              engineMachine(state.connection),
-            )
+            copyUnavailable(name, copyOffer(state.connection), engineMachine(state.connection))
           }
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
@@ -2043,7 +2009,6 @@ export function Shell({
               <RoutinesView
                 workLinks={workLinks}
                 state={state}
-                info={info}
                 owner={lastVerified}
                 nav={routines}
                 onNav={routinesNav}
@@ -2107,7 +2072,6 @@ export function Shell({
                         refreshNote={refreshNoteShown(state, phase, transcript)}
                         interactive={interactive}
                         connection={state.connection}
-                        info={info}
                         granted={granted}
                         online={online}
                         current={current}
@@ -2191,7 +2155,7 @@ export function Shell({
                   onShowStep={showStep}
                   onShowQuestion={showQuestion}
                   onRequestAccess={
-                    info.readOnly || state.connection.fullPairing
+                    state.connection.fullPairing
                       ? null
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
@@ -2223,28 +2187,11 @@ export function Shell({
                   bots={state.bots}
                   tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
                   transcripts={state.transcripts}
-                  info={info}
                 />
               </ReadingContext.Provider>
             </PanelBoundary>
           )}
         </div>
-        {offerOpen && !state.connection.engine && (
-          <FullControlOffer
-            // Each gateway's offer is its own: a switch shows that gateway's choices afresh.
-            key={offerFor ?? ""}
-            connection={state.connection}
-            onClose={() => setOfferOpen(false)}
-          />
-        )}
-        {/* A device waiting for approval, opened by itself when it is the only one (§5); never over
-            Settings, which waits in its Gateway section too. */}
-        {!state.connection.engine && (
-          <DeviceRequestPrompt
-            busy={inert === true || shellDialogOpen || settingsShown}
-            onOpenChange={setDeviceSheetOpen}
-          />
-        )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
@@ -2393,7 +2340,6 @@ export function Shell({
         {importing && (
           <ImportBot
             connection={state.connection}
-            info={info}
             onClose={(open) => {
               setImporting(false);
               if (open) selection.selectBot(open);
@@ -2405,7 +2351,6 @@ export function Shell({
             bot={duplicating}
             bots={state.bots}
             connection={state.connection}
-            info={info}
             accounts={state.accounts.accounts}
             onClose={(open) => {
               setDuplicating(null);
@@ -2417,7 +2362,6 @@ export function Shell({
           <DeleteBot
             bot={deleting}
             connection={state.connection}
-            info={info}
             onClose={(deleted) => {
               setDeleting(null);
               // The rail already follows the gateway's list; the app lands on the Main Bot's latest

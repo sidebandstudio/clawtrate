@@ -45,11 +45,6 @@ export const LIVE_VIEWS: Array<{
       expect(page.getByTestId("access-bar")).toContainText("Couldn't send the request"),
   },
   {
-    scene: "access-pinned",
-    rows: "",
-    ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Read-only."),
-  },
-  {
     scene: "access-granted",
     rows: "F-456",
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),

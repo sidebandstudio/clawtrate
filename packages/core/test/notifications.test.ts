@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ClawtrateClient } from "../src/client.ts";
 import {
   createNotifier,
   inQuietHours,
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
+  MAX_REQUESTS_TOLD,
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
   noticesBetween,
@@ -19,10 +19,7 @@ import {
   type TaskNotice,
   type TaskNotifyChoice,
 } from "../src/notifications.ts";
-import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import type { Task } from "../src/types.ts";
-import { FAST, grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
-import { memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
 
 const GATEWAY = "a".repeat(64);
 const VIEW: NoticeView = { onScreenBot: null, focused: false, off: [] };
@@ -384,6 +381,92 @@ describe("one notification per event (section 2)", () => {
     expect(shown.map((each) => each.event)).toEqual(["approval", "finished"]);
   });
 
+  it("#3783: one request is told of once, even asked again after its task moved away and back", () => {
+    const { shown, notifier } = harness();
+    const asking = (requestId: string) => ({
+      status: "waiting" as const,
+      waitingFor: "question" as const,
+      asking: { requestId, kind: "question" as const, prompt: "Which?", createdAt: 1 },
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    // A message queued meanwhile ran and ended: the same question waits again.
+    notifier.update(state(one(A, task(A, { status: "queued" }))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    expect(shown.map((each) => [each.event, each.requestId])).toEqual([["question", "q1"]]);
+    // Another question asked in its place, with no move between, is news of its own.
+    notifier.update(state(one(A, task(A, asking("q2")))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "q2"]);
+    // A notice chooses its task and its card, and carries nothing that answers it.
+    expect(Object.keys(shown[0]!).sort()).toEqual([
+      "body",
+      "botId",
+      "card",
+      "event",
+      "gatewayId",
+      "requestId",
+      "sessionId",
+      "taskKey",
+      "title",
+    ]);
+  });
+
+  it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string, kind: "question" | "approval") =>
+      task(A, {
+        status: "waiting",
+        waitingFor: kind,
+        asking: { requestId, kind, prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("a2", "approval"))), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2"]);
+    // The same request, asked anew in the same task, is told of again only with a new id.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q3", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2", "q3"]);
+  });
+
+  it("#3783: the requests told of are each engine's own, and at most MAX_REQUESTS_TOLD are kept", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string) =>
+      task(A, {
+        status: "waiting",
+        waitingFor: "question",
+        asking: { requestId, kind: "question", prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    // Another engine, at another address, with the same task key and request id: its own.
+    const other = { gatewayId: "b".repeat(64), url: "ws://127.0.0.1:18791" };
+    notifier.update(state(one(A, running()), other), true);
+    notifier.update(state(one(A, waits("q1")), other), true);
+    expect(shown.map((each) => [each.gatewayId, each.requestId])).toEqual([
+      [GATEWAY, "q1"],
+      [other.gatewayId, "q1"],
+    ]);
+    // Back on the first engine, q1 was told of there.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown).toHaveLength(2);
+    // Past the bound the oldest goes: q1 is told of again once that many others were.
+    for (let n = 0; n < MAX_REQUESTS_TOLD; n += 1) {
+      notifier.update(state(one(A, running())), true);
+      notifier.update(state(one(A, waits(`many-${n}`))), true);
+    }
+    expect(shown).toHaveLength(2 + MAX_REQUESTS_TOLD);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown.at(-1)?.requestId).toBe("q1");
+  });
+
   it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {
     const { shown, notifier } = harness();
     const keys = Array.from({ length: MAX_NOTICES_HELD + 1 }, (_, at) => `agent:marlow:${at}`);
@@ -525,75 +608,6 @@ describe("nothing across two gateways, and only what happens while connected (se
     );
     expect(shown.map((each) => [each.botId, each.event])).toEqual([["pip", "approval"]]);
   });
-
-  it("F-204 with the engine: the approvals read on connecting notify nothing; one asked as it happens does", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "pip",
-      agents: [
-        { id: "pip", name: "Pip" },
-        { id: "otto", name: "Otto" },
-      ],
-    });
-    const rows = ["pip", "otto"].map((bot) => ({
-      key: `agent:${bot}:main`,
-      agentId: bot,
-      sessionId: `s-${bot}`,
-      hasActiveRun: true,
-      updatedAt: 10,
-    }));
-    gateway.handlers["sessions.subscribe"] = () => ({
-      subscribed: true,
-      list: { sessions: rows, hasMore: false },
-    });
-    gateway.handlers["users.prefs.get"] = () => ({ status: "no_durable_identity" });
-    gateway.handlers["exec.approval.list"] = () => [
-      {
-        id: "a1",
-        request: { command: "ls", sessionKey: "agent:pip:main", runId: "r1" },
-        createdAtMs: 20,
-        expiresAtMs: 9_999_999_999_999,
-      },
-    ];
-    const storage = memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
-        token: "device-token",
-        grantedScopes: INTERACTIVE_SCOPES,
-        heldScopes: INTERACTIVE_SCOPES,
-      }),
-    });
-    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
-    const { shown, notifier } = harness();
-    const unsubscribe = client.store.subscribe((next) =>
-      notifier.update(next, client.handlingEvent()),
-    );
-    try {
-      await client.start();
-      await until(
-        () =>
-          client.state.tasksByBot.pip?.[0]?.status === "waiting" &&
-          client.state.discovery.tasksRead?.gatewayId === "gateway-1",
-      );
-      expect(shown).toEqual([]);
-      gateway.emit("agent", {
-        runId: "r2",
-        sessionKey: "agent:otto:main",
-        stream: "lifecycle",
-        data: { phase: "waiting-approval" },
-      });
-      await until(() => client.state.tasksByBot.otto?.[0]?.status === "waiting");
-      expect(shown.map((each) => [each.botId, each.event, each.sessionId])).toEqual([
-        ["otto", "approval", "s-otto"],
-      ]);
-      // The bot list was read on this connection, as its tasks were: the bot's own name.
-      expect(shown[0]?.title).toBe("Otto");
-    } finally {
-      unsubscribe();
-      client.stop();
-    }
-  });
 });
 
 describe("a held Finished. (section 2)", () => {
@@ -665,183 +679,6 @@ describe("that very task (section 4)", () => {
     for (const timer of timers.splice(0)) if (!timer.cleared) timer.run();
     expect(shown).toEqual([]);
   });
-});
-
-describe("a run whose end the gateway marked not to show (#680): its end is said once it is known", () => {
-  // OpenClaw 2026.11.10 ends a quiet answer and a failure alike: the row `failed`, marked
-  // `suppressErrorNotice`, naming the run. For a task not open, the engine reads its history to
-  // tell them apart, and shows it done meanwhile (`quietAnswer`).
-  const OTHER = "agent:otto:nightly";
-  const T0 = 1_795_000_000_000;
-  const QUIET = "No answer was returned. Ask again if you still need one.";
-  type Row = Record<string, unknown>;
-  const runningRow: Row = {
-    key: OTHER,
-    agentId: "otto",
-    sessionId: "s-nightly",
-    status: "running",
-    hasActiveRun: true,
-    updatedAt: T0,
-  };
-  const markedRow = (runId: string): Row => ({
-    ...runningRow,
-    status: "failed",
-    hasActiveRun: false,
-    lastRunError: QUIET,
-    lastRunId: runId,
-    suppressErrorNotice: true,
-    abortedLastRun: false,
-    updatedAt: T0 + 5_000,
-  });
-  const eventRow = {
-    role: "user",
-    content: "Exec completed (otto-job, code 0) :: the command finished",
-    timestamp: T0 + 2_000,
-    idempotencyKey: "evt-1",
-    provenance: { kind: "internal_system", sourceTool: "cron" },
-    __openclaw: { id: "e-1", idempotencyKey: "evt-1", seq: 3 },
-  };
-  const thinkingRow = (runId: string) => ({
-    role: "assistant",
-    content: [{ type: "thinking", thinking: "Only thinking, no answer." }],
-    stopReason: "stop",
-    timestamp: T0 + 2_004,
-    __openclaw: { runId, id: "t-4", seq: 4 },
-  });
-
-  /** An engine with the task running, its history read held until `release`. */
-  async function engine(history: unknown[]) {
-    const gateway = grantingGateway();
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "otto",
-      agents: [{ id: "otto", identity: { name: "Otto" } }],
-    });
-    const rows = [
-      { key: KEY, agentId: "otto", status: "done", hasActiveRun: false, updatedAt: T0 },
-      runningRow,
-    ];
-    gateway.handlers["sessions.subscribe"] = () => ({
-      subscribed: true,
-      list: { sessions: rows, hasMore: false },
-    });
-    gateway.handlers["sessions.list"] = () => ({ sessions: rows, hasMore: false });
-    let release: () => void = () => {};
-    const held = new Promise<void>((done) => (release = done));
-    let reads = 0;
-    gateway.handlers["chat.history"] = async (params) => {
-      if ((params as { sessionKey: string }).sessionKey !== OTHER)
-        return { messages: [], hasMore: false };
-      reads += 1;
-      // Only the first read is held: a read on a later connection answers at once.
-      if (reads === 1) await held;
-      return { messages: history, hasMore: false };
-    };
-    const { client } = await openTask({ gateway });
-    await until(() => client.state.discovery.tasksRead?.gatewayId === "gateway-test");
-    const shown: TaskNotice[] = [];
-    const timers: (() => void)[] = [];
-    const notifier = createNotifier({
-      view: () => VIEW,
-      settling: (key) => client.outcomePending(key),
-      show: (notice) => shown.push(notice),
-      setTimer: (run) => timers.push(run),
-      clearTimer: () => {},
-    });
-    notifier.update(client.state, false);
-    const unsubscribe = client.store.subscribe((next) =>
-      notifier.update(next, client.handlingEvent()),
-    );
-    const ended = (runId: string) => {
-      // The list reads the same from now on, on any connection.
-      rows[1] = markedRow(runId);
-      gateway.emit("sessions.changed", {
-        sessionKey: OTHER,
-        agentId: "otto",
-        ...markedRow(runId),
-        session: markedRow(runId),
-      });
-    };
-    const status = () => client.state.tasksByBot.otto?.find((each) => each.key === OTHER)?.status;
-    const fire = () => {
-      for (const run of timers.splice(0)) run();
-    };
-    const stop = () => {
-      unsubscribe();
-      client.stop();
-    };
-    return { gateway, client, shown, ended, status, fire, release, reads: () => reads, stop };
-  }
-
-  it("F-204 a failure that arrived as it happened says Couldn't finish. once its check confirms it, never Finished.", async () => {
-    const run = await engine([eventRow, thinkingRow("wake-1")]);
-    try {
-      run.ended("wake-1");
-      await until(() => run.reads() === 1);
-      expect(run.status()).toBe("done");
-      run.release();
-      await until(() => run.status() === "failed");
-      run.fire();
-      expect(run.shown.map((each) => [each.event, each.body.split("\n").at(-1)])).toEqual([
-        ["failed", "Couldn't finish."],
-      ]);
-    } finally {
-      run.stop();
-    }
-  }, 30_000);
-
-  it("F-204 a quiet answer that arrived as it happened says Finished. once its check finds it", async () => {
-    const run = await engine([eventRow]);
-    try {
-      run.ended("wake-2");
-      await until(() => run.reads() === 1);
-      run.release();
-      await until(() => !run.client.outcomePending(OTHER));
-      run.fire();
-      expect(run.status()).toBe("done");
-      expect(run.shown.map((each) => [each.event, each.body.split("\n").at(-1)])).toEqual([
-        ["finished", "Finished."],
-      ]);
-    } finally {
-      run.stop();
-    }
-  }, 30_000);
-
-  it("F-204 while the check is slow, nothing is shown: no Finished. for a run that may have failed", async () => {
-    const run = await engine([eventRow, thinkingRow("wake-3")]);
-    try {
-      run.ended("wake-3");
-      await until(() => run.reads() === 1);
-      await sleep(200);
-      run.fire();
-      expect(run.status()).toBe("done");
-      expect(run.client.outcomePending(OTHER)).toBe(true);
-      expect(run.shown).toEqual([]);
-      run.release();
-      await until(() => run.status() === "failed");
-      expect(run.shown.map((each) => each.event)).toEqual(["failed"]);
-    } finally {
-      run.stop();
-    }
-  }, 30_000);
-
-  it("F-204 a connection lost and back while the check is under way says nothing: what the new one reads is a reading", async () => {
-    const run = await engine([eventRow, thinkingRow("wake-4")]);
-    try {
-      run.ended("wake-4");
-      await until(() => run.reads() === 1);
-      const before = run.client.state.connection.connectedAt;
-      run.gateway.dropAll();
-      await until(() => run.reads() === 2, 10_000);
-      await until(() => run.status() === "failed");
-      expect(run.client.state.connection.connectedAt).not.toBe(before);
-      run.release();
-      await sleep(100);
-      run.fire();
-      expect(run.shown).toEqual([]);
-    } finally {
-      run.stop();
-    }
-  }, 30_000);
 });
 
 describe("quiet hours (section 7)", () => {

@@ -144,6 +144,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
+  ["replace_memory", ["update something remembered", "Updating", "Updated"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
@@ -186,6 +187,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   read_task: ["Reading task", "Read task"],
   remember: ["Remembering", "Remembered"],
   forget: ["Forgetting", "Forgot"],
+  replace_memory: ["Updating", "Updated"],
 };
 
 /** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
@@ -210,7 +212,10 @@ export function clawtrateToolRow(
   if (!titled || title === null) return { action, running, done, title: null };
   const [now, then] = titled;
   // A save that found its item already there says so: the row made nothing.
-  const said = call.existed === true && code === "remember" ? "Already remembered" : then;
+  const said =
+    call.existed === true && (code === "remember" || code === "replace_memory")
+      ? "Already remembered"
+      : then;
   return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
 }
 
@@ -469,10 +474,14 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
+    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
+    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
+      phrase: writing
+        ? actionWords.PHRASES.writing
+        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,
@@ -1299,6 +1308,8 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {
     switch (run.error?.kind) {
+      case "busy":
+        return "Try again in a moment.";
       case "process-ended":
         return "The agent program stopped before the turn finished.";
       case "usage-limit":
@@ -1365,6 +1376,7 @@ export function turnErrorOf(
     ending.cause?.kind !== "passing-fault" &&
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
+  const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1417,12 +1429,12 @@ export function turnErrorOf(
     notRun,
     repeated,
     cause,
-    title,
+    title: busy ? ending.reason : title,
     retry,
     resend,
     sending,
     reason,
-    details,
+    details: busy ? (run.error?.detail ?? null) : details,
     resentAway,
     retryLeads,
   };

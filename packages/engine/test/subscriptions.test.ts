@@ -542,6 +542,41 @@ describe("subscriptions in the record", () => {
     peer.send({ t: "command", id: "confirm-owner", ...confirm });
     expect(await peer.next()).toMatchObject({ id: "confirm-owner", ok: true });
   });
+
+  it("adds at a folder the person chose for the owner only, and at its own folder for manage", async () => {
+    const { record } = setUp();
+    const server = await serve(record);
+    const peer = await owner(server.port);
+    const manager = await connect(server.port);
+    manager.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: MANAGER });
+    expect(await manager.next()).toMatchObject({ t: "welcome" });
+    const add = (id: string, payload: Payload) => ({
+      t: "command" as const,
+      id,
+      kind: "subscription.add",
+      payload: { agent: "codex", ...payload },
+    });
+
+    manager.send(add("m-chosen", { name: "Chosen", home: folder("codex-chosen-") }));
+    expect(await manager.next()).toEqual({
+      t: "result",
+      id: "m-chosen",
+      ok: false,
+      reason: "not allowed",
+    });
+    manager.send(add("m-own", { name: "Own" }));
+    expect(await manager.next()).toMatchObject({ id: "m-own", ok: true });
+    peer.send(add("o-chosen", { name: "Chosen", home: folder("codex-chosen-") }));
+    expect(await peer.next()).toMatchObject({ id: "o-chosen", ok: true });
+    peer.send(add("o-own", { name: "Own too" }));
+    expect(await peer.next()).toMatchObject({ id: "o-own", ok: true });
+    expect(subscriptionsOf(record).map((each) => each.name)).toEqual([
+      ...DEFAULTS.map((each) => each.name),
+      "Own",
+      "Chosen",
+      "Own too",
+    ]);
+  });
 });
 
 /** The scripts a session gets, by the home it was opened with ("default" for none). */
