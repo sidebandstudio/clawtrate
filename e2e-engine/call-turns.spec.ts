@@ -895,3 +895,57 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("#3878 review: on an unmuted call, an open question doesn't pause the microphone, and what is said while it is open is not sent, as while the bot works", async ({
+  page,
+}) => {
+  const asks: ScriptStep[] = [
+    {
+      type: "ask",
+      id: "next-shelf",
+      kind: "question",
+      prompt: "Which shelf should I clear?",
+      options: [
+        { id: "top", label: "The top shelf" },
+        { id: "low", label: "The low shelf" },
+      ],
+    },
+    { type: "say", pieces: ["It is clear."] },
+  ];
+  const engine = await callEngine(undefined, asks);
+  try {
+    const { taskId } = await openToday(engine, page, "Penmarth");
+    const strip = page.getByTestId("call-strip");
+    const card = page.getByTestId("question-card");
+    await page.getByTestId("composer").getByTestId("call").click();
+    await expect(strip).toHaveAttribute("data-phase", "listening", { timeout: 20_000 });
+    expect(await sayOnPage(page, ASKED)).toBe(true);
+    await expect(card).toHaveAttribute("data-state", "pending", { timeout: 20_000 });
+    await expect.poll(() => engine.owner.record(taskId)?.requests[0]?.status).toBe("open");
+    // Unmuted, the microphone still listens: the line says the bot hears you, which is true.
+    await expect.poll(() => microphoneOn(page)).toBe(true);
+    // The turn waiting on the question is still the bot's turn: words heard now are dropped, as
+    // main drops words heard while the bot works.
+    await expect(strip).toHaveAttribute("data-phase", "working");
+    const said = "Then sweep the hall";
+    expect(await sayOnPage(page, said)).toBe(true);
+    await expect(card).toHaveAttribute("data-state", "pending");
+    // Answered on its card, the turn goes on and ends; what was said was never sent.
+    const request = engine.owner.record(taskId)!.requests[0]!;
+    await engine.owner.command("request.answer", {
+      requestId: request.id,
+      turnId: request.turnId,
+      answer: { optionId: "top" },
+    });
+    await expect
+      .poll(() => engine.owner.record(taskId)?.turns.at(-1)?.status, { timeout: 20_000 })
+      .toBe("finished");
+    expect(engine.owner.record(taskId)?.messages.some((message) => message.text === said)).toBe(
+      false,
+    );
+    await strip.getByRole("button", { name: "Hang up" }).click();
+    await expect(strip).toHaveCount(0);
+  } finally {
+    await engine.remove();
+  }
+});
