@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { defaultApprovalInstructions } from "../src/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import { connectAttemptCode, defaultApprovalInstructions } from "../src/index.ts";
+
+const gateway = vi.hoisted(() => ({ loaded: false }));
+vi.mock("@openclaw/gateway-client/browser", (load) => {
+  gateway.loaded = true;
+  return load();
+});
+
+it("#3889: core recognises connection errors without loading the old gateway client", () => {
+  expect(connectAttemptCode("AUTH_TOKEN_MISSING")).toBe("AUTH_TOKEN_MISSING");
+  expect(connectAttemptCode("unrecognised")).toBeNull();
+  expect(gateway.loaded).toBe(false);
+});
 
 describe("pairing instructions (A3)", () => {
   it("names the gateway port, including the default for each WebSocket scheme", () => {

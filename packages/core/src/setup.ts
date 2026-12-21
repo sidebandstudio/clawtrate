@@ -6,9 +6,6 @@
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 
-/** The gateway protocol the pinned client speaks, for a host's synthetic gateway. */
-export { PROTOCOL_VERSION as GATEWAY_PROTOCOL } from "@openclaw/gateway-client/browser";
-
 /**
  * What the look found (§4, §6). `running` is a found gateway of the tested
  * version; `untested` and `too-old` are found gateways of another version;
