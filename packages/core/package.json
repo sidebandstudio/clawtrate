@@ -13,10 +13,10 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
   },
   "dependencies": {
-    "@openclaw/gateway-client": "2026.10.6",
     "@openclaw/gateway-protocol": "2026.10.6"
   },
   "devDependencies": {
+    "@openclaw/gateway-client": "2026.10.6",
     "@types/node": "26.6.12"
   }
 }
