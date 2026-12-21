@@ -23,18 +23,18 @@ function resolveImport(from: string, specifier: string): string | undefined {
 }
 
 /** A workspace package's file that `@clawtrate/<name>[/<entry>]` names, by its package's exports. */
-function resolvePackage(specifier: string): string | undefined {
+function resolvePackage(specifier: string, root: string): string | undefined {
   const match = /^@clawtrate\/([^/]+)(\/.+)?$/.exec(specifier);
   if (!match) return undefined;
   const dir = ["packages", "apps", "tools"]
-    .map((base) => join(ROOT, base, match[1]!))
+    .map((base) => join(root, base, match[1]!))
     .find((each) => existsSync(join(each, "package.json")));
   if (!dir) return undefined;
   const { exports } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
     exports?: Record<string, string>;
   };
   const entry = exports?.[`.${match[2] ?? ""}`];
-  return entry ? resolveImport(join(dir, "package.json"), entry) : undefined;
+  return typeof entry === "string" ? resolveImport(join(dir, "package.json"), entry) : undefined;
 }
 
 // The gate tests walk one checkout several times in the same isolated test file.
@@ -46,17 +46,23 @@ function directImports(file: string, packages: boolean): string[] {
   const imports = packages ? workspaceImports : relativeImports;
   const known = imports.get(file);
   if (known) return known;
+  const targets = readImports(file, packages ? ROOT : undefined);
+  imports.set(file, targets);
+  return targets;
+}
+
+/** One file's imports, without retaining results across local edits. */
+export function readImports(file: string, workspaceRoot?: string): string[] {
   const targets: string[] = [];
   const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
   for (const { fileName } of importedFiles) {
     const target = fileName.startsWith(".")
       ? resolveImport(file, fileName)
-      : packages
-        ? resolvePackage(fileName)
+      : workspaceRoot
+        ? resolvePackage(fileName, workspaceRoot)
         : undefined;
     if (target) targets.push(target);
   }
-  imports.set(file, targets);
   return targets;
 }
 
