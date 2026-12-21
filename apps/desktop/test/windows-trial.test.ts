@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sha512Base64 } from "../packaging/feed.ts";
-import { OUTCOMES, type ResultRecord } from "../packaging/windows-beta.ts";
+import { OUTCOMES, type Outcome, type ResultRecord } from "../packaging/windows-beta.ts";
 import { signWindowsFeed, WINDOWS_BETA_FEED_URL } from "../packaging/windows-feed.ts";
 import {
   bundle,
@@ -71,7 +71,10 @@ describe("the trial's staging feeds", () => {
     const feeds = stagingFeeds(builds, DATE);
     expect(Object.keys(feeds)).toEqual(["candidate", "changed-installer", "older-version"]);
     const read = (name: string) =>
-      JSON.parse(feeds[name as keyof typeof feeds]) as Record<string, any>;
+      JSON.parse(feeds[name as keyof typeof feeds]) as { files: Record<string, unknown> } & Record<
+        string,
+        unknown
+      >;
     const file = (path: string) => ({
       size: readFileSync(path).length,
       sha512: sha512Base64(path),
@@ -258,7 +261,7 @@ describe("the trial's result record", () => {
     ).toThrow("is not a Windows beta build's");
   });
 
-  const rows = (attempt: number, names = OUTCOMES) =>
+  const rows = (attempt: number, names: readonly Outcome[] = OUTCOMES) =>
     names.map((name) => ({
       id: attempt * 100 + OUTCOMES.indexOf(name),
       name: caseArtifact(name, attempt),

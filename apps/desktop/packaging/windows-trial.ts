@@ -173,7 +173,7 @@ export function checkStagingFeeds(
         url: stagingAddress(name, build.version),
       });
     } catch (error) {
-      throw new Error(`The ${name} staging feed: ${(error as Error).message}`);
+      throw new Error(`The ${name} staging feed: ${(error as Error).message}`, { cause: error });
     }
   }
 }
