@@ -2,8 +2,28 @@
 // then the open questions, then the rows no longer waiting; past `NEEDS_YOU_SHOWN`, a footer
 // folds the rest.
 
-import type { Task } from "@clawtrate/core";
+import type { Bot, Task, TaskAsking } from "@clawtrate/core";
+import { railTaskTitle } from "../rail-task-title.ts";
 import type { NeedsYouRow } from "./words.ts";
+
+/** Every open request of the tasks of `bots`, the longest waiting first. */
+export function needsYouRows(
+  bots: readonly Bot[],
+  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>,
+): NeedsYouRow[] {
+  const rows: NeedsYouRow[] = [];
+  for (const bot of bots)
+    for (const task of tasksByBot[bot.id] ?? [])
+      if (task.status === "waiting" && task.asking)
+        rows.push({
+          asking: task.asking,
+          botId: bot.id,
+          botName: bot.name,
+          taskKey: task.key,
+          taskTitle: railTaskTitle(task),
+        });
+  return rows.sort((a, b) => a.asking.createdAt - b.asking.createdAt);
+}
 
 /** Rows shown before the footer, unless there are more open approvals than this. */
 export const NEEDS_YOU_SHOWN = 3;
@@ -12,7 +32,9 @@ export const MAX_SETTLED_SHOWN = 3;
 
 export type ListedRow = NeedsYouRow & { settled: boolean };
 
-export function foldNeedsYou(rows: readonly ListedRow[], open: boolean) {
+export function foldNeedsYou<
+  Row extends { settled: boolean; asking: Pick<TaskAsking, "kind"> } = ListedRow,
+>(rows: readonly Row[], open: boolean) {
   const approvals = rows.filter((row) => !row.settled && row.asking.kind === "approval");
   const ordered = [
     ...approvals,

@@ -23,7 +23,7 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
+import { asOf, LIMITS_ERROR, readWhen } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -946,6 +946,9 @@ function readUsage(command: BridgeCommand): unknown {
   } satisfies UsageReport;
 }
 
+const USAGE_NOW = Date.UTC(2026, 10, 29, 12);
+const READ_AT = USAGE_NOW - 5 * 60_000;
+
 async function usageSettings(
   handle = async (command: BridgeCommand) => readUsage(command),
   token = "fixture-secret",
@@ -968,7 +971,7 @@ async function usageSettings(
   let shape: WindowShape | null = null;
   let layout: Panes = { kind: "stack" };
   let visible = true;
-  let now = Date.UTC(2026, 10, 29, 12);
+  let now = USAGE_NOW;
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
@@ -1918,7 +1921,7 @@ describe("iPhone Settings on the engine", () => {
     const read = async (command: BridgeCommand) =>
       command.type === "readUsageLimits"
         ? parseLimits({
-            updatedAt: 1000,
+            updatedAt: READ_AT,
             providers: [
               {
                 provider: "codex",
@@ -1976,7 +1979,9 @@ describe("iPhone Settings on the engine", () => {
           accounts: { ...initialState.accounts, accounts: [own("codex"), own("claude")] },
         });
         await screen.button("usage-open");
-        expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe("Your ChatGPT plan40% used");
+        expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe(
+          `Your ChatGPT plan40% usedRead ${readWhen(READ_AT, USAGE_NOW)}`,
+        );
         expect(textOf(screen.byId("usage-plan-claude:claude"))).toBe(
           "Your Claude planClaude hasn't shared this plan's limits yet.",
         );
@@ -1987,6 +1992,98 @@ describe("iPhone Settings on the engine", () => {
       } finally {
         screen.dispose();
       }
+    }
+  });
+  it("#3783: on the engine, Usage says when each limit was read, plainly with no number when it is stale or signed out, and counts the runs apart", async () => {
+    const stale = USAGE_NOW - 7 * 3_600_000;
+    const plan = (provider: string, usedPercent: number, readAt: number) => ({
+      provider,
+      displayName: provider,
+      account: `${provider}:${provider}`,
+      error: null,
+      windows: [{ label: "5-hour", usedPercent, resetAt: null, readAt }],
+    });
+    const counts = vi.fn(async () => ({
+      since: 0,
+      rows: [
+        { botId: "pip", routineId: null, source: "person" as const, runs: 3 },
+        { botId: "otto", routineId: null, source: "routine" as const, runs: 5 },
+        { botId: "pip", routineId: null, source: "bot" as const, runs: 1 },
+      ],
+    }));
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits"
+          ? ({
+              status: "ok",
+              updatedAt: READ_AT,
+              refreshing: false,
+              providers: [
+                plan("codex", 40, READ_AT),
+                plan("claude", 70, stale),
+                plan("gemini", 10, READ_AT),
+              ],
+            } satisfies ProviderLimits)
+          : command.type === "readWorkCounts"
+            ? counts()
+            : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      const own = (agent: string, status = "ok"): GatewayAccount => ({
+        id: `${agent}:${agent}`,
+        provider: agent,
+        label: null,
+        type: null,
+        status,
+        expiresAt: null,
+        kind: "subscription",
+        made: null,
+        keptBy: null,
+        logoutSupported: false,
+      });
+      await screen.render({
+        connection: { engine: true, computer: "Garden Mac" },
+        bots: [
+          { id: "pip", name: "Pip" },
+          { id: "otto", name: "Otto" },
+        ] as ClawtrateState["bots"],
+        accounts: {
+          ...initialState.accounts,
+          accounts: [own("codex"), own("claude"), own("gemini", "expired")],
+        },
+      });
+      await screen.button("usage-open");
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe(
+        `Your ChatGPT plan40% usedRead ${readWhen(READ_AT, USAGE_NOW)}`,
+      );
+      expect(textOf(screen.byId("usage-plan-claude:claude"))).toBe(
+        `Your Claude planLast read ${readWhen(stale, USAGE_NOW)}, too long ago to go by. It's read again when a bot next runs on this plan.`,
+      );
+      expect(textOf(screen.byId("usage-plan-gemini:gemini"))).not.toMatch(/%/u);
+      expect(textOf(screen.byId("usage-plan-gemini:gemini"))).toMatch(
+        /Signed out of .+, so its limits can't be read\.$/u,
+      );
+      // The runs are read only once the person opens them, and are never a share of a plan.
+      expect(counts).not.toHaveBeenCalled();
+      expect(screen.text()).not.toContain("Counted from this computer's own record.");
+      await screen.button("usage-runs-toggle");
+      expect(counts).toHaveBeenCalledTimes(1);
+      expect(screen.byId("usage-runs-toggle").props.accessibilityLabel).toBe(
+        "Recorded runs, 9 runs in the last 7 days",
+      );
+      expect(textOf(screen.byId("usage-run-otto"))).toBe("5");
+      expect(textOf(screen.byId("usage-run-pip"))).toBe("4");
+      await screen.button("usage-runs-by-source");
+      expect(textOf(screen.byId("usage-run-routine"))).toBe("5");
+      expect(textOf(screen.byId("usage-runs-note"))).toBe(
+        "Counted from this computer's own record. A count says how much work ran, never how much of a plan a bot used.",
+      );
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).not.toContain("9");
+    } finally {
+      screen.dispose();
     }
   });
 });
