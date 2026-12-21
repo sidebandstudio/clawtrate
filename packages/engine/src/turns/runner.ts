@@ -291,6 +291,8 @@ export interface GrantCalls {
   engineCall?: (call: EngineCall) => void;
   /** Each answer carries a receipt the adapter gives back with the done item (`redeem`). */
   receipts?: boolean;
+  /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
+  elsewhere?: boolean;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -1093,8 +1095,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
     // after it: its place is kept first, with its words as written.
+    // Not from another machine: its links name files in its folder there, not here.
     const text =
-      event.streaming || replyFiles === undefined
+      event.streaming || replyFiles === undefined || turn.session?.machine !== undefined
         ? event.text
         : replyFiles.hand(
             turn.taskId,
@@ -1476,6 +1479,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const granted = tools?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
       ...(adapter.capabilities().engineReceipts === true ? { receipts: true } : {}),
+      ...(machine !== undefined && { elsewhere: true }),
     });
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed

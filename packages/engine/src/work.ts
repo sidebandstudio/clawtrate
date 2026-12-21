@@ -167,6 +167,8 @@ interface Served {
 interface Serving {
   session?: AgentSession;
   turnId: string | undefined;
+  /** The mode it opened at, held to the limit as it is now before each turn. */
+  mode?: PermissionMode | undefined;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -421,6 +423,17 @@ function forget(home: string, id: string): void {
     // Unreadable, or busy: left as it is.
   }
 }
+
+/**
+ * Whether a session opened at `mode` goes past this computer's limit now: none is the agent's own
+ * default, which every limit is below.
+ */
+const pastLimit = (mode: PermissionMode | undefined, limit: PermissionMode | null): boolean =>
+  limit !== null && (mode === undefined || MODES.indexOf(mode) > MODES.indexOf(limit));
+
+/** Why a turn there didn't start: the machine's person lowered its limit below its session's. */
+export const LIMIT_LOWERED =
+  "The machine this bot works on now lets a bot do less there. Send the message again to run within that.";
 
 /** The stricter of a bot's own setting and this computer's limit; none is no limit. */
 export function stricter(
@@ -733,8 +746,8 @@ export interface Work {
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
-  /** Every session open here, until it closes. */
-  const sessions = new Set<AgentSession>();
+  /** Every session open here, until it closes, with the mode it opened at. */
+  const sessions = new Map<AgentSession, PermissionMode | undefined>();
   /** The link, once the home has welcomed it. */
   let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
   let wake = (): void => {};
@@ -833,6 +846,7 @@ export function startWork(options: WorkOptions): Work {
       }
       const { session, folder } = made;
       held.session = session;
+      held.mode = made.permissionMode;
       const folders = [folder, realFolder(folder)];
       const secret = proxy?.server.bearerToken;
       // Hidden here too, whatever the program does with it: the secret never goes home.
@@ -873,8 +887,14 @@ export function startWork(options: WorkOptions): Work {
       const { session } = held;
       if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
-      const working = call === "interrupt" || call === "close" || now()?.on === true;
-      if (!working) throw new Said(SWITCH_OFF);
+      const stopping = call === "interrupt" || call === "close";
+      const state = stopping ? undefined : now();
+      if (!stopping && state?.on !== true) throw new Said(SWITCH_OFF);
+      // Read as each turn, steer or answer comes, whether or not the folder was watched.
+      if (state !== undefined && pastLimit(held.mode, state.limit)) {
+        void session.close().catch(() => {});
+        throw new Said(LIMIT_LOWERED);
+      }
       switch (call) {
         case "start": {
           const turn = turnInputOf(input);
@@ -947,7 +967,7 @@ export function startWork(options: WorkOptions): Work {
   };
 
   const closeSessions = (): void => {
-    for (const session of sessions) void session.close().catch(() => {});
+    for (const session of sessions.keys()) void session.close().catch(() => {});
     sessions.clear();
   };
   const now = (): WorkState | undefined => {
@@ -966,6 +986,12 @@ export function startWork(options: WorkOptions): Work {
     const on = state?.on === true;
     // Switched off, left, unreadable or joined elsewhere: every session ends at once.
     if (!on || joined === undefined || joined.leaving === true) closeSessions();
+    // A lowered limit ends every session opened past it.
+    for (const [session, mode] of sessions) {
+      if (!pastLimit(mode, state?.limit ?? null)) continue;
+      sessions.delete(session);
+      void session.close().catch(() => {});
+    }
     if (link === undefined) return;
     if (joined === undefined || joined.id !== link.id || !(on || joined.leaving === true)) {
       return link.socket.terminate();
@@ -1153,7 +1179,7 @@ export function startWork(options: WorkOptions): Work {
         await session.close();
         throw new Said(SWITCH_OFF);
       }
-      sessions.add(session);
+      sessions.set(session, permissionMode);
       let reported: string | undefined;
       session.subscribe((event) => {
         if (event.type !== "session") return;

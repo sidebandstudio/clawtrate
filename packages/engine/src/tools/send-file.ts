@@ -1,8 +1,7 @@
 import { basename } from "node:path";
 import { z } from "zod";
-import { readBotBytes } from "../bots/index.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { defineTool, refuse, type ToolContext } from "./tool.ts";
+import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
 
 const MB = 1024 * 1024;
 
@@ -79,7 +78,7 @@ export const sendFile = defineTool({
       ),
   },
   run({ path, caption, document }, context) {
-    const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
+    const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },

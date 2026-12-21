@@ -28,6 +28,7 @@ export {
   OWN_TOOLS,
   proofIn,
   STARTED_TASK_ADDRESS,
+  TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export { ProgramNotFoundError, programOnPath, SignInNeededError } from "./find.ts";
 export {

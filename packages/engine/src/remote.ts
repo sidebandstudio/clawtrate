@@ -5,7 +5,12 @@
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
-import { ENGINE_PROOF_MAX_CHARS, TOOLS_MAX } from "@clawtrate/agents";
+import {
+  ENGINE_PROOF_MAX_CHARS,
+  ENGINE_TICKET,
+  ENGINE_TICKET_ARGUMENT,
+  TOOLS_MAX,
+} from "@clawtrate/agents";
 import type {
   AgentAdapter,
   AgentCapabilities,
@@ -13,9 +18,11 @@ import type {
   AgentSession,
   OpenSessionInput,
   PermissionMode,
+  RequestAction,
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
+import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
 
@@ -35,7 +42,10 @@ export interface RemoteFor {
 export interface MachineHub {
   /** The server's: a machine's session said hello on a socket, which `send` writes to. */
   link(machineId: string, send: (body: Payload) => void): MachineLink;
-  /** The runner's: the machine's agent, while the machine is linked; undefined while it isn't. */
+  /**
+   * The runner's: the machine's agent, once the machine is linked and has said what its agents
+   * can do; undefined until then.
+   */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
 }
@@ -44,6 +54,10 @@ export interface MachineHub {
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** Why a call there ended without its answer. */
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
+/** Why a call there ended when the machine never answered it, such as one too old to run turns. */
+export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
+/** A call the machine hasn't answered in this long ends: past any program's own start. */
+export const CALL_WAIT_MS = 5 * 60_000;
 
 const NO_CAPABILITIES: AgentCapabilities = {
   canSteer: false,
@@ -61,8 +75,11 @@ const UNHEARD_EVENTS = 64;
 /** An id or a name a machine reports is at most this long, and a line or a description this. */
 export const NAME_CHARS = 256;
 export const LINE_CHARS = 4096;
-/** At most this many commands in one list. */
+/** At most this many commands in one list, and options in one request. */
 const MOST_COMMANDS = 512;
+const MOST_OPTIONS = 16;
+/** A request's action names at most this many files. */
+const MOST_PATHS = 64;
 /**
  * The record keeps what each of these says, whether a turn runs or not: a machine's link is heard
  * on at most this many of them a minute.
@@ -98,6 +115,7 @@ const listOf = (value: unknown, fits: (each: Members) => boolean): boolean =>
 /** Whether a machine's event has the shape the runner reads: what doesn't is dropped. */
 function fitsEvent(event: Members): boolean {
   const { turnId, id } = event;
+  if (!maybe(turnId, isName) || !maybe(id, isName)) return false;
   switch (event.type) {
     case "session":
       return (
@@ -142,7 +160,8 @@ function fitsEvent(event: Members): boolean {
         isText(id) &&
         (event.kind === "question" || event.kind === "approval") &&
         isText(event.prompt) &&
-        listOf(event.options, (option) => isText(option.id) && isText(option.label)) &&
+        listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
+        (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string)
       );
     case "turn_ended": {
@@ -190,6 +209,52 @@ function fitsEvent(event: Members): boolean {
   }
 }
 
+const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
+
+/**
+ * An approval's action, rebuilt from only what an adapter reports. Fields the engine's own cards
+ * set, such as Mac access and installing the app, never come from a machine; a malformed action is
+ * left out, and the request shows without it.
+ */
+function actionOf(value: unknown): RequestAction | undefined {
+  if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
+  const { command, paths, tool, reason, exact } = value;
+  const fits =
+    maybe(command, isLine) &&
+    maybe(
+      paths,
+      (each) => Array.isArray(each) && each.length <= MOST_PATHS && each.every(isLine),
+    ) &&
+    maybe(tool, isName) &&
+    maybe(reason, isLine) &&
+    maybe(exact, (flag) => flag === true);
+  if (!fits) return undefined;
+  return {
+    kind: value.kind as RequestAction["kind"],
+    ...(command !== undefined && { command: command as string }),
+    ...(paths !== undefined && { paths: [...(paths as string[])] }),
+    ...(tool !== undefined && { tool: tool as string }),
+    ...(reason !== undefined && { reason: reason as string }),
+    ...(exact === true && { exact: true }),
+  };
+}
+
+/** A machine's event as the runner is given it: undefined for one that doesn't fit. */
+function heardEvent(event: Members): AgentEvent | undefined {
+  if (!fitsEvent(event)) return undefined;
+  if (event.type === "work_item") {
+    return { ...event, title: (event.title as string).slice(0, LINE_CHARS) } as AgentEvent;
+  }
+  if (event.type !== "request") return event as unknown as AgentEvent;
+  const { action: _action, ...rest } = event;
+  const action = actionOf(event.action);
+  return {
+    ...rest,
+    prompt: (event.prompt as string).slice(0, LINE_CHARS),
+    ...(action && { action }),
+  } as unknown as AgentEvent;
+}
+
 /** A machine's capabilities for one agent, as it said them; none that don't fit. */
 function capabilitiesOf(value: unknown): AgentCapabilities | undefined {
   if (!isObject(value)) return undefined;
@@ -208,8 +273,11 @@ interface Call {
 
 /** A session opened on the machine, as this side holds it. */
 interface Remote {
-  /** The turn it runs now: only a tool call for it reaches this engine. */
-  turnId: string | undefined;
+  /**
+   * The turn it runs now: only a tool call for it reaches this engine, and its calls in flight end
+   * with it.
+   */
+  turn: { readonly id: string; readonly calls: AbortController } | undefined;
   readonly toolServer: ToolServer | undefined;
   /** Ends its tool calls in flight. */
   readonly calls: AbortController;
@@ -225,6 +293,8 @@ interface Link {
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
+  /** The machine has said what its agents can do: only then do turns run on it. */
+  ready: boolean;
   readonly sessions: Map<string, Remote>;
   readonly calls: Map<string, Call>;
   closed: boolean;
@@ -241,12 +311,21 @@ export interface MachineHubOptions {
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
+  /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
+  const heardOutside = new Map<string, number[]>();
 
   const call = (link: Link, body: Payload): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (link.closed) return reject(new Error(MACHINE_GONE));
       const id = randomUUID();
-      link.calls.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (link.calls.delete(id)) reject(new Error(NO_ANSWER_THERE));
+      }, CALL_WAIT_MS);
+      const settle = () => clearTimeout(timer);
+      link.calls.set(id, {
+        resolve: (value) => (settle(), resolve(value)),
+        reject: (error) => (settle(), reject(error)),
+      });
       link.send({ ...body, id });
     });
 
@@ -268,14 +347,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const remote = isText(sid) ? link.sessions.get(sid) : undefined;
     const server = remote?.toolServer;
     if (remote === undefined || server === undefined) return answer(401);
-    if (remote.turnId === undefined || turnId !== remote.turnId) return answer(403);
     if (!isText(text) || Buffer.byteLength(text) > MAX_TOOL_REQUEST_BYTES) return answer(413);
-    let given = text;
-    for (const [theirs, ours] of remote.tickets) {
-      if (!given.includes(theirs)) continue;
-      given = given.replaceAll(theirs, ours);
-      remote.tickets.delete(theirs);
-    }
+    // Starting the tool server and listing its tools are taken while the session opens; anything
+    // else only for the turn it runs now, and it ends with that turn.
+    const { turn } = remote;
+    const discovery = onlyDiscovery(text);
+    if (!discovery && (turn === undefined || turnId !== turn.id)) return answer(403);
+    const given = discovery ? text : withOurTickets(remote, text);
     const sent: Record<string, string> = { authorization: `Bearer ${server.bearerToken}` };
     for (const name of TOOL_HEADERS) {
       const value = isObject(headers) ? headers[name] : undefined;
@@ -286,7 +364,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         method: "POST",
         headers: sent,
         body: given,
-        signal: remote.calls.signal,
+        signal:
+          discovery || turn === undefined
+            ? remote.calls.signal
+            : AbortSignal.any([remote.calls.signal, turn.calls.signal]),
       });
       answer(response.status, response.headers.get("content-type"), await response.text());
     } catch {
@@ -294,21 +375,62 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     }
   };
 
+  /**
+   * A call's body with the machine's ticket, where its program put one in a call of a tool, swapped
+   * for this engine's own for the same work item. Nothing else in it changes.
+   */
+  const withOurTickets = (remote: Remote, text: string): string => {
+    const messages = messagesOf(text);
+    if (messages === undefined) return text;
+    let swapped = false;
+    for (const message of messages) {
+      const { params } = message;
+      if (message.method !== "tools/call" || !isObject(params)) continue;
+      for (const [holder, key] of [
+        [params._meta, ENGINE_TICKET],
+        [params.arguments, ENGINE_TICKET_ARGUMENT],
+      ] as const) {
+        const theirs = isObject(holder) ? holder[key] : undefined;
+        const ours = isText(theirs) ? remote.tickets.get(theirs) : undefined;
+        if (ours === undefined) continue;
+        (holder as Members)[key] = ours;
+        remote.tickets.delete(theirs as string);
+        swapped = true;
+      }
+    }
+    if (!swapped) return text;
+    const parsed: unknown = JSON.parse(text);
+    return JSON.stringify(Array.isArray(parsed) ? messages : messages[0]);
+  };
+
   const open = async (link: Link, asked: RemoteFor, input: OpenSessionInput) => {
     const sid = randomUUID();
     const listeners = new Set<(event: AgentEvent) => void>();
     const unheard: AgentEvent[] = [];
     let state: SessionEvent = { type: "session", status: "starting" };
-    /** The one conversation the session says it is: a different one later is not heard. */
+    /**
+     * The one conversation the session says it is: a different one later is not heard, but for one
+     * new conversation after the program said the one it was asked to resume is gone.
+     */
     let conversation: string | undefined;
+    let replaced = false;
+    const endTurn = (): void => {
+      remote.turn?.calls.abort();
+      remote.turn = undefined;
+      remote.tickets.clear();
+    };
     const remote: Remote = {
-      turnId: undefined,
+      turn: undefined,
       toolServer: input.toolServer,
       calls: new AbortController(),
       tickets: new Map(),
       emit(event) {
         if (state.status === "closed") return;
         if (event.type === "session") {
+          if (event.conversationGone === true && !replaced) {
+            replaced = true;
+            conversation = undefined;
+          }
           if (event.agentSessionId !== undefined && event.agentSessionId !== conversation) {
             if (conversation === undefined) conversation = event.agentSessionId;
             else {
@@ -319,15 +441,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           state = event;
           if (event.status === "closed") {
             link.sessions.delete(sid);
+            endTurn();
             remote.calls.abort();
           }
-        } else if (listeners.size === 0) {
+        }
+        if (event.type === "turn_ended" && event.turnId === remote.turn?.id) endTurn();
+        if (event.type !== "session" && listeners.size === 0) {
           if (unheard.length < UNHEARD_EVENTS) unheard.push(event);
           return;
-        }
-        if (event.type === "turn_ended" && event.turnId === remote.turnId) {
-          remote.turnId = undefined;
-          remote.tickets.clear();
         }
         for (const listener of [...listeners]) listener(event);
       },
@@ -367,9 +488,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       },
       async startTurn(turn) {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
-        remote.turnId = turn.turnId;
+        endTurn();
+        remote.turn = { id: turn.turnId, calls: new AbortController() };
         await ask("start", turn).catch((error: unknown) => {
-          remote.turnId = undefined;
+          endTurn();
           throw error;
         });
       },
@@ -390,9 +512,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
 
   return {
     link(machineId, send) {
-      const link: Link = { send, agents: {}, sessions: new Map(), calls: new Map(), closed: false };
-      /** When it was heard on outside a turn, within the past minute. */
-      const heard: number[] = [];
+      const link: Link = {
+        send,
+        agents: {},
+        ready: false,
+        sessions: new Map(),
+        calls: new Map(),
+        closed: false,
+      };
+      const heard = heardOutside.get(machineId) ?? [];
+      heardOutside.set(machineId, heard);
       const heardNow = (): boolean => {
         const now = Date.now();
         while (heard.length > 0 && heard[0]! <= now - 60_000) heard.shift();
@@ -413,6 +542,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              link.ready = true;
               return;
             }
             case "answer": {
@@ -426,9 +556,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             case "event": {
               // Only a session this engine opened on this machine, and only what the runner reads.
               const remote = isText(body.sid) ? link.sessions.get(body.sid) : undefined;
-              if (remote === undefined || !isObject(body.event) || !fitsEvent(body.event)) return;
-              if (OUTSIDE_A_TURN.has(body.event.type as string) && !heardNow()) return;
-              remote.emit(body.event as unknown as AgentEvent);
+              const event = isObject(body.event) ? heardEvent(body.event) : undefined;
+              if (remote === undefined || event === undefined) return;
+              if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;
+              remote.emit(event);
               return;
             }
             case "ticket": {
@@ -436,7 +567,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               const { sid, ticket, turnId, itemId } = body;
               const remote = isText(sid) ? link.sessions.get(sid) : undefined;
               const make = remote?.toolServer?.ticket;
-              if (make === undefined || !isText(turnId) || turnId !== remote?.turnId) return;
+              if (make === undefined || !isText(turnId) || turnId !== remote?.turn?.id) return;
               if (!isText(ticket) || ticket.length < 16 || ticket.length > ENGINE_PROOF_MAX_CHARS)
                 return;
               if (!isName(itemId)) return;
@@ -461,10 +592,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
       };
     },
-    linked: (machineId) => links.has(machineId),
+    linked: (machineId) => links.get(machineId)?.ready === true,
     adapter(machineId, asked) {
       const link = links.get(machineId);
-      if (link === undefined) return undefined;
+      if (link?.ready !== true) return undefined;
       return {
         kind: asked.agent,
         capabilities: () => link.agents[asked.agent] ?? NO_CAPABILITIES,

@@ -8,11 +8,15 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
+  deniedWords,
+  denyingRule,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   proofIn,
+  refusalText,
   STARTED_TASK_ADDRESS,
+  TOOL_SERVER_NAME,
   type RequestAnswer,
 } from "@clawtrate/agents";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
@@ -132,6 +136,11 @@ interface Grant {
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
   heard: boolean;
+  /**
+   * The session runs on a machine bots work on: that machine's program holds the bot's rules, and
+   * so does this endpoint, as a machine can call it on its own.
+   */
+  readonly elsewhere: boolean;
 }
 
 /** Tells a tool its call's work item; what it keeps by that is no part of the call's answer. */
@@ -255,6 +264,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     taskId: grant.taskId,
     record,
     botsRoot,
+    ...(grant.elsewhere && { elsewhere: true }),
     profile: join(options.home, PROFILE_FOLDER),
     files,
     sweepFiles,
@@ -338,6 +348,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Between acceptance and the program reporting the completed call, a parallel
           // request on this session must not start the same work again.
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
+          if (grant.elsewhere) {
+            const deny = record.view((state) => state.bot(grant.botId)?.rules?.deny) ?? [];
+            const rule = denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__${tool.name}`);
+            if (rule !== undefined) throw new ToolRefusal(refusalText(deniedWords(rule)));
+          }
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
@@ -453,6 +468,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         receipts: calls.receipts === true ? new Map() : undefined,
         onCall: calls.engineCall,
         heard: false,
+        elsewhere: calls.elsewhere === true,
       };
       grants.set(hash.toString("hex"), grant);
       const ticket =
