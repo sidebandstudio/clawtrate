@@ -84,14 +84,37 @@ const isKept = (value: unknown): value is KeptComputer => {
   );
 };
 
+/** The computers kept, the first and then the others. */
+const listOf = (kept: Computers | null): KeptComputer[] => {
+  if (kept === null) return [];
+  const { others = [], ...first } = kept;
+  return [first, ...others];
+};
+
 /**
  * The kept computer sealed by the system's secure storage in one file of the app's data folder,
- * never in plain text. Without secure storage it is kept only while the app runs.
+ * never in plain text. Without secure storage it is kept only while the app runs. A file a launch
+ * passed over, secure storage not available then, is read at the first write once it is, and the
+ * computers in it are kept.
  */
 export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
   let held: Computers | null = null;
   let writes: Promise<void> = Promise.resolve();
+  /** A load passed over the file, and nothing has read it since. */
+  let skipped = false;
+  /** The computers that file held, none of them this run's; null until it is read or written. */
+  let carried: KeptComputer[] | null = null;
   const sealed = async () => box !== null && (await box.available().catch(() => false));
+  const unseal = async (): Promise<Computers | null> => {
+    try {
+      const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
+      if (!isKept(kept)) return null;
+      const { others } = kept as Computers;
+      return others === undefined || (Array.isArray(others) && others.every(isKept)) ? kept : null;
+    } catch {
+      return null;
+    }
+  };
   return {
     async load() {
       // With no secure storage there is nothing to unseal: kept only while the app runs.
@@ -106,26 +129,40 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
         );
         if (missing) return null;
       }
-      if (!(await sealed())) return held;
-      try {
-        const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
-        if (!isKept(kept)) return null;
-        const { others } = kept as Computers;
-        return others === undefined || (Array.isArray(others) && others.every(isKept))
-          ? kept
-          : null;
-      } catch {
-        return null;
+      if (!(await sealed())) {
+        if (carried === null) skipped = true;
+        return held;
       }
+      // What this returns is all the file holds: nothing more to carry.
+      skipped = false;
+      carried = [];
+      return unseal();
     },
     // One write at a time, in the order asked: a later one is never overtaken by an earlier.
     save(kept) {
       held = kept;
       const write = async () => {
         if (!(await sealed())) return;
-        if (kept === null) return rm(path, { force: true });
+        if (skipped) {
+          // Read as a launch reads it: a file it can't unseal or use is replaced, as then.
+          carried = listOf(await unseal()).map((each) => ({ ...each, current: false }));
+          skipped = false;
+        }
+        // One this run has, by its pairing or its engine, takes a carried one's place for good.
+        const here = listOf(kept);
+        carried = (carried ?? []).filter(
+          ({ device, engineId }) =>
+            !here.some(
+              (each) =>
+                each.device.id === device.id ||
+                (engineId !== undefined && each.engineId === engineId),
+            ),
+        );
+        const [first, ...others] = [...here, ...carried];
+        const all = carried.length === 0 ? kept : { ...first, ...(others.length && { others }) };
+        if (all === null) return rm(path, { force: true });
         const next = `${path}.next`;
-        await writeFile(next, await box!.encrypt(JSON.stringify(kept)), { mode: 0o600 });
+        await writeFile(next, await box!.encrypt(JSON.stringify(all)), { mode: 0o600 });
         await rename(next, path);
       };
       const written = writes.then(write);
