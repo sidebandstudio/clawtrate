@@ -420,8 +420,34 @@ it("#3783: a request's notification goes once its task moves past it, only that 
     taskKey: a,
     sessionId: `s-${a}`,
     card: "question",
+    requestId: "r3",
   });
   expect(app.shown).toHaveLength(3);
+});
+
+it("#3875 review: on macOS a kept notification, and a task's next one after its own was withdrawn, each hand over their own request", async () => {
+  const app = await host({ platform: "darwin", answer: "shown" });
+  const key = "agent:marlow:a";
+  app.notifications.update(state([task(key)]), false);
+  // Kept: chosen while its request waits, it hands over that request.
+  app.notifications.update(state([askingFor(key, "q1")]), true);
+  app.shown[0]!.events.chosen();
+  expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q1" });
+  // Another request's: withdrawn once nothing can still be open on its task.
+  app.notifications.update(state([ended(key)]), true);
+  app.notifications.update(state([askingFor(key, "q2")]), true);
+  expect(app.shown).toHaveLength(2);
+  app.notifications.update(state([ended(key)]), true);
+  expect(app.shown[1]!.closed).toBe(true);
+  // The same request settled never shows again; the task's next request is a notification of
+  // its own, and chosen, it hands over that request, not the one withdrawn.
+  app.notifications.update(state([askingFor(key, "q2")]), true);
+  expect(app.shown).toHaveLength(2);
+  app.notifications.update(state([ended(key)]), true);
+  app.notifications.update(state([askingFor(key, "q3")]), true);
+  expect(app.shown).toHaveLength(3);
+  app.shown[2]!.events.chosen();
+  expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q3" });
 });
 
 it("#3875 on Windows and other systems an answered request's notification is left as main leaves it", async () => {
