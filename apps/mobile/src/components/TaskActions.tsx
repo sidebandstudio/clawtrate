@@ -59,12 +59,10 @@ import {
   linkOffered,
   NOTICE_MS,
   SETTLE_BUSY,
-  SETTLE_FAILED,
-  SETTLE_MENU_WORDS,
-  SETTLE_SAID,
   SETTLED_WORDS,
   stopAndSettleQuestion,
   TASK_FAILED,
+  TASK_MENU_WORDS,
   TASK_SAID,
   UNDO_SETTLE,
   type ArchivedMenuItem,
@@ -609,11 +607,11 @@ export function useTaskActions({
     }
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      if (stoppedRun) say(SETTLE_SAID.archived(task.title));
+      if (stoppedRun) say(TASK_SAID.archived(task.title));
       // The line offers the way back. The engine's archive ends anything running in the task: a
       // run that had just started is said there.
       const line: Notice = {
-        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         tone: "info",
         restore: {
           task: { key: task.key, title: task.title },
@@ -641,7 +639,7 @@ export function useTaskActions({
         at,
         held,
         null,
-        () => void run(SETTLE_FAILED.archive(task.title), () => act(true, held)),
+        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
       );
     };
     // Nothing failed: the ordinary line says why, and goes by itself.
@@ -656,7 +654,7 @@ export function useTaskActions({
     // was already working, unless a newer sheet or question came meanwhile, or the list went: then
     // the line says it.
     const ticket = asked.current;
-    void run(SETTLE_FAILED.archive(task.title), async () => {
+    void run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false, heldListed(task));
       } catch (failure) {
@@ -724,12 +722,12 @@ export function useTaskActions({
     const why =
       notHere(at) ?? (sameTask(held, listedNow(), unread ? null : read) ? null : W.taskChanged);
     if (why) return tell({ text: why, tone: "danger" });
-    void run(SETTLE_FAILED.restore(task.title), async () => {
+    void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
-      say(SETTLE_SAID.restored(task.title));
+      say(TASK_SAID.restored(task.title));
       if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
@@ -897,7 +895,7 @@ export function useTaskActions({
       ? [
           {
             testID: `swipe-settle-${redact(task.key)}`,
-            label: SETTLE_MENU_WORDS.archive,
+            label: TASK_MENU_WORDS.archive,
             tone: "accent",
             onPress: () => {
               done();
@@ -1445,7 +1443,7 @@ function ArchivedGroup({
                   actions={[
                     {
                       testID: `swipe-reopen-${redact(task.key)}`,
-                      label: SETTLE_MENU_WORDS.restore,
+                      label: TASK_MENU_WORDS.restore,
                       tone: "accent",
                       onPress: reopen,
                     },
