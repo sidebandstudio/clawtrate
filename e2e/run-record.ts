@@ -46,7 +46,12 @@ export type RunRecord = {
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-export const recordPath = (dir: string, run: string) => join(dir, `${run}.json`);
+/** A run's record file. The run id comes from the environment, so it is checked before it names a file. */
+export function recordPath(dir: string, run: string): string {
+  if (!/^[0-9a-f]{8}$/.test(run))
+    throw new Error(`run id ${JSON.stringify(run)} is not 8 hex digits`);
+  return join(dir, `${run}.json`);
+}
 
 export function saveRecord(dir: string, record: RunRecord): void {
   mkdirSync(dir, { recursive: true });
@@ -200,11 +205,11 @@ export function isTempRoot(dir: unknown): dir is string {
 /**
  * Remove everything a record lists, synchronously, so it also works from a
  * signal or exit handler. The preview host is signalled only while it is
- * still the recorded process. Each instance then goes through `reset` by
- * name and run id.
- * The run's folders go last, only once the host is proven gone and every reset
- * has succeeded. If that cannot be determined, they are kept. Returns what
- * could not be cleaned up; the record is removed only when nothing is left.
+ * still the recorded process. Only once every host is proven gone does each
+ * instance go through `reset` by name and run id, since a reset removes the
+ * home a live host's engine may still hold. The run's folders go last, once
+ * every reset has succeeded. Returns what could not be cleaned up; the record
+ * is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
@@ -239,6 +244,7 @@ export function cleanUp(
       );
     }
   }
+  if (problems.length > 0) return problems;
   for (const { name, runId } of [...record.instances].reverse()) {
     try {
       reset(name, runId);

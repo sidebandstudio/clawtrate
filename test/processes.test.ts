@@ -106,6 +106,13 @@ describe("a process whose identity cannot be read is unknown, never exited (B2)"
     expect(processIdentity(zombie)).toEqual({ state: "exited", how: "zombie" });
   });
 
+  for (const pid of [-1, 0, 1, 1.5, "123"]) {
+    it(`is unknown for a PID of ${JSON.stringify(pid)}: it is never looked up or signalled`, () => {
+      expect(processIdentity(pid as number).state).toBe("unknown");
+      expect(processVerdict(pid, "2026-11-16T21:00:00Z", processIdentity).state).toBe("unknown");
+    });
+  }
+
   it("reads the state macOS ps shows for a process that is exiting", () => {
     const live = liveProcess();
     const exiting = brokenPs("echo '?E   Mon Nov 16 21:00:00 2026    '");

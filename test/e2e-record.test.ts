@@ -145,7 +145,7 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     );
   });
 
-  it("keeps the folders and the record when the host's state cannot be determined", () => {
+  it("keeps the folders, the record and every instance's home when the host's state cannot be determined", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
     const identify: Identify = (pid) =>
@@ -154,14 +154,16 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.kept()).toBe(true);
     expect(processVerdict(host.pid, host.identity, processIdentity).state).toBe("alive");
     expect(run.lines.join("\n")).toMatch(/could not determine whether the preview host/);
+    expect(run.resets).toEqual([]);
   });
 
-  it("keeps the folders and the record while the host has not exited", async () => {
+  it("keeps the folders, the record and every instance's home while the host has not exited", async () => {
     const { stubborn, found } = await ignoringSigterm();
     const run = aRun(deadProcess(), { pid: stubborn.pid!, identity: found.identity });
     const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 300);
     expect(problems.join("\n")).toMatch(/did not exit after SIGTERM; its folders are kept/);
     expect(run.kept()).toBe(true);
+    expect(run.resets).toEqual([]);
     stubborn.kill("SIGKILL");
   });
 
@@ -268,6 +270,16 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     );
     expect(run.kept()).toBe(true);
     stubborn.kill("SIGKILL");
+  });
+
+  it("#3889: refuses a run id that is not 8 hex digits before it names a file", () => {
+    const run = aRun(deadProcess());
+    for (const bad of ["../../package", "aabbccd/", "AABBCCDD", ""]) {
+      expect(() => saveRecord(run.records, { ...run.record, run: bad }), bad).toThrow(
+        /is not 8 hex digits/,
+      );
+    }
+    expect(readdirSync(run.records)).toEqual(["aabbccdd.json"]);
   });
 
   it("removes the folders of a run whose host was pending: a gated host never ran", () => {
