@@ -224,13 +224,14 @@ jobs:
       # Both browser suites use the desktop workspace. Visual tests also read PNGs through tools/brand.
       - &browser-install
         run: pnpm install --filter . --filter '@clawtrate/desktop...' --filter '@clawtrate/brand...' --frozen-lockfile
-      - uses: actions/cache@v6
+      - &browser-cache
+        uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: bash .github/scripts/install-browser.sh
+          key: playwright-shell-ubuntu24-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
+      - &browser-setup
+        run: bash .github/scripts/install-browser.sh "${{ steps.playwright-cache.outputs.cache-hit }}"
       - run: node .github/scripts/warm-preview.ts engine
         env: &engine-shard
           CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
@@ -322,13 +323,8 @@ jobs:
       - *pnpm
       - *node
       - *browser-install
-      - uses: actions/cache@v6
-        id: playwright-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: bash .github/scripts/install-browser.sh
+      - *browser-cache
+      - *browser-setup
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/dejavu
