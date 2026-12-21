@@ -86,21 +86,15 @@ describe("a process whose identity cannot be read is unknown, never exited (B2)"
       "/bin/sh",
       [
         "-c",
-        'p=$$; (until [ "$(ps -o command= -p "$p")" = "sleep 30" ]; do kill -0 "$p" 2>/dev/null || exit; sleep 0.01; done) & exec sleep 30',
+        'p=$$; (until [ "$(ps -o command= -p "$p")" = "sleep 30" ]; do kill -0 "$p" 2>/dev/null || exit; sleep 0.01; done) & echo "pid $!"; exec sleep 30',
       ],
-      { stdio: "ignore" },
+      { stdio: ["ignore", "pipe", "ignore"] },
     );
     children.push(parent);
-    let zombie = 0;
+    // The shell knows its child's PID before it replaces itself with sleep.
+    const zombie = await printedPid(parent);
     await waitUntil(() => {
-      // pgrep leaves zombies out, so look for the child in the full process table.
-      const table = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
-      const row = table.stdout
-        .split("\n")
-        .map((line) => line.trim().split(/\s+/).map(Number))
-        .find(([, ppid]) => ppid === parent.pid);
-      zombie = row?.[0] ?? 0;
-      const seen = zombie > 1 ? processIdentity(zombie) : null;
+      const seen = processIdentity(zombie);
       return seen?.state === "exited" && seen.how === "zombie";
     });
     expect(processIdentity(zombie)).toEqual({ state: "exited", how: "zombie" });
