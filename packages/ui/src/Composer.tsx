@@ -1925,6 +1925,7 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
+        steers={decided !== "queue"}
         act={act}
         engine={engine}
         offline={!connected}
@@ -2658,6 +2659,7 @@ export function ShelfRow({
   taskKey,
   stopping,
   asking,
+  steers,
   act,
   onTakenBack,
   onNotice,
@@ -2668,6 +2670,8 @@ export function ShelfRow({
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /** False when the engine says the running turn takes no message: it refuses Tell it now then. */
+  steers: boolean;
   /**
    * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send
    * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
@@ -2810,7 +2814,7 @@ export function ShelfRow({
         </span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
-      {!held && !stopping && !asking && (
+      {!held && !stopping && !asking && steers && (
         <button
           type="button"
           className="button"

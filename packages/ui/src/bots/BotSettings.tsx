@@ -672,6 +672,7 @@ export function BotSettings({
             <h3 className="b-tabgroup">{PERMISSIONS}</h3>
             {asksFirst && (
               <BotAskFirst
+                key={`ask-first-${bot.id}`}
                 name={name}
                 permissions={bot.permissions}
                 admin={admin}
@@ -768,6 +769,7 @@ export function BotSettings({
           {/* Only a model whose list says it can run fast shows the switch. */}
           {row?.supportsFast === true && (
             <BotFastMode
+              key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}
