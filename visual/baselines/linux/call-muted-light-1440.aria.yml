@@ -155,7 +155,7 @@
     - button "Transcript"
     - button "Mute" [pressed]
     - button "Hang up"
-  - paragraph: You're muted · Otto waits for you
+  - status: You're muted · Otto waits for you
   - button "Attach files"
   - textbox "Message Otto"
   - 'button "On call: Call with Otto"': On call

@@ -836,3 +836,62 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+for (const width of [1440, 390]) {
+  test(`#3878 review: a question still open after Stop, while an earlier reply is read aloud: the bot waits for you, at ${width}`, async ({
+    page,
+  }) => {
+    const long: ScriptStep[] = [{ type: "say", pieces: [REPLY.repeat(8)] }];
+    const asks: ScriptStep[] = [
+      {
+        type: "ask",
+        id: "next-shelf",
+        kind: "question",
+        prompt: "Which shelf should I clear first?",
+        options: [
+          { id: "top", label: "The top one" },
+          { id: "low", label: "The low one" },
+        ],
+      },
+      { type: "say", pieces: ["Cleared it."] },
+    ];
+    const engine = await callEngine(undefined, long, asks);
+    try {
+      const bot = `Tregony ${width}`;
+      const { taskId } = await openToday(engine, page, bot);
+      await page.setViewportSize({ width, height: 900 });
+      const composer = page.getByTestId("composer");
+      const strip = page.getByTestId("call-strip");
+      const hears = page.getByTestId("call-hears");
+      await composer.getByTestId("call").click();
+      await expect(strip).toHaveAttribute("data-phase", "listening", { timeout: 20_000 });
+      expect(await sayOnPage(page, ASKED)).toBe(true);
+      await expect(strip).toHaveAttribute("data-phase", "speaking", { timeout: 20_000 });
+      await strip.getByRole("button", { name: "Mute" }).click();
+      await composer.getByTestId("composer-input").fill("Check the shelves too");
+      await composer.getByTestId("send").click();
+      await expect(
+        page.getByRole("heading", { name: "Which shelf should I clear first?" }),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      // Stopped while the earlier reply is still read aloud: the question stays open.
+      await composer.getByRole("button", { name: `Stop ${bot}` }).click();
+      await expect
+        .poll(() => engine.owner.record(taskId)?.turns.at(-1)?.status, { timeout: 20_000 })
+        .toBe("stopped");
+      await expect.poll(() => engine.owner.record(taskId)?.requests[0]?.status).toBe("open");
+      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+      // Once this window has the stop too: it shows no Stop any more.
+      await expect(composer.getByRole("button", { name: `Stop ${bot}` })).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      await expect(strip).toHaveAttribute("data-phase", "speaking");
+      expect(await microphoneOn(page)).toBe(false);
+      await strip.getByRole("button", { name: "Hang up" }).click();
+      await expect(strip).toHaveCount(0);
+    } finally {
+      await engine.remove();
+    }
+  });
+}

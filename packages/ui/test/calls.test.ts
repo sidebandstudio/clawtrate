@@ -4,6 +4,7 @@ import type { TaskCall, TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   botAnswering,
+  requestOpen,
   CALL_WORDS,
   callSubject,
   callTime,
@@ -199,6 +200,23 @@ describe("botAnswering", () => {
       expect(botAnswering(phase, runs("waiting"))).toBe(false);
       expect(botAnswering(phase, runs("stopping"))).toBe(false);
     }
+  });
+
+  it("#3878 review: a question or approval open in the record means the bot waits, its run stopped or still read aloud", () => {
+    for (const phase of ["listening", "working", "speaking"] as const) {
+      expect(botAnswering(phase, runs("stopping"), true)).toBe(false);
+      expect(botAnswering(phase, runs("completed"), true)).toBe(false);
+      expect(botAnswering(phase, runs("running", "queued"), true)).toBe(false);
+      expect(botAnswering(phase, runs(), true)).toBe(false);
+    }
+    const card = (status: string) => ({ status }) as never;
+    expect(requestOpen({ questions: [card("pending")], approvals: [] })).toBe(true);
+    expect(requestOpen({ questions: [card("cancelled")], approvals: [card("pending")] })).toBe(
+      true,
+    );
+    expect(requestOpen({ questions: [card("answered")], approvals: [card("allowed")] })).toBe(
+      false,
+    );
   });
 
   it("#3878 review: a turn waiting on the person holds the ones queued after it: the bot waits", () => {

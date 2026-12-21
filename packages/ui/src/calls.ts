@@ -4,7 +4,7 @@
 // any message, under no row. Messages typed during a call carry no call and stay where they are.
 // What the row says comes from the call's record only, never from the words of a message, except
 // a call with no subject yet, which shows its first words as the engine would name it meanwhile.
-import type { ConnectionState, Run, TaskCall, TranscriptItem } from "@clawtrate/core";
+import type { ConnectionState, Run, TaskActivity, TaskCall, TranscriptItem } from "@clawtrate/core";
 import type { CallPhase } from "./call-session.ts";
 
 /** Where each held call's row goes, and which messages fold under one. */
@@ -198,16 +198,26 @@ export const CALL_SCREEN_WORDS = {
   failed: (reason: string) => `Call ended. ${reason}`,
 } as const;
 
+/** Whether the task's record holds a question or an approval still open, whatever its run's state. */
+export const requestOpen = (activity: Pick<TaskActivity, "questions" | "approvals">): boolean =>
+  activity.questions.some((each) => each.status === "pending") ||
+  activity.approvals.some((each) => each.status === "pending");
+
 /**
- * Whether the bot still answers during a call, for the muted line. A turn waiting on the person
- * comes first: while one is, the bot waits for them, whatever is queued after it and even while an
- * earlier reply is still read aloud. Otherwise it answers while it reads a reply aloud, or while
- * the task's record has its turn queued or running, whatever started it, something said in the
- * call or something typed. Not while one is stopping. Something said and sent whose turn isn't in
- * the record yet is answering.
+ * Whether the bot still answers during a call, for the muted line. A request open in the task's
+ * record (`open`) comes first: while a question or an approval is open, the bot waits for the
+ * person, whatever its run's state, even stopped, whatever is queued after it, and even while an
+ * earlier reply is still read aloud. So does a turn waiting on the person. Only with neither does
+ * it answer: while it reads a reply aloud, or while the record has its turn queued or running,
+ * whatever started it, something said in the call or something typed. Not while one is stopping.
+ * Something said and sent whose turn isn't in the record yet is answering.
  */
-export function botAnswering(phase: CallPhase, runs: readonly Pick<Run, "state">[]): boolean {
-  if (runs.some((run) => run.state === "waiting")) return false;
+export function botAnswering(
+  phase: CallPhase,
+  runs: readonly Pick<Run, "state">[],
+  open = false,
+): boolean {
+  if (open || runs.some((run) => run.state === "waiting")) return false;
   if (phase === "speaking") return true;
   if (runs.some((run) => run.state === "running" || run.state === "queued")) return true;
   if (runs.some((run) => run.state === "stopping")) return false;

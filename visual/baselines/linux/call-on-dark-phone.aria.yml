@@ -101,7 +101,7 @@
     - button "Transcript"
     - button "Mute"
     - button "Hang up"
-  - paragraph: Mic on · only Otto hears you
+  - status: Mic on · only Otto hears you
   - button "Attach files"
   - textbox "Message Otto"
   - 'button "On call: Call with Otto"'

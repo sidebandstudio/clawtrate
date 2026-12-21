@@ -23,6 +23,7 @@ import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import {
   botAnswering,
+  requestOpen,
   CALL_SCREEN_WORDS,
   CALL_WORDS,
   callOffer,
@@ -277,7 +278,11 @@ export function CallLayer({
           bot={bot}
           view={view}
           call={call}
-          answering={botAnswering(view.phase, transcript?.runs ?? [])}
+          answering={botAnswering(
+            view.phase,
+            transcript?.runs ?? [],
+            transcript ? requestOpen(transcript) : false,
+          )}
         />
         {call.sheet && (
           <CallSheet
@@ -465,6 +470,7 @@ function CallStrip({
       </div>
       <p
         className="call-hears"
+        role="status"
         data-testid="call-hears"
         data-muted={view.muted || undefined}
         data-unbroken={!/\s/u.test(micName) || undefined}
