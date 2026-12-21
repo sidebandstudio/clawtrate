@@ -274,6 +274,10 @@ import {
   ENGINE_FORGETTER,
   ENGINE_FORGOTTEN,
   ENGINE_LET_GO,
+  ENGINE_CORRECTED,
+  ENGINE_CORRECTOR,
+  ENGINE_NOW,
+  ENGINE_WAS,
   engineMemory,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
@@ -11528,6 +11532,53 @@ describe("the iOS app", () => {
       ]);
       expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
       await shoot("forgot-row-put-back", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #3736: on iPhone, a memory a bot corrected leaves a receipt with what it was and is and who gets it, and Undo puts the old one back",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CORRECTOR);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      await engineFile(url, credential, wren!, "MEMORY.md", `- ${ENGINE_WAS}\n`);
+      const key = await engineTask(url, credential, wren!, "It's at five now, not noon.", "Club");
+      const receipt = { id: "memory-receipt" };
+      const line = { id: "memory-receipt-line" };
+      const undo = { id: "memory-receipt-undo" };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("memory-receipt", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_CORRECTED) }, 120_000),
+        scrollTo(receipt, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see("Wren updated what it remembers."),
+        // Then who saved it, where the engine records that.
+        see({ text: `Before: ${lit(ENGINE_WAS)}(, .+ saved this today\\.)?` }),
+        see({ text: `Now: ${lit(ENGINE_NOW)}` }),
+        see({ ...line, text: "Only Wren gets this, from its next run." }),
+        see(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_NOW]);
+      await shootPostures("memory-receipt");
+      await steps("memory-receipt-undone", [
+        tap(undo),
+        waitFor({ ...line, text: lit("Undone. It's back to what it was.") }, 30_000),
+        notSee(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_WAS]);
+      await shoot("memory-receipt-undone", "dark");
     },
   );
 
