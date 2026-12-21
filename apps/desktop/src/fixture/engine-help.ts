@@ -2,7 +2,9 @@
 // words by the engine client's own `engineHelpChecks`. Asked about a bot, its Claude Code is signed
 // out and the run failed for it; asked about none, Claude Code is ready and Codex isn't installed.
 import type { ClawtrateState, HelpState, HelpSubject } from "@clawtrate/core";
-import { engineHelpChecks } from "@clawtrate/engine-client";
+// Only Get help's words: the client's whole index would load the engine's wire, which needs
+// Intl.Segmenter as it loads, and some scenes take that away.
+import { engineHelpChecks } from "@clawtrate/engine-client/help";
 
 export function engineHelp(
   state: ClawtrateState,

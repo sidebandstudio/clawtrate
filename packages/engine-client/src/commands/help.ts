@@ -3,7 +3,7 @@
 // here asks a model, starts a program or signs anything in.
 import type { HelpCheck, HelpCheckId, HelpOutcome, HelpState, HelpSubject } from "@clawtrate/core";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
-import { AGENT_NAMES } from "../fold/accounts.ts";
+import { AGENT_NAMES } from "../fold/agent-names.ts";
 import type { Handlers } from "../session.ts";
 
 const ENGINE_SOURCE = "The engine's answer to these checks.";
