@@ -655,8 +655,11 @@ describe("#3400: Recent opens a long task where the reader left it", () => {
         expect(scroll.scrollTo).not.toHaveBeenCalled();
         await act(async () => {
           layHeader(drawn, 8);
-          // The check waits two frames for the list's own move.
-          await new Promise<void>((done) => setTimeout(done, 10));
+          // The check waits two frames for the list's own move. Two frames asked for now come
+          // after its two, however long the machine stalls; a fixed wait could end between them.
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
         });
         await act(async () => reportScroll(drawn, to, 2074));
         expect(scroll.scrollTo.mock.calls.map(([at]) => at.y)).toEqual(to ? [to] : []);
