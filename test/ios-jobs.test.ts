@@ -140,6 +140,7 @@ describe("the iOS job lists", () => {
     expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}");
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
     expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
+    expect(job).toContain("CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2");
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(

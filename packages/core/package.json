@@ -7,8 +7,7 @@
     ".": "./src/index.ts",
     "./avatar": "./src/avatar.ts",
     "./engine-scene": "./src/engine-scene/index.ts",
-    "./node": "./src/node/index.ts",
-    "./computer-node": "./src/computer-node.ts"
+    "./node": "./src/node/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"

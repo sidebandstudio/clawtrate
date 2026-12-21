@@ -453,24 +453,38 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
   test.setTimeout(300_000);
   // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
   // after `--` is an argument, not a switch.
-  for (const [args, stays] of [
+  const cases = [
     [["--enable-logging"], true],
     [["--enable-logging", "--log-file=日志.log"], true],
     [["--enable-logging=file"], false],
     [["--", "--enable-logging"], false],
-  ] as const) {
-    const launch = await launchFromConsole({ args: [...args] });
-    await debuggingPort(launch.userData);
-    const mains = appProcesses(launch.userData).filter(isMain);
-    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-    // The debugging port can open before Windows will let us close the window.
-    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
-    const list = await lookAt(launch);
-    expect(
-      list.includes(mains[0]!.pid),
-      `the app launched with ${args.join(" ")} is on its console`,
-    ).toBe(stays);
-    expect(await finish(launch)).toEqual([]);
+  ] as const;
+  // Start two private consoles at a time. Wait for both starts, even if one
+  // fails, so teardown cannot race a launcher. Inspect and close them in order.
+  for (let i = 0; i < cases.length; i += 2) {
+    const starts = await Promise.allSettled(
+      cases.slice(i, i + 2).map(async ([args, stays]) => {
+        const launch = await launchFromConsole({ args: [...args] });
+        await debuggingPort(launch.userData);
+        return { launch, args, stays };
+      }),
+    );
+    for (const start of starts) {
+      if (start.status === "rejected") throw start.reason;
+      const { launch, args, stays } = start.value;
+      const mains = appProcesses(launch.userData).filter(isMain);
+      expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+      // The debugging port can open before Windows will let us close the window.
+      await expect
+        .poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 })
+        .toBe("Clawtrate");
+      const list = await lookAt(launch);
+      expect(
+        list.includes(mains[0]!.pid),
+        `the app launched with ${args.join(" ")} is on its console`,
+      ).toBe(stays);
+      expect(await finish(launch)).toEqual([]);
+    }
   }
 });
 

@@ -440,6 +440,13 @@ export const WaveIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Call: a handset, held to talk. */
+export const CallIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.3 2.3 3.2 2.7c-.6.1-1 .6-1 1.2 0 5.2 4.7 9.9 9.9 9.9.6 0 1.1-.4 1.2-1l.4-2.1c.1-.5-.2-1-.7-1.2l-2-.8c-.4-.2-.9 0-1.2.3l-.8 1a8 8 0 0 1-3.8-3.8l1-.8c.3-.3.5-.8.3-1.2l-.8-2c-.2-.5-.7-.8-1.2-.7Z" />
+  </Icon>
+);
+
 /** Hang up: a handset turned down. */
 export const HangUpIcon = (props: IconProps) => (
   <Icon {...props}>

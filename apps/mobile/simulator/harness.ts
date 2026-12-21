@@ -487,8 +487,16 @@ let maestroRunning = 0;
  */
 export const maestroRun: MaestroRun = (file, args, options) => {
   const temp = need("CLAWTRATE_IOS_MAESTRO_TEMP");
+  const path = options.env?.PATH ?? process.env.PATH;
   maestroRunning += 1;
-  const running = run(file, args, options);
+  const running = run(file, args, {
+    ...options,
+    env: {
+      ...process.env,
+      ...options.env,
+      PATH: [join(import.meta.dirname, "maestro"), path].filter(Boolean).join(":"),
+    },
+  });
   running
     .finally(() => {
       maestroRunning -= 1;
@@ -947,7 +955,12 @@ function simctlLimit(args: string[]): number {
     // `appLog` reads the unified log back to the session's start, which can be an hour of it.
     case "spawn":
       return args[2] === "log" ? 5 * 60_000 : 60_000;
-    // A read, a setting, a screenshot or a terminate, each answered in seconds.
+    // Appearance took up to 227 s at boot (boot.ts). Both settings hit 60 s mid-test in
+    // run 50449523517. Stay below the five-minute hook limit for the text size reset.
+    case "ui":
+      if (args[3] && (args[2] === "appearance" || args[2] === "content_size")) return 4 * 60_000;
+      return 60_000;
+    // A read, a screenshot or a terminate, each answered in seconds.
     default:
       return 60_000;
   }

@@ -37,6 +37,29 @@ function resolvePackage(specifier: string): string | undefined {
   return entry ? resolveImport(join(dir, "package.json"), entry) : undefined;
 }
 
+// The gate tests walk one checkout several times in the same isolated test file.
+// Share only direct imports. Each walk still visits its own roots and reports every edge.
+const relativeImports = new Map<string, string[]>();
+const workspaceImports = new Map<string, string[]>();
+
+function directImports(file: string, packages: boolean): string[] {
+  const imports = packages ? workspaceImports : relativeImports;
+  const known = imports.get(file);
+  if (known) return known;
+  const targets: string[] = [];
+  const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+  for (const { fileName } of importedFiles) {
+    const target = fileName.startsWith(".")
+      ? resolveImport(file, fileName)
+      : packages
+        ? resolvePackage(fileName)
+        : undefined;
+    if (target) targets.push(target);
+  }
+  imports.set(file, targets);
+  return targets;
+}
+
 /**
  * The files `entries` reach through relative imports. The walk stops at packages/: each gate
  * says why its job need not run for a change to shared code. With `packages`, it goes on into
@@ -56,17 +79,9 @@ export function reached(
     if (seen.has(path) || (!packages && path.startsWith("packages/"))) return;
     seen.add(path);
     if (!/\.(ts|tsx|mts)$/.test(file)) return;
-    const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
-    for (const { fileName } of importedFiles) {
-      const target = fileName.startsWith(".")
-        ? resolveImport(file, fileName)
-        : packages
-          ? resolvePackage(fileName)
-          : undefined;
-      if (target) {
-        onImport?.(path, relative(ROOT, target).split(sep).join("/"));
-        visit(target);
-      }
+    for (const target of directImports(file, packages)) {
+      onImport?.(path, relative(ROOT, target).split(sep).join("/"));
+      visit(target);
     }
   };
   for (const entry of entries) visit(join(ROOT, entry));

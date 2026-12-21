@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      pr-base: ${{ steps.plan.outputs.pr-base }}
       code: ${{ steps.plan.outputs.code }}
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
@@ -54,6 +55,7 @@ jobs:
       site-only: ${{ steps.plan.outputs.site-only }}
       browser-spec: ${{ steps.plan.outputs.browser-spec }}
       visual-light: ${{ steps.plan.outputs.visual-light }}
+      visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
@@ -72,7 +74,7 @@ jobs:
           node-version: 26
       - id: plan
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BASE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
@@ -135,7 +137,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || github.sha }}
           restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
       - uses: actions/cache/save@v6
@@ -157,18 +159,15 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.unit-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
     steps:
       - uses: actions/checkout@v7
       - *pnpm
       - *node
       - *install
-      # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
-      # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
-      - if: needs.changes.outputs.unit-files == ''
-        run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
+      # Use the same selection for the preview lookup and the test run.
+      - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
       - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-        env:
-          CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
 
   # Run released clients alongside the unit tests. Check each pinned commit
   # and require every connected case to pass.
@@ -221,10 +220,12 @@ jobs:
           key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: bash .github/scripts/install-browser.sh
-      - run: pnpm e2e:engine
-        env:
+      - run: node .github/scripts/warm-preview.ts engine
+        env: &engine-shard
           CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: pnpm e2e:engine
+        env: *engine-shard
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -289,8 +290,8 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # A single spec or a website-only run needs one runner. Other visual runs check
-  # every screenshot test against the text records in visual/baselines/linux/ and the rule checks,
+  # A single spec or a website-only run needs one runner. Main uses five for the light
+  # scenes left by a verified queue run. Full runs check the text records and rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
   # `pnpm visual:linux`) still use the pinned Docker image in visual/linux/.
@@ -302,7 +303,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true') && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.visual-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -342,7 +343,8 @@ jobs:
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
       # The plan keeps both themes if only one record of a pair changed.
-      - run: pnpm visual --reporter=list,github
+      - name: Run pnpm visual --reporter=list,github (${{ needs.changes.outputs.visual-light || 'all' }} ${{ matrix.shard }}/${{ strategy.job-total }})
+        run: pnpm visual --reporter=list,github
         env:
           CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -365,6 +367,7 @@ jobs:
   # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
   # packages are made on the maintainer's Mac.
   engine-package:
+    name: engine-package (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     strategy:

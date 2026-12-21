@@ -1,7 +1,8 @@
-// The composer's dictation bar and the line under the composer after one that couldn't go on.
-// Only the level moves with the voice, by transform alone; under reduced motion it is still.
+// The composer's dictation bar, the line above it that says where the words go, and the line under
+// the composer after one that couldn't go on. Only the level moves with the voice, by transform
+// alone, and the line above fades in; under reduced motion both are still.
 import type { SpeechAccess } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import {
   DICTATION_WORDS,
@@ -76,59 +77,66 @@ export function DictationBar({
   }, [view.words]);
   const still = stillMotion();
   const shown = still ? STILL : bars(finishing ? [] : view.levels);
+  const localId = useId();
   return (
-    <div
-      className="composer-row dictation"
-      role="group"
-      aria-label={DICTATION_WORDS.bar}
-      data-testid="dictation"
-      data-phase={view.phase}
-    >
-      <button
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label={DICTATION_WORDS.discard}
-        aria-disabled={finishing || undefined}
-        title={`${DICTATION_WORDS.discard} (Esc)`}
-        onClick={() => !finishing && onDiscard()}
+    <>
+      <p id={localId} className="dictation-local" data-testid="dictation-local">
+        {DICTATION_WORDS.local}
+      </p>
+      <div
+        className="composer-row dictation"
+        role="group"
+        aria-label={DICTATION_WORDS.bar}
+        aria-describedby={localId}
+        data-testid="dictation"
+        data-phase={view.phase}
       >
-        <CloseIcon />
-      </button>
-      <span className="dictation-state">
-        <span className="dictation-dot" aria-hidden="true" />
-        {view.phase === "starting" ? DICTATION_WORDS.starting : DICTATION_WORDS.dictating}
-      </span>
-      <span ref={wordsRef} className="dictation-words" data-testid="dictation-words">
-        {view.words}
-      </span>
-      <span
-        className="dictation-level"
-        aria-hidden="true"
-        data-testid="dictation-level"
-        data-still={still ? "" : undefined}
-      >
-        {shown.map((level, index) => (
-          <span key={index} style={{ transform: `scaleY(${level.toFixed(3)})` }} />
-        ))}
-      </span>
-      <span className="dictation-time" data-testid="dictation-time">
-        {elapsed(view.since === null || now === null ? 0 : now - view.since)}
-      </span>
-      <button
-        ref={doneRef}
-        type="button"
-        className="icon-button send-button"
-        aria-label={DICTATION_WORDS.done}
-        aria-disabled={finishing || undefined}
-        aria-busy={finishing || undefined}
-        title={DICTATION_WORDS.done}
-        data-testid="dictation-done"
-        onClick={() => !finishing && onDone()}
-      >
-        <CheckIcon />
-      </button>
-    </div>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={DICTATION_WORDS.discard}
+          aria-disabled={finishing || undefined}
+          title={`${DICTATION_WORDS.discard} (Esc)`}
+          onClick={() => !finishing && onDiscard()}
+        >
+          <CloseIcon />
+        </button>
+        <span className="dictation-state">
+          <span className="dictation-dot" aria-hidden="true" />
+          {view.phase === "starting" ? DICTATION_WORDS.starting : DICTATION_WORDS.dictating}
+        </span>
+        <span ref={wordsRef} className="dictation-words" data-testid="dictation-words">
+          {view.words}
+        </span>
+        <span
+          className="dictation-level"
+          aria-hidden="true"
+          data-testid="dictation-level"
+          data-still={still ? "" : undefined}
+        >
+          {shown.map((level, index) => (
+            <span key={index} style={{ transform: `scaleY(${level.toFixed(3)})` }} />
+          ))}
+        </span>
+        <span className="dictation-time" data-testid="dictation-time">
+          {elapsed(view.since === null || now === null ? 0 : now - view.since)}
+        </span>
+        <button
+          ref={doneRef}
+          type="button"
+          className="icon-button send-button"
+          aria-label={DICTATION_WORDS.done}
+          aria-disabled={finishing || undefined}
+          aria-busy={finishing || undefined}
+          title={DICTATION_WORDS.done}
+          data-testid="dictation-done"
+          onClick={() => !finishing && onDone()}
+        >
+          <CheckIcon />
+        </button>
+      </div>
+    </>
   );
 }
 

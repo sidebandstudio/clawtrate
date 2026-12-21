@@ -16,16 +16,6 @@
           "shipsIn": ["desktop", "mobile"]
         },
         {
-          "repoPath": "packages/core/src/computer-node.ts",
-          "upstream": "src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)",
-          "shipsIn": ["desktop"]
-        },
-        {
-          "repoPath": "packages/core/test/task-actions.test.ts",
-          "upstream": "dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)",
-          "shipsIn": []
-        },
-        {
           "repoPath": "packages/import/src/home.ts",
           "upstream": "src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)",
           "shipsIn": []

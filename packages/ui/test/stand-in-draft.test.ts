@@ -1,0 +1,74 @@
+// A new bot's chat opens on a stand-in at the bot's own key until the engine lists its main
+// conversation under its own id (#3784): the stand-in's draft follows it there, its words, files and
+// passages, and is never written over a draft kept there already.
+import { describe, expect, it } from "vitest";
+import { followDraft, readDraft, writeDraft } from "../src/Composer.tsx";
+import { keepFiles, keptFilesOf } from "../src/kept-files.ts";
+import { addQuote, bindQuotes, quotesAt } from "../src/quotes.ts";
+
+let engines = 0;
+/** An engine of this test's own, so no test sees another's drafts. */
+function engine() {
+  const id = `engine-${++engines}`;
+  return { scope: `engine:${id}`, gatewayId: id };
+}
+const STAND_IN = "agent:sorrel:main";
+const LISTED = "9b0c4f8e-2d61-4a57-9a31-5c0f3e7d2b10";
+const FILE = { name: "beds.txt" };
+const PASSAGE = { title: "Plan", text: "Left: tomatoes.", where: null, cut: false };
+
+describe("#3784: a new bot's stand-in draft follows its main conversation", () => {
+  it("moves the words, files and passages from the stand-in to the listed conversation", () => {
+    const { scope, gatewayId } = engine();
+    writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
+    keepFiles(scope, STAND_IN, [FILE]);
+    expect(addQuote({ gatewayId, taskKey: STAND_IN }, PASSAGE)).toBe("added");
+
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
+    expect(readDraft(`${scope}|${LISTED}`)).toBe("Water the beds");
+    expect(keptFilesOf(scope, LISTED)).toEqual([FILE]);
+    expect(quotesAt({ gatewayId, taskKey: LISTED }).map((each) => each.text)).toEqual([
+      PASSAGE.text,
+    ]);
+    // Nothing is left at the stand-in to follow a second time.
+    expect(readDraft(`${scope}|${STAND_IN}`)).toBe("");
+    expect(keptFilesOf(scope, STAND_IN)).toEqual([]);
+    expect(quotesAt({ gatewayId, taskKey: STAND_IN })).toEqual([]);
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(false);
+  });
+
+  it("moves files alone, with no words", () => {
+    const { scope, gatewayId } = engine();
+    keepFiles(scope, STAND_IN, [FILE]);
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
+    expect(keptFilesOf(scope, LISTED)).toEqual([FILE]);
+    expect(readDraft(`${scope}|${LISTED}`)).toBe("");
+  });
+
+  it("keeps passages bound to the stand-in's session for the listed conversation's own", () => {
+    const { scope, gatewayId } = engine();
+    const standIn = { gatewayId, taskKey: STAND_IN, sessionId: "stand-in-session" };
+    expect(addQuote(standIn, PASSAGE)).toBe("added");
+    bindQuotes(standIn);
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
+    const listed = { gatewayId, taskKey: LISTED, sessionId: "listed-session" };
+    expect(quotesAt(listed)).toHaveLength(1);
+  });
+
+  it("never writes over a draft the listed conversation already keeps", () => {
+    const { scope, gatewayId } = engine();
+    writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
+    writeDraft(`${scope}|${LISTED}`, "Pick the beans");
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(false);
+    expect(readDraft(`${scope}|${LISTED}`)).toBe("Pick the beans");
+    expect(readDraft(`${scope}|${STAND_IN}`)).toBe("Water the beds");
+  });
+
+  it("moves nothing from an empty stand-in, or to the same key", () => {
+    const { scope, gatewayId } = engine();
+    expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(false);
+    writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
+    expect(followDraft(scope, gatewayId, STAND_IN, STAND_IN)).toBe(false);
+    expect(readDraft(`${scope}|${STAND_IN}`)).toBe("Water the beds");
+  });
+});

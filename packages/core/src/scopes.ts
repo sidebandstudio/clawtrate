@@ -55,18 +55,3 @@ export function scopeSatisfied(granted: readonly string[], required: string): bo
   }
   return false;
 }
-
-/**
- * The scopes to request on connect, from what this client recorded it means
- * to hold: always read, plus whichever interactive scopes were granted, in a
- * fixed order. Anything else in storage, including admin, is never asked for.
- */
-export function normalizeHeldScopes(held: readonly string[] | undefined): string[] {
-  const wanted = new Set(held ?? []);
-  return INTERACTIVE_SCOPES.filter((scope) => scope === READ_SCOPE || wanted.has(scope));
-}
-
-/** The interactive scopes a grant covers, as the client will hold them. */
-export function heldFromGrant(granted: readonly string[]): string[] {
-  return INTERACTIVE_SCOPES.filter((scope) => scopeSatisfied(granted, scope));
-}

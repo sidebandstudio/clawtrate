@@ -6,7 +6,6 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
 import {
-  browserSpec,
   IPHONE_SWIFT_INPUTS,
   PHONE_TEST_PROJECTS,
   TESTED_DOCS,
@@ -29,6 +28,15 @@ function defaultBase(cwd: string): string {
 
 const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
+const PLAYWRIGHT_SUITES = [
+  ["visual/", "playwright.visual.config.ts"],
+  ["e2e-engine/", "playwright.engine.config.ts"],
+  ["e2e-packaged/", "playwright.packaged.config.ts"],
+  ["e2e-updates/", "playwright.updates.config.ts"],
+] as const;
+const browserTestFile = (file: string) =>
+  file.endsWith(".spec.ts") && PLAYWRIGHT_SUITES.some(([dir]) => file.startsWith(dir));
+const testEntry = (file: string) => unitTestFile(file) || browserTestFile(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
@@ -54,7 +62,38 @@ const WORKFLOW_TESTS = new Map([
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
 ]);
 
-const STYLE_TESTS = new Map([
+// Some tests read a file by path or start it in a child process. Keep these
+// checks alongside import discovery and any checks for the whole folder.
+const FILE_TESTS = new Map([
+  ["apps/desktop/vite.fixture.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  ["apps/desktop/vite.web.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  [
+    "apps/desktop/electron.vite.config.ts",
+    ["apps/desktop/test/fixture-isolation.test.ts", "apps/desktop/test/release.test.ts"],
+  ],
+  ["apps/desktop/test/fixtures/stub-host.ts", ["apps/desktop/test/web-host-robustness.test.ts"]],
+  ["apps/desktop/test/fixtures/throwing-host.ts", ["apps/desktop/test/web-host-cleanup.test.ts"]],
+  ["apps/mobile/simulator/ios.test.ts", ["test/ios-jobs.test.ts"]],
+  ["apps/mobile/scripts/check.ts", ["test/ci-ios-gate.test.ts"]],
+  [
+    "packages/agents/test/acp/fake-acp.mjs",
+    ["packages/agents/test/acp/binding.test.ts", "packages/agents/test/acp/process.test.ts"],
+  ],
+  ["packages/agents/test/acp/fake-kiro.mjs", ["packages/agents/test/acp/kiro.test.ts"]],
+  ["packages/agents/test/codex/fake-codex.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/agents/test/codex/outlived.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/engine/test/held-start-child.ts", ["packages/engine/test/held-start.test.ts"]],
+  ["packages/engine/test/resume-child.ts", ["packages/engine/test/restart-resume.test.ts"]],
+  ["packages/engine/test/start-child.ts", ["packages/engine/test/start.test.ts"]],
+  [
+    "tools/dev-gateway/test/lock-worker.ts",
+    ["tools/dev-gateway/test/instances.test.ts", "tools/dev-gateway/test/lifecycle.test.ts"],
+  ],
+  ["e2e-packaged/first-run/check.ts", ["test/first-run.test.ts"]],
+  ["e2e-packaged/engine-real-update/check.ts", ["test/engine-real-update.test.ts"]],
+  ["e2e-packaged/real-update/summary.ts", ["test/real-update-verdict.test.ts"]],
+  ["playwright.packaged.config.ts", ["test/packaged-overlay-diagnostics.test.ts"]],
+  ["visual/fixture.ts", ["test/visual-pictures.test.ts"]],
   [
     "packages/ui/src/styles/tokens.css",
     [
@@ -77,6 +116,10 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  return [...sharedReaders(file), ...(FILE_TESTS.get(file) ?? [])];
+}
+
+function sharedReaders(file: string): string[] {
   if (PHONE_TEST_PROJECTS.has(file)) return ["test/ci-plan.test.ts"];
   if (IPHONE_SWIFT_INPUTS.includes(file))
     return file === "apps/mobile/test/fixtures/brief-vector.json"
@@ -89,10 +132,13 @@ function readers(file: string): string[] {
     return ["tools/dev-gateway/test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
   if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
     return ["tools/dev-gateway/test/e2e-record.test.ts"];
+  if (file.startsWith("e2e-packaged/"))
+    return ["test/sandboxed-launches.test.ts", "test/no-machine-openclaw.test.ts"];
+  if (file.startsWith("e2e-updates/")) return ["test/no-machine-openclaw.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
-    return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
+    return ["packages/ui/test/colour-literals.test.ts"];
   if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
     return file === "playwright.visual.config.ts"
       ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]
@@ -198,7 +244,7 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
       const path = join(cwd, file);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return;
-      const hash = unitTestFile(file) ? createHash("sha256") : common;
+      const hash = testEntry(file) ? createHash("sha256") : common;
       const data = readFileSync(path);
       hash.update(`\0${stat.mode}:${data.length}\0`).update(data);
       if (hash !== common) tests.push(hash.digest("hex"));
@@ -215,7 +261,7 @@ function changedTests(cache: string, key: string, files: string[]): string[] | u
     const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
     const [after, ...current] = key.split("\n");
     if (before !== after || prior.length !== current.length) return;
-    return files.filter(unitTestFile).filter((_, i) => prior[i] !== current[i]);
+    return files.filter(testEntry).filter((_, i) => prior[i] !== current[i]);
   } catch {
     return;
   }
@@ -237,7 +283,20 @@ function remember(cache: string, key: string): void {
   }
 }
 
-function step(cwd: string, label: string, script: string, args: string[], spec?: string): void {
+// Playwright accepts a batch as long as one file contains a test. Its JSON
+// reporter names each collected file relative to the suite's test directory.
+export function checkBrowserList(files: string[], output: string) {
+  const { suites, errors } = JSON.parse(output) as {
+    suites: { file: string }[];
+    errors: { message: string }[];
+  };
+  if (errors.length) throw new Error(errors.map((error) => error.message).join("\n"));
+  const listed = new Set(suites.map((suite) => suite.file.replaceAll("\\", "/")));
+  const empty = files.filter((file) => !listed.has(file.slice(file.indexOf("/") + 1)));
+  if (empty.length) throw new Error("Playwright found no tests in " + empty.join(", "));
+}
+
+function step(cwd: string, label: string, script: string, args: string[], specs?: string[]): void {
   if (label === "vitest") {
     const scope =
       args.length === 1
@@ -248,26 +307,32 @@ function step(cwd: string, label: string, script: string, args: string[], spec?:
     console.log(`[check:changed] Running ${scope}…`);
   }
   const started = performance.now();
-  const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
+  // Positional filters are regular expressions against absolute paths.
+  const filters = specs?.map(
+    (file) => ("/" + file).replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replaceAll("/", "[/\\\\]") + "$",
+  );
+  const result = spawnSync(process.execPath, [join(cwd, script), ...args, ...(filters ?? [])], {
     cwd,
     encoding: "utf8",
-    stdio: spec ? ["inherit", "pipe", "inherit"] : "inherit",
-    // Use CI's exact file match, even in a shell set up to replay another shard.
-    env: spec
+    stdio: specs ? ["inherit", "pipe", "inherit"] : "inherit",
+    maxBuffer: 64 * 1024 * 1024,
+    env: specs
       ? {
           ...process.env,
           CLAWTRATE_PLAYWRIGHT_SHARD: "1/1",
-          CLAWTRATE_PLAYWRIGHT_SPEC: spec,
+          CLAWTRATE_PLAYWRIGHT_SPEC: undefined,
           CLAWTRATE_VISUAL_LIGHT: undefined,
           CLAWTRATE_VISUAL_SITE_ONLY: undefined,
           CLAWTRATE_VISUAL_PICTURES: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
         }
       : process.env,
   });
-  if (spec && result.stdout) {
-    // A single spec can list hundreds of cases. Keep the count on success.
-    const output = result.stdout.trimEnd();
-    console.log(result.status === 0 ? `${spec} — ${output.split("\n").at(-1)}` : output);
+  if (specs && !result.error && (result.status === 0 || result.stdout)) {
+    checkBrowserList(specs, result.stdout);
+    const scope = specs.length === 1 ? specs[0] : `${specs.length} browser specs`;
+    console.log(`[check:changed] Collected ${scope}`);
   }
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
@@ -280,7 +345,7 @@ function step(cwd: string, label: string, script: string, args: string[], spec?:
   console.log(`[check:changed] ${label} passed (${seconds}s)`);
 }
 
-type Runner = (name: string, script: string, args: string[], spec?: string) => void;
+type Runner = (name: string, script: string, args: string[], specs?: string[]) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
@@ -341,26 +406,24 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     run("typecheck", "tools/typecheck.ts", projects);
   }
 
-  // Playwright collects browser entries. Vitest still runs their file readers.
-  const spec = browserSpec(
-    { event: "pull_request", files: [...files, ...deleted] },
-    (file) => files.includes(file) && lstatSync(join(cwd, file)).isFile(),
+  // Collect the edited specs once per suite. Vitest still runs their file readers.
+  const specs = scripts.filter(
+    (file) => browserTestFile(file) && lstatSync(join(cwd, file)).isFile(),
   );
-  if (spec) {
-    const config = spec.startsWith("visual/")
-      ? "playwright.visual.config.ts"
-      : "playwright.engine.config.ts";
+  for (const [dir, config] of PLAYWRIGHT_SUITES) {
+    const selected = specs.filter((file) => file.startsWith(dir));
+    if (!selected.length) continue;
     run(
       "playwright",
       "node_modules/@playwright/test/cli.js",
-      ["test", "-c", config, "--list", "--forbid-only"],
-      spec,
+      ["test", "-c", config, "--list", "--forbid-only", "--reporter=json"],
+      selected,
     );
   }
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
     ...new Set([
-      ...(spec ? [] : scripts),
+      ...scripts.filter((file) => !specs.includes(file)),
       ...files.flatMap(readers),
       ...deleted.flatMap(readers),
       ...guards,
@@ -388,9 +451,10 @@ export async function checkChanged(
     throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
   if (preview) {
     console.log("[check:changed] Preview only. No checks will run.");
-    run = (name, _script, options, spec) => {
-      const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
-      if (spec) args.push(spec);
+    run = (name, _script, options, specs = []) => {
+      const args = [...options, ...specs].map((arg) =>
+        /\s/.test(arg) ? JSON.stringify(arg) : arg,
+      );
       console.log([name, ...args].join(" "));
     };
   }
@@ -412,9 +476,8 @@ export async function checkChanged(
     return;
   }
   if (!fresh && tests) {
-    console.log(
-      `[check:changed] Rechecking ${tests.length} edited test files since the last pass.`,
-    );
+    const edited = tests.length === 1 ? tests[0] : `${tests.length} edited test files`;
+    console.log(`[check:changed] Rechecking ${edited} since the last pass.`);
     await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);

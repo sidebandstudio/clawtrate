@@ -1,8 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { checkChanged } from "../tools/check-changed.ts";
+import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -56,14 +64,21 @@ function repository() {
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
-    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, spec) => {
+    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, specs) => {
       calls[name] = options;
-      if (spec) calls.spec = [spec];
+      if (specs) (calls.spec ??= []).push(specs.join(", "));
       action?.();
     });
     return calls;
   };
-  return { cwd, put, run, git };
+  // A PR checkout is the merge of the submitted head into the current base.
+  const merge = (base: string) => {
+    const head = git("rev-parse", "HEAD").toString().trim();
+    git("checkout", "-q", "--detach", base);
+    git("-c", "user.name=Test", "-c", "user.email=test", "merge", "--no-ff", "-qm", "merge", head);
+    return { PR_HEAD: head, GITHUB_SHA: git("rev-parse", "HEAD").toString().trim() };
+  };
+  return { cwd, put, run, git, merge };
 }
 
 test("#2761: a test edit runs that test and the root typecheck, then reuses the pass until an input changes", async () => {
@@ -285,6 +300,60 @@ test("#2761: Playwright changes check the suites that load their config or timin
   expect(both.vitest?.filter((file) => file === "./test/playwright-shard.test.ts")).toHaveLength(1);
 });
 
+test("#4022: build configuration edits check fixture isolation and release settings", async () => {
+  const { put, run } = repository();
+  put("apps/desktop/vite.fixture.config.ts");
+  const fixture = await run();
+  expect(fixture.vitest).toContain("./apps/desktop/test/fixture-isolation.test.ts");
+  expect(fixture.vitest).not.toContain("./apps/desktop/test/release.test.ts");
+  put("apps/desktop/vite.web.config.ts");
+  put("apps/desktop/electron.vite.config.ts");
+  const { vitest } = await run();
+  expect(vitest?.filter((file) => file.endsWith("/fixture-isolation.test.ts"))).toHaveLength(1);
+  expect(vitest).toContain("./apps/desktop/test/release.test.ts");
+  expect(vitest).toContain("./apps/desktop/electron.vite.config.ts");
+});
+
+test("#4022: editing a child program checks its callers as well as imports", async () => {
+  const { put, run } = repository();
+  put("packages/agents/test/acp/fake-acp.mjs");
+  const child = await run();
+  expect(child.typecheck).toBeUndefined();
+  expect(child.vitest).toEqual([
+    "related",
+    "--run",
+    "--passWithNoTests",
+    "./packages/agents/test/acp/fake-acp.mjs",
+    "./packages/agents/test/acp/binding.test.ts",
+    "./packages/agents/test/acp/process.test.ts",
+  ]);
+  put("packages/engine/test/resume-child.ts");
+  put("apps/desktop/test/fixtures/throwing-host.ts");
+  const { vitest } = await run();
+  expect(vitest).toContain("./packages/engine/test/restart-resume.test.ts");
+  expect(vitest).toContain("./apps/desktop/test/web-host-cleanup.test.ts");
+  expect(vitest).not.toContain("./packages/engine/test/start.test.ts");
+});
+
+test("#4022: packaged scripts keep their readers and share one sandbox check", async () => {
+  const { put, run } = repository();
+  put("e2e-packaged/launch.spec.ts");
+  put("e2e-packaged/first-run/check.ts");
+  put("e2e-packaged/real-update/summary.ts");
+  const { vitest } = await run();
+  expect(vitest?.filter((file) => file === "./test/sandboxed-launches.test.ts")).toHaveLength(1);
+  expect(vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(vitest).toContain("./test/first-run.test.ts");
+  expect(vitest).toContain("./test/real-update-verdict.test.ts");
+  expect(vitest).not.toContain("./test/engine-real-update.test.ts");
+});
+
+test("#4022: a Simulator suite edit checks which iPhone jobs will run it", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  expect((await run()).vitest).toContain("./test/ios-jobs.test.ts");
+});
+
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
   const { put, run } = repository();
   put(".github/workflows/ci.yml");
@@ -427,8 +496,62 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(push).toMatch(/typecheck +skipped/);
 });
 
+test("#3992: a PR leaves changes already on main out of the plan and uses its actual base for the compiler cache", () => {
+  const { cwd, put, git, merge } = repository();
+  const old = git("rev-parse", "HEAD").toString().trim();
+  const commit = (file: string) => {
+    put(file);
+    git("add", file);
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "change");
+  };
+  commit("packages/ui/src/Composer.tsx");
+  const base = git("rev-parse", "HEAD").toString().trim();
+  git("checkout", "-q", "--detach", old);
+  commit("e2e-packaged/console-close.spec.ts");
+  const pr = merge(base);
+  const output = join(cwd, "output");
+  const plan = (env: typeof pr) => {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, [join(import.meta.dirname, "../.github/scripts/ci-plan.ts")], {
+      cwd,
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: old,
+        GITHUB_OUTPUT: output,
+        ...env,
+      },
+    });
+    return readFileSync(output, "utf8");
+  };
+  const selected = plan(pr);
+  expect(selected).toContain("windows=true\n");
+  expect(selected).toContain("visual=false\n");
+  expect(selected).toContain("e2e-engine=false\n");
+  expect(selected).toContain(`pr-base=${base}\n`);
+  const full = (values: string) => {
+    expect(values).toContain("visual=true\n");
+    expect(values).toContain("e2e-engine=true\n");
+    expect(values).toContain("engine=true\n");
+    expect(values).not.toContain("pr-base=");
+  };
+  full(plan({ ...pr, PR_HEAD: old }));
+  full(plan({ ...pr, GITHUB_SHA: old }));
+  git("checkout", "-q", "--detach", pr.PR_HEAD);
+  full(plan({ GITHUB_SHA: pr.PR_HEAD, PR_HEAD: old }));
+});
+
 test("#2761: the committed preview and CI see an untouched light record outside the sparse checkout", () => {
-  const { cwd, put, git } = repository();
+  checkLightRecord(false);
+});
+
+test("#2761: changing a dark record keeps its unchanged linked light counterpart in CI", () => {
+  checkLightRecord(true);
+});
+
+function checkLightRecord(linked: boolean) {
+  const { cwd, put, git, merge } = repository();
   const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
   const light = "visual/baselines/linux/first-light-phone.aria.yml";
   const commit = () => {
@@ -436,11 +559,13 @@ test("#2761: the committed preview and CI see an untouched light record outside 
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "record");
   };
   put(dark, "same");
-  put(light, "same");
+  if (linked) symlinkSync("first-dark-phone.aria.yml", join(cwd, light));
+  else put(light, "same");
   commit();
   const base = git("rev-parse", "HEAD").toString().trim();
   put(dark, "changed");
   commit();
+  const pr = merge(base);
   git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
   expect(existsSync(join(cwd, light))).toBe(false);
   const output = join(cwd, "outputs");
@@ -454,7 +579,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
         ...process.env,
         GITHUB_ACTIONS: "true",
         GITHUB_EVENT_NAME: "pull_request",
-        PR_BASE: base,
+        ...pr,
         GITHUB_OUTPUT: output,
       },
     },
@@ -470,19 +595,25 @@ test("#2761: the committed preview and CI see an untouched light record outside 
   const values = readFileSync(output, "utf8");
   expect(values).toContain("visual-light=\n");
   expect(values).toContain("unit-shards=[1]\n");
-});
+}
 
 for (const [event, ...files] of [
   ["pull_request", "e2e-engine/example.spec.ts"],
   ["merge_group", "visual/example.visual.spec.ts"],
+  ["pull_request", "e2e-packaged/launch.spec.ts"],
+  ["merge_group", "e2e-updates/updates.spec.ts"],
   ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
+  ["pull_request", "packages/core/test/steer-record.test.ts"],
+  ["merge_group", "apps/mobile/simulator/ios.test.ts"],
+  ["merge_group", "packages/core/test/one.test.ts", "apps/mobile/test/two.test.ts"],
 ] as const) {
   test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
-    const { cwd, put, git } = repository();
+    const { cwd, put, git, merge } = repository();
     const base = git("rev-parse", "HEAD").toString().trim();
     for (const file of files) put(file);
     git("add", ...files);
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
+    const pr = event === "pull_request" ? merge(base) : {};
     git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
     for (const file of files) expect(existsSync(join(cwd, file))).toBe(false);
 
@@ -495,7 +626,7 @@ for (const [event, ...files] of [
         ...process.env,
         GITHUB_ACTIONS: "true",
         GITHUB_EVENT_NAME: event,
-        PR_BASE: event === "pull_request" ? base : undefined,
+        ...pr,
         MERGE_GROUP_BASE: event === "merge_group" ? base : undefined,
         MERGE_GROUP_HEAD: event === "merge_group" ? "HEAD" : undefined,
         GITHUB_OUTPUT: output,
@@ -507,7 +638,7 @@ for (const [event, ...files] of [
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
     expect(requiredPlan(committed)).toBe(hosted);
-    const spec = files.length === 1 ? files[0] : "";
+    const spec = files.length === 1 && /^(visual|e2e-engine)\//.test(files[0]) ? files[0] : "";
     if (spec) expect(committed).toContain(`Browser checks: ${spec} only`);
     else expect(committed).not.toContain("Browser checks:");
     const values = readFileSync(output, "utf8");
@@ -516,7 +647,13 @@ for (const [event, ...files] of [
     expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
     expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
-    expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
+    if (files[0] === "apps/mobile/simulator/ios.test.ts") {
+      expect(values).toContain("tools/credits/test/credits.test.ts,test/ios-jobs.test.ts\n");
+    } else if (files[0].endsWith(".test.ts")) {
+      expect(values).toContain(
+        `tools/credits/test/credits.test.ts,${[...files].sort().join(",")}\n`,
+      );
+    } else expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
   });
 }
 
@@ -583,7 +720,7 @@ test("#3953: editing an engine spec checks its bot names against the other shard
   expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
 });
 
-test("#2761: a single browser edit collects that spec locally and still runs its unit checks", async () => {
+test("#2761: browser edits collect their specs locally and still run the checks that read them", async () => {
   for (const [file, config] of [
     ["visual/message.visual.spec.ts", "playwright.visual.config.ts"],
     ["e2e-engine/tasks.spec.ts", "playwright.engine.config.ts"],
@@ -592,7 +729,14 @@ test("#2761: a single browser edit collects that spec locally and still runs its
     put(file);
     const calls = await run();
     expect(calls.spec).toEqual([file]);
-    expect(calls.playwright).toEqual(["test", "-c", config, "--list", "--forbid-only"]);
+    expect(calls.playwright).toEqual([
+      "test",
+      "-c",
+      config,
+      "--list",
+      "--forbid-only",
+      "--reporter=json",
+    ]);
     expect(calls.typecheck).toEqual(["tsconfig.json"]);
     if (file.startsWith("visual/")) expect(calls.vitest).toBeUndefined();
     else
@@ -604,10 +748,68 @@ test("#2761: a single browser edit collects that spec locally and still runs its
     expect(await run()).toEqual({});
     put("visual/fixture.ts");
     const mixed = await run();
-    expect(mixed.playwright).toBeUndefined();
-    expect(mixed.vitest).toContain("./" + file);
+    expect(mixed.spec).toEqual([file]);
+    expect(mixed.vitest).toContain("./visual/fixture.ts");
+    expect(mixed.vitest).not.toContain("./" + file);
     expect(mixed.vitest?.[0]).toBe("related");
   }
+});
+
+test("#2761: edits to desktop launch and updater specs collect both suites and check the sandbox", async () => {
+  const { put, run } = repository();
+  const launch = "e2e-packaged/console-close.spec.ts";
+  const update = "e2e-updates/updates.spec.ts";
+  put(launch);
+  const first = await run();
+  expect(first.spec).toEqual([launch]);
+  expect(first.playwright).toContain("playwright.packaged.config.ts");
+  expect(first.vitest).toContain("./test/sandboxed-launches.test.ts");
+  put(update);
+  const both = await run();
+  expect(both.spec).toEqual([launch, update]);
+  expect(both.playwright).toContain("playwright.updates.config.ts");
+  expect(both.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  put(update, "edited");
+  expect((await run()).spec).toEqual([update]);
+});
+
+test("#2761: editing a browser spec after a pass leaves unchanged app tests alone", async () => {
+  const { put, run } = repository();
+  const app = "packages/sample/src/index.ts";
+  const visual = "visual/message.visual.spec.ts";
+  const engine = "e2e-engine/tasks.spec.ts";
+  put(app, "export const n = 1;");
+  put(visual);
+  put("visual/second.visual.spec.ts");
+  put(engine);
+  const full = await run();
+  expect(full.spec).toEqual([visual + ", visual/second.visual.spec.ts", engine]);
+  expect(full.vitest).toContain("./" + app);
+  put(visual, "updated");
+  const edit = await run();
+  expect(edit.spec).toEqual([visual]);
+  expect(edit.typecheck).toEqual(["tsconfig.json"]);
+  expect(edit.vitest).toBeUndefined();
+  put(engine, "updated");
+  const next = await run();
+  expect(next.spec).toEqual([engine]);
+  expect(next.vitest).toContain("./test/shared-engine-bots.test.ts");
+  expect(await run()).toEqual({});
+  expect(await run(["--fresh"])).toEqual(full);
+  put(app, "export const n = 2;");
+  expect(await run()).toEqual(full);
+});
+
+test("#2761: a populated spec cannot hide an empty spec or a collection error", () => {
+  const files = ["visual/first.spec.ts", "visual/nested/second.spec.ts"];
+  const suites = [{ file: "first.spec.ts" }, { file: "nested\\second.spec.ts" }];
+  const report = (entries = suites, errors: { message: string }[] = []) =>
+    JSON.stringify({ suites: entries, errors });
+  checkBrowserList(files, report());
+  expect(() => checkBrowserList(files, report(suites.slice(0, 1)))).toThrow(files[1]);
+  expect(() => checkBrowserList(files, report(suites, [{ message: "duplicate" }]))).toThrow(
+    "duplicate",
+  );
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

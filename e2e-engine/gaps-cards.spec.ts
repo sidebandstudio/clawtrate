@@ -895,6 +895,7 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
     host = await startEngineHost(record, staticDir);
     const port = Number(new URL(host.url).port);
     await seedBot(host.url, "Pochard");
+    await page.clock.install();
     await openMain(page, "Pochard", host.url);
     await send(page, "Say hello");
     await expect(said(page, HELLO)).toHaveCount(1);
@@ -939,7 +940,9 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
       { name: "clawtrate_access", value: token, url: new URL(host.url).origin },
     ]);
 
-    // Back by itself: nothing says the connection is lost or offline.
+    // A slow restart can leave the next automatic retry up to ten seconds
+    // away. Advance the page's clock once the new host can answer it.
+    await page.clock.fastForward(10_000);
     await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(0);
     await expect(page.getByTestId("status-strip")).toHaveCount(0);
     const composer = page.getByTestId("composer-input");

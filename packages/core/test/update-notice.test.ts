@@ -10,9 +10,6 @@ import {
   UPDATE_NOTICE_WRITTEN_WITHIN_MS,
   updateNoticeLine,
   updateNoticeRunId,
-  holdsUpdateNotice,
-  mainConversationKey,
-  mainToReadAgain,
   type UpdatedRun,
   type UpdateNoticeScope,
 } from "../src/update-notice.ts";
@@ -291,71 +288,5 @@ describe("F-590: the sidebar and unread", () => {
     expect(merged.items).toHaveLength(2);
     expect(seenThroughUpdateNotice(task(), T + 50, merged, SCOPE)).toBe(T + 50);
     expect(seenThroughUpdateNotice(task(), T + 1_000, merged, SCOPE)).toBe(T + 10_005);
-  });
-});
-
-describe("F-590: only in the main bot's main conversation", () => {
-  const OTHER = "agent:main:backup";
-  const PIP_MAIN = "agent:pip:main";
-  const state = {
-    bots: [
-      {
-        id: "main",
-        name: "Main",
-        emoji: null,
-        avatarUrl: null,
-        theme: null,
-        model: null,
-        isDefault: true,
-      },
-      {
-        id: "pip",
-        name: "Pip",
-        emoji: null,
-        avatarUrl: null,
-        theme: null,
-        model: null,
-        isDefault: false,
-      },
-    ],
-    tasksByBot: {
-      main: [task({ key: OTHER, isMain: false }), task({ isMain: true })],
-      pip: [task({ key: PIP_MAIN, botId: "pip", isMain: true })],
-    },
-    connection: { gatewayId: GATEWAY },
-  } as unknown as Parameters<typeof mainToReadAgain>[0];
-
-  it("F-590: the main conversation is the default bot's main task", () => {
-    expect(mainConversationKey(state)).toBe(MAIN);
-    expect(
-      mainConversationKey({ ...state, tasksByBot: { pip: state.tasksByBot.pip! } }),
-    ).toBeNull();
-  });
-
-  it("F-590: a known run's notice in another conversation, or in another bot's main one, is the bot's message: no line or unread change", () => {
-    // A bot that read a succeeded run's id (its key is in the main conversation's history) copies
-    // a send with that key into another conversation.
-    for (const key of [OTHER, PIP_MAIN]) {
-      expect(lineOf([notice()], SCOPE, key), key).toEqual([null]);
-      const elsewhere = task({ key });
-      const history = { ...HISTORY, sessionKey: key } as Transcript;
-      expect(seenThroughUpdateNotice(elsewhere, T + 5, history, SCOPE), key).toBe(T + 5);
-    }
-    // With no main conversation listed, none.
-    expect(lineOf([notice()], { ...SCOPE, mainKey: null })).toEqual([null]);
-  });
-
-  it("F-590: a read again finds the notice only when the history holds a row naming that run", () => {
-    expect(holdsUpdateNotice(HISTORY, RUN)).toBe(true);
-    expect(holdsUpdateNotice(HISTORY, UNKNOWN_RUN)).toBe(false);
-    expect(holdsUpdateNotice(transcriptOf([reply("Hello.")]), RUN)).toBe(false);
-    expect(holdsUpdateNotice(undefined, RUN)).toBe(false);
-  });
-
-  it("F-590: after Updated, the main conversation is read again only while that gateway is connected and the conversation is followed", () => {
-    const tracked = (key: string) => key === MAIN;
-    expect(mainToReadAgain(state, GATEWAY, tracked)).toBe(MAIN);
-    expect(mainToReadAgain(state, "gw-b", tracked)).toBeNull();
-    expect(mainToReadAgain(state, GATEWAY, () => false)).toBeNull();
   });
 });

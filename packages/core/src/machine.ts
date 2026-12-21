@@ -8,38 +8,9 @@
 
 import { callFromStep } from "./action-feed.ts";
 import { screenControlRefusal } from "./actions.ts";
-import { readCommandPlace, readNodes, type CommandPlace } from "./machines.ts";
-import { asRecord } from "./mapping.ts";
+import { type CommandPlace } from "./machines.ts";
 import type { Run, Step } from "./runs.ts";
 import type { Transcript } from "./types.ts";
-
-// Evidence in the task ----------------------------------------------------------------------
-
-/** The latest exec approval request in the task: a proposed target, not where anything ran. */
-export type ApprovalTarget = {
-  host: string | null;
-  nodeId: string | null;
-  requestedAt: number | null;
-  status: "pending" | "allowed" | "denied" | "expired" | "cancelled" | "closed";
-};
-
-export function approvalTarget(transcript: Pick<Transcript, "approvals">): ApprovalTarget | null {
-  let latest: ApprovalTarget | null = null;
-  let at = -Infinity;
-  for (const card of transcript.approvals) {
-    if (card.kind !== "exec" || !card.exec) continue;
-    const when = card.createdAt ?? 0;
-    if (when < at) continue;
-    at = when;
-    latest = {
-      host: card.exec.host,
-      nodeId: card.exec.nodeId,
-      requestedAt: card.createdAt,
-      status: card.status,
-    };
-  }
-  return latest;
-}
 
 const isCommand = (step: Step) =>
   step.toolName === "exec" || step.toolName === "bash" || step.commandBearing === true;
@@ -184,10 +155,6 @@ export function screenControlRefusalOf(
   return newest ? screenControlRefusal(callFromStep(newest.step, newest.run)) : null;
 }
 
-export function screenControlRefused(transcript: Pick<Transcript, "runs"> | undefined): boolean {
-  return screenControlRefusalOf(transcript) !== null;
-}
-
 // The gateway's records, read now ----------------------------------------------------------
 
 export type NodeStats = {
@@ -232,118 +199,3 @@ export type MachineFacts = {
   desktop: { available: boolean; error: string | null } | null;
   readAt: number;
 };
-
-const num = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
-const text = (value: unknown, max = 256): string | null =>
-  typeof value === "string" && value.length > 0 ? value.slice(0, max) : null;
-
-export function nodeRecord(raw: unknown): NodeRecord | null {
-  const r = asRecord(raw);
-  const nodeId = text(r?.nodeId) ?? text(r?.id);
-  if (!r || !nodeId) return null;
-  const s = asRecord(r.hostStats);
-  return {
-    nodeId,
-    name: text(r.displayName) ?? text(r.name),
-    connected: r.connected === true,
-    lastSeenAtMs: num(r.lastSeenAtMs),
-    lastSeenReason: text(r.lastSeenReason),
-    stats: s
-      ? {
-          cpuCount: num(s.cpuCount),
-          loadAverage: Array.isArray(s.loadAverage) ? num(s.loadAverage[0]) : num(s.loadAverage),
-          memoryTotalBytes: num(s.memoryTotalBytes),
-          memoryFreeBytes: num(s.memoryFreeBytes),
-          diskTotalBytes: num(s.diskTotalBytes),
-          diskAvailableBytes: num(s.diskAvailableBytes),
-          updatedAtMs: num(s.updatedAtMs),
-        }
-      : null,
-  };
-}
-
-const errorMessage = (error: unknown): unknown =>
-  error instanceof Error ? error.message : typeof error === "string" ? error : null;
-
-/**
- * Read where the bot's commands are set to run, the records of the nodes the
- * setting and the task's evidence name, and the gateway's own desktop. All
- * `operator.read`. A read that fails leaves its part null: never "not connected".
- * `probe` ("Prepare it again") asks the gateway to prepare its desktop in the same one
- * `computer.status`, and that answer is the one kept: after a failed prepare the gateway
- * retires the desktop, and a read after it would no longer carry the reason.
- * `scrub` takes the connection's credentials out of the desktop's reason, whole, before it is
- * cut to length: a credential the cut split would no longer match.
- */
-export async function readMachine(
-  request: (method: string, params: unknown) => Promise<unknown>,
-  botId: string,
-  named: string[],
-  now: number,
-  probe = false,
-  scrub: (text: string) => string = (text) => text,
-): Promise<MachineFacts> {
-  const reason = (value: unknown) => text(typeof value === "string" ? scrub(value) : value, 512);
-  // A prepare goes first, on its own: what it answers is the desktop's state.
-  const prepared = probe
-    ? (await Promise.allSettled([request("computer.status", { probe: true })]))[0]
-    : null;
-  const [config, nodes, passive] = await Promise.allSettled([
-    request("config.get", {}),
-    request("node.list", {}),
-    prepared ? null : request("computer.status", { probe: false }),
-  ]);
-  const desktop = prepared ?? passive;
-  let setting: MachineFacts["setting"] = null;
-  const sharedWith: Record<string, string[]> = {};
-  if (config.status === "fulfilled") {
-    const root = asRecord(asRecord(config.value)?.config) ?? {};
-    const machines = nodes.status === "fulfilled" ? readNodes(nodes.value).nodes : [];
-    setting = readCommandPlace(root, botId, machines);
-    // Other bots whose stored setting names the same node: a setting, not where they ran.
-    const entries = asRecord(asRecord(root.agents)?.entries) ?? {};
-    for (const id of Object.keys(entries).slice(0, 64)) {
-      if (id === botId) continue;
-      const place = readCommandPlace(root, id, machines);
-      if (place.host === "node" && place.nodeSelector)
-        (sharedWith[place.nodeSelector] ??= []).push(id);
-    }
-  }
-  const wanted = new Set(named.filter(Boolean));
-  if (setting?.nodeSelector) wanted.add(setting.nodeSelector);
-  const records: MachineFacts["nodes"] = {};
-  const listed =
-    nodes.status === "fulfilled"
-      ? (Array.isArray(asRecord(nodes.value)?.nodes)
-          ? (asRecord(nodes.value)!.nodes as unknown[])
-          : []
-        )
-          .map(nodeRecord)
-          .filter((each): each is NodeRecord => each !== null)
-      : null;
-  // By id first: a name only when no node has that id and exactly one node has that name.
-  const byName = (id: string) => {
-    const matches = listed!.filter((n) => n.name === id);
-    return matches.length === 1 ? matches[0] : undefined;
-  };
-  for (const id of [...wanted].slice(0, 8)) {
-    records[id] = listed
-      ? (listed.find((n) => n.nodeId === id) ?? byName(id) ?? "not-listed")
-      : "unknown";
-  }
-  const d = desktop.status === "fulfilled" ? asRecord(desktop.value) : null;
-  return {
-    setting,
-    nodes: records,
-    sharedWith,
-    desktop:
-      d?.configured === true
-        ? { available: d.available === true, error: reason(d.error) }
-        : // A prepare the gateway refused, or that never answered, is a prepare that failed.
-          desktop.status === "rejected" && probe
-          ? { available: false, error: reason(errorMessage(desktop.reason)) }
-          : null,
-    readAt: now,
-  };
-}
