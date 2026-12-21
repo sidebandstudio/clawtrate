@@ -1081,6 +1081,7 @@ describe("what the skipped jobs run", () => {
     );
     const shared = inside(NO_E2E_ENGINE_PATHS, e2eEngine);
     expect(shared.sort()).toEqual([...E2E_ENGINE_SHARED_PATHS].sort());
+    expect(inside(MOBILE_PATHS, e2eEngine)).toEqual([]);
     for (const file of shared) expect(pr([file])["e2e-engine"], file).toBe(true);
   });
 
@@ -1318,6 +1319,21 @@ describe("ci.yml", () => {
         .sort(),
     );
     expect(check.steps.at(-1)!.run).toBe("node .github/scripts/ci-plan.ts verdict");
+  });
+
+  it("#2761: browser jobs install the desktop and fixture tools without the iPhone toolchain", () => {
+    const installs = (job: string) =>
+      workflow.jobs[job]!.steps.map((step) => step.run).filter((run) =>
+        run?.startsWith("pnpm install"),
+      );
+    for (const job of ["e2e-engine", "visual-linux"]) {
+      expect(installs(job), job).toEqual([
+        "pnpm install --filter . --filter '@clawtrate/desktop...' --filter '@clawtrate/brand...' --frozen-lockfile",
+      ]);
+    }
+    for (const job of ["typecheck", "test"]) {
+      expect(installs(job), job).toEqual(["pnpm install --frozen-lockfile"]);
+    }
   });
 
   it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
