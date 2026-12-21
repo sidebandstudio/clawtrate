@@ -775,6 +775,10 @@ A waiting task's row in the shell carries `asking`: the open request its `waitin
 
 `work.counts` (read scope) counts the runs (turns that started, none brought over by an import) since `since`, an engine time, from the record: one row for each bot, routine and source that had any, with `runs`. A run's source is the message it answered: `routine` (a routine's), `bot` (another bot's, `from_bot`), `person` (sent from an app, `by_client`), else `other`. A client sums the rows for each grouping. The counts say nothing of a provider's limits, which only the subscription's `limits` carry.
 
+### Get help
+
+`help.check` (read scope, `help.ts`) tells why a bot may not answer, from what the engine already holds: it starts, signs in or asks nothing, and opens nothing inside a program's home. With no payload it answers `{ agents }`, each program as last looked at (`state`, `version` when the look learned one, and the program's own `signInCommand`). With `botId` it answers that bot's program alone, its state its subscription's own sign-in, and `bot`: whether its folder is missing and its subscription's `homeChanged` and `out`, or null when that subscription is gone. With `turnId` too, a run of that bot's, it adds the run's `status`, `failureKind` and `resetsAt`. A client puts each fact in words of its own.
+
 ### Linked tasks
 
 `message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.
