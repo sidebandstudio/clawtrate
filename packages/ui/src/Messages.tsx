@@ -36,7 +36,7 @@ import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
-import { FoundNote, useFoundAt, useTermMarks } from "./search/found.tsx";
+import { useFoundAt, useTermMarks } from "./search/found.tsx";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
@@ -168,7 +168,6 @@ export const MessageUnit = memo(function MessageUnit({
       }}
     >
       {children}
-      {found && <FoundNote found={found} user={message.role === "user"} />}
       <Reactions message={message} inside={inside} />
       <RepliesLink message={message} inside={inside} />
       <MessageActions message={message} unitRef={ref} inside={inside} />

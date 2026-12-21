@@ -1,7 +1,7 @@
 // A message opened from search, while it is the one shown (search.md): marked where it is in its
 // conversation until dismissed, with a line above the composer that goes back to the results or
-// to where the reader was, and, at the message, a newer one in the same chat that has the same
-// words. Nothing here touches the draft.
+// to where the reader was, and the words searched for marked in it. Nothing here touches the
+// draft.
 
 import { createContext, useContext, useLayoutEffect, type RefObject } from "react";
 import { findRanges } from "../Find.tsx";
@@ -18,27 +18,13 @@ const HighlightClass = (
 ).Highlight;
 
 /**
- * Where the term is in a message's own words, as search folds case and accents: its bubbles only,
- * never the note under it. Drawn over the text, so selecting, copying and the reading line are as
+ * Where the term is in a message's own words, as search folds case and accents: its bubbles only.
+ * Drawn over the text, so selecting, copying and the reading line are as
  * they were.
  */
 export function termRanges(unit: Element, term: string): Range[] {
   const match = wordsMatcher(term);
   return [...unit.querySelectorAll(".bubble")].flatMap((bubble) => findRanges(bubble, term, match));
-}
-
-/**
- * The newest message drawn after `messageId` whose drawn words hold the term, as the marks find it
- * (`termRanges`): words only in a link's address, or anywhere not drawn, don't count. Null when
- * none does, or the message found isn't drawn.
- */
-export function newerMentionIn(scroller: Element, messageId: string, term: string): string | null {
-  const units = [...scroller.querySelectorAll<HTMLElement>(".msg-unit[data-message]")];
-  const at = units.findIndex((unit) => unit.dataset.message === messageId);
-  if (at < 0) return null;
-  for (let index = units.length - 1; index > at; index -= 1)
-    if (termRanges(units[index]!, term).length > 0) return units[index]!.dataset.message ?? null;
-  return null;
 }
 
 /** The term marked in the message found while it is: gone with the mark. */
@@ -57,9 +43,6 @@ export const FOUND_WORDS = {
   results: "Back to results",
   back: "Back to where you were",
   dismiss: "Dismiss",
-  newer: (term: string) => `There's a newer message about “${term}” below.`,
-  showNewer: "Show it",
-  showingNewer: "Showing the newer message",
 } as const;
 
 export type Found = {
@@ -67,31 +50,15 @@ export type Found = {
   messageId: string;
   /** The words searched for, trimmed. */
   term: string;
-  /** A newer message in the same chat with those words (`newerMentionIn`), if there is one. */
-  newer: string | null;
-  showNewer: () => void;
 };
 
 /** The message found in the conversation shown, or null. */
 export const FoundContext = createContext<Found | null>(null);
 
-/** Whether the message `messageId` is the one found, and what to say at it. */
+/** Whether the message `messageId` is the one found, and the words to mark in it. */
 export function useFoundAt(messageId: string | undefined): Found | null {
   const found = useContext(FoundContext);
   return found !== null && messageId !== undefined && found.messageId === messageId ? found : null;
-}
-
-/** Under the message found: the newer message with the same words, and the way to it. */
-export function FoundNote({ found, user }: { found: Found; user: boolean }) {
-  if (found.newer === null) return null;
-  return (
-    <p className="found-note" data-side={user ? "user" : undefined} data-testid="found-note">
-      <span>{FOUND_WORDS.newer(found.term)}</span>
-      <button type="button" className="button" data-size="sm" onClick={found.showNewer}>
-        {FOUND_WORDS.showNewer}
-      </button>
-    </p>
-  );
 }
 
 /** Above the composer while a message from search is shown: back to the results, or to before. */

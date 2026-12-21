@@ -350,20 +350,6 @@
   background-color: color-mix(in srgb, currentColor 22%, transparent);
 }
 
-/* Under it: a newer message in the same chat with the same words, and the way to it. */
-.found-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin: 8px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-.found-note[data-side="user"] {
-  justify-content: flex-end;
-}
-
 /* The search line's term: one line, cut with "…" at a narrow width. */
 .found-line .found-line-words {
   white-space: nowrap;

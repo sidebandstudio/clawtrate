@@ -136,7 +136,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { FoundLine, FOUND_WORDS, newerMentionIn, termRanges, type Found } from "./search/found.tsx";
+import { FoundLine, termRanges, type Found } from "./search/found.tsx";
 import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -1558,44 +1558,12 @@ export function Shell({
     } else if (landed.shown) setLanded(null);
   }, [landed, taskKey]);
   const foundHere = landed !== null && landed.key === taskKey ? landed : null;
-  const foundTranscript = foundHere ? state.transcripts[foundHere.key] : undefined;
-  // A newer message with the words, as the chat draws them (`newerMentionIn`): read once the
-  // message found is drawn, and again as messages come, never on each word of a reply.
-  const [newer, setNewer] = useState<string | null>(null);
   const foundId = foundHere?.messageId ?? null;
   const foundTerm = foundHere?.term ?? null;
-  const foundItems = foundTranscript?.status === "ready" ? foundTranscript.items.length : -1;
-  const revealing = reveal !== null;
-  useEffect(() => {
-    if (foundId === null || foundTerm === null || foundItems < 0 || revealing) {
-      setNewer(null);
-      return;
-    }
-    const frame = requestAnimationFrame(() => {
-      const scroller = mainRef.current?.querySelector(".transcript");
-      setNewer(scroller ? newerMentionIn(scroller, foundId, foundTerm) : null);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [foundId, foundTerm, foundItems, revealing]);
-  const showNewer = useCallback(() => {
-    if (!foundHere || newer === null) return;
-    setLanded({ ...foundHere, messageId: newer });
-    setReveal({
-      key: foundHere.key,
-      messageId: newer,
-      said: FOUND_WORDS.showingNewer,
-      term: foundHere.term,
-    });
-  }, [foundHere, newer]);
   const foundAt = useMemo(
     (): Found | null =>
-      foundHere && {
-        messageId: foundHere.messageId,
-        term: foundHere.term,
-        newer,
-        showNewer,
-      },
-    [foundHere, newer, showNewer],
+      foundId === null || foundTerm === null ? null : { messageId: foundId, term: foundTerm },
+    [foundId, foundTerm],
   );
   /** The chat whose composer takes focus once it shows: where "Back to where you were" went. */
   const composerFor = useRef<string | null>(null);

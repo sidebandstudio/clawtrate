@@ -153,12 +153,6 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
-  // "Link this backwards: <word>": a reply that holds <word>, the right way round, only in a link's
-  // address, so neither message shows it.
-  if (text.startsWith("Link this backwards: ")) {
-    const word = [...text.slice("Link this backwards: ".length)].reverse().join("");
-    return [{ type: "say", pieces: [`[The list](https://example.com/notes/${word})`] }];
-  }
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;

@@ -1,15 +1,14 @@
 // Search lands on the right line and brings the reader back (#3852), on an engine of this file's
 // own with one bot: a chat with an older and a newer message holding the same word, a long answer
 // after each, and a draft typed before searching. The exact message comes first; the older one is
-// landed on, marked with room above and below it, with the newer one named under it; Search opens
-// again with the word typed; and Back to where you were returns to the chat, its reading place and
+// landed on, marked with room above and below it, its word marked in it; Search opens again with
+// the word typed; and Back to where you were returns to the chat, its reading place and
 // its draft, character for character. Dismissing a result changes nothing in the draft. With
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the results, the message landed on and the way back
 // are also saved there as pictures: at 1440 wide and at phone width, dark and then light. A message
 // taller than the chat is landed on where the word is first marked, the marks go with the Found
-// line, and a message written in Markdown reads as plain text in its result row. A newer message
-// holding the word only in a link's address is not named; a place just above the end comes back
-// as it was; and each Found line's Back to results opens Search with its own word.
+// line; a place just above the end comes back as it was; and each Found line's Back to results
+// opens Search with its own word.
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { startScriptEngine, type ScriptEngine } from "./script-engine.ts";
@@ -19,8 +18,6 @@ import { seedBot, seedTask } from "./seed.ts";
 const TERM = `beacon${randomBytes(3).toString("hex")}`;
 const OLDER = `Name the garden list ${TERM}`;
 const NEWER = `${TERM} now starts at nine`;
-/** Asks for a reply holding the word only in a link's address (script-engine.ts). */
-const LINKED = `Link this backwards: ${[...TERM].reverse().join("")}`;
 /** A word only in the Notes task's one message. */
 const OTHER = `wren${randomBytes(3).toString("hex")}`;
 const OTHER_SAID = `The ${OTHER} lives in the notes`;
@@ -32,10 +29,6 @@ const TALL = `heron${randomBytes(3).toString("hex")}`;
 const TALL_SAID = Array.from({ length: 60 }, (_, n) =>
   n === 44 ? `Row 45: the ${TALL} goes in the blue box.` : `Row ${n + 1} of the packing list.`,
 ).join("\n");
-/** A message in Markdown, and its row's words as plain text. */
-const MD = `otter${randomBytes(3).toString("hex")}`;
-const MD_SAID = `### Notes for ${MD}: **two** \`steps\` and [a link](https://example.com)`;
-const MD_PLAIN = `Notes for ${MD}: two steps and a link`;
 const HELLO = "Hello from the scripted bot.";
 /** A draft with what an edit could lose: spaces at its end, a second line and a character in two parts. */
 const DRAFT = "Water the ferns — twice?  \nThen the 🌙 list  ";
@@ -65,7 +58,7 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const unit = (page: Page, text: string) =>
   page.locator(".transcript .msg-unit").filter({ hasText: text });
 const foundLine = (page: Page) => page.getByTestId("found-line");
-/** A message's row, by its words: the chat is named by its first message, which holds the word too. */
+/** A message's row, by the words it ends with. */
 const row = (page: Page, text: string) =>
   palette(page)
     .getByTestId("search-group-messages")
@@ -184,12 +177,8 @@ test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
   await say(page, OLDER, () => expect(hellos).toHaveCount(1));
   await say(page, "Give me the long answer", () => expect(ends).toHaveCount(1));
   await say(page, NEWER, () => expect(hellos).toHaveCount(2));
-  await say(page, LINKED, () =>
-    expect(transcript(page).getByText("The list", { exact: true })).toHaveCount(1),
-  );
   await say(page, MOON_SAID, () => expect(hellos).toHaveCount(3));
   await say(page, TALL_SAID, () => expect(hellos).toHaveCount(4));
-  await say(page, MD_SAID, () => expect(hellos).toHaveCount(5));
   await say(page, "Give me the long answer again", () => expect(ends).toHaveCount(2));
   await page
     .getByRole("list", { name: "Pip's tasks" })
@@ -199,7 +188,7 @@ test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
   await say(page, OTHER_SAID, () => expect(hellos).toHaveCount(1));
 });
 
-test("#3852: an older result is landed on with room around it, names the newer one, and Back returns to the place and the draft", async ({
+test("#3852: an older result is landed on with room around it, its word marked, and Back returns to the place and the draft", async ({
   page,
 }) => {
   await openChat(page, "Main");
@@ -221,15 +210,13 @@ test("#3852: an older result is landed on with room around it, names the newer o
   await expect(row(page, MOON_SAID)).toHaveAttribute("aria-selected", "true");
   await field(page).press("Escape");
 
-  // The chat named by the first message holds the word too, and comes first; under it, the two
-  // messages with the word, newest first, then the reply that holds it only in a link.
+  // The two messages with the word, newest first.
   await search(page, TERM);
-  await expect(groups.first()).toHaveAttribute("data-testid", "search-group-tasks");
+  await expect(groups.first()).toHaveAttribute("data-testid", "search-group-messages");
   const rows = palette(page).getByTestId("search-group-messages").getByRole("option");
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(2);
   await expect(rows.first()).toHaveAccessibleName(new RegExp(`: ${NEWER}$`));
   await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`: ${OLDER}$`));
-  await expect(rows.nth(2)).toHaveAccessibleName(/: The list$/);
   await picture(page, "search-results");
 
   // The older one, landed on and marked, with room above and below it.
@@ -241,20 +228,10 @@ test("#3852: an older result is landed on with room around it, names the newer o
   expect(room.above).toBeGreaterThanOrEqual(48);
   expect(room.below).toBeGreaterThanOrEqual(48);
   await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
-  // The newer message with the same words, named at the one found.
-  const note = older.getByTestId("found-note");
-  await expect(note).toContainText(`There's a newer message about “${TERM}” below.`);
+  // Its word marked in it, once.
+  await expect.poll(async () => (await firstMark(page))?.count).toBe(1);
   await expect(composer(page)).toHaveValue(DRAFT);
   await picture(page, "search-landed");
-
-  // Shown, it is the one marked, and the older one is no longer: the newest message the word shows
-  // in, not the later reply that holds it only in a link's address.
-  await note.getByRole("button", { name: "Show it" }).click();
-  const newer = unit(page, NEWER);
-  await expect(newer).toHaveAttribute("data-found", "");
-  await expect(newer).toBeInViewport();
-  await expect(older).not.toHaveAttribute("data-found");
-  await expect(newer.getByTestId("found-note")).toHaveCount(0);
 
   // Search opens again with the word as it was typed, selected; closing it leaves the mark.
   await foundLine(page).getByRole("button", { name: "Back to results" }).click();
@@ -266,7 +243,7 @@ test("#3852: an older result is landed on with room around it, names the newer o
   ).toBe(TERM.length);
   await field(page).press("Escape");
   await expect(palette(page)).toHaveCount(0);
-  await expect(newer).toHaveAttribute("data-found", "");
+  await expect(older).toHaveAttribute("data-found", "");
 
   // Back: the place read before searching, and the draft, character for character.
   await foundLine(page).getByRole("button", { name: "Back to where you were" }).click();
@@ -315,9 +292,6 @@ test("#3852: at phone width, a result in another chat, then back to the draft ty
   const room = await roomAround(page);
   expect(room.above).toBeGreaterThanOrEqual(48);
   expect(room.below).toBeGreaterThanOrEqual(48);
-  await expect(older.getByTestId("found-note")).toContainText(
-    `There's a newer message about “${TERM}” below.`,
-  );
   await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
   // The main chat's own draft, untouched.
   await expect(composer(page)).toHaveValue(DRAFT);
@@ -342,16 +316,10 @@ test("#3852: at phone width, a result in another chat, then back to the draft ty
   await expect(composer(page)).toHaveValue(DRAFT);
 });
 
-test("#3852: a tall message is landed on at its first mark, the marks go with the Found line, and a Markdown message's row reads as plain text", async ({
+test("#3852: a tall message is landed on at its first mark, and the marks go with the Found line", async ({
   page,
 }) => {
   await openChat(page, "Main");
-  await search(page, MD);
-  await expect(row(page, MD_PLAIN)).toHaveCount(1);
-  await expect(row(page, MD_PLAIN).locator(".s-second")).toHaveText(MD_PLAIN);
-  await picture(page, "search-results-markdown");
-  await field(page).press("Escape");
-
   await search(page, TALL);
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);

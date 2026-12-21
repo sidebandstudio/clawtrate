@@ -1,7 +1,6 @@
 // A message opened from search, against approved records, at 1440 and at phone width, dark and
 // light (#3852): the results with the exact matches first, then the older message landed on,
-// marked, with the search line above the composer and the newer message with the same words named
-// under it, the words marked in it; and at phone width, a message taller than the chat landed on
+// marked, with the search line above the composer and the words marked in it; and at phone width, a message taller than the chat landed on
 // where the words are first marked. The fixture's messages are made up
 // (apps/desktop/src/fixture/search.ts); the way back to the draft is checked against a real engine
 // in e2e-engine/search-return.spec.ts.
@@ -44,7 +43,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page).toHaveScreenshot(`search-found-results-${theme}-${size.name}.png`);
       });
 
-      test("#3852: an older message landed on, marked, with the newer one named under it", async ({
+      test("#3852: an older message landed on, marked, its words marked in it", async ({
         page,
       }) => {
         await results(page, theme);
@@ -53,9 +52,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const unit = page.locator(".transcript .msg-unit[data-found]");
         await expect(unit).toContainText(OLDER);
         await expect(unit).toBeInViewport();
-        await expect(unit.getByTestId("found-note")).toHaveText(
-          `There's a newer message about “${TERM}” below.Show it`,
-        );
         await expect(page.getByTestId("found-line")).toContainText(`Found “${TERM}”`);
         await settle(page);
         await expect(page).toHaveScreenshot(`search-found-target-${theme}-${size.name}.png`);

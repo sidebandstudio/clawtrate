@@ -47,9 +47,6 @@
         - listitem: Clearing the transcode cache is safe and frees the most. Its files are regenerated on demand.
         - listitem: Pruning unused images is also safe, but the next update will download them again.
       - paragraph: Should I clear the transcode cache? I will move it aside first so it can be restored.
-    - paragraph:
-      - text: There's a newer message about “transcode cache” below.
-      - button "Show it"
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - group: 2 actions

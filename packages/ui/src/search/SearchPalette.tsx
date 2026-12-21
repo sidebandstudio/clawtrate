@@ -77,7 +77,7 @@ import {
   SAY_AFTER_MS,
   SEARCH_WORDS,
   searchStatus,
-  plainSnippet,
+  snippetText,
   taskRowName,
   unheldLine,
   withDeadline,
@@ -1159,8 +1159,7 @@ export function SearchPalette({
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
         const who = messageSender(hitSender(hit), botName(hit.botId));
-        // Plain text near the match, read as the row and as its name.
-        const snippet = plainSnippet(hit.snippet, query);
+        const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,

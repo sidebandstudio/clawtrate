@@ -33,6 +33,17 @@
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, planning": Pip planning
+          - list "Pip's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Plan the week"
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+            - listitem:
+              - button "Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
@@ -90,9 +101,6 @@
         - listitem: Clearing the transcode cache is safe and frees the most. Its files are regenerated on demand.
         - listitem: Pruning unused images is also safe, but the next update will download them again.
       - paragraph: Should I clear the transcode cache? I will move it aside first so it can be restored.
-    - paragraph:
-      - text: There's a newer message about “transcode cache” below.
-      - button "Show it"
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - group: 2 actions
