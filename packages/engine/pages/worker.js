@@ -463,19 +463,24 @@ const kindOf = (type) =>
 // What a page keeps in sessionStorage lasts until the page restarts. What it keeps in localStorage
 // is what the person set on this one result: it starts with what the host gave back, and each
 // change goes to the host, which gives it back whenever the page starts again in any view. It
-// holds at most MAX_KEPT characters, keys and values together, as does sessionStorage. Nothing is
-// written anywhere else.
-const MAX_KEPT = 32 * 1024;
-const charsOf = (map) => {
-  let count = 0;
-  for (const [key, value] of map) count += key.length + value.length;
-  return count;
-};
-const storage = (kept = new Map(), changed = () => {}) => {
+// holds at most MAX_KEPT_BYTES of UTF-8, keys and values together, in at most MAX_KEPT_KEYS keys:
+// a write past either throws, as a browser's does, and changes nothing. Nothing is written
+// anywhere else.
+const MAX_KEPT_BYTES = 32 * 1024;
+const MAX_KEPT_KEYS = 1000;
+const encoder = new TextEncoder();
+const bytesOf = (key, value) =>
+  value === undefined ? 0 : encoder.encode(key).length + encoder.encode(value).length;
+const storage = (kept = new Map(), changed = () => {}, limited = false) => {
+  let bytes = 0;
+  for (const [key, value] of kept) bytes += bytesOf(key, value);
   const write = (key, value) => {
-    const next = new Map(kept).set(key, value);
-    if (charsOf(next) > MAX_KEPT)
-      throw new DOMException("The page's storage is full.", "QuotaExceededError");
+    if (limited) {
+      const next = bytes - bytesOf(key, kept.get(key)) + bytesOf(key, value);
+      if (next > MAX_KEPT_BYTES || (!kept.has(key) && kept.size >= MAX_KEPT_KEYS))
+        throw new DOMException("The page's storage is full.", "QuotaExceededError");
+      bytes = next;
+    }
     kept.set(key, value);
     changed();
   };
@@ -487,11 +492,14 @@ const storage = (kept = new Map(), changed = () => {}) => {
       if (kept.get(name) !== text) write(name, text);
     },
     removeItem: (key) => {
-      if (kept.delete(String(key))) changed();
+      const name = String(key);
+      bytes -= bytesOf(name, kept.get(name));
+      if (kept.delete(name)) changed();
     },
     clear: () => {
       if (!kept.size) return;
       kept.clear();
+      bytes = 0;
       changed();
     },
     key: (at) => Array.from(kept.keys())[at] ?? null,
@@ -508,14 +516,18 @@ Object.assign(env, {
   KeyboardEvent,
   InputEvent,
   FocusEvent,
-  localStorage: storage(given, () => {
-    if (keeping) return;
-    keeping = true;
-    queueMicrotask(() => {
-      keeping = false;
-      send({ kept: Array.from(given) });
-    });
-  }),
+  localStorage: storage(
+    given,
+    () => {
+      if (keeping) return;
+      keeping = true;
+      queueMicrotask(() => {
+        keeping = false;
+        send({ kept: Array.from(given) });
+      });
+    },
+    true,
+  ),
   sessionStorage: storage(),
   // No dialog can open from here. The text goes to the log, and a question is declined.
   alert: (text) => console.log("alert: " + text),

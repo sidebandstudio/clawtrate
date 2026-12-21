@@ -1,28 +1,28 @@
 // What a person set on an interactive page, kept per result: the page's localStorage, which its
 // worker reports after each change (packages/engine/pages/worker.js). The page is given its own
 // result's values back each time it starts, so a switch turned on stays on when the page is
-// expanded, closed, scrolled away, met again after another conversation, or drawn again after a
-// reload of the app. Another result, even one from the same source, starts with none. A page
-// never names the result it writes to or reads: the host does.
+// expanded, closed, scrolled away or met again after another conversation. Another result, even
+// one from the same source, starts with none. A page never names the result it writes to or
+// reads: the host does.
 //
-// They are kept for the app's window: in memory, and in the window's session storage so a reload
-// finds them. Quitting the app, or a new window, starts every page over.
+// They are kept in this window's memory only. A reload of the app, quitting it or a new window
+// starts every page over.
 
-/** The most a page keeps, keys and values together, as its worker allows. */
+/** The most a page keeps, keys and values together; its worker counts it in UTF-8 bytes. */
 export const MAX_PAGE_VALUE_CHARS = 32 * 1024;
-/** The most results whose values are kept; the one set longest ago goes first. */
+/** The most keys a page keeps, as its worker allows. */
+export const MAX_PAGE_VALUE_KEYS = 1000;
+/** The most results whose values are kept; the one used longest ago goes first. */
 export const MAX_PAGE_RESULTS = 64;
-/** Where the window's session storage holds them. */
-const SESSION_KEY = "clawtrate.page-values";
 
 export type PageValues = [string, string][];
 
 /** One result's name in the store: its conversation and its file. */
 export const pageResult = (taskKey: string, artifactId: string) => taskKey + "\n" + artifactId;
 
-/** Pairs of text within the limit, or null: anything else is not a page's values. */
+/** Pairs of text within the limits, or null: anything else is not a page's values. */
 export function pageValuesOf(pairs: unknown): PageValues | null {
-  if (!Array.isArray(pairs)) return null;
+  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
   let count = 0;
   const values: PageValues = [];
   for (const pair of pairs) {
@@ -35,54 +35,33 @@ export function pageValuesOf(pairs: unknown): PageValues | null {
   return values;
 }
 
-/** Read once, from the window's session storage; in the order each was last set. */
-let results: Map<string, PageValues> | null = null;
-function store(): Map<string, PageValues> {
-  if (results) return results;
-  results = new Map();
-  try {
-    const saved: unknown = JSON.parse(globalThis.sessionStorage?.getItem(SESSION_KEY) ?? "[]");
-    if (Array.isArray(saved))
-      for (const entry of saved.slice(-MAX_PAGE_RESULTS)) {
-        const values = Array.isArray(entry) ? pageValuesOf(entry[1]) : null;
-        if (values && typeof entry[0] === "string") results.set(entry[0], values);
-      }
-  } catch {
-    // Unreadable, or no storage: every page starts with nothing set.
-  }
-  return results;
+/** In the order each was last used: given to its page as it started, or written by it. */
+const results = new Map<string, PageValues>();
+
+/** Makes `result` the one used last. */
+function touch(result: string, values: PageValues) {
+  results.delete(result);
+  results.set(result, values);
+  while (results.size > MAX_PAGE_RESULTS) results.delete(results.keys().next().value!);
 }
 
-let saving: ReturnType<typeof setTimeout> | undefined;
-/** Written shortly after a change, and at once when the window goes. */
-function save() {
-  clearTimeout(saving);
-  saving = undefined;
-  try {
-    globalThis.sessionStorage?.setItem(SESSION_KEY, JSON.stringify([...store()]));
-  } catch {
-    // Full or refused: kept in memory for this window only.
-  }
-}
-if (typeof window !== "undefined") window.addEventListener("pagehide", save);
-
-/** The values last kept for `result`, or none. */
+/** The values last kept for `result`, or none. Its page starting with them counts as use. */
 export function pageValues(result: string): PageValues {
-  return store().get(result) ?? [];
+  const values = results.get(result);
+  if (values === undefined) return [];
+  touch(result, values);
+  return values;
 }
 
 /** Keeps `pairs` as `result`'s values, when they are a page's values. */
 export function keepPageValues(result: string, pairs: unknown): void {
   const values = pageValuesOf(pairs);
   if (values === null) return;
-  const all = store();
-  all.delete(result);
-  if (values.length > 0) all.set(result, values);
-  while (all.size > MAX_PAGE_RESULTS) all.delete(all.keys().next().value!);
-  saving ??= setTimeout(save, 250);
+  if (values.length > 0) touch(result, values);
+  else results.delete(result);
 }
 
 /** Forgets what was set on `result`: the person restarted the page. */
 export function forgetPageValues(result: string): void {
-  if (store().delete(result)) saving ??= setTimeout(save, 250);
+  results.delete(result);
 }

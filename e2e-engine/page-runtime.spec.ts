@@ -219,6 +219,33 @@ test("#3865 a page's localStorage starts with what the host gave back, and each 
   await expect(wrong.locator("output")).toHaveText("0");
 });
 
+test("#3918 a page's sessionStorage takes a large write at start, as it always has", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<output></output><script>
+      sessionStorage.setItem("draft", "x".repeat(40000));
+      document.querySelector("output").textContent = sessionStorage.getItem("draft").length;
+    </script>`,
+  });
+  await expect(app.locator("output")).toHaveText("40000");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+test("#3918 a page's localStorage counts what it keeps in bytes", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<button>Fill</button><output></output><script>
+      document.querySelector("button").addEventListener("click", () => {
+        const out = document.querySelector("output");
+        try { localStorage.setItem("words", "文".repeat(18000)); out.textContent = "kept"; }
+        catch (error) { out.textContent = error.name + " " + localStorage.length; }
+      });
+    </script>`,
+  });
+  await app.getByRole("button", { name: "Fill" }).click();
+  await expect(app.locator("output")).toHaveText("QuotaExceededError 0");
+});
+
 test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
   page,
 }) => {

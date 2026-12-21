@@ -1,9 +1,9 @@
 // What a person sets on an interactive page, kept per result (page-values.ts): each result's values
-// are its own, only text within the limit is kept, and a reload of the window finds them where a
-// new window doesn't.
+// are its own, only text within the limit is kept, the result used longest ago goes first, and a
+// reload of the window starts every page over.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** A window's session storage, as a reload keeps it. */
+/** A window's session storage, which the values must never reach. */
 function sessionStore() {
   const items = new Map<string, string>();
   return {
@@ -61,6 +61,7 @@ describe("page values", () => {
       [["deposit"]],
       [{ deposit: "on" }],
       [["deposit", "x".repeat(store.MAX_PAGE_VALUE_CHARS)]],
+      Array.from({ length: store.MAX_PAGE_VALUE_KEYS + 1 }, (_, n) => ["k" + n, ""]),
     ]) {
       store.keepPageValues(result, wrong);
       expect(store.pageValues(result)).toEqual([["deposit", "on"]]);
@@ -70,7 +71,7 @@ describe("page values", () => {
     expect(store.pageValues(result)).toEqual([["deposit", full]]);
   });
 
-  it("#3865 keeps the latest results, the one set longest ago going first", async () => {
+  it("#3865 keeps the latest results, the one used longest ago going first", async () => {
     const store = await load();
     const results = Array.from({ length: store.MAX_PAGE_RESULTS + 1 }, (_, n) =>
       store.pageResult("task", "file-" + n),
@@ -85,25 +86,27 @@ describe("page values", () => {
     expect(store.pageValues(results[2]!)).toEqual([]);
   });
 
-  it("#3865 a reload of the window finds them; a new window starts with none", async () => {
+  it("#3918 the 65th result takes the place of the one used longest ago, a page starting counting as use", async () => {
+    const store = await load();
+    const results = Array.from({ length: store.MAX_PAGE_RESULTS + 1 }, (_, n) =>
+      store.pageResult("task", "file-" + n),
+    );
+    for (const result of results.slice(0, -1)) store.keepPageValues(result, [["n", result]]);
+    // The first page starts again, and is given its values: it is used.
+    expect(store.pageValues(results[0]!)).toEqual([["n", results[0]]]);
+    store.keepPageValues(results.at(-1)!, [["n", "last"]]);
+    expect(store.pageValues(results[0]!)).toEqual([["n", results[0]]]);
+    expect(store.pageValues(results[1]!)).toEqual([]);
+    expect(store.pageValues(results.at(-1)!)).toEqual([["n", "last"]]);
+  });
+
+  it("#3918 a reload of the window starts every page over: nothing is kept outside its memory", async () => {
     const first = await load();
     const result = first.pageResult("task", "file");
     first.keepPageValues(result, [["deposit", "on"]]);
     await vi.runAllTimersAsync();
+    expect(session.items.size).toBe(0);
     const reloaded = await load();
-    expect(reloaded.pageValues(result)).toEqual([["deposit", "on"]]);
-    session = sessionStore();
-    vi.stubGlobal("sessionStorage", session);
-    const fresh = await load();
-    expect(fresh.pageValues(result)).toEqual([]);
-  });
-
-  it("#3865 a window whose saved values are unreadable starts with none", async () => {
-    session.setItem("clawtrate.page-values", "{not json");
-    const store = await load();
-    expect(store.pageValues(store.pageResult("task", "file"))).toEqual([]);
-    session.setItem("clawtrate.page-values", JSON.stringify([["a", [["k", 2]]], "b"]));
-    const again = await load();
-    expect(again.pageValues("a")).toEqual([]);
+    expect(reloaded.pageValues(result)).toEqual([]);
   });
 });

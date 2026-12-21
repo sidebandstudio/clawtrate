@@ -19,17 +19,18 @@
     ),
   );
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
-  // What a page keeps in localStorage, as pairs of text and no more of it than its worker holds:
-  // anything else is nothing.
+  // What a page keeps in localStorage, as pairs of text within what its worker allows (1,000 keys,
+  // 32 KiB), or null. The worker refuses a write past those, so it never holds more; anything else
+  // did not come from its storage and is passed on as nothing, never as an empty set.
   const keptPairs = (pairs) => {
-    if (!Array.isArray(pairs) || pairs.length > 2000) return [];
+    if (!Array.isArray(pairs) || pairs.length > 1000) return null;
     let count = 0;
     const kept = [];
     for (const pair of pairs) {
       if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string")
-        return [];
+        return null;
       count += pair[0].length + pair[1].length;
-      if (count > 32 * 1024) return [];
+      if (count > 32 * 1024) return null;
       kept.push([pair[0], pair[1]]);
     }
     return kept;
@@ -447,7 +448,7 @@
       height: innerHeight,
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
-      kept: keptPairs(data.kept),
+      kept: keptPairs(data.kept) ?? [],
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -494,7 +495,10 @@
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
       if (msg.started) tell({ started: true });
-      if (msg.kept) tell({ kept: keptPairs(msg.kept) });
+      if (msg.kept) {
+        const kept = keptPairs(msg.kept);
+        if (kept) tell({ kept });
+      }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
       if (Array.isArray(msg.scrollTo)) {

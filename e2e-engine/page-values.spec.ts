@@ -1,8 +1,8 @@
 // An interactive page keeps what the person set on it (#3865): a budget page with one switch, made
 // by a scripted bot as HTML and as React, turned on and then expanded, closed, opened in the work
 // panel and met again after another conversation, the switch and the totals checked each time. A
-// reload of the app keeps it too, a new window starts it over, and the same page made again is a
-// result of its own that starts clean. The engine is one of this file's own, whose bot answers
+// reload of the app starts it over, as a new window does, and the same page made again is a result
+// of its own that starts clean. A write past what a page may keep throws, and leaves what was set. The engine is one of this file's own, whose bot answers
 // with the page the check gives it (recording-engine.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
@@ -142,7 +142,7 @@ for (const [name, source] of [
   });
 }
 
-test("#3865 a reload of the app keeps what was set on a page, and a new window starts it over", async ({
+test("#3918 a reload of the app starts a page over, as a new window does", async ({
   page,
   browser,
 }) => {
@@ -150,7 +150,7 @@ test("#3865 a reload of the app keeps what was set on a page, and a new window s
   await budgetOn(page, "Mossgrove");
   await page.reload();
   await showTask(page, "Mossgrove", "Club budget");
-  await expectSet(page, true);
+  await expectSet(page, false);
 
   const fresh = await browser.newPage();
   try {
@@ -173,4 +173,49 @@ test("#3865 the same page made again is a result of its own and starts clean", a
   await budget(page, 0).toggle.click();
   await expectSet(page, true, 1);
   await expectSet(page, false, 0);
+});
+
+/** A page with two values of its own, and a button that writes more keys than a page may keep. */
+const FILL_PAGE = `<label><input type="checkbox" role="switch" id="seeds"> Order seeds</label>
+<input id="plot" aria-label="Plot name"><button id="fill">Fill storage</button><output id="out"></output>
+<script>
+  const seeds = document.getElementById("seeds"), plot = document.getElementById("plot");
+  const out = document.getElementById("out");
+  seeds.checked = localStorage.getItem("seeds") === "on";
+  plot.value = localStorage.getItem("plot") ?? "";
+  seeds.addEventListener("change", () => localStorage.setItem("seeds", seeds.checked ? "on" : "off"));
+  plot.addEventListener("input", () => localStorage.setItem("plot", plot.value));
+  document.getElementById("fill").addEventListener("click", () => {
+    try {
+      for (let n = 0; n < 2001; n++) localStorage.setItem("row" + n, "x");
+      out.textContent = "kept all";
+    } catch (error) {
+      out.textContent = error.name;
+    }
+  });
+</script>`;
+
+test("#3918 a write past the most keys a page keeps throws, and the values set before it stay", async ({
+  page,
+}) => {
+  kind = { html: FILL_PAGE };
+  const botId = await seedBot(own.url, "Quillmere");
+  await seedTask(own.url, botId, "Club budget");
+  await seedTask(own.url, botId, "Plant swap");
+  await openBot(page, "Quillmere");
+  await showTask(page, "Quillmere", "Club budget");
+  await ask(page);
+  const surface = sheets(page).first().frameLocator("iframe");
+  const seeds = surface.getByRole("switch", { name: "Order seeds" });
+  const plot = surface.getByRole("textbox", { name: "Plot name" });
+  await expect(seeds).not.toBeChecked({ timeout: 30_000 });
+  await seeds.click();
+  await plot.fill("North bed");
+  await surface.getByRole("button", { name: "Fill storage" }).click();
+  await expect(surface.locator("#out")).toHaveText("QuotaExceededError");
+  await showTask(page, "Quillmere", "Plant swap");
+  await expect(sheets(page)).toHaveCount(0);
+  await showTask(page, "Quillmere", "Club budget");
+  await expect(seeds).toBeChecked({ timeout: 30_000 });
+  await expect(plot).toHaveValue("North bed");
 });
