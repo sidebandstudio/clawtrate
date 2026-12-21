@@ -301,6 +301,46 @@ test("#2761: deleting a standalone test still runs the repository guards", async
   expect(calls.vitest).not.toContain("./test/data.test.ts");
 });
 
+test("#2761: the local plan shows the other PR workflows and reads their rules from the same revision", () => {
+  const { cwd, put, git } = repository();
+  const ios = ".github/workflows/ios.yml";
+  const rules = (paths: string[]) => JSON.stringify({ on: { pull_request: { paths } } });
+  const path = "apps/mobile/test/fixtures/waits.ts";
+  const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+  const preview = (...args: string[]) =>
+    execFileSync(process.execPath, [ci, "HEAD~1", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: "false" },
+    });
+  const commit = () => {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "edit");
+  };
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts"]));
+  put(".github/workflows/first-run.yml", rules(["apps/desktop/**"]));
+  commit();
+  put(path);
+  commit();
+  expect(preview()).toMatch(/iOS Simulator +no match/);
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts", path]));
+  put("apps/desktop/src/main/index.ts");
+  const edited = preview();
+  expect(edited).toContain("Separate pull request workflows");
+  expect(edited).toMatch(/iOS Simulator +matches +apps\/mobile\/test\/fixtures\/waits.ts/);
+  expect(edited).toMatch(/Packaged first run +matches +apps\/desktop\/src\/main\/index.ts/);
+  const committed = preview("--committed");
+  expect(committed).toMatch(/iOS Simulator +no match/);
+  expect(committed).toMatch(/Packaged first run +no match/);
+  put(ios, rules(["apps/**", "!apps/mobile/**", "apps/mobile/[a-z]/**"]));
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+  put(ios, "not a workflow");
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+});
+
+// Only the first section is the required workflow. GitHub selects the others independently.
+const requiredPlan = (text: string) => text.split("Separate pull request workflows")[0];
+
 test("#2761: a local CI plan sees the whole edit while Actions compares only committed files", () => {
   const { cwd, put, git } = repository();
   git("mv", "packages/sample/src/sample-data.ts", "moved.ts");
@@ -380,7 +420,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
     [join(import.meta.dirname, "../.github/scripts/ci-plan.ts"), "--committed", base],
     { cwd, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "false" } },
   );
-  expect(committed).toBe(result);
+  expect(requiredPlan(committed)).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
   expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
@@ -419,7 +459,7 @@ for (const [event, file] of [
       encoding: "utf8",
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
-    expect(committed).toBe(hosted);
+    expect(requiredPlan(committed)).toBe(hosted);
     expect(committed).toContain(`Browser checks: ${file} only`);
     const values = readFileSync(output, "utf8");
     expect(values).toContain(`browser-spec=${file}\n`);

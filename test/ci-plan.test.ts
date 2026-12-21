@@ -18,6 +18,7 @@ import {
   NO_VISUAL_PATHS,
   OLDER_CLIENT_PATHS,
   plan,
+  PR_WORKFLOWS,
   siteOnly,
   SWITCHES,
   TESTED_DOCS,
@@ -609,6 +610,22 @@ describe("what the skipped jobs run", () => {
 
 describe("ci.yml", () => {
   const jobs = Object.keys(workflow.jobs).filter((job) => job !== "changes" && job !== "check");
+
+  it("#2761: the local preview lists every pull request workflow with a path filter", () => {
+    const filtered = tracked(".github/workflows/*.yml", ".github/workflows/*.yaml").filter(
+      (file) => {
+        const workflow = yaml.load(readFileSync(join(ROOT, file), "utf8")) as {
+          on?: { pull_request?: { paths?: string[] } };
+        };
+        return workflow.on?.pull_request?.paths;
+      },
+    );
+    expect(filtered).toEqual(
+      Object.keys(PR_WORKFLOWS)
+        .sort()
+        .map((name) => `.github/workflows/${name}`),
+    );
+  });
 
   it("switches each job but the plan and the check by the plan's output", () => {
     expect(jobs.sort()).toEqual(Object.keys(SWITCHES).sort());
