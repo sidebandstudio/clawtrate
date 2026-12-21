@@ -53,6 +53,8 @@ const said = (page: Page, text: string) => transcript(page).getByText(text, { ex
 
 async function send(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
+  // After a reconnect the draft is editable while the chat is still syncing.
+  await expect(page.getByTestId("send")).toBeEnabled();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }
