@@ -44,7 +44,10 @@ it("#312: a launch Electron logs to standard error stays in its console, one tha
   expect(logsToStandardError({}, given({ "enable-logging": "" }))).toBe(true);
   expect(logsToStandardError({}, given({ "enable-logging": "stderr" }))).toBe(true);
   expect(leavesConsole("win32", true, {}, given({ "enable-logging": "" }), both)).toBe(false);
-  // `file` writes a file, and so does any launch that names a log file.
+  // Electron reads the switch as ASCII, but accepts a Unicode path in its environment.
+  const unicode = given({ "enable-logging": "", "log-file": "C:\\日志.log" });
+  expect(logsToStandardError({}, unicode)).toBe(true);
+  expect(logsToStandardError({ ELECTRON_LOG_FILE: "C:\\日志.log" }, unicode)).toBe(false);
   expect(logsToStandardError({}, given({ "enable-logging": "file" }))).toBe(false);
   expect(logsToStandardError({}, given({ "enable-logging": "", "log-file": "C:\\a.log" }))).toBe(
     false,

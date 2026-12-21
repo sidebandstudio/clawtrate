@@ -30,7 +30,9 @@ export function logsToStandardError(
     ? switches.value("enable-logging")
     : env.ELECTRON_ENABLE_LOGGING;
   if (destination === undefined || destination === "file") return false;
-  return !(switches.value("log-file") || env.ELECTRON_LOG_FILE);
+  // Electron's HasExplicitLogFile reads the switch as ASCII, unlike app.commandLine.
+  const hasFileSwitch = /^\p{ASCII}+$/u.test(switches.value("log-file"));
+  return !(hasFileSwitch || env.ELECTRON_LOG_FILE);
 }
 
 /**

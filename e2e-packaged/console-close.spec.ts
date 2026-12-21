@@ -443,6 +443,7 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
   // after `--` is an argument, not a switch.
   for (const [args, stays] of [
     [["--enable-logging"], true],
+    [["--enable-logging", "--log-file=日志.log"], true],
     [["--enable-logging=file"], false],
     [["--", "--enable-logging"], false],
   ] as const) {
