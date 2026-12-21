@@ -46,7 +46,7 @@ Browser and packaging checks follow their own rules. The browser suites run for 
 
 Changes confined to browser specs, their TypeScript helpers and text records use one unit job. It keeps the repository, privacy and recovery checks. Shared helpers and records still run their full browser suite. Deleting or renaming a spec keeps its full suite and all eight unit jobs.
 
-Edits confined to packaged launch or desktop update specs also use one unit job. CI runs the packaged launch suite on Windows and the update suite on both Windows and macOS. Changes to helpers that the updater imports keep both platforms. Desktop test helpers keep all eight unit jobs.
+Edits confined to packaged launch or desktop update specs also use one unit job. A launch spec runs the Windows installer and launch checks. An update spec runs the update suite on both platforms with its own test app, so neither installer needs rebuilding. A change to a shared helper runs every job that reads it. Desktop test helpers keep all eight unit jobs.
 
 A pull request or merge group that changes a single browser spec runs that spec in one browser job. A visual spec runs both themes. Use the path from `pnpm ci:plan` to repeat the run, for example `pnpm visual visual/memory.visual.spec.ts` or `pnpm e2e:engine e2e-engine/tasks.spec.ts`.
 
@@ -56,7 +56,7 @@ The `older-clients` job runs released clients against the current engine in para
 
 On a Mac, run `pnpm test apps/mobile/test/swift.test.ts` to check PDF forms, picture budgets, the Duo hinge and notification previews. These checks use the system frameworks without a Simulator. The Mac job and `pnpm check:changed` include them when their sources or fixtures change.
 
-On pushes to `main` and on pull requests, `macos` runs only for changes to a file in `MACOS_PATHS` in [`.github/scripts/ci-plan.ts`](../../.github/scripts/ci-plan.ts), and `windows` runs only for changes to a file in `WINDOWS_PATHS`. [`test/ci-macos-gate.test.ts`](../../test/ci-macos-gate.test.ts) and [`test/ci-windows-gate.test.ts`](../../test/ci-windows-gate.test.ts) check each list against its job's steps, so a step added to either job fails its gate test until its files are listed. A run started by hand runs the `macos` job only when its `macos` input is on, and the Linux screenshot tests unless its `visual` input is off.
+On pull requests, in the merge queue and on pushes to `main`, [the plan](../../.github/scripts/ci-plan.ts) selects the Mac and Windows tests separately from each platform's installer. For example, a change to the iPhone Swift tests runs them on a Mac without packaging the Mac app. Changes to the desktop build or bundled engine still run both tests and installers. The [Mac](../../test/ci-macos-gate.test.ts) and [Windows](../../test/ci-windows-gate.test.ts) checks follow each job's imports and require every step to list its inputs. A manual run includes both Mac jobs when its `macos` input is on and the Linux screenshot tests unless its `visual` input is off.
 
 The `check` job is the single required status check on `main`. It waits for every planned job and passes when each job succeeded or was skipped because `.github/scripts/ci-plan.ts` said it was not needed. It fails if `changes` failed or if any planned job failed, timed out or was cancelled.
 

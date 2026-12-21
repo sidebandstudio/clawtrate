@@ -15,7 +15,16 @@ const push = {
   GITHUB_RUN_ATTEMPT: "1",
 };
 const checkout = () => `${head} ${base}`;
-const engineJobs = ["macos", "windows", "engine", "older", "test", "e2e-engine"] as const;
+const engineJobs = [
+  "macos",
+  "macos-package",
+  "windows",
+  "windows-package",
+  "engine",
+  "older",
+  "test",
+  "e2e-engine",
+] as const;
 const wanted = [...engineJobs, "twinless"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
@@ -55,6 +64,8 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
   };
   const engine = ["packages/engine/src/index.ts"];
   expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
+  expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual(["macos", "windows", "lint"]);
+  expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual(["windows-package", "lint"]);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
     "desktop",
     "e2e-engine",
@@ -309,9 +320,18 @@ it("#2761: main links the passing queue run for this commit and every selected j
     [`${api}/workflows/ci.yml/runs?event=merge_group&head_sha=${head}&per_page=2`, options],
     [`${api}/runs/85/jobs?per_page=100`, options],
   ]);
-  const mac = jobs.filter((j) => ["changes", "check", "macos", "macos-package"].includes(j.name));
-  const subset = actions(runs, { total_count: mac.length, jobs: mac });
-  expect(await passedQueueRun(push, ["macos"], subset, checkout)).toEqual({ url, jobs: ["macos"] });
+});
+
+it("#2761: a native test result cannot stand in for an installer or vice versa", async () => {
+  for (const os of ["macos", "windows"] as const) {
+    const installer = `${os}-package` as const;
+    for (const name of [os, installer]) {
+      const subset = jobs.filter((job) => ["changes", "check", name].includes(job.name));
+      const read = () => actions(runs, { total_count: subset.length, jobs: subset });
+      expect((await passedQueueRun(push, [name], read(), checkout))?.jobs).toEqual([name]);
+      expect(await passedQueueRun(push, [os, installer], read(), checkout)).toBeUndefined();
+    }
+  }
 });
 
 it("#2761: PRs, merge groups, reruns and mismatched checkouts never look up queue results", async () => {

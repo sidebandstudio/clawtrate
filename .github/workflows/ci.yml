@@ -52,6 +52,7 @@ jobs:
       older: ${{ steps.plan.outputs.older }}
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
+      macos-package: ${{ steps.plan.outputs.macos-package }}
       visual: ${{ steps.plan.outputs.visual }}
       site-only: ${{ steps.plan.outputs.site-only }}
       browser-spec: ${{ steps.plan.outputs.browser-spec }}
@@ -59,6 +60,7 @@ jobs:
       visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
+      windows-package: ${{ steps.plan.outputs.windows-package }}
       keychain: ${{ steps.plan.outputs.keychain }}
     steps:
       # A PR checks out its merge commit. Two levels include the base we
@@ -275,11 +277,11 @@ jobs:
           CLAWTRATE_ELECTRON_FS_TESTS: "1"
       - run: pnpm test:desktop-updates
 
-  # Unsigned Mac packaging in parallel with macos tests: ad hoc signed and not notarized.
+  # Unsigned Mac packaging, ad hoc signed and not notarized.
   # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
   macos-package:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.macos-package == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -491,11 +493,10 @@ jobs:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
       - run: pnpm test:desktop-updates
 
-  # Unsigned Windows installer build, silent install, shortcut check, launch check, and silent
-  # uninstall, running in parallel with the Windows unit and update tests.
+  # Build the unsigned installer, install it, check the shortcut and launch, then uninstall.
   windows-package:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.windows-package == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
