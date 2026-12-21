@@ -317,14 +317,11 @@
   color: var(--text-muted);
 }
 
-.turn[data-search-focus]:focus {
-  outline: none;
-}
-
 /* An item opened from search: kept clear of the header as it is brought into view, and ringed,
-   still, until its Found line goes, where the ring sits on the item whole (`ringTarget`): a
-   message's one bubble, or the body of an item's own row, such as a delivery's card. The ring is
-   drawn the way a card is, in the card's radius, about 10 px clear without moving anything. */
+   still, while its chat is shown, round every part of it search matched (`ringTarget`): a
+   message's one bubble, a message with a quote or more than one box as a whole, or the body of an
+   item's own row, such as a delivery's card. The ring is drawn the way a card is, in the card's
+   radius, about 10 px clear without moving anything. */
 .transcript [data-found] {
   scroll-margin-block: 64px;
 }
@@ -344,13 +341,6 @@
 .transcript .bot-file[data-found-ring]::after {
   inset: -4px;
   border-radius: calc(var(--radius-lg) + 4px);
-}
-
-/* The search line's term: one line, cut with "…" at a narrow width. */
-.found-line .found-line-words {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* The fade of a ring on a call's line opened from search (calls.css). */

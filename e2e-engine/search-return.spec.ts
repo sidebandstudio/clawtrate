@@ -1,16 +1,18 @@
 // Search lands on the right line and brings the reader back (#3852), on an engine of this file's
 // own with one bot: a chat with an older and a newer message holding the same word, a long answer
 // after each, and a draft typed before searching. The exact message comes first; the older one is
-// landed on, ringed, with room above and below it; Search opens again with the word typed; and Back to where you were returns to the chat, its reading place and
-// its draft, character for character. Dismissing a result changes nothing in the draft. With
-// CLAWTRATE_SEARCH_PICTURES set to a folder, the results, the message landed on and the way back
-// are also saved there as pictures: at 1440 wide and at phone width, dark and then light. A message
-// taller than the chat is landed on at its top, its ring going with the Found line; a message hit
-// on a file delivery lands on the delivery; a place just above the end comes back as it was; and each Found line's Back to results
-// opens Search with its own word.
+// landed on, ringed, with room above and below it; Search opens again with the word typed; and its
+// Back to where you were returns to the chat, its reading place and its draft, character for
+// character. A result opened changes nothing in the draft. With CLAWTRATE_SEARCH_PICTURES set to a
+// folder, the results, the message landed on and the way back are also saved there as pictures: at
+// 1440 wide and at phone width, dark and then light. A message taller than the chat is landed on at
+// its top, its ring going when its chat is left; a message hit on a file delivery lands on the
+// delivery; a hit only in a sent quote rings the whole message; a place just above the end comes
+// back as it was; and a hit in a bot-started task's brief, or in a progress note inside a folded
+// run, opens its chat without landing on it (#4046).
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import { HEDGE, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 import { seedBot, seedTask } from "./seed.ts";
 
 /** A word only this run's messages hold. */
@@ -56,7 +58,10 @@ const composer = (page: Page) => page.getByTestId("composer-input");
 const transcript = (page: Page) => page.getByTestId("transcript");
 const unit = (page: Page, text: string) =>
   page.locator(".transcript .msg-unit").filter({ hasText: text });
-const foundLine = (page: Page) => page.getByTestId("found-line");
+/** What a landing marks: the item found and the box ringed in it. */
+const marks = (page: Page) => page.locator(".transcript :is([data-found], [data-found-ring])");
+const backOption = (page: Page) =>
+  palette(page).getByRole("option", { name: "Back to where you were" });
 /** A message's row, by the words it ends with. */
 const row = (page: Page, text: string) =>
   palette(page)
@@ -87,6 +92,21 @@ async function search(page: Page, text: string) {
   await field(page).fill(text);
   // Once nothing in view is pending, the live region speaks.
   await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+}
+
+/** Search opened again over the result shown: its words kept, its results, and the way back. */
+async function again(page: Page) {
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+}
+
+/** Back to where the reader was, from Search opened again over the result shown. */
+async function backToWhereYouWere(page: Page) {
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await backOption(page).click();
+  await expect(palette(page)).toHaveCount(0);
 }
 
 /** Once every motion on the page that ends has ended: a picture shows the still pose. */
@@ -124,10 +144,10 @@ async function picture(page: Page, name: string) {
   await settled(page);
 }
 
-/** A tall message landed on: at its top, below the header, ringed, with its Found line. */
+/** A tall message landed on: at its top, below the header, ringed. */
 async function landedAtTop(page: Page) {
   const tall = unit(page, `the ${TALL} goes in the blue box`);
-  await expect(foundLine(page)).toContainText(`Found “${TALL}”`);
+  await expect(tall).toHaveAttribute("data-found", "ring");
   const header = (await page.locator(".conversation-header").boundingBox())!;
   const view = (await transcript(page).boundingBox())!;
   const box = (await tall.boundingBox())!;
@@ -215,12 +235,11 @@ test("#3852: an older result is landed on with room around it, ringed, and Back 
   const room = await roomAround(page);
   expect(room.above).toBeGreaterThanOrEqual(48);
   expect(room.below).toBeGreaterThanOrEqual(48);
-  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
   await expect(composer(page)).toHaveValue(DRAFT);
   await picture(page, "search-landed");
 
   // Search opens again with the word as it was typed, selected; closing it leaves the mark.
-  await foundLine(page).getByRole("button", { name: "Back to results" }).click();
+  await again(page);
   await expect(field(page)).toHaveValue(TERM);
   expect(
     await field(page).evaluate(
@@ -232,23 +251,18 @@ test("#3852: an older result is landed on with room around it, ringed, and Back 
   await expect(older).toHaveAttribute("data-found", "ring");
 
   // Back: the place read before searching, and the draft, character for character.
-  await foundLine(page).getByRole("button", { name: "Back to where you were" }).click();
-  await expect(foundLine(page)).toHaveCount(0);
-  await expect(page.locator(".msg-unit[data-found]")).toHaveCount(0);
+  await backToWhereYouWere(page);
+  await expect(marks(page)).toHaveCount(0);
   await expect(reading).toBeInViewport();
   await expect.poll(() => topIn(page, reading)).toBeCloseTo(readAt, -1);
   await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue(DRAFT);
   await picture(page, "search-back");
 
-  // A result opened and dismissed leaves the draft as it was.
+  // A result opened again leaves the draft as it was.
   await search(page, TERM);
   await palette(page).getByTestId("search-group-messages").getByRole("option").first().click();
-  await expect(foundLine(page)).toBeVisible();
-  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
-  await expect(foundLine(page)).toHaveCount(0);
-  await expect(page.locator(".msg-unit[data-found]")).toHaveCount(0);
-  await expect(composer(page)).toBeFocused();
+  await expect(unit(page, NEWER)).toHaveAttribute("data-found", "ring");
   await expect(composer(page)).toHaveValue(DRAFT);
 });
 
@@ -278,31 +292,26 @@ test("#3852: at phone width, a result in another chat, then back to the draft ty
   const room = await roomAround(page);
   expect(room.above).toBeGreaterThanOrEqual(48);
   expect(room.below).toBeGreaterThanOrEqual(48);
-  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
   // The main chat's own draft, untouched.
   await expect(composer(page)).toHaveValue(DRAFT);
 
   // Back: the chat the result was opened from, its draft as typed, its composer focused.
-  await foundLine(page).getByRole("button", { name: "Back to where you were" }).click();
-  await expect(foundLine(page)).toHaveCount(0);
+  await backToWhereYouWere(page);
   await expect(page.locator(".title-pill-task")).toHaveText("Notes");
   await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue(NOTES_DRAFT);
 
-  // Search opens with the word kept; the result opened again and dismissed changes nothing in the
-  // main chat's draft.
-  await page.keyboard.press("ControlOrMeta+K");
+  // Search opens with the word kept, and no way back once back; the result opened again changes
+  // nothing in the main chat's draft.
+  await again(page);
   await expect(field(page)).toHaveValue(TERM);
-  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+  await expect(backOption(page)).toHaveCount(0);
   await row(page, OLDER).click();
-  await expect(foundLine(page)).toBeVisible();
-  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
-  await expect(foundLine(page)).toHaveCount(0);
-  await expect(page.locator(".msg-unit[data-found]")).toHaveCount(0);
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
   await expect(composer(page)).toHaveValue(DRAFT);
 });
 
-test("#3876: a tall message is landed on at its top, and its ring goes with the Found line", async ({
+test("#3876: a tall message is landed on at its top, and its ring goes when its chat is left", async ({
   page,
 }) => {
   await openChat(page, "Main");
@@ -311,8 +320,13 @@ test("#3876: a tall message is landed on at its top, and its ring goes with the 
   await expect(palette(page)).toHaveCount(0);
   await landedAtTop(page);
   await picture(page, "search-tall");
-  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
-  await expect(page.locator(".transcript [data-found]")).toHaveCount(0);
+  // Another chat and back: no ring, and nothing restores it.
+  const tasks = page.getByRole("list", { name: "Pip's tasks" });
+  await tasks.getByRole("button", { name: "Notes", exact: true }).click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await tasks.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(unit(page, `the ${TALL} goes in the blue box`)).toHaveCount(1);
+  await expect(marks(page)).toHaveCount(0);
 
   // The same at phone width, the word still in Search.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -349,31 +363,30 @@ for (const [width, height] of [
     await search(page, OTHER);
     await row(page, OTHER_SAID).click();
     await expect(page.locator(".title-pill-task")).toHaveText("Notes");
-    await foundLine(page).getByRole("button", { name: "Back to where you were" }).click();
-    await expect(foundLine(page)).toHaveCount(0);
+    await backToWhereYouWere(page);
     await expect(composer(page)).toHaveValue(DRAFT);
     await expect.poll(() => fromEnd(page)).toBeGreaterThanOrEqual(68);
     expect(await fromEnd(page)).toBeLessThanOrEqual(72);
   });
 }
 
-test("#3852: Back to results opens Search with the Found line's own words, after another search", async ({
+test("#3852: after another search, the ring stays and Search opens with the words last opened", async ({
   page,
 }) => {
   await openChat(page, "Main");
   await search(page, TERM);
   await row(page, OLDER).click();
-  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
-  // Another search, and a file opened from it, in the same bot: the Found line stays.
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
+  // Another search, and a file opened from it, in the same bot: the ring stays.
   await search(page, "SOUL");
   await palette(page).getByRole("option", { name: "File SOUL.md, Pip", exact: true }).click();
   await expect(palette(page)).toHaveCount(0);
-  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
-  await foundLine(page).getByRole("button", { name: "Back to results" }).click();
-  await expect(field(page)).toHaveValue(TERM);
+  await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
+  await again(page);
+  await expect(field(page)).toHaveValue("SOUL");
 });
 
-test("#3876: a message hit on a file delivery lands on the delivery, and shows Found once it is on screen", async ({
+test("#3876: a message hit on a file delivery lands on the delivery, ringed whole", async ({
   page,
 }) => {
   await openChat(page, "Main");
@@ -397,8 +410,100 @@ test("#3876: a message hit on a file delivery lands on the delivery, and shows F
   // The delivery's own row is the item, ringed whole.
   await expect(page.locator(".transcript .turn[data-found]")).toHaveAttribute("data-found", "ring");
   await expect(page.locator(".transcript .turn[data-found]")).toContainText("report.docx");
-  await expect(foundLine(page)).toContainText("Found “report.docx”");
   await picture(page, "search-delivery");
-  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
-  await expect(page.locator(".transcript [data-found]")).toHaveCount(0);
+});
+
+/** The bot `name`'s chat, or its task `task`, opened from the sidebar. */
+async function openBot(page: Page, name: string, task?: string) {
+  await page.goto(own.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+    .click();
+  if (task)
+    await page
+      .getByRole("list", { name: `${name}'s tasks` })
+      .getByRole("button", { name: task, exact: true })
+      .click();
+  await expect(composer(page)).toBeVisible();
+}
+
+const longEnds = (page: Page) =>
+  transcript(page).getByText("Line 200 of the long answer, kept whole to the end.");
+const messageRows = (page: Page) =>
+  palette(page).getByTestId("search-group-messages").getByRole("option");
+
+test("#3876: a hit only in a sent quote rings the whole message, the quote and its question", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Quill");
+  await openBot(page, "Quill");
+  const word = `ridge${randomBytes(3).toString("hex")}`;
+  const hellos = transcript(page).getByText(HELLO, { exact: true });
+  await say(
+    page,
+    `> Quoting "reviews.txt", line 2:\n> The ridge holds ${word}.\n\nWhat is there?`,
+    () => expect(hellos).toHaveCount(1),
+  );
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  await search(page, word);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.locator(".transcript [data-found-ring]")).toHaveCount(1);
+  const landed = transcript(page).locator("[data-found]");
+  const quote = landed.getByTestId("sent-quote");
+  await expect(quote).toContainText(word);
+  await expect(quote).toBeInViewport();
+  const ringed = (locator: ReturnType<Page["locator"]>) =>
+    locator.evaluate((element) => element.closest("[data-found-ring]") !== null);
+  expect(await ringed(quote)).toBe(true);
+  expect(await ringed(landed.getByText("What is there?", { exact: true }))).toBe(true);
+});
+
+test("#3876: a hit in a bot-started task's brief opens its chat without landing on it (#4046)", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Briar");
+  await seedTask(own.url, bot, "Garden plans");
+  await openBot(page, "Briar", "Garden plans");
+  const started = transcript(page).getByText(SAID.started, { exact: true });
+  await say(page, "Please start a task for the hedge", () => expect(started).toHaveCount(1));
+  const card = transcript(page).getByTestId("started-task-card");
+  await expect(card.locator(".state")).toHaveText("Done");
+  await card.getByRole("button", { name: `Open ${HEDGE.title}` }).click();
+  const brief = transcript(page).getByTestId("task-brief");
+  await expect(brief).toContainText(HEDGE.brief);
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  await say(page, "Give me the long answer again", () => expect(longEnds(page)).toHaveCount(2));
+  await expect(brief).not.toBeInViewport();
+  await search(page, "hedge along the lane");
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.locator(".title-pill-task")).toHaveText(HEDGE.title);
+  await expect(transcript(page)).toBeVisible();
+  await expect(marks(page)).toHaveCount(0);
+});
+
+test("#3876: a hit in a progress note inside a folded run opens its chat without landing on it (#4046)", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Fern");
+  await openBot(page, "Fern");
+  await composer(page).fill("Narrate only");
+  await composer(page).press("Enter");
+  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  own.release();
+  await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.narrationFirst });
+  await expect(run).toHaveCount(1);
+  await expect(run.locator(".run-note").filter({ hasText: SAID.narrationFirst })).toBeHidden();
+  await search(page, SAID.narrationFirst);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(transcript(page)).toBeVisible();
+  await expect(marks(page)).toHaveCount(0);
 });

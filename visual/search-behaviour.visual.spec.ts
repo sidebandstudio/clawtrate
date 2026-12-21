@@ -413,8 +413,9 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
     .filter({ hasText: "Yes, clear the transcode cache." });
   await expect(unit).toBeInViewport();
   await expect(unit).toHaveAttribute("data-found", "ring");
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
   await expect(page.getByTestId("chat-link-announcer")).toHaveText(
     "Opened Disk almost full on the media box, at the user message of Nov 16",
@@ -429,8 +430,9 @@ test("#3090: a message far back in a task with hundreds of messages opens in pla
   await expect(palette(page)).toHaveCount(0);
   const unit = page.locator(".transcript .msg-unit").filter({ hasText: "(note-3)" });
   await expect(unit).toBeInViewport();
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("(note-3)");
 });
 
@@ -446,8 +448,9 @@ test("F-033: from Settings, a message in the task under it and a routine while R
   await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
   await expect(palette(page)).toHaveCount(0);
   await expect(settingsPage(page)).toHaveCount(0);
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
 
   await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
@@ -557,7 +560,8 @@ test("F-033: Try again opens a result whose first open was refused", async ({ pa
   expect(await sent(page, "openSession")).not.toContainEqual({ type: "openSession", key });
   await release(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
   // Accepted: the chat itself opens it, as the window's open task.
   await expect.poll(() => sent(page, "openSession")).toContainEqual({ type: "openSession", key });
 });
@@ -600,7 +604,8 @@ test("F-033: Try again on a history that failed opens the message once the histo
   await release(page);
   await expect(palette(page)).toHaveCount(0);
   await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 /**
@@ -667,7 +672,8 @@ test("F-033: Try again in a view the host no longer counts opens the message onc
     .toBe("ready");
   await answerReread(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 test("F-033: a refusal of Try again that comes after search closed opens nothing", async ({
@@ -862,8 +868,8 @@ test.describe("at drawer width", () => {
       .locator(".transcript .msg-unit")
       .filter({ hasText: "Yes, clear the transcode cache." });
     await expect(unit).toBeInViewport();
-    const turn = page.locator(".turn[data-search-focus]");
-    await expect(turn).toBeFocused();
+    const turn = page.locator(".transcript [data-found]");
+    await expect(page.getByTestId("transcript")).toBeFocused();
     await expect(turn).toContainText("Yes, clear the transcode cache.");
   });
 });

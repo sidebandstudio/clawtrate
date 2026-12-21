@@ -260,6 +260,7 @@ export function SearchPalette({
   kept = null,
   themesFirst = false,
   term = "",
+  backToPlace = null,
   mac,
   onOpen: onOpenTarget,
   onClose,
@@ -267,13 +268,21 @@ export function SearchPalette({
   state: ClawtrateState;
   /** The words typed when a result was last opened: Search opens with them, selected. */
   term?: string;
+  /**
+   * Back to where the reader was before the result now shown: offered first while the field holds
+   * the words that result was opened with. Null when there is no such place.
+   */
+  backToPlace?: (() => void) | null;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
-  /** Where a result goes, with the words typed in the field as it was opened. */
-  onOpen: (target: SearchTarget, term: string) => void;
+  /**
+   * Where a result goes, with the words typed in the field as it was opened, and whether it opens
+   * within the person's press (false when it opens once its task's history has loaded).
+   */
+  onOpen: (target: SearchTarget, term: string, pressed: boolean) => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -287,7 +296,7 @@ export function SearchPalette({
     typed.current = text;
   });
   const onOpen = useCallback(
-    (target: SearchTarget) => onOpenTarget(target, typed.current),
+    (target: SearchTarget, pressed = true) => onOpenTarget(target, typed.current, pressed),
     [onOpenTarget],
   );
   // A theme filter is local to this window. Never use it as a content search.
@@ -785,7 +794,7 @@ export function SearchPalette({
   // A message opens only once its task's loaded history holds it (search.md §9),
   // and only while the task still holds the session the result came from.
   const finishOpening = useCallback(
-    (open: Opening) => {
+    (open: Opening, pressed: boolean) => {
       // A restart in the same commit leaves this effect the previous render's opening.
       if (open.gen !== generation.current || open.reread) return;
       const outcome = openingOutcome(
@@ -805,13 +814,16 @@ export function SearchPalette({
       if (outcome === null) return;
       if (outcome.status === "open") {
         if (opened.current === open.key) opened.current = null;
-        onOpen({
-          kind: "message",
-          botId: open.hit.botId,
-          key: open.key,
-          messageId: open.hit.messageId,
-          said: open.hit.said,
-        });
+        onOpen(
+          {
+            kind: "message",
+            botId: open.hit.botId,
+            key: open.key,
+            messageId: open.hit.messageId,
+            said: open.hit.said,
+          },
+          pressed,
+        );
         return;
       }
       setOpening({ ...open, status: outcome.status, line: outcome.line });
@@ -819,7 +831,7 @@ export function SearchPalette({
     [onOpen, botName, where],
   );
   useEffect(() => {
-    if (opening?.status === "loading") finishOpening(opening);
+    if (opening?.status === "loading") finishOpening(opening, false);
   }, [opening, state.transcripts, finishOpening]);
 
   /**
@@ -909,7 +921,7 @@ export function SearchPalette({
           void bridge.send({ type: "closeSession", key: opened.current });
         opened.current = hit.sessionKey;
         load(open);
-      } else finishOpening(open);
+      } else finishOpening(open, true);
     },
     [bridge, botName, goneLine, finishOpening, load],
   );
@@ -1444,9 +1456,24 @@ export function SearchPalette({
         where,
       });
 
+  // Opened again over a result, with the words it was opened with or none: the way back to before
+  // it, first.
+  const backRow = useMemo(
+    (): Row | null =>
+      backToPlace && !choosing && (text === term || query === "")
+        ? {
+            key: "back",
+            kind: "action",
+            name: SEARCH_WORDS.back,
+            first: SEARCH_WORDS.back,
+            open: backToPlace,
+          }
+        : null,
+    [backToPlace, choosing, text, term, query],
+  );
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
-    const options: Row[] = [];
+    const options: Row[] = backRow ? [backRow] : [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
       const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
@@ -1531,18 +1558,22 @@ export function SearchPalette({
       return { group, sections, actions };
     });
     return { groups: out, options };
-  }, [drawn, shown, opening, goneLine, onOpen, load]);
+  }, [backRow, drawn, shown, opening, goneLine, onOpen, load]);
 
   const options = view.options;
+  // The way back, where offered, is first but never chosen for the person: Enter opens the top
+  // result, and ↑ from it reaches the way back.
+  const results = backRow ? options.slice(1) : options;
   const preferred = choosing ? `theme:${current}` : null;
-  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  const active =
+    options.find((row) => row.key === (activeKey ?? preferred)) ?? results[0] ?? backRow ?? null;
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
-  const first = options[0];
+  const first = results[0];
   useEffect(() => {
-    if (activeKey === null && active) setActiveKey(active.key);
+    if (activeKey === null && active && active !== backRow) setActiveKey(active.key);
     else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
-  }, [activeKey, active, first]);
+  }, [activeKey, active, first, backRow]);
   const pick = useCallback((key: string) => {
     chose.current = true;
     setActiveKey(key);
@@ -1704,11 +1735,13 @@ export function SearchPalette({
     dragging.current = false;
     dragThread(null);
     if (event.dataTransfer.dropEffect !== "none") {
-      // Taken: Search closes, and focus stays where the task went (the composer that took it).
-      const there = document.activeElement;
+      // Taken: Search closes, and focus stays where the task went (the composer that took it),
+      // put there as it closes, never a frame later.
+      const active = document.activeElement;
+      const there =
+        active instanceof HTMLElement && !dialogRef.current?.contains(active) ? active : null;
       onClose();
-      if (there instanceof HTMLElement && !dialogRef.current?.contains(there))
-        requestAnimationFrame(() => there.focus());
+      there?.focus();
       return;
     }
     // Let go where nothing took it, or cancelled: Search is back as it was.
@@ -1762,10 +1795,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={choosing || query !== "" || backRow !== null}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={choosing || query || backRow ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -1794,11 +1827,12 @@ export function SearchPalette({
             {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {(choosing || query !== "") && (
+        {(choosing || query !== "" || backRow) && (
           <div className="s-body" ref={listRef}>
             {/* With nothing found the lines come first, above an action that searches further. */}
             {found === 0 && statusLines}
             <div id="s-results" role="listbox" aria-label="Results">
+              {backRow && <Option row={backRow} active={backRow === active} onPick={pick} />}
               {view.groups.map(({ group, sections, actions }) => (
                 <div
                   key={group.id}

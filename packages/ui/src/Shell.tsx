@@ -30,6 +30,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
@@ -136,7 +137,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { foundElement, FoundLine, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
+import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
 import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -476,13 +477,12 @@ export function Shell({
     setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
-    setPalette(null);
     const opener = searchOpener.current;
     searchOpener.current = null;
-    if (refocus)
-      requestAnimationFrame(() => {
-        if (canFocus(opener)) opener.focus();
-      });
+    if (!refocus) return setPalette(null);
+    // Closed within the press, and focus given back in it, once the dialog is gone: never later.
+    flushSync(() => setPalette(null));
+    if (canFocus(opener)) opener.focus();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
   const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
@@ -491,20 +491,16 @@ export function Shell({
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /**
-   * The message last opened from search, marked in its chat until dismissed, and where the reader
-   * was before it (`from`): the chat and the place in it, with the draft kept there as it was.
+   * The message last opened from search, ringed in its chat while that chat is shown, and where the
+   * reader was before it (`from`): the chat and the place in it, with the draft kept there as it
+   * was. Leaving its chat ends it.
    */
   const [landed, setLanded] = useState<{
     key: string;
     messageId: string;
-    term: string;
-    /** The words as typed in Search: its Back to results opens Search with these. */
-    typed: string;
     from: { botId: string; key: string; place: ReturnPlace } | null;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
-    /** Its item was drawn and brought on screen: only then is its Found line shown. */
-    placed: boolean;
   } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
@@ -1389,7 +1385,7 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
-    (target: SearchTarget, term = "") => {
+    (target: SearchTarget, term = "", pressed = true) => {
       setSearchTerm(term);
       if (target.kind === "theme") {
         const store = appearanceStore();
@@ -1431,7 +1427,8 @@ export function Shell({
         setPanel(true);
         return;
       }
-      if (settingsShown) leaveSettings();
+      // Settings closes with no focus of its own a frame later: focus is given below, in the press.
+      if (settingsShown) closeSettingsNow.current?.();
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -1448,24 +1445,32 @@ export function Shell({
                   place: scroller ? placeIn(scroller) : null,
                 }
               : null;
-        setLanded({
-          key: target.key,
-          messageId: target.messageId,
-          term: term.trim(),
-          typed: term,
-          from,
-          shown: false,
-          placed: false,
-        });
+        setLanded({ key: target.key, messageId: target.messageId, from, shown: false });
         setReveal({ key: target.key, messageId: target.messageId, said: target.said });
-        // As a drawer Work closes, so the message can be seen and take focus.
+        // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
           keepFocus.current = true;
           setPanel(false);
         }
+        openDetail();
+        // Opened within the press: Search closes in it, and the chat's transcript takes focus as it
+        // shows. Opened once its history loaded, after the press, it moves no focus.
+        if (!pressed) return closePalette(false);
+        flushSync(() => closePalette(false));
+        const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+        if (canFocus(shown)) shown.focus({ preventScroll: true });
+        return;
       }
       openDetail();
-      closePalette(target.kind !== "message" && !onePane);
+      if (onePane) return closePalette(false);
+      closePalette(true);
+      // What opened Search can have gone with Settings: then the composer, or the page's heading.
+      const main = mainRef.current;
+      if (main && !canFocus(document.activeElement as HTMLElement | null))
+        (
+          main.querySelector<HTMLElement>(".composer-input") ??
+          main.querySelector<HTMLElement>(".conversation h1")
+        )?.focus();
     },
     // openRoutines and leaveSettings are redefined each render and read only refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1495,7 +1500,7 @@ export function Shell({
   useEffect(() => {
     shownTranscript.current = transcript;
   });
-  /** The element a search hit landed on, ringed while its Found line shows. */
+  /** The element a search hit landed on, ringed while its chat is shown. */
   const foundElementRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
@@ -1522,27 +1527,16 @@ export function Shell({
         if (unit) unfound(unit);
         if ((frames += 1) < 60) raf = requestAnimationFrame(find);
         else {
-          // Not drawn, or never on screen: no Found line, and the chat as it opened.
+          // Not drawn, or never on screen: no ring, and the chat as it opened.
           setReveal(null);
           setLanded((now) => (now?.messageId === reveal.messageId ? null : now));
         }
         return;
       }
       setReveal(null);
+      // On screen, and ringed while its chat is shown. A call's line has a ring on its words. The
+      // landing only scrolls and rings: it never moves focus, which the person may have moved.
       foundElementRef.current = unit;
-      // On screen: only now does its Found line show.
-      setLanded((now) =>
-        now?.key === reveal.key && now.messageId === reveal.messageId
-          ? { ...now, placed: true }
-          : now,
-      );
-      // A message said on a call is its line under the call's row.
-      const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
-      if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
-      // The item is ringed until its Found line goes; a call's line has a ring on its words. The
-      // turn takes focus for the screen reader.
-      turn.dataset.searchFocus = "";
-      turn.focus({ preventScroll: true });
       const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
@@ -1570,64 +1564,46 @@ export function Shell({
     return () => cancelAnimationFrame(raf);
   }, [revealReady, reveal, stillOnMachine]);
 
-  // The mark stays while its chat is the one open: another chat opened after it ends it.
+  // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
+  // opened after it ends it, and coming back shows none.
+  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   useEffect(() => {
     if (!landed || taskKey === null) return;
-    if (landed.key === taskKey) {
+    if (landed.key === taskKey && chatShown) {
       if (!landed.shown) setLanded({ ...landed, shown: true });
     } else if (landed.shown) setLanded(null);
-  }, [landed, taskKey]);
-  const foundHere = landed !== null && landed.key === taskKey && landed.placed ? landed : null;
-  // The ring goes with its Found line, and with an item the record no longer holds.
-  const ringed = foundHere?.messageId ?? null;
+  }, [landed, taskKey, chatShown]);
+  // The ring goes with the mark, and with an item the record no longer holds; nothing restores it.
+  const ringed = landed !== null && landed.key === taskKey ? landed.messageId : null;
   const itemHeld =
     ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
   useEffect(() => {
     if (ringed !== null && itemHeld) return;
-    if (ringed !== null) setLanded(null);
     const element = foundElementRef.current;
     if (element) unfound(element);
     foundElementRef.current = null;
   }, [ringed, itemHeld]);
-  /** The chat whose composer takes focus once it shows: where "Back to where you were" went. */
-  const composerFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (composerFor.current === null || composerFor.current !== taskKey) return;
-    const frame = requestAnimationFrame(() => {
-      const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
-      composer?.focus();
-      if (composer && document.activeElement === composer) composerFor.current = null;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [taskKey, transcript?.status, view]);
-  /** Back to the chat and the place the result was opened from, its draft as it was left. */
+  /**
+   * Back to the chat and the place the result was opened from, its draft as it was left: Search
+   * closes and that chat's composer takes focus within the press, never later.
+   */
   const backFromFound = useCallback(() => {
     const from = landed?.from;
     if (!from) return;
-    setLanded(null);
+    searchOpener.current = null;
     // Where it is drawn, the chat goes back to the place at once; else it opens there.
     returnTo(from.key, from.place);
-    composerFor.current = from.key;
-    if (from.key !== taskKey) selection.selectTask(from.botId, from.key);
-    openDetail({ composer: true });
+    flushSync(() => {
+      setPalette(null);
+      setLanded(null);
+      if (from.key !== taskKey) selection.selectTask(from.botId, from.key);
+      openDetail({ composer: true });
+    });
+    const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input") ?? null;
+    if (canFocus(composer)) composer.focus();
   }, [landed, taskKey, selection, openDetail]);
-  const dismissFound = useCallback(() => {
-    setLanded(null);
-    // Its line is gone with the button pressed: the composer has focus, its draft untouched.
-    mainRef.current?.querySelector<HTMLElement>(".composer-input")?.focus();
-  }, []);
-  const foundLine = foundHere && (
-    <FoundLine
-      term={foundHere.term}
-      // Search opens with this line's own words, whatever was searched since.
-      onResults={() => {
-        setSearchTerm(foundHere.typed);
-        openPalette("search");
-      }}
-      onBack={foundHere.from ? backFromFound : null}
-      onDismiss={dismissFound}
-    />
-  );
+  const backToPlace =
+    palette === "search" && landed?.from && landed.key === taskKey ? backFromFound : null;
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2174,7 +2150,6 @@ export function Shell({
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
                         onCalling={onCalling}
-                        found={foundLine}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}
@@ -2336,6 +2311,7 @@ export function Shell({
           <SearchPalette
             themesFirst={palette === "themes"}
             term={palette === "search" ? searchTerm : ""}
+            backToPlace={backToPlace}
             state={state}
             mac={mac}
             onOpen={openFromSearch}

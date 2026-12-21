@@ -2085,7 +2085,6 @@ export function Conversation({
   confirmations = NO_CONFIRMATIONS,
   machine = null,
   revealing = false,
-  found = null,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -2096,8 +2095,6 @@ export function Conversation({
   machine?: string | null;
   /** A search result is being brought into view in this task. */
   revealing?: boolean;
-  /** An item opened from search is shown here: its line, above the composer (`FoundLine`). */
-  found?: ReactNode;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -2880,7 +2877,6 @@ export function Conversation({
   const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
   const notes = task && !firstRun && bot && (
     <>
-      {found}
       <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
