@@ -1,6 +1,7 @@
 // The Routines page on the engine: one routine on and one paused; a chosen bot has no check-ins of
 // its own above its routines. What the engine doesn't keep isn't drawn, and its own targets,
 // outcomes and reasons are. Made-up routines.
+import { createRequire } from "node:module";
 import {
   initialState,
   type Bot,
@@ -10,13 +11,14 @@ import {
   type HostInfo,
   type Routine,
   type RoutineRun,
+  type RoutineWrite,
   type Task,
 } from "@clawtrate/core";
-import { createElement, type ReactElement } from "react";
+import { createElement, createRef, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Editor } from "../src/routines/Editor.tsx";
+import { Editor, type LeaveRoutineEditor } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 
@@ -169,6 +171,86 @@ const options = (html: string, id: string) =>
       /<option value="([^"]+)"[^>]*>([^<]+)</g,
     ),
   ].map(([, value, words]) => `${value}: ${words}`);
+
+describe("a notification while editing a routine", () => {
+  type Tree = {
+    root: { findByProps(props: Record<string, unknown>): { props: Record<string, unknown> } };
+    unmount(): void;
+  };
+  const { create, act } = createRequire(import.meta.url)(
+    "../../../apps/mobile/node_modules/react-test-renderer",
+  ) as {
+    create(element: ReactElement): Tree;
+    act(work: () => void): Promise<void>;
+  };
+
+  async function mount() {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("document", {
+      activeElement: null,
+      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+    });
+    const state = stateOf(LISTED);
+    const reply = Promise.withResolvers<RoutineWrite>();
+    const bridge = {
+      getState: () => state,
+      invoke: () => reply.promise,
+    } as unknown as ClawtrateBridge;
+    const ref = createRef<LeaveRoutineEditor>();
+    const saved = vi.fn();
+    const editor = createElement(Editor, {
+      ref,
+      state,
+      info,
+      target: { mode: "edit", routine: LISTED[0]! },
+      onClose: () => {},
+      onSaved: saved,
+    });
+    let tree!: Tree;
+    onTestFinished(async () => {
+      await act(() => tree?.unmount());
+      vi.unstubAllGlobals();
+    });
+    await act(() => {
+      tree = create(createElement(BridgeProvider, { bridge, children: editor }));
+    });
+    const name = tree.root.findByProps({ id: "e-name", "data-field": "name" });
+    await act(() =>
+      (name.props.onChange as (event: unknown) => void)({ target: { value: "Short check" } }),
+    );
+    return {
+      leave: (open: () => void) => act(() => ref.current!(open)),
+      click: (children: string) =>
+        act(() => (tree.root.findByProps({ children }).props.onClick as () => void)()),
+      saving: () => tree.root.findByProps({ className: "r-fields" }).props["aria-busy"],
+      finish: () => act(() => reply.resolve({ status: "saved", routine: LISTED[0]! })),
+      saved,
+    };
+  }
+
+  it("#312: Discard opens only the first notification once, even if another arrived while asking", async () => {
+    const editor = await mount();
+    const first = vi.fn();
+    const second = vi.fn();
+    await editor.leave(first);
+    await editor.leave(second);
+    expect(first).not.toHaveBeenCalled();
+    await editor.click("Discard");
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it("#312: a notification never interrupts a routine save or opens after it finishes", async () => {
+    const editor = await mount();
+    const open = vi.fn();
+    await editor.click("Save changes");
+    await editor.leave(open);
+    expect(editor.saving()).toBe(true);
+    await editor.finish();
+    expect(editor.saved).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+  });
+});
 
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine", () => {

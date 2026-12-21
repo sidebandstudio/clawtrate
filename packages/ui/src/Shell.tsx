@@ -6,6 +6,7 @@ import {
   mapSessionRow,
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
+  noticeStillOpens,
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
@@ -128,6 +129,7 @@ import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
+import type { LeaveRoutineEditor } from "./routines/Editor.tsx";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
@@ -1246,11 +1248,20 @@ export function Shell({
     [notifyHost],
   );
   const [, setNoticesChosen] = useState(0);
-  const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
+  const leaveEditor = useRef<LeaveRoutineEditor>(null);
+  const openNotice = useRef<(target: NoticeTarget, confirmedBy?: number) => void>(() => {});
   useLayoutEffect(() => {
-    openNotice.current = (target) => {
+    openNotice.current = (target, confirmedBy) => {
+      // Discard can come much later. Check the owning view, the task shown here and the
+      // session on the live connection again before leaving the editor.
+      if (confirmedBy !== undefined && confirmedBy !== routinesMount) return;
       const opening = noticeOpening(target, state);
-      if (!opening) return;
+      if (!opening || !noticeStillOpens(opening, bridge.getState())) return;
+      if (searchOpen) closePalette(false);
+      if (leaveEditor.current && confirmedBy === undefined) {
+        leaveEditor.current(() => openNotice.current(opening, routinesMount));
+        return;
+      }
       // As a drawer Work closes, so the conversation and its card can take focus.
       if (drawerOpen) {
         keepFocus.current = true;
@@ -2045,6 +2056,7 @@ export function Shell({
                 state={state}
                 info={info}
                 owner={lastVerified}
+                leaveEditorRef={leaveEditor}
                 nav={routines}
                 onNav={routinesNav}
                 onClose={() => {

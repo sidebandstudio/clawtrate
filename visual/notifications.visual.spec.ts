@@ -4,7 +4,9 @@
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
+import { onEngine as routinesOnEngine } from "./routines-helpers.ts";
 import {
   contextFor,
   expect,
@@ -113,6 +115,34 @@ test.describe("a bot's Notifications switch", () => {
   });
 });
 
+/** Keep the task's identity from when the notification arrived. */
+async function heatPumpNotice(page: Page) {
+  const gateway = (await gatewayOf(page))!;
+  const session = await sessionOf(page, "clawtrate-main-bot", HEAT_PUMP);
+  return (gatewayId = gateway, sessionId = session) =>
+    page.evaluate(
+      (target) =>
+        (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose(
+          target,
+        ),
+      { gatewayId, botId: "clawtrate-main-bot", taskKey: HEAT_PUMP, sessionId, card: null },
+    );
+}
+
+async function editRoutine(page: Page) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&notify=on&routines=on&access=admin`);
+  await routinesOnEngine(page);
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await page
+    .getByTestId("routine-row")
+    .filter({ hasText: "Morning digest" })
+    .locator(".r-row-main")
+    .click();
+  const editor = page.getByTestId("routine-editor");
+  await editor.getByLabel("Routine name").fill("Morning digest, short");
+  return editor;
+}
+
 test.describe("what the host is told and what a notification opens", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -139,28 +169,76 @@ test.describe("what the host is told and what a notification opens", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
     await expect(page.locator(".title-pill").first()).toContainText("Otto");
-    const choose = (gatewayId: string, sessionId: string) =>
-      page.evaluate(
-        ([gateway, taskKey, session]) =>
-          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
-            gatewayId: gateway!,
-            botId: "clawtrate-main-bot",
-            taskKey: taskKey!,
-            sessionId: session!,
-            card: null,
-          }),
-        [gatewayId, HEAT_PUMP, sessionId],
-      );
-    const session = await sessionOf(page, "clawtrate-main-bot", HEAT_PUMP);
+    const choose = await heatPumpNotice(page);
     // Another gateway, or the key now another conversation's: nothing opens.
-    await choose("f".repeat(64), session);
-    const gateway = (await gatewayOf(page))!;
-    await choose(gateway, `${session}-other`);
+    await choose("f".repeat(64));
+    await choose(undefined, "another-session");
     await expect(page.locator(".title-pill").first()).toContainText("Otto");
-    await choose(gateway, session);
+    await choose();
     await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("clawtrate-main-bot");
   });
+
+  test("#312: only a notification that still opens its task closes Search", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&notify=on&search=on`);
+    const choose = await heatPumpNotice(page);
+    await page.keyboard.press("ControlOrMeta+K");
+    const search = page.getByTestId("search-palette");
+    await expect(search).toBeVisible();
+    await choose("another-gateway");
+    await settle(page);
+    await expect(search).toBeVisible();
+    await choose();
+    await expect(search).toHaveCount(0);
+    await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
+  });
+
+  test("#312: a notification waits for Discard and Keep editing keeps the routine draft", async ({
+    page,
+  }) => {
+    const editor = await editRoutine(page);
+    const choose = await heatPumpNotice(page);
+    const question = editor.getByRole("heading", { name: "Discard changes?" });
+    await choose();
+    await expect(question).toBeVisible();
+    await editor.getByRole("button", { name: "Keep editing" }).click();
+    await expect(editor.getByLabel("Routine name")).toHaveValue("Morning digest, short");
+    await choose();
+    await expect(question).toBeVisible();
+    await editor.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(page.getByTestId("routines-view")).toHaveCount(0);
+    await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
+  });
+
+  for (const change of ["gateway", "session"] as const)
+    test(`#312: a notification whose ${change} changed before Discard leaves the routine draft open`, async ({
+      page,
+    }) => {
+      const editor = await editRoutine(page);
+      const choose = await heatPumpNotice(page);
+      await choose();
+      const discard = editor.getByRole("button", { name: "Discard", exact: true });
+      await expect(discard).toBeVisible();
+      await page.evaluate(
+        ({ change, key }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(update: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => {
+            if (change === "gateway")
+              return { ...state, connection: { ...state.connection, gatewayId: null } };
+            const bot = "clawtrate-main-bot";
+            const tasks = state.tasksByBot[bot]!.map((task) =>
+              task.key === key ? { ...task, sessionId: "new-session" } : task,
+            );
+            return { ...state, tasksByBot: { ...state.tasksByBot, [bot]: tasks } };
+          });
+        },
+        { change, key: HEAT_PUMP },
+      );
+      await discard.click();
+      await expect(editor.getByLabel("Routine name")).toHaveValue("Morning digest, short");
+    });
 });
 
 test.describe("1440 dark", () => {
