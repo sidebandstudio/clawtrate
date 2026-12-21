@@ -199,15 +199,16 @@ export const CALL_SCREEN_WORDS = {
 } as const;
 
 /**
- * Whether the bot still answers during a call, for the muted line: it is reading a reply aloud, or
+ * Whether the bot still answers during a call, for the muted line. A turn waiting on the person
+ * comes first: while one is, the bot waits for them, whatever is queued after it and even while an
+ * earlier reply is still read aloud. Otherwise it answers while it reads a reply aloud, or while
  * the task's record has its turn queued or running, whatever started it, something said in the
- * call or something typed. A turn waiting on the person is not, whatever is queued after it: it
- * holds them all. Nor is one stopping. Something said and sent whose turn isn't in the record yet
- * is answering.
+ * call or something typed. Not while one is stopping. Something said and sent whose turn isn't in
+ * the record yet is answering.
  */
 export function botAnswering(phase: CallPhase, runs: readonly Pick<Run, "state">[]): boolean {
-  if (phase === "speaking") return true;
   if (runs.some((run) => run.state === "waiting")) return false;
+  if (phase === "speaking") return true;
   if (runs.some((run) => run.state === "running" || run.state === "queued")) return true;
   if (runs.some((run) => run.state === "stopping")) return false;
   return phase === "working";

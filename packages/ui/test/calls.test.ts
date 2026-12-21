@@ -176,9 +176,15 @@ describe("botAnswering", () => {
   const runs = (...states: ("queued" | "running" | "waiting" | "stopping" | "completed")[]) =>
     states.map((state) => ({ state }));
 
-  it("#3878: reading a reply aloud is answering, whatever the record says", () => {
+  it("#3878: reading a reply aloud is answering, while nothing waits on the person", () => {
     expect(botAnswering("speaking", runs())).toBe(true);
-    expect(botAnswering("speaking", runs("waiting"))).toBe(true);
+    expect(botAnswering("speaking", runs("completed"))).toBe(true);
+    expect(botAnswering("speaking", runs("stopping"))).toBe(true);
+  });
+
+  it("#3878 review: a turn waiting on the person comes before a reply still read aloud", () => {
+    expect(botAnswering("speaking", runs("waiting"))).toBe(false);
+    expect(botAnswering("speaking", runs("completed", "waiting", "queued"))).toBe(false);
   });
 
   it("#3878: a queued or running turn in the record is answering, also one a typed message started", () => {
@@ -195,7 +201,7 @@ describe("botAnswering", () => {
     }
   });
 
-  it("#3884 review: a turn waiting on the person holds the ones queued after it: the bot waits", () => {
+  it("#3878 review: a turn waiting on the person holds the ones queued after it: the bot waits", () => {
     for (const phase of ["listening", "working"] as const) {
       expect(botAnswering(phase, runs("waiting", "queued"))).toBe(false);
       expect(botAnswering(phase, runs("queued", "waiting"))).toBe(false);

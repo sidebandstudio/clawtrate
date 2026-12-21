@@ -31,7 +31,11 @@ const REPLY = "You have two meetings today, at ten and at three.";
 const SUBJECT = "Today's meetings";
 
 /** An engine of this check's own with a scripted agent of every kind, its owner connected. */
-async function callEngine(holdFailure?: Promise<void>, first?: ScriptStep[]) {
+async function callEngine(
+  holdFailure?: Promise<void>,
+  first?: ScriptStep[],
+  second?: ScriptStep[],
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "call-turns-engine-")));
   const path = join(dir, "path");
   mkdirSync(path);
@@ -51,6 +55,7 @@ async function callEngine(holdFailure?: Promise<void>, first?: ScriptStep[]) {
         { type: "say" as const, pieces: [words] },
       ]);
       if (first) turns[0] = first;
+      if (second) turns[1] = second;
       if (holdFailure)
         turns[0] = [
           { type: "pause", ms: 1 },
@@ -719,7 +724,7 @@ test("#3878: muted while a typed message's turn runs, the strip says the bot can
 });
 
 for (const width of [1440, 390]) {
-  test(`#3884 review: muted, a question the bot waits on holds a message sent for when it's done: the bot waits for you, at ${width}`, async ({
+  test(`#3878 review: muted, a question the bot waits on holds a message sent for when it's done: the bot waits for you, at ${width}`, async ({
     page,
   }) => {
     const asked: ScriptStep[] = [
@@ -770,6 +775,62 @@ for (const width of [1440, 390]) {
       expect(await microphoneOn(page)).toBe(false);
       await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
       await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    } finally {
+      await engine.remove();
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`#3878 review: muted while a long reply is read aloud, a typed message that asks a question: the bot waits for you, at ${width}`, async ({
+    page,
+  }) => {
+    const long: ScriptStep[] = [{ type: "say", pieces: [REPLY.repeat(8)] }];
+    const asks: ScriptStep[] = [
+      {
+        type: "ask",
+        id: "next-room",
+        kind: "question",
+        prompt: "Which room should I do next?",
+        options: [
+          { id: "hall", label: "The hall" },
+          { id: "study", label: "The study" },
+        ],
+      },
+      { type: "say", pieces: ["Done with that room."] },
+    ];
+    const engine = await callEngine(undefined, long, asks);
+    try {
+      const bot = `Carnelly ${width}`;
+      const { taskId } = await openToday(engine, page, bot);
+      // Opened from the sidebar, then at the width under test.
+      await page.setViewportSize({ width, height: 900 });
+      const composer = page.getByTestId("composer");
+      const strip = page.getByTestId("call-strip");
+      const hears = page.getByTestId("call-hears");
+      await composer.getByTestId("call").click();
+      await expect(strip).toHaveAttribute("data-phase", "listening", { timeout: 20_000 });
+      // A long spoken reply, muted while it is read aloud.
+      expect(await sayOnPage(page, ASKED)).toBe(true);
+      await expect(strip).toHaveAttribute("data-phase", "speaking", { timeout: 20_000 });
+      await strip.getByRole("button", { name: "Mute" }).click();
+      await expect(hears).toHaveText(`You're muted · ${bot} can still answer`);
+      // A typed follow-up: the bot asks a question and waits on it, the reply still read aloud.
+      await composer.getByTestId("composer-input").fill("Check the other rooms too");
+      await composer.getByTestId("send").click();
+      await expect(page.getByRole("heading", { name: "Which room should I do next?" })).toBeVisible(
+        { timeout: 20_000 },
+      );
+      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+      await expect
+        .poll(() => engine.owner.record(taskId)?.requests[0]?.status, { timeout: 20_000 })
+        .toBe("open");
+      // The question comes first, while the earlier reply is still read aloud (about 27 seconds).
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      await expect(strip).toHaveAttribute("data-phase", "speaking");
+      expect(await microphoneOn(page)).toBe(false);
+      await strip.getByRole("button", { name: "Hang up" }).click();
+      await expect(strip).toHaveCount(0);
     } finally {
       await engine.remove();
     }
