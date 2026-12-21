@@ -21,6 +21,8 @@ import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
+// Keep the offline write request for the dropped-call controls until #4175.
+const RECONNECT = "&gateway=on&calls=history&callspeech=on";
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&access=admin`;
 /** What the person says, and how long the scripted listener takes to settle it. */
 const FREE = "How much space is free on the media box";
@@ -195,7 +197,7 @@ test.describe("Call in the composer", () => {
   test("#3535: offline, Call is disabled with no words of its own, and starts nothing", async ({
     page,
   }) => {
-    await open(page);
+    await open(page, RECONNECT);
     // Its engine coming back: the chat keeps its composer, as one this window saw writable.
     await connect(page, { status: "reconnecting", retryAt: null });
     await expect(callButton(page)).toHaveAttribute("aria-disabled", "true");
@@ -525,7 +527,7 @@ test.describe("how a call ends", () => {
   test("#3535: the connection dropping ends the call at once, writes nothing, and says so", async ({
     page,
   }) => {
-    await open(page);
+    await open(page, RECONNECT);
     await callOn(page);
     const before = (await sent(page)).length;
     await connect(page, { status: "reconnecting" });
@@ -1061,7 +1063,7 @@ test("#3535: Dictate keeps the microphone until it closes, including from a past
 test("#3535: losing the connection while Calling cancels even before a record exists", async ({
   page,
 }) => {
-  await open(page);
+  await open(page, RECONNECT);
   await callButton(page).click();
   await expect(page.getByTestId("call-calling")).toBeVisible();
   await connect(page, { status: "reconnecting", canWrite: false, calls: false });

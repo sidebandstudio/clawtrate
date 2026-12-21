@@ -2079,7 +2079,7 @@ for (const width of [320, 390]) {
       test(`F-066: a short held message ${whose} just under the status strip keeps its actions where the transcript shows, off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         await loseConnection(page);
         const strip = page.getByTestId("status-strip");
@@ -2108,7 +2108,7 @@ for (const width of [320, 390]) {
       test(`F-066: when the connection drops while a short held message ${whose} just under the header shows its actions, they move past the status strip's fade and off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         const message = page.locator('[data-message="row-short"]');
         const header = (await page.locator(".conversation-header").boundingBox())!;
