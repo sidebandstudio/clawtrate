@@ -119,13 +119,14 @@ export class AcpAdapter implements AgentAdapter {
       );
     const started = held === undefined ? agent : { ...agent, args: [...agent.args, ...held.args] };
     const launch = acpLaunch(started, program, { ...input, env }, host);
-    return this.#oneAtATime(() => this.#open(launch, input, host, heldTo)).catch(
-      (error: unknown) => {
-        if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
-          throw new SignInNeededError(error.message);
-        throw error;
-      },
-    );
+    return this.#oneAtATime(async () => {
+      input.launching?.();
+      return this.#open(launch, input, host, heldTo);
+    }).catch((error: unknown) => {
+      if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+        throw new SignInNeededError(error.message);
+      throw error;
+    });
   }
 
   /** The session's program started and its conversation opened, while no other is starting. */

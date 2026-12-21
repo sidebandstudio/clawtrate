@@ -422,11 +422,11 @@ export function setWork(home: string, change: Partial<Pick<WorkState, "on" | "li
   locked(home, () => writeKept(join(home, WORK_FILE), { ...readSwitch(home), ...change }));
 }
 
-/** Forgets the home, only while the session kept is still `id`'s: a later join's is never lost. */
-function forget(home: string, id: string): void {
+/** Forgets the home, only while the join kept is still `joined`: a later join's is never lost. */
+function forget(home: string, joined: Joined): void {
   try {
     locked(home, () => {
-      if (readJoined(home)?.id === id) rmSync(join(home, JOINED_FILE));
+      if (sameJoin(readJoined(home), joined)) rmSync(join(home, JOINED_FILE));
     });
   } catch {
     // Unreadable, or busy: left as it is.
@@ -632,7 +632,7 @@ export async function joinHome(
     // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
     const confirmed = await told(socket, PING);
     if (endedThere(confirmed, joined)) {
-      forget(home, joined.id);
+      forget(home, joined);
       throw new Error("The engine ended this computer's session as it joined. Nothing was joined.");
     }
     return confirmed?.t === "pong";
@@ -673,7 +673,7 @@ export async function leaveHome(home: string, signal?: AbortSignal): Promise<boo
     return kept;
   });
   const left = await toldLeft(joined, signal);
-  if (left) forget(home, joined.id);
+  if (left) forget(home, joined);
   return left;
 }
 
@@ -779,21 +779,6 @@ export function startWork(options: WorkOptions): Work {
    */
   const serve = (send: (body: object) => void, joined: Joined): Served => {
     const opened = new Map<string, Serving>();
-    /**
-     * Read as each open, turn, steer or answer comes, not left to the watcher: a link made for a
-     * join left, or since replaced, ends with its sessions, and runs nothing.
-     */
-    const ours = (): WorkState => {
-      const state = now();
-      const kept = state?.home;
-      if (!sameJoin(kept, joined) || kept?.leaving === true) {
-        // Tells the home of a Leave, or ends a link whose join is gone, before anything answers.
-        check();
-        throw new Said(NOT_JOINED);
-      }
-      if (state?.on !== true) throw new Said(SWITCH_OFF);
-      return state;
-    };
     const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
     let ended = false;
     const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
@@ -829,11 +814,9 @@ export function startWork(options: WorkOptions): Work {
       if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
         throw new Said(REFUSED);
       }
-      ours();
       if (opened.size >= MAX_SESSIONS) await closeOldestIdle();
       // Asked again with its id while that close waited: the first takes it.
       if (opened.has(sid)) throw new Said(REFUSED);
-      ours();
       if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       if (!isText(instructions) || !(names === undefined || isNames(names))) {
         throw new Said(REFUSED);
@@ -951,7 +934,8 @@ export function startWork(options: WorkOptions): Work {
       if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
       const stopping = call === "interrupt" || call === "close";
-      const state = stopping ? undefined : ours();
+      const state = stopping ? undefined : now();
+      if (!stopping && state?.on !== true) throw new Said(SWITCH_OFF);
       // Read as each turn, steer or answer comes, whether or not the folder was watched.
       if (state !== undefined && pastLimit(held.mode, state.limit)) {
         void session.close().catch(() => {});
@@ -1041,6 +1025,15 @@ export function startWork(options: WorkOptions): Work {
     }
   };
 
+  /**
+   * Whether a link made for `joined` still carries work: read from the file each time, never left
+   * to the watcher. One whose join was left, or replaced, carries nothing either way.
+   */
+  const current = (joined: Joined): boolean => {
+    const kept = now()?.home;
+    return sameJoin(kept, joined) && kept?.leaving !== true;
+  };
+
   /** Acts on this computer's rules as they are now. */
   const check = (): void => {
     wake();
@@ -1123,7 +1116,10 @@ export function startWork(options: WorkOptions): Work {
         // Every frame on the link is an object with its kind: anything else ends the link.
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
-          else if (frame.t === "work" && isObject(frame.body)) serving?.receive(frame.body);
+          else if (frame.t === "work" && isObject(frame.body)) {
+            if (current(joined)) serving?.receive(frame.body);
+            else check();
+          }
           return;
         }
         // Its first answer must be the home's, as it was when this computer joined.
@@ -1132,11 +1128,13 @@ export function startWork(options: WorkOptions): Work {
           return socket.terminate();
         }
         link = { socket, joined, leaving: false };
-        serving = serve((body) => sendWork(socket, body), joined);
+        // Every frame of work out passes here, as every one in passes above.
+        const out = (body: object): void => (current(joined) ? sendWork(socket, body) : check());
+        serving = serve(out, joined);
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
-        sendWork(socket, { kind: "agents", agents: Object.fromEntries(offered) });
+        out({ kind: "agents", agents: Object.fromEntries(offered) });
         welcomed();
         check();
       });
@@ -1167,11 +1165,11 @@ export function startWork(options: WorkOptions): Work {
         log?.("Connected to the engine this computer joined.");
       });
       if (how === "ended") {
-        forget(home, joined.id);
+        forget(home, joined);
         closeSessions();
         log?.("The engine this computer joined has ended its place there.");
         // A join made meanwhile is linked next; with none, or that session still kept, it ends.
-        if (now()?.home?.id !== joined.id) continue;
+        if (!sameJoin(now()?.home, joined)) continue;
         return;
       }
       if (signal.aborted) return;
@@ -1230,6 +1228,17 @@ export function startWork(options: WorkOptions): Work {
       const resumes =
         resumeSessionId !== undefined &&
         reportedConversations(home)[whose]?.includes(resumeSessionId) === true;
+      // The switch may turn off, or the home be left, while it opens: read as its program starts,
+      // after anything the open waited on, and again once it has opened.
+      const still = (): boolean => {
+        const kept = now();
+        return (
+          !signal.aborted &&
+          kept?.on === true &&
+          sameJoin(kept.home, state.home!) &&
+          kept.home?.leaving !== true
+        );
+      };
       const pending = adapter.openSession({
         cwd,
         instructions: asked.instructions,
@@ -1242,6 +1251,9 @@ export function startWork(options: WorkOptions): Work {
         ...(fast !== undefined && { fast }),
         ...(rules !== undefined && { rules }),
         ...own,
+        launching: () => {
+          if (!still()) throw new Said(SWITCH_OFF);
+        },
       });
       // Its place is held until it opens, fails or has waited past any program's start; one that
       // opens after that is closed as it comes, and runs nothing.
@@ -1264,14 +1276,7 @@ export function startWork(options: WorkOptions): Work {
       } finally {
         opening -= 1;
       }
-      // The switch may have turned off, or the home been left, while it opened.
-      const still = now();
-      if (
-        signal.aborted ||
-        still?.on !== true ||
-        !sameJoin(still.home, state.home) ||
-        still.home?.leaving
-      ) {
+      if (!still()) {
         await session.close();
         throw new Said(SWITCH_OFF);
       }

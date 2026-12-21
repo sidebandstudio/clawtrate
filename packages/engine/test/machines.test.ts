@@ -946,7 +946,12 @@ describe("what the machine keeps for itself", () => {
     // Under the home's own id: a bot of another home with the same id has a folder of its own.
     const cwd = join(work, "bots", readWork(work).home!.engineId, botId);
     expect(agent.opened).toEqual([
-      { cwd, instructions: "Helps.", env: { PATH: "/usr/bin", HOME: "/machine/own" } },
+      {
+        cwd,
+        instructions: "Helps.",
+        env: { PATH: "/usr/bin", HOME: "/machine/own" },
+        launching: expect.any(Function),
+      },
     ]);
     expect(statSync(cwd).isDirectory()).toBe(true);
     for (const other of ["../pip", "pip/files", "", "Pip", "con"]) {

@@ -81,6 +81,11 @@ export interface OpenSessionInput {
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
   /**
+   * Called just before the program starts, after anything the open waited on: a throw ends the
+   * open with nothing started.
+   */
+  readonly launching?: () => void;
+  /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
    */

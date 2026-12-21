@@ -113,6 +113,7 @@ export class CodexAdapter implements AgentAdapter {
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
       throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
     const start = this.#options.start ?? spawnCodex;
+    input.launching?.();
     let process: CodexProcess;
     try {
       process = start(launch);

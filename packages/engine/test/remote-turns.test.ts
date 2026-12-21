@@ -10,12 +10,14 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  CodexAdapter,
   ENGINE_TICKET_ARGUMENT,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
   type OpenSessionInput,
   type ScriptStep,
+  type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -269,11 +271,15 @@ async function machineAndFakeHome(
   machineAgent: AgentAdapter,
   others: Record<string, AgentAdapter> = {},
   clock?: ReturnType<typeof manualClock>,
+  /** Tool requests are kept, not answered, for the test to answer. */
+  holdTools = false,
 ) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const heard: Payload[] = [];
+  /** Every frame's kind, in order. */
+  const told: string[] = [];
   const ends: number[] = [];
   let socket: WebSocket | undefined;
   server.on("connection", (each) => {
@@ -281,6 +287,7 @@ async function machineAndFakeHome(
     each.on("close", (code) => ends.push(code));
     each.on("message", (data) => {
       const frame = JSON.parse(String(data)) as Frame;
+      told.push(String(frame.t));
       if (frame.t === "hello") {
         const welcome = { t: "welcome", protocol: ENGINE_PROTOCOL, engineId: FAKE_ENGINE };
         each.send(JSON.stringify({ ...welcome, scopes: ["work"] }));
@@ -288,7 +295,7 @@ async function machineAndFakeHome(
       if (frame.t !== "work") return;
       const body = frame.body as Payload;
       heard.push(body);
-      if (body.kind === "tool") {
+      if (body.kind === "tool" && !holdTools) {
         const answer = { kind: "tool.answer", id: body.id, status: 200, body: "taken" };
         each.send(JSON.stringify({ t: "work", body: answer }));
       }
@@ -331,7 +338,46 @@ async function machineAndFakeHome(
     say({ kind: "call", id, sid, call: name, ...(input && { input }) });
     return answerTo(id);
   };
-  return { work, heard, ends, say, open, call, socket: () => socket! };
+  return { work, heard, told, ends, say, open, call, socket: () => socket! };
+}
+
+/**
+ * What a confirmed Leave and then a Join leave in the machine's home, with no watcher to see
+ * either: the home it left marked leaving, then another home kept in its place.
+ */
+function leaveThenJoin(
+  work: string,
+  address = "ws://127.0.0.1:1",
+  id = "00000000-0000-4000-8000-000000000002",
+) {
+  const file = join(work, JOINED_FILE);
+  const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+  const other = { address, engineId: OTHER_ENGINE, ...SESSION, id };
+  writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
+}
+
+/** A `tools/call` to a session's proxy on the machine, as its program makes one: its status. */
+function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise<number> {
+  const url = new URL(server.url);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode!);
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} }));
+    onTestFinished(() => void req.destroy());
+  });
 }
 
 // Each starts two engines, one twice, and links them.
@@ -1736,8 +1782,10 @@ describe("a machine's own checks, whatever its home asks", () => {
     const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     // Left, not yet confirmed: the link stays only to say so.
     writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
-    const turn = { turnId: "t1", text: "Hi", files: [] };
-    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: false });
+    const input = { turnId: "t1", text: "Hi", files: [] };
+    at.say({ kind: "call", id: "leaving-start", sid: "s1", call: "start", input });
+    await settle(() => expect(at.told).toContain("leave"));
+    expect(agent.started).toEqual([]);
     // Confirmed, and another home joined: the former home's link is no longer this computer's.
     const other = { address: "ws://127.0.0.1:1", engineId: OTHER_ENGINE, ...SESSION };
     writeFileSync(file, JSON.stringify({ ...other, id: "00000000-0000-4000-8000-000000000002" }), {
@@ -1746,6 +1794,95 @@ describe("a machine's own checks, whatever its home asks", () => {
     void at.open("s2");
     await settle(() => expect(at.ends).toHaveLength(1));
     expect(agent.opened).toHaveLength(1);
+  });
+
+  it("#2531: a home this computer left gets no tool answer through, after a Leave and a Join", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent, {}, undefined, true);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const asking = proxyCall(agent.opened[0]!.toolServer!).catch(() => 0);
+    const asked = await settle(() => {
+      const tool = at.heard.find((body) => body.kind === "tool");
+      expect(tool).toBeDefined();
+      return tool!;
+    });
+    leaveThenJoin(at.work);
+    at.say({ kind: "tool.answer", id: asked.id, status: 200, body: "taken" });
+    expect(await asking).not.toBe(200);
+    await settle(() => expect(at.ends).toHaveLength(1));
+  });
+
+  it("#2531: a home this computer left is sent nothing more, after a Leave and a Join", async () => {
+    let later = (): void => {};
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Later."] },
+        ],
+      ],
+      capabilities: { canSteer: true, permissionModes: [...MODES] },
+      clock: { sleep: () => new Promise<void>((resolve) => (later = resolve)) },
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const before = at.heard.length;
+    leaveThenJoin(at.work);
+    later();
+    // What the turn says after it is never sent, and the link ends.
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(JSON.stringify(at.heard.slice(before))).not.toContain("Later.");
+  });
+
+  it("#2531: an open waiting on Codex's tool servers starts no program for a home left meanwhile", async () => {
+    let listed: (() => void) | undefined;
+    const launches: unknown[] = [];
+    const startProgram: StartProgram = () => ({
+      ended: new Promise((resolve) => (listed = () => resolve({ code: 0, stdout: "[]" }))),
+      stop: () => {},
+    });
+    const codex = new CodexAdapter({
+      version: "0.0.0",
+      codexPath: "/nonexistent/codex",
+      startProgram,
+      start(launch) {
+        launches.push(launch);
+        throw new Error("Not started here.");
+      },
+    });
+    const at = await machineAndFakeHome(codex);
+    // A rule about a tool server has Codex's list read before its program starts.
+    const opening = at.open("s1", { rules: { deny: ["mcp__github"] } });
+    await settle(() => expect(listed).toBeDefined());
+    leaveThenJoin(at.work);
+    listed!();
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(launches).toEqual([]);
+    void opening;
+  });
+
+  it("#2531: a refusal on a link of a home left forgets only that home, though the next has the same session id", async () => {
+    const next = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise((resolve) => next.once("listening", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => next.close(() => resolve())));
+    let dialled = 0;
+    next.on("connection", (each) => {
+      dialled += 1;
+      each.terminate();
+    });
+    const at = await machineAndFakeHome(scripted());
+    const { port } = next.address() as AddressInfo;
+    leaveThenJoin(at.work, `ws://127.0.0.1:${port}`, SESSION.id);
+    // The home left ends the session it knew, named by its own engine id.
+    const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    at.socket().close();
+    await settle(() => expect(dialled).toBeGreaterThan(0));
+    expect(readWork(at.work).home).toMatchObject({ engineId: OTHER_ENGINE, id: SESSION.id });
   });
 
   it("#2531: takes a session's id once though both asks for it wait on an idle close", async () => {
@@ -1822,28 +1959,10 @@ describe("a machine's own checks, whatever its home asks", () => {
     refuse();
     expect(await late).toMatchObject({ ok: false });
     // A call of t2's still goes home.
-    const url = new URL(server.url);
-    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
-    const status = new Promise<number>((resolve, reject) => {
-      const req = request(
-        {
-          host: url.hostname,
-          port: url.port,
-          path: url.pathname,
-          method: "POST",
-          headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
-        },
-        (response) => resolve(response.statusCode!),
-      );
-      req.on("error", () => {});
-      req.end(body);
-      onTestFinished(() => void req.destroy());
-      void reject;
-    });
+    void proxyCall(server).catch(() => {});
     await settle(() =>
       expect(at.heard).toContainEqual(expect.objectContaining({ kind: "tool", sid: "s1" })),
     );
-    void status;
   });
 
   it("#2531: carries on only a conversation one of its own sessions reported for that bot", async () => {

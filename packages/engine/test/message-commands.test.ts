@@ -484,6 +484,34 @@ describe("a steered message", () => {
     expect(e.given[1]?.context).toContain(told);
   });
 
+  it("#2531: a steer to a turn on a machine that the process ended before giving it gets a turn of its own", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record, "create"));
+    const turnId = String(
+      commit("message.send", { taskId, text: "First" }).events[0]?.payload.startsTurn,
+    );
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE turns SET works_on = 'machine-1' WHERE id = ?").run(turnId);
+    commit("turn.begin", { turnId, canSteer: true });
+    const messageId = String(commit("message.send", { taskId, text: "Steered" }).receipt.made[0]);
+    expect(record.view((state) => state.message(messageId))?.status).toBe("steered");
+    // Its steer was running, never handed, when the process ended: cancelled, as the restart does.
+    db.prepare("UPDATE effects SET status = 'running' WHERE kind = 'turn.steer'").run();
+    recoverRunning(db, 2000);
+    db.close();
+    commit("turns.recover", {});
+    expect(record.view((state) => state.message(messageId))?.status).not.toBe("steered");
+    // A turn of its own; this bot is no longer on that machine, so it is written ended with why.
+    expect(record.view((state) => state.turnOfMessage(messageId))).toMatchObject({
+      status: "failed",
+      failureMessage: LEFT_ITS_MACHINE,
+    });
+  });
+
   it("#2531: a steer or an answer given to a turn on a machine as the process ended is never given again", () => {
     const path = recordPath();
     const record = testRecord(path);
