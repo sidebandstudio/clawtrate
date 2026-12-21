@@ -10,7 +10,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
-const NO_JOB = "scene=main&access=admin&nojob=1";
+const NO_JOB = "gateway=on&scene=main&access=admin&nojob=1";
 const MARLOW = "bot=marlow&task=agent:marlow:main";
 const PIP = "bot=pip&task=agent:pip:main";
 

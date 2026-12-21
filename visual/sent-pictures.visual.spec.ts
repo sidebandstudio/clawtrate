@@ -182,7 +182,7 @@ test.describe("sent pictures behaviour", () => {
   test("F-557: on another device, a picture read back shows and opens larger; one the gateway no longer keeps says so; a failed read shows after Try again; one on its way is a quiet placeholder", async ({
     page,
   }) => {
-    await open(page, "pictures-sent-back", "dark");
+    await open(page, "pictures-sent-back&gateway=on", "dark");
     const turn = (text: string) =>
       page.getByTestId("transcript-turn").filter({ hasText: text }).getByTestId("sent-picture");
     await expect(turn("the calendar from this morning")).toHaveAttribute("data-state", "shown");

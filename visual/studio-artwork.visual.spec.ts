@@ -344,7 +344,7 @@ test("No names the model in the picker after switching programs", async ({ page 
 });
 
 test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", async ({ page }) => {
-  await openFixture(page, SCENE + "&illustration=no-plan");
+  await openFixture(page, SCENE + "&gateway=on&illustration=no-plan");
   const card = await designer(page);
   const yes = card.getByRole("button", { name: "Yes", exact: true });
   const no = card.getByRole("button", { name: "No", exact: true });

@@ -208,7 +208,13 @@ for (const size of SIZES) {
       for (const view of BASELINES) {
         const name = `${view.scene}${view.prepare ? `-${view.rows.split(" ")[0]}` : ""}`;
         test(`${view.rows}: ${name} matches its baseline`, async ({ page }) => {
-          await open(page, view.scene, theme);
+          // Mixed gateway history shows the same thought twice on the engine (#4172).
+          await open(
+            page,
+            view.scene,
+            theme,
+            view.scene === "actions-thought" ? "&gateway=on" : "",
+          );
           await expect(
             page.locator(".transcript :is(details.card.action, .thought)").first(),
           ).toBeVisible();
@@ -373,7 +379,7 @@ test.describe("action cards", () => {
   }) => {
     // One call of a reloaded run: the engine's step holds the call's start as history sent it,
     // and no result.
-    await open(page, "actions-short");
+    await open(page, "actions-short", "light", "&gateway=on");
     await setState(
       page,
       `const key = "agent:otto:disk-space"; const t = state.transcripts[key]; const base = t.runs[0];
@@ -398,7 +404,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What this Mac sent" });
+      return card.getByRole("region", { name: "What the gateway sent" });
     };
     // A start with no result: its arguments, and the result said not to be there.
     const start = await raw("start-only");
@@ -884,7 +890,7 @@ test.describe("action cards", () => {
   test("F-423: reasoning before a reply is one folded line over it; opened it shows the text, with Raw; no card, no run line", async ({
     page,
   }) => {
-    await open(page, "actions-thought");
+    await open(page, "actions-thought", "light", "&gateway=on");
     const thought = page.locator(".thought");
     await expect(thought).toHaveCount(1);
     // History keeps no times for a reasoning block: the line says "Thought", never a zero.
@@ -898,7 +904,7 @@ test.describe("action cards", () => {
     await thought.locator("summary").click();
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeVisible();
     await thought.getByRole("button", { name: "Raw" }).click();
-    await expect(thought.getByRole("region", { name: "What this Mac sent" })).toContainText(
+    await expect(thought.getByRole("region", { name: "What the gateway sent" })).toContainText(
       '"type": "thinking"',
     );
   });
@@ -1001,7 +1007,11 @@ test.describe("action cards", () => {
   test("F-423: the Thought line of reasoning that led to a Messaged card's call is inside that card, not left in the conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=messaged-started&commands=show&thinking=show", "light");
+    await openFixture(
+      page,
+      "gateway=on&scene=messaged-started&commands=show&thinking=show",
+      "light",
+    );
     const card = page.getByTestId("messaged-card");
     await expect(card).toHaveCount(1);
     // Reasoning before the send, as the engine records it: a reasoning step before the call.
