@@ -24,7 +24,13 @@ import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
-import { askToClose, mainWindowTitle, windowsProcesses, type WindowsProcess } from "./windows.ts";
+import {
+  askToClose,
+  forceEnd,
+  mainWindowTitle,
+  windowsProcesses,
+  type WindowsProcess,
+} from "./windows.ts";
 
 test.skip(process.platform !== "win32", "the console a launch attaches to is Windows' own");
 test.describe.configure({ mode: "serial", retries: 0 });
@@ -137,6 +143,7 @@ try {
   }
 } finally {
   if (-not $launcher.HasExited) { $launcher.Kill() }
+  $launcher.WaitForExit()
 }
 `;
 }
@@ -294,11 +301,22 @@ async function lookAt(launch: Launch): Promise<number[]> {
 }
 
 /**
- * Asks whatever of the launch's app is left to close, by the PID the list shows with its data
- * folder, waits for it and its helper, and removes its folder. Returns what it could not do.
+ * Stop the launcher before listing the app's processes. If the first report timed out, the
+ * launcher could still start the app while the helper is closing.
  */
 async function finish(launch: Started): Promise<string[]> {
   const problems: string[] = [];
+  const { helper } = launch;
+  if (helper.exitCode === null && helper.signalCode === null) {
+    const exited = new Promise((resolve) => helper.once("exit", resolve));
+    helper.stdin.end();
+    await Promise.race([exited, sleep(20_000)]);
+    if (helper.exitCode === null && helper.signalCode === null) {
+      forceEnd(helper.pid!);
+      await exited;
+    }
+  }
+  if (helper.exitCode !== 0) problems.push("the helper did not confirm its launcher stopped");
   let left = appProcesses(launch.userData);
   const asked = new Set<number>();
   for (let i = 0; i < 75 && left.length > 0; i += 1) {
@@ -313,14 +331,8 @@ async function finish(launch: Started): Promise<string[]> {
     problems.push(
       `app processes still running, check them by hand: pid ${left.map(({ pid }) => pid).join(", ")}`,
     );
-  const { helper } = launch;
-  if (helper.exitCode === null) {
-    helper.stdin.end();
-    await Promise.race([new Promise((resolve) => helper.once("exit", resolve)), sleep(20_000)]);
-    if (helper.exitCode === null) helper.kill();
-  }
-  // Keep the launch and its profile for afterAll to try again if the app is still running.
-  if (left.length > 0) return problems;
+  // Keep the profile if either the launcher or the app could still be using it.
+  if (problems.length > 0) return problems;
   rmSync(launch.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   launches.splice(launches.indexOf(launch), 1);
   return problems;
