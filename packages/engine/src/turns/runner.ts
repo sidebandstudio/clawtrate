@@ -97,6 +97,10 @@ export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
 const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
 /** A task's line when its agent's new conversation was handed the conversation so far. */
+/** Why a turn ended when its program didn't confirm a Stop. */
+export const STOP_UNCONFIRMED =
+  "The bot's program didn't confirm the stop, so its session was closed.";
+
 export const carriedOnLine = (agent: string): string =>
   `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
 /** The most a failed turn keeps of the words of its failure, on one line. */
@@ -1079,8 +1083,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     cancelLimitCheck = undefined;
   };
 
+  /**
+   * A Stop its program didn't take, or never answered, leaves the turn running there as far as
+   * anyone here knows: it ends now, and its session with its tools.
+   */
   const interrupt = (turn: Running): void => {
-    void turn.session?.session.interruptTurn().catch(() => {});
+    const held = turn.session;
+    void held?.session.interruptTurn().catch(() => {
+      if (turn.ended || turn.session !== held) return;
+      finish(turn, "failed", { kind: "other" }, STOP_UNCONFIRMED);
+      void closeSession(turn.taskId, held);
+    });
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
@@ -1305,7 +1318,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // those names only, never by what the agent called it.
         const changes = event.changes?.flatMap((change) => {
           const named = namedChange(held.folder, held.realFolder, change);
-          return named === undefined ? [] : [named];
+          if (named === undefined) return [];
+          // In its folder on another machine, which nothing here reads yet: by its name only,
+          // never as a file of the same path here.
+          if (held.machine === undefined) return [named];
+          return [{ ...named, path: named.path.split("/").at(-1)!, outside: true as const }];
         });
         const files = kind === "file_change";
         const title = files ? fileChangeTitle(changes ?? []) : event.title;

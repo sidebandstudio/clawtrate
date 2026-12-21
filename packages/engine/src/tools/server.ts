@@ -143,6 +143,14 @@ interface Grant {
   readonly elsewhere: boolean;
 }
 
+/**
+ * The header a machine's tool call comes with from the home's side of its link (`remote.ts`): the
+ * turn it was made in, which must still run for the call to.
+ */
+export const CALL_TURN_HEADER = "x-clawtrate-turn";
+/** Why a machine's tool call didn't run: the turn it was made in no longer runs. */
+export const NOT_ITS_TURN = "The turn this call was made in has ended.";
+
 /** Tells a tool its call's work item; what it keeps by that is no part of the call's answer. */
 function tell(placed: ((itemId: string) => void) | undefined, itemId: string): void {
   try {
@@ -323,7 +331,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const runningTurnOf = (taskId: string): string | undefined =>
     record.snapshot(taskId, 1).turns.find((each) => each.status === "running")?.id;
 
-  const register = (server: McpServer, tool: Tool, context: ToolContext, grant: Grant): void => {
+  /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
+  const register = (
+    server: McpServer,
+    tool: Tool,
+    context: ToolContext,
+    grant: Grant,
+    madeIn: string | undefined,
+  ): void => {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.input },
@@ -349,12 +364,17 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // request on this session must not start the same work again.
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
           if (grant.elsewhere) {
+            const running = runningTurnOf(grant.taskId);
+            const ours = claim === undefined || claim.turnId === madeIn;
+            if (madeIn === undefined || madeIn !== running || !ours) {
+              throw new ToolRefusal(NOT_ITS_TURN);
+            }
             const deny = record.view((state) => state.bot(grant.botId)?.rules?.deny) ?? [];
             const rule = denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__${tool.name}`);
             if (rule !== undefined) throw new ToolRefusal(refusalText(deniedWords(rule)));
           }
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
-          const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
+          const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
           const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title, existed, placed } =
@@ -430,9 +450,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     grant.calls.add(call);
     const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call.signal);
-    for (const tool of TOOLS) register(server, tool, context, grant);
-    if (computer) register(server, computer.tool, context, grant);
-    for (const tool of google) register(server, tool, context, grant);
+    const said = request.headers[CALL_TURN_HEADER];
+    const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
+    for (const tool of TOOLS) register(server, tool, context, grant, madeIn);
+    if (computer) register(server, computer.tool, context, grant, madeIn);
+    for (const tool of google) register(server, tool, context, grant, madeIn);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,

@@ -46,7 +46,7 @@ import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
-import { ENGINE_PROTOCOL, isDeviceName } from "./wire/frames.ts";
+import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
@@ -733,6 +733,11 @@ export interface Work {
     limited: boolean;
     /** The bot's folder here, which every turn starts in. */
     folder: string;
+    /**
+     * Keeps what the session says of itself: given each of its events by the one listener that
+     * sends them home, so neither misses one the session held for its first.
+     */
+    heard(event: AgentEvent): void;
   }>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
@@ -782,11 +787,21 @@ export function startWork(options: WorkOptions): Work {
         send({ kind: "tool", id, sid, ...request });
       });
 
+    /** Makes room for another session: the oldest that runs no turn is closed. */
+    const closeOldestIdle = async (): Promise<void> => {
+      const idle = [...opened].find(([, each]) => each.session && each.turnId === undefined);
+      if (idle === undefined) return;
+      const [sid, { session }] = idle;
+      opened.delete(sid);
+      await session!.close().catch(() => {});
+    };
+
     const openFor = async (sid: string, body: Record<string, unknown>) => {
       const { botId, agent, subscription, instructions, names } = body;
       if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
         throw new Said(REFUSED);
       }
+      if (opened.size >= MAX_SESSIONS) await closeOldestIdle();
       if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       if (!isText(instructions) || !(names === undefined || isNames(names))) {
         throw new Said(REFUSED);
@@ -855,6 +870,7 @@ export function startWork(options: WorkOptions): Work {
           ? event
           : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
+        made.heard(event);
         if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
@@ -1066,7 +1082,9 @@ export function startWork(options: WorkOptions): Work {
         }
         link = { socket, id: joined.id, leaving: false };
         serving = serve((body) => sendWork(socket, body));
-        const offered = [...agents].map(([kind, adapter]) => [kind, adapter.capabilities()]);
+        const offered = [...agents]
+          .filter(([kind]) => isOffered(kind))
+          .map(([kind, adapter]) => [kind, adapter.capabilities()]);
         sendWork(socket, { kind: "agents", agents: Object.fromEntries(offered) });
         welcomed();
         check();
@@ -1132,11 +1150,16 @@ export function startWork(options: WorkOptions): Work {
       if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
         throw new Said("That is not a bot's id.");
       }
-      const adapter = agents.get(asked.agent);
+      // Only an agent this build offers: one still in the making never runs for a home.
+      const adapter = isOffered(asked.agent) ? agents.get(asked.agent) : undefined;
       if (adapter === undefined)
         throw new Said(`No agent "${asked.agent}" is set up on the machine this bot works on.`);
       if (sessions.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
-      const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
+      // Each home's bots apart: a bot of another home with the same id never shares its folder or
+      // its conversations. The engine's id is a UUID, which a folder's name takes as it is.
+      const { engineId } = state.home;
+      const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
+      const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
       const offered = adapter.capabilities().permissionModes;
@@ -1154,7 +1177,7 @@ export function startWork(options: WorkOptions): Work {
       // Only a conversation a session here reported for this bot: the home names none of its own.
       const resumes =
         resumeSessionId !== undefined &&
-        reportedConversations(home)[asked.botId]?.includes(resumeSessionId) === true;
+        reportedConversations(home)[whose]?.includes(resumeSessionId) === true;
       const session = await adapter.openSession({
         cwd,
         instructions: asked.instructions,
@@ -1181,15 +1204,14 @@ export function startWork(options: WorkOptions): Work {
       }
       sessions.set(session, permissionMode);
       let reported: string | undefined;
-      session.subscribe((event) => {
+      const heard = (event: AgentEvent): void => {
         if (event.type !== "session") return;
         if (event.status === "closed") sessions.delete(session);
         const id = event.agentSessionId;
-        if (id !== undefined && id !== reported)
-          keepConversation(home, asked.botId, (reported = id));
-      });
+        if (id !== undefined && id !== reported) keepConversation(home, whose, (reported = id));
+      };
       const limited = permissionMode !== asked.permissionMode;
-      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd };
+      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd, heard };
     },
   };
   return work;

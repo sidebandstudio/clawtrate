@@ -21,10 +21,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { carriedOnLine } from "../src/turns/runner.ts";
+import { carriedOnLine, STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import {
+  APPROVAL_CHARS,
+  APPROVAL_UNSHOWN,
   CALL_WAIT_MS,
   createMachineHub,
+  DETAIL_CHARS,
   LINE_CHARS,
   type MachineHub,
   NAME_CHARS,
@@ -243,6 +246,7 @@ async function standInEndpoint(hold = false) {
 }
 
 const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
+const OTHER_ENGINE = "00000000-0000-4000-8000-00000000000e";
 const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
 
 /**
@@ -250,7 +254,10 @@ const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repe
  * home would and then says what the test says: a home that misbehaves. A tool request is answered
  * 200 and kept.
  */
-async function machineAndFakeHome(machineAgent: AgentAdapter) {
+async function machineAndFakeHome(
+  machineAgent: AgentAdapter,
+  others: Record<string, AgentAdapter> = {},
+) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -283,7 +290,7 @@ async function machineAndFakeHome(machineAgent: AgentAdapter) {
   const stop = new AbortController();
   const running = startWork({
     home: work,
-    agents: new Map([["codex", machineAgent]]),
+    agents: new Map([["codex", machineAgent], ...Object.entries(others)]),
     env: MACHINE_ENV,
     signal: stop.signal,
   });
@@ -356,13 +363,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       turnId: shown.turns[0]!.id,
       itemId: "w1",
     });
-    // Named in the bot's folder there, not as a file outside it.
+    // Named from the bot's folder there, by its name only: nothing here reads that folder yet, so
+    // it never shows as a file of the same path here.
     const { changes } = (item.value as { item: { changes: unknown[] } }).item;
-    expect(changes).toEqual([{ path: "notes.md", kind: "made" }]);
+    expect(changes).toEqual([{ path: "notes.md", kind: "made", outside: true }]);
 
     // The machine's own folder, environment and sign-in: nothing of the home's.
     const [first] = opened;
-    expect(first!.cwd).toBe(join(at.work, "bots", at.botId));
+    expect(first!.cwd).toBe(join(at.work, "bots", at.running.engineId, at.botId));
     expect(first!.env).toEqual(MACHINE_ENV);
     expect(first!.home).toBeUndefined();
     expect(first!.instructions).not.toContain(at.engineHome);
@@ -390,6 +398,69 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     const shown = await snapshot(at.me, at.taskId);
     expect(shown.messages.map((message) => message.text)).not.toContain("Never said");
+  });
+
+  it("#2531: a Stop the program there doesn't take ends the turn plainly, and closes its session", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return {
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: async () => {
+            throw new Error("Won't stop.");
+          },
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: a file the bot changed there shows by its name only, never as the file of that name at home", async () => {
+    const agent = scripted([
+      {
+        type: "work",
+        id: "w1",
+        kind: "file_change",
+        title: "Edit",
+        status: "completed",
+        changes: [{ path: "notes.md", kind: "changed" }],
+      },
+      { type: "say", pieces: ["Edited."] },
+    ]);
+    const at = await machineAndHome(agent);
+    writeFileSync(join(at.engineHome, "bots", at.botId, "notes.md"), "The home's own notes.");
+    await at.send("Edit the notes.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const listed = await ask(at.me, "read", "task.files", { taskId: at.taskId });
+    expect((listed.value as { files: unknown[] }).files).toMatchObject([
+      { name: "notes.md", outside: true, present: false, size: null },
+    ]);
+    const read = await ask(at.me, "read", "task.files.file", {
+      taskId: at.taskId,
+      path: "notes.md",
+    });
+    expect(read).toHaveProperty("refused");
   });
 
   it("#2531: an approval waits for the person there, and their answer reaches the machine", async () => {
@@ -1032,15 +1103,11 @@ describe("the home's remote adapter", () => {
         reinstallFor: "pip",
       },
     });
-    at.event({ ...request, id: "r2", prompt: "Run it?", action: { kind: "access", paths: "/" } });
     const asked = at.seen.flatMap((each) => (each.type === "request" ? [each] : []));
-    expect(asked.map((each) => each.action)).toEqual([
-      { kind: "access", command: "ls" },
-      undefined,
-    ]);
+    expect(asked.map((each) => each.action)).toEqual([{ kind: "access", command: "ls" }]);
   });
 
-  it("#2531: keeps what a machine says in a turn bounded: short ids, cut prompts and titles, few options", async () => {
+  it("#2531: keeps what a machine says in a turn bounded: short ids, cut prompts, titles and details, few options of an id and a label", async () => {
     const at = await opened();
     await at.start("t1");
     const options = (n: number) =>
@@ -1051,12 +1118,17 @@ describe("the home's remote adapter", () => {
     at.event({ ...request, id: "r1", prompt: "Which?", options: options(17) });
     at.event({ ...request, id: "r2", prompt: long, options: options(16) });
     const item = { type: "work_item", turnId: "t1", kind: "command", status: "running" };
-    at.event({ ...item, id: "i1", title: long });
+    at.event({ ...item, id: "i1", title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
+    // An option is its id and label, whatever else the machine puts in it.
+    const extra = { id: "o1", label: "Choose", style: "danger", extra: "x".repeat(LINE_CHARS) };
+    at.event({ ...request, id: "r3", prompt: "Which?", options: [extra] });
     const kept = at.seen.filter((each) => each.type === "request" || each.type === "work_item");
     expect(kept).toMatchObject([
       { id: "r2", prompt: "p".repeat(LINE_CHARS) },
-      { id: "i1", title: "p".repeat(LINE_CHARS) },
+      { id: "i1", title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
+      { id: "r3" },
     ]);
+    expect((kept[2] as { options: unknown }).options).toEqual([{ id: "o1", label: "Choose" }]);
   });
 
   it("#2531: a machine's reports outside a turn count by machine, whichever of its sockets they come on", async () => {
@@ -1116,22 +1188,91 @@ describe("the home's remote adapter", () => {
     );
     expect(said).toEqual(["first", "second"]);
   });
+  it("#2531: an approval shows whole or not at all: one too long to show ends its turn, and nothing approves part of it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    const request = { type: "request", turnId: "t1", kind: "approval", options, status: "open" };
+    const longer = "x".repeat(LINE_CHARS + 1);
+    at.event({
+      ...request,
+      id: "r1",
+      prompt: longer,
+      action: { kind: "command", command: longer },
+    });
+    const asked = at.seen.flatMap((each) => (each.type === "request" ? [each] : []));
+    expect(asked).toMatchObject([{ id: "r1", prompt: longer, action: { command: longer } }]);
+    const tooLong = "y".repeat(APPROVAL_CHARS + 1);
+    at.event({
+      ...request,
+      id: "r2",
+      prompt: "Run it?",
+      action: { kind: "command", command: tooLong },
+    });
+    expect(at.seen.filter((each) => each.type === "request")).toHaveLength(1);
+    expect(at.seen.at(-1)).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: APPROVAL_UNSHOWN },
+    });
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "interrupt" });
+  });
+
+  it("#2531: a session whose open or start the machine never answers is closed there, even if it opens late", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const failed = expect(opening).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await failed;
+    const open = sent[0]!;
+    const closes = () =>
+      sent.filter((body) => body.kind === "call" && body.call === "close" && body.sid === open.sid);
+    expect(closes()).toHaveLength(1);
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    expect(closes()).toHaveLength(2);
+
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    const unstarted = expect(starting).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await unstarted;
+    expect(at.seen.at(-1)).toEqual({ type: "session", status: "closed" });
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
 });
 
 describe("a machine's own checks, whatever its home asks", () => {
-  it("#2531: takes each session's id once, and at most its limit of sessions", async () => {
-    const agent = scripted();
+  it("#2531: takes each session's id once, and at most its limit of sessions, closing the oldest that runs no turn to make room", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndFakeHome(agent);
     const first = at.open("s1");
     const again = at.open("s1");
     expect(await first()).toMatchObject({ ok: true });
     expect(await again()).toMatchObject({ ok: false });
     expect(agent.opened).toHaveLength(1);
-    const more = Array.from({ length: MAX_SESSIONS }, (_, n) => at.open(`more-${n}`));
-    const answers = await Promise.all(more.map((answer) => answer()));
-    expect(answers.filter((answer) => answer.ok === true)).toHaveLength(MAX_SESSIONS - 1);
-    expect(answers.at(-1)).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
-    expect(agent.opened).toHaveLength(MAX_SESSIONS);
+    const sids = Array.from({ length: MAX_SESSIONS - 1 }, (_, n) => `more-${n}`);
+    const answers = await Promise.all(sids.map((sid) => at.open(sid)()));
+    expect(answers.every((answer) => answer.ok === true)).toBe(true);
+    // Each of the newer ones runs a turn; s1, the oldest, runs none, and goes for the next.
+    for (const sid of sids) {
+      const started = await at.call(sid, "start", { turnId: `t-${sid}`, text: "Hi", files: [] });
+      expect(started).toMatchObject({ ok: true });
+    }
+    expect(await at.open("one-more")()).toMatchObject({ ok: true });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: { type: "session", status: "closed" },
+      }),
+    );
+    // Every one runs a turn or is still new: one past the limit is refused.
+    await at.call("one-more", "start", { turnId: "t-one-more", text: "Hi", files: [] });
+    expect(await at.open("too-many")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    expect(agent.opened).toHaveLength(MAX_SESSIONS + 1);
   });
 
   it("#2531: carries on only a conversation one of its own sessions reported for that bot", async () => {
@@ -1183,6 +1324,69 @@ describe("a machine's own checks, whatever its home asks", () => {
     const started = await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
     expect(started).toMatchObject({ ok: false, reason: LIMIT_LOWERED });
     expect(agent.started).toEqual([]);
+  });
+
+  it("#2531: keeps each home's bots apart: a bot of another home with the same id has its own folder and conversations", async () => {
+    const agent = new ScriptedAgent({
+      turns: [],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true },
+    });
+    const at = await machineAndFakeHome(agent);
+    // What a home joined before kept for its own Pip.
+    writeFileSync(
+      join(at.work, CONVERSATIONS_FILE),
+      JSON.stringify({ pip: ["older-home"], [`${OTHER_ENGINE}/pip`]: ["other-home"] }),
+    );
+    expect(await at.open("s1", { resumeSessionId: "older-home" })()).toMatchObject({ ok: true });
+    expect(await at.open("s2", { resumeSessionId: "other-home" })()).toMatchObject({ ok: true });
+    expect(agent.opened.map((each) => each.resumeSessionId)).toEqual([undefined, undefined]);
+    expect(agent.opened[0]!.cwd).toBe(join(at.work, "bots", FAKE_ENGINE, "pip"));
+    await settle(() =>
+      expect(JSON.parse(readFileSync(join(at.work, CONVERSATIONS_FILE), "utf8"))).toMatchObject({
+        [`${FAKE_ENGINE}/pip`]: ["conversation-there"],
+      }),
+    );
+  });
+
+  it("#2531: sends home what a program says as it opens, before anything else heard it", async () => {
+    const notice: AgentEvent = { type: "notice", notice: { kind: "warning", text: "No tools." } };
+    // A program that holds what it said for its first listener only.
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        const held = [notice];
+        return {
+          subscribe: (listener) => {
+            listener({ type: "session", status: "ready" });
+            for (const event of held.splice(0)) listener(event);
+            return () => {};
+          },
+          startTurn: async () => {},
+          steerTurn: async () => {},
+          interruptTurn: async () => {},
+          respond: async () => {},
+          close: async () => {},
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    await settle(() =>
+      expect(at.heard).toContainEqual({ kind: "event", sid: "s1", event: notice }),
+    );
+  });
+
+  it("#2531: offers and runs only the agents this build offers", async () => {
+    const unreleased = scripted();
+    const at = await machineAndFakeHome(scripted(), { copilot: unreleased });
+    const said = at.heard.find((body) => body.kind === "agents")!;
+    expect(Object.keys(said.agents as object)).toEqual(["codex"]);
+    expect(await at.open("s1", { agent: "copilot", subscription: "copilot" })()).toMatchObject({
+      ok: false,
+    });
+    expect(unreleased.opened).toEqual([]);
   });
 
   it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {

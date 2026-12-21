@@ -941,7 +941,8 @@ describe("what the machine keeps for itself", () => {
     const running = working(work, { agents });
     await connected(at.me);
     const { session } = await running.open(asked);
-    const cwd = join(work, "bots", botId);
+    // Under the home's own id: a bot of another home with the same id has a folder of its own.
+    const cwd = join(work, "bots", readWork(work).home!.engineId, botId);
     expect(agent.opened).toEqual([
       { cwd, instructions: "Helps.", env: { PATH: "/usr/bin", HOME: "/machine/own" } },
     ]);
@@ -972,7 +973,7 @@ describe("what the machine keeps for itself", () => {
     expect(readWork(work).limit).toBeNull();
     const modes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
     const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: modes } });
-    // As Codex offers them: no `auto-edit`.
+    // As Codex offers them: no `auto-edit`. Each under an agent kind a build offers.
     const fewer = new ScriptedAgent({
       turns: [],
       capabilities: { permissionModes: ["read-only", "ask", "full-access"] },
@@ -981,8 +982,8 @@ describe("what the machine keeps for itself", () => {
     const running = working(work, {
       agents: new Map([
         ["codex", agent],
-        ["fewer", fewer],
-        ["none", none],
+        ["claude", fewer],
+        ["opencode", none],
       ]),
     });
     const open = async (permissionMode?: PermissionMode, on = "codex") => {
@@ -1024,12 +1025,12 @@ describe("what the machine keeps for itself", () => {
     ]);
     // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
     await run(["limit", "auto-edit"]);
-    expect(await open("full-access", "fewer")).toEqual(["ask", true]);
-    expect(await open(undefined, "fewer")).toEqual(["ask", true]);
-    expect(await open("read-only", "fewer")).toEqual(["read-only", false]);
+    expect(await open("full-access", "claude")).toEqual(["ask", true]);
+    expect(await open(undefined, "claude")).toEqual(["ask", true]);
+    expect(await open("read-only", "claude")).toEqual(["read-only", false]);
     expect(fewer.opened.map((input) => input.permissionMode)).toEqual(["ask", "ask", "read-only"]);
-    await expect(open("ask", "none")).rejects.toThrow(
-      `"none" on the machine this bot works on offers no mode within ask.`,
+    await expect(open("ask", "opencode")).rejects.toThrow(
+      `"opencode" on the machine this bot works on offers no mode within ask.`,
     );
     expect(none.opened).toEqual([]);
     await run(["limit", "ask"]);

@@ -23,7 +23,7 @@ import type {
   ToolServer,
 } from "@clawtrate/agents";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
-import { MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
+import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
@@ -58,6 +58,11 @@ export const MACHINE_GONE = "The machine this bot works on disconnected.";
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** A call the machine hasn't answered in this long ends: past any program's own start. */
 export const CALL_WAIT_MS = 5 * 60_000;
+/** A Stop the machine hasn't answered in this long ends, and its session with it. */
+export const STOP_WAIT_MS = 30_000;
+/** Why a turn ended when its program asked for an approval too long to show here whole. */
+export const APPROVAL_UNSHOWN =
+  "The bot asked to do something too long to show here, so its turn was stopped.";
 
 const NO_CAPABILITIES: AgentCapabilities = {
   canSteer: false,
@@ -75,6 +80,10 @@ const UNHEARD_EVENTS = 64;
 /** An id or a name a machine reports is at most this long, and a line or a description this. */
 export const NAME_CHARS = 256;
 export const LINE_CHARS = 4096;
+/** An approval's prompt and command are shown whole up to this long, and refused past it. */
+export const APPROVAL_CHARS = 32 * 1024;
+/** A work item's detail is cut to this long. */
+export const DETAIL_CHARS = 64 * 1024;
 /** At most this many commands in one list, and options in one request. */
 const MOST_COMMANDS = 512;
 const MOST_OPTIONS = 16;
@@ -213,20 +222,20 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
 
 /**
  * An approval's action, rebuilt from only what an adapter reports. Fields the engine's own cards
- * set, such as Mac access and installing the app, never come from a machine; a malformed action is
- * left out, and the request shows without it.
+ * set, such as Mac access and installing the app, never come from a machine; undefined for one
+ * that doesn't fit, which no card shows.
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
   const { command, paths, tool, reason, exact } = value;
   const fits =
-    maybe(command, isLine) &&
+    maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
       paths,
       (each) => Array.isArray(each) && each.length <= MOST_PATHS && each.every(isLine),
     ) &&
     maybe(tool, isName) &&
-    maybe(reason, isLine) &&
+    maybe(reason, isText) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -234,23 +243,39 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(command !== undefined && { command: command as string }),
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
-    ...(reason !== undefined && { reason: reason as string }),
+    ...(reason !== undefined && { reason: (reason as string).slice(0, LINE_CHARS) }),
     ...(exact === true && { exact: true }),
   };
 }
 
-/** A machine's event as the runner is given it: undefined for one that doesn't fit. */
+/**
+ * A machine's event as the runner is given it: undefined for one that doesn't fit, and for an
+ * approval that can't be shown whole, which a person must never approve from a part of it.
+ */
 function heardEvent(event: Members): AgentEvent | undefined {
   if (!fitsEvent(event)) return undefined;
   if (event.type === "work_item") {
-    return { ...event, title: (event.title as string).slice(0, LINE_CHARS) } as AgentEvent;
+    const { detail } = event;
+    return {
+      ...event,
+      title: (event.title as string).slice(0, LINE_CHARS),
+      ...(isText(detail) && { detail: detail.slice(0, DETAIL_CHARS) }),
+    } as unknown as AgentEvent;
   }
   if (event.type !== "request") return event as unknown as AgentEvent;
-  const { action: _action, ...rest } = event;
-  const action = actionOf(event.action);
+  const { action: _action, options, ...rest } = event;
+  const action = event.action === undefined ? undefined : actionOf(event.action);
+  const prompt = event.prompt as string;
+  if (
+    event.kind === "approval" &&
+    (prompt.length > APPROVAL_CHARS || (event.action !== undefined && action === undefined))
+  ) {
+    return undefined;
+  }
   return {
     ...rest,
-    prompt: (event.prompt as string).slice(0, LINE_CHARS),
+    options: (options as Members[]).map(({ id, label }) => ({ id, label })),
+    prompt: event.kind === "approval" ? prompt : prompt.slice(0, LINE_CHARS),
     ...(action && { action }),
   } as unknown as AgentEvent;
 }
@@ -287,6 +312,8 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
+  /** Its program asked in `turnId` for an approval that can't be shown whole. */
+  unshown(turnId: unknown): void;
 }
 
 interface Link {
@@ -308,19 +335,33 @@ export interface MachineHubOptions {
   names(botId: string): readonly { id: string; name: string }[];
 }
 
+const unanswered = (error: unknown): boolean =>
+  error instanceof Error && error.message === NO_ANSWER_THERE;
+
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
 
-  const call = (link: Link, body: Payload): Promise<unknown> =>
+  /**
+   * `late`: what an answer that comes after the wait does, such as closing a session the machine
+   * opened after all.
+   */
+  const call = (
+    link: Link,
+    body: Payload,
+    wait = CALL_WAIT_MS,
+    late?: () => void,
+  ): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (link.closed) return reject(new Error(MACHINE_GONE));
       const id = randomUUID();
       const timer = setTimeout(() => {
-        if (link.calls.delete(id)) reject(new Error(NO_ANSWER_THERE));
-      }, CALL_WAIT_MS);
+        if (!link.calls.delete(id)) return;
+        if (late !== undefined) link.calls.set(id, { resolve: late, reject: () => {} });
+        reject(new Error(NO_ANSWER_THERE));
+      }, wait);
       const settle = () => clearTimeout(timer);
       link.calls.set(id, {
         resolve: (value) => (settle(), resolve(value)),
@@ -359,6 +400,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const value = isObject(headers) ? headers[name] : undefined;
       if (isText(value)) sent[name] = value;
     }
+    // The endpoint runs a call only while this turn still runs, and only this side says it: a
+    // machine's own headers never reach the endpoint (`TOOL_HEADERS`).
+    if (!discovery && turn !== undefined) sent[CALL_TURN_HEADER] = turn.id;
     try {
       const response = await fetch(server.url, {
         method: "POST",
@@ -452,33 +496,63 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         }
         for (const listener of [...listeners]) listener(event);
       },
+      unshown(turnId) {
+        if (!isText(turnId) || turnId !== remote.turn?.id) return;
+        const failure = { kind: "other" as const, message: APPROVAL_UNSHOWN };
+        remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
+        void ask("interrupt", undefined, STOP_WAIT_MS).catch(() => {});
+      },
+    };
+    /** Asks the machine to close the session, whether or not it answers. */
+    const closeThere = (): void => {
+      if (!link.closed) link.send({ kind: "call", id: randomUUID(), sid, call: "close" });
     };
     link.sessions.set(sid, remote);
     const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode, rules } =
       input;
     try {
-      await call(link, {
-        kind: "open",
-        sid,
-        ...asked,
-        instructions,
-        ...(resumeSessionId !== undefined && { resumeSessionId }),
-        ...(model !== undefined && { model }),
-        ...(effort !== undefined && { effort }),
-        ...(mode !== undefined && { mode }),
-        ...(fast !== undefined && { fast }),
-        ...(permissionMode !== undefined && { permissionMode }),
-        // Held there by that machine's own program, as here: a bot never runs without its rules.
-        ...(rules !== undefined && { rules }),
-        // The cards' words come from these there; the token stays here.
-        ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
-      });
+      await call(
+        link,
+        {
+          kind: "open",
+          sid,
+          ...asked,
+          instructions,
+          ...(resumeSessionId !== undefined && { resumeSessionId }),
+          ...(model !== undefined && { model }),
+          ...(effort !== undefined && { effort }),
+          ...(mode !== undefined && { mode }),
+          ...(fast !== undefined && { fast }),
+          ...(permissionMode !== undefined && { permissionMode }),
+          // Held there by that machine's own program, as here: a bot never runs without its rules.
+          ...(rules !== undefined && { rules }),
+          // The cards' words come from these there; the token stays here.
+          ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
+        },
+        CALL_WAIT_MS,
+        // Opened there after this side stopped waiting: nothing here runs it.
+        closeThere,
+      );
     } catch (error) {
       link.sessions.delete(sid);
+      if (unanswered(error)) closeThere();
       throw error;
     }
-    const ask = (name: string, given?: object) =>
-      call(link, { kind: "call", sid, call: name, ...(given && { input: given }) }).then(() => {});
+    /**
+     * A call of the session's. One the machine never answers leaves the session in a state this
+     * side can't know, such as a turn running there, so it ends here and is closed there.
+     */
+    const ask = (name: string, given?: object, wait?: number) =>
+      call(link, { kind: "call", sid, call: name, ...(given && { input: given }) }, wait).then(
+        () => {},
+        (error: unknown) => {
+          if (unanswered(error)) {
+            closeThere();
+            remote.emit({ type: "session", status: "closed" });
+          }
+          throw error;
+        },
+      );
     const session: AgentSession = {
       subscribe(listener) {
         listeners.add(listener);
@@ -499,12 +573,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if ((steer.files?.length ?? 0) > 0) throw new Error(NO_FILES_THERE);
         await ask("steer", steer);
       },
-      interruptTurn: () => ask("interrupt"),
+      interruptTurn: () => ask("interrupt", undefined, STOP_WAIT_MS),
       respond: (answer) => ask("respond", answer),
       async close() {
         if (state.status === "closed") return;
-        await ask("close").catch(() => {});
+        // Its turn and tool calls end here at once, whatever the machine answers.
         remote.emit({ type: "session", status: "closed" });
+        await ask("close").catch(() => {});
       },
     };
     return session;
@@ -556,8 +631,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             case "event": {
               // Only a session this engine opened on this machine, and only what the runner reads.
               const remote = isText(body.sid) ? link.sessions.get(body.sid) : undefined;
-              const event = isObject(body.event) ? heardEvent(body.event) : undefined;
-              if (remote === undefined || event === undefined) return;
+              if (remote === undefined || !isObject(body.event)) return;
+              const event = heardEvent(body.event);
+              if (event === undefined) {
+                const { type, kind, turnId } = body.event;
+                if (type === "request" && kind === "approval") remote.unshown(turnId);
+                return;
+              }
               if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;
               remote.emit(event);
               return;
