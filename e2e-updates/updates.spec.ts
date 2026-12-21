@@ -29,6 +29,7 @@ import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import { updateAppCleanup } from "./update-app-cleanup.ts";
 
 type TestApp = {
   page: Page;
@@ -83,12 +84,9 @@ const test = base.extend<{
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
-    const cleanup = new AsyncDisposableStack();
-    cleanup.defer(() =>
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
-    );
+    const { cleanup, track } = updateAppCleanup(dir);
     const resume = Promise.withResolvers<void>();
-    // Set when the start or the after-test capture throws. That error is reported, not cleanup's.
+    // Keep the original failure if setup, the test or its capture failed.
     let failed = false;
     try {
       const server = await feedServer();
@@ -126,6 +124,8 @@ const test = base.extend<{
       async function launch(version: string) {
         if (previous) {
           await stopElectron(previous);
+          // A timed-out relaunch can finish its stop after teardown has started.
+          if (cleanup.disposed) throw new Error("Update app teardown already started");
           rmSync(join(profile, "DevToolsActivePort"), { force: true });
         }
         writeFileSync(
@@ -152,12 +152,12 @@ const test = base.extend<{
           },
         );
         previous = app;
+        track(app);
         // The app's own output, its last 16 KiB, read as it comes so a full pipe never holds it.
         let output = "";
         const keep = (chunk: Buffer) => (output = (output + chunk.toString("utf8")).slice(-16_384));
         app.stdout!.on("data", keep);
         app.stderr!.on("data", keep);
-        cleanup.defer(() => stopElectron(app));
         await once(app, "spawn");
         const port = await debuggingPort(profile, app).catch((error: Error) => {
           // What the app printed and what its data folder holds say where its start stopped.
@@ -203,6 +203,7 @@ const test = base.extend<{
         const steps = readSteps(profile);
         if (steps) console.log("Update steps", JSON.stringify(steps));
       } else {
+        failed = true;
         // The failure's one capture, which printed its steps and the host's status.
         await captureHostState(
           testInfo,
@@ -999,6 +1000,19 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
       }
       await locked("Preparing Clawtrate");
       rmSync(join(profile, "hold-inspect"));
+      // Preparing starts before the system has finished inspecting the download.
+      // Wait for that check and the attempt write within the test's own deadline.
+      // The launch stays held while we check the renderer's response separately.
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              async () =>
+                (await (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get()).state,
+            ),
+          { timeout: 30_000 },
+        )
+        .toMatchObject({ kind: "handing-off", offerId: id });
       await locked("Handing Clawtrate");
       rmSync(join(profile, "hold-launch"));
       if (mode === "mac") {
