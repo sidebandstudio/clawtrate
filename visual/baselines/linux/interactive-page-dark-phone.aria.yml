@@ -19,6 +19,7 @@
       - text: Saturn flashcards
       - status
       - button "Save Saturn flashcards.html"
+      - button "Mark an edit"
       - button "Restart page"
       - button "Expand page"
       - iframe

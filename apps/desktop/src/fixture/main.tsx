@@ -29,7 +29,14 @@
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  BridgeProvider,
+  markEditsForChecks,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -296,6 +303,8 @@ if (params.has("calls"))
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
+// "Mark an edit" on a page, for the checks of marking before it ships (page-edits.ts).
+markEditsForChecks();
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,

@@ -212,12 +212,135 @@
       moving = setTimeout(() => requestAnimationFrame(measure), 100);
     }
     wasMoving = animating;
+    tellPins();
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
+
+  // Marking an edit (#3866): while the host marks, the person's pointer and keys never reach the
+  // page. The part under the pointer, and the part they press, are told to the host by where they
+  // are drawn, their kind and their words; and so is where each part the host pins is drawn now.
+  let marking = false;
+  let pins = [];
+  let sentPins = "";
+  let hovered = null;
+  const markSheet = document.createElement("style");
+  document.head.append(markSheet);
+  const boxOf = (el) => {
+    const at = el.getBoundingClientRect();
+    return [at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10);
+  };
+  const PARTS = [
+    [/^h[1-6]$/, "heading"],
+    [/^(figure|img|svg|canvas|picture)$/, "figure"],
+    [/^(tr|li)$/, "row"],
+  ];
+  const NEAR =
+    /^(p|label|button|td|th|dt|dd|blockquote|figcaption|caption|summary|legend|section|article|div|span|b|strong)$/;
+  function partOf(target) {
+    const path = [];
+    for (
+      let at = target instanceof Element ? target : null;
+      at && at !== body;
+      at = at.parentElement
+    )
+      if (identity.has(at)) path.push(at);
+    if (path.length === 0) return null;
+    let kind = "part";
+    let el = path.find((node) => NEAR.test(node.localName)) ?? path[0];
+    for (const [match, named] of PARTS) {
+      const found = path.find((node) => match.test(node.localName));
+      if (found) {
+        kind = named;
+        el = found;
+        break;
+      }
+    }
+    const words =
+      el.getAttribute("aria-label") ||
+      el.innerText ||
+      el.getAttribute("alt") ||
+      el.textContent ||
+      "";
+    return {
+      id: identity.get(el),
+      kind,
+      label: words.replace(/\s+/g, " ").trim().slice(0, 200),
+      box: boxOf(el),
+    };
+  }
+  function tellPins() {
+    if (!pins.length && !sentPins) return;
+    const list = pins.flatMap((id) => {
+      const el = nodes.get(id);
+      return el ? [[id, ...boxOf(el)]] : [];
+    });
+    const next = JSON.stringify(list);
+    if (next === sentPins) return;
+    sentPins = next;
+    tell({ pinned: list });
+  }
+  for (const type of [
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
+    "click",
+    "dblclick",
+    "keydown",
+    "keyup",
+    "pointermove",
+    "mousemove",
+    "mouseover",
+    "mouseout",
+    "wheel",
+    "submit",
+  ])
+    document.addEventListener(
+      type,
+      (event) => {
+        if (!marking) return;
+        event.stopImmediatePropagation();
+        // The conversation still scrolls under a wheel.
+        if (type === "wheel") return;
+        if (!event.isTrusted) return;
+        if (type === "keydown" && event.key === "Escape") {
+          tell({ escape: true });
+          return;
+        }
+        if (type !== "keydown" || event.key !== "Tab") event.preventDefault();
+        if (type === "pointermove" || type === "mouseover") {
+          const part = partOf(event.target);
+          const box = part ? JSON.stringify(part.box) : null;
+          if (box !== hovered) {
+            hovered = box;
+            tell({ hover: part ? part.box : null });
+          }
+        }
+        if (type === "click") {
+          const part = partOf(event.target);
+          if (part) tell({ pointed: part });
+        }
+      },
+      { capture: true },
+    );
+  // The pointer leaving the page takes its outline away.
+  document.addEventListener("pointerout", (event) => {
+    if (!marking || event.relatedTarget !== null || hovered === null) return;
+    hovered = null;
+    tell({ hover: null });
+  });
+  function mark(on) {
+    // Pins sent again while marking change nothing here: the outline the host shows stays known.
+    if (on === marking) return;
+    marking = on;
+    hovered = null;
+    markSheet.textContent = on ? "*{cursor:crosshair!important}" : "";
+    if (!on) tell({ hover: null });
+  }
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
@@ -548,6 +671,13 @@
       stop();
       return;
     }
+    if (typeof data.mark === "boolean") mark(data.mark);
+    if (Array.isArray(data.pins)) {
+      pins = data.pins.filter(Number.isSafeInteger).slice(0, 50);
+      tellPins();
+    }
+    // Marking and pins alone change nothing else.
+    if (!data.theme && data.source === undefined) return;
     for (const [key, value] of Object.entries(data.theme || {}))
       if (/^--[a-z-]+$/.test(key)) document.documentElement.style.setProperty(key, value);
     document.documentElement.style.colorScheme = data.dark ? "dark" : "light";
