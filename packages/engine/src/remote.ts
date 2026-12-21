@@ -58,8 +58,6 @@ export const MACHINE_GONE = "The machine this bot works on disconnected.";
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** A call the machine hasn't answered in this long ends: past any program's own start. */
 export const CALL_WAIT_MS = 5 * 60_000;
-/** A Stop the machine hasn't answered in this long ends, and its session with it. */
-export const STOP_WAIT_MS = 30_000;
 /** Why a turn ended when its program asked for an approval too long to show here whole. */
 export const APPROVAL_UNSHOWN =
   "The bot asked to do something too long to show here, so its turn was stopped.";
@@ -500,7 +498,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if (!isText(turnId) || turnId !== remote.turn?.id) return;
         const failure = { kind: "other" as const, message: APPROVAL_UNSHOWN };
         remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
-        void ask("interrupt", undefined, STOP_WAIT_MS).catch(() => {});
+        // Its program waits on that approval there: the session ends, there as here.
+        closeThere();
+        remote.emit({ type: "session", status: "closed" });
       },
     };
     /** Asks the machine to close the session, whether or not it answers. */
@@ -542,8 +542,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      * A call of the session's. One the machine never answers leaves the session in a state this
      * side can't know, such as a turn running there, so it ends here and is closed there.
      */
-    const ask = (name: string, given?: object, wait?: number) =>
-      call(link, { kind: "call", sid, call: name, ...(given && { input: given }) }, wait).then(
+    const ask = (name: string, given?: object) =>
+      call(link, { kind: "call", sid, call: name, ...(given && { input: given }) }).then(
         () => {},
         (error: unknown) => {
           if (unanswered(error)) {
@@ -573,7 +573,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if ((steer.files?.length ?? 0) > 0) throw new Error(NO_FILES_THERE);
         await ask("steer", steer);
       },
-      interruptTurn: () => ask("interrupt", undefined, STOP_WAIT_MS),
+      // Not `ask`: a Stop's own wait is the runner's, which ends the turn in its own words.
+      interruptTurn: () => call(link, { kind: "call", sid, call: "interrupt" }).then(() => {}),
       respond: (answer) => ask("respond", answer),
       async close() {
         if (state.status === "closed") return;

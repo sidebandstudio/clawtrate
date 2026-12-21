@@ -100,6 +100,8 @@ const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
 /** Why a turn ended when its program didn't confirm a Stop. */
 export const STOP_UNCONFIRMED =
   "The bot's program didn't confirm the stop, so its session was closed.";
+/** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
+export const STOP_CONFIRM_MS = 30_000;
 
 export const carriedOnLine = (agent: string): string =>
   `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
@@ -600,6 +602,8 @@ interface Held {
 interface Running {
   readonly id: string;
   readonly taskId: string;
+  /** Ends the wait for a Stop to end the turn (`interrupt`). */
+  stopWait?: () => void;
   /** Makes each report's command id. */
   count: number;
   session?: Held;
@@ -908,6 +912,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    turn.stopWait?.();
     turn.delegated?.cancel();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
@@ -1084,16 +1089,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
-   * A Stop its program didn't take, or never answered, leaves the turn running there as far as
-   * anyone here knows: it ends now, and its session with its tools.
+   * A Stop its program didn't take, or one that didn't end the turn in time, leaves the turn
+   * running as far as anyone here knows: it ends now, and its session with its tools. The wait
+   * lasts until the turn ends, not until the program answers: a program can take a Stop and run on.
    */
   const interrupt = (turn: Running): void => {
     const held = turn.session;
-    void held?.session.interruptTurn().catch(() => {
+    if (held === undefined) return;
+    const unconfirmed = (): void => {
       if (turn.ended || turn.session !== held) return;
       finish(turn, "failed", { kind: "other" }, STOP_UNCONFIRMED);
       void closeSession(turn.taskId, held);
-    });
+    };
+    turn.stopWait ??= clock.after(STOP_CONFIRM_MS, unconfirmed);
+    void held.session.interruptTurn().catch(unconfirmed);
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {

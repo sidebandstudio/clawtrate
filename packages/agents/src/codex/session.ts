@@ -179,8 +179,14 @@ export class CodexSession implements AgentSession {
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.started) {
-      turn.stopWanted = true;
-      return;
+      // One Stop is sent however many are asked; each hears how it went.
+      const earlier = turn.stopWanted;
+      return new Promise((resolve, reject) => {
+        turn.stopWanted = {
+          resolve: () => (earlier?.resolve(), resolve()),
+          reject: (error) => (earlier?.reject(error), reject(error)),
+        };
+      });
     }
     await this.#interrupt(turn);
   }
@@ -266,12 +272,13 @@ export class CodexSession implements AgentSession {
     if (!turn) return;
     if (effect.started) this.#announce(turn);
     for (const event of effect.events ?? []) this.#emit(event);
-    if (effect.started && turn.stopWanted) {
-      turn.stopWanted = false;
+    const wanted = effect.started ? turn.stopWanted : undefined;
+    if (wanted !== undefined) {
+      turn.stopWanted = undefined;
       // After the frames that arrived with the start signal.
       void Promise.resolve()
         .then(() => this.#interrupt(turn))
-        .catch(() => {});
+        .then(wanted.resolve, wanted.reject);
     }
     if (effect.ended) {
       const { status, error } = effect.ended;
@@ -332,6 +339,9 @@ export class CodexSession implements AgentSession {
   #end(turn: Turn, ending: { outcome: "finished" | "stopped" } | { failure: TurnFailure }) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    // Ended before Codex had it: nothing is left running to stop.
+    turn.stopWanted?.resolve();
+    turn.stopWanted = undefined;
     if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);

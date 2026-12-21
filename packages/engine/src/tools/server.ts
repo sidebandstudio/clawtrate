@@ -365,7 +365,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
           if (grant.elsewhere) {
             const running = runningTurnOf(grant.taskId);
-            const ours = claim === undefined || claim.turnId === madeIn;
+            // A ticket it brings is one made in that turn and not used yet; a call with none is
+            // answered with a receipt instead.
+            const brought =
+              typeof extra._meta === "object" &&
+              extra._meta !== null &&
+              ENGINE_TICKET in extra._meta;
+            const ours = claim === undefined ? !brought : claim.turnId === madeIn;
             if (madeIn === undefined || madeIn !== running || !ours) {
               throw new ToolRefusal(NOT_ITS_TURN);
             }

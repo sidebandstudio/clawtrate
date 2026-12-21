@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { deferred } from "./fixtures/waits.ts";
 import {
   isHtmlSource,
+  outsideSentence,
   previewBody,
   readPreview,
   taskDocumentBytes,
@@ -75,6 +76,20 @@ it("F-319: collects every byte from the workspace reader the open task allows", 
     { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
     { type: "readFileChunk", id: "file", index: 1 },
   ]);
+});
+
+it("#2531: never reads a file the task changed outside the bot's folder, whatever has its path here", async () => {
+  const commands: BridgeCommand[] = [];
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return image as BridgeResultFor<C>;
+  };
+  const notes: FileSelection = { ...file, source: "task", name: "notes.md", path: "notes.md" };
+  expect(await readPreview(send, { ...notes, outside: true }, "task", "otto", () => true)).toEqual({
+    status: "failed",
+    message: outsideSentence("notes.md"),
+  });
+  expect(commands).toEqual([]);
 });
 
 it("F-449: releases a transfer meant only for Save when there is no preview", async () => {

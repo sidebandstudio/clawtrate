@@ -13,7 +13,9 @@ import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
+  ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   engineToolPrompt,
   OWN_TOOLS,
@@ -4087,7 +4089,7 @@ describe("a tool call from a session on a machine bots work on", () => {
     const { taskId } = await e.working("ada");
     const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
     const token = e.tools.grant("ada", taskId, { elsewhere: true })!.toolServer.bearerToken;
-    const remember = async (headers: Record<string, string>, text: string) => {
+    const remember = async (headers: Record<string, string>, text: string, ticket?: string) => {
       const response = await fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
         method: "POST",
         headers: {
@@ -4100,7 +4102,11 @@ describe("a tool call from a session on a machine bots work on", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "remember", arguments: { scope: "task", text } },
+          params: {
+            name: "remember",
+            arguments: { scope: "task", text },
+            ...(ticket !== undefined && { _meta: { [ENGINE_TICKET]: ticket } }),
+          },
         }),
       });
       const { result } = (await response.json()) as {
@@ -4113,6 +4119,12 @@ describe("a tool call from a session on a machine bots work on", () => {
       text: NOT_ITS_TURN,
       error: true,
     });
+    // A ticket the engine never made, or one too long to be one, is never taken as none.
+    for (const ticket of ["not-one-the-engine-made", "t".repeat(ENGINE_PROOF_MAX_CHARS + 1)]) {
+      expect(
+        await remember({ [CALL_TURN_HEADER]: turnId }, "From a stray ticket.", ticket),
+      ).toEqual({ text: NOT_ITS_TURN, error: true });
+    }
     expect(await remember({ [CALL_TURN_HEADER]: turnId }, "Keep it short.")).toMatchObject({
       error: false,
     });
@@ -4121,6 +4133,7 @@ describe("a tool call from a session on a machine bots work on", () => {
     expect(kept).toContain("Keep it short.");
     expect(kept).not.toContain("old turn");
     expect(kept).not.toContain("any turn");
+    expect(kept).not.toContain("stray ticket");
   });
 });
 

@@ -21,7 +21,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { carriedOnLine, STOP_UNCONFIRMED } from "../src/turns/runner.ts";
+import { carriedOnLine, STOP_CONFIRM_MS, STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
   APPROVAL_UNSHOWN,
@@ -43,7 +43,9 @@ import {
   COULD_NOT_START,
   JOINED_FILE,
   joinHome,
+  ASKED_TOO_MUCH,
   LIMIT_LOWERED,
+  OPEN_WAIT_MS,
   MAX_SESSIONS,
   NO_SUCH_SUBSCRIPTION,
   readWork,
@@ -144,13 +146,14 @@ async function machineAndHome(
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
+  const clock = manualClock();
   const start = async () => {
     const running = await startEngine({
       home: engineHome,
       ownerSecret: SECRET,
       agents: new Map([["codex", homeAgent(atHome)]]),
       env: { ONLY_AT_HOME: "home-value" },
-      clock: manualClock(),
+      clock,
     });
     onTestFinished(() => running.close());
     return { running, me: await owner(running.port) };
@@ -207,7 +210,7 @@ async function machineAndHome(
   );
   const send = (text: string) => command(home.me, "message.send", { taskId, text });
   const turns = async () => (await snapshot(home.me, taskId)).turns;
-  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns };
+  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock };
 }
 
 const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
@@ -257,6 +260,7 @@ const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repe
 async function machineAndFakeHome(
   machineAgent: AgentAdapter,
   others: Record<string, AgentAdapter> = {},
+  clock?: ReturnType<typeof manualClock>,
 ) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
@@ -293,6 +297,7 @@ async function machineAndFakeHome(
     agents: new Map([["codex", machineAgent], ...Object.entries(others)]),
     env: MACHINE_ENV,
     signal: stop.signal,
+    ...(clock && { clock }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -428,6 +433,44 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: a Stop the program there takes but that never ends the turn ends it plainly in time, and closes its session", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return {
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          // Taken, and the turn runs on.
+          interruptTurn: async () => {},
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS - 1);
+    expect(await at.turns()).toMatchObject([{ status: "running" }]);
+    at.clock.advance(1);
     await settle(async () =>
       expect(await at.turns()).toMatchObject([
         { status: "failed", failureMessage: STOP_UNCONFIRMED },
@@ -1210,13 +1253,46 @@ describe("the home's remote adapter", () => {
       action: { kind: "command", command: tooLong },
     });
     expect(at.seen.filter((each) => each.type === "request")).toHaveLength(1);
-    expect(at.seen.at(-1)).toEqual({
+    expect(at.seen.at(-2)).toEqual({
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
       failure: { kind: "other", message: APPROVAL_UNSHOWN },
     });
-    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "interrupt" });
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a Stop the machine never answers leaves the turn's end to the runner, in its own words", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const at = await opened();
+    await at.start("t1");
+    const stopping = at.session.interruptTurn();
+    const failed = expect(stopping).rejects.toThrow(NO_ANSWER_THERE);
+    vi.advanceTimersByTime(CALL_WAIT_MS);
+    await failed;
+    expect(at.seen.some((each) => each.type === "session" && each.status === "closed")).toBe(false);
+  });
+
+  it("#2531: an approval too long to show closes its session, there as here, and it runs nothing more", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "r1",
+      kind: "approval",
+      options,
+      status: "open",
+      prompt: "Run it?",
+      action: { kind: "command", command: "y".repeat(APPROVAL_CHARS + 1) },
+    });
+    expect(at.seen.slice(-2)).toEqual([
+      expect.objectContaining({ type: "turn_ended", turnId: "t1" }),
+      { type: "session", status: "closed" },
+    ]);
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
   });
 
   it("#2531: a session whose open or start the machine never answers is closed there, even if it opens late", async () => {
@@ -1387,6 +1463,102 @@ describe("a machine's own checks, whatever its home asks", () => {
       ok: false,
     });
     expect(unreleased.opened).toEqual([]);
+  });
+
+  it("#2531: its proxy gives a request the turn it came in, never one that started while its body came", async () => {
+    const agent = scripted(
+      [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }],
+      [{ type: "ask", id: "q2", kind: "question", prompt: "Which time?" }],
+    );
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const server = agent.opened[0]!.toolServer!;
+    const turn = (turnId: string) => at.call("s1", "start", { turnId, text: "Hi", files: [] });
+    expect(await turn("t1")).toMatchObject({ ok: true });
+    const url = new URL(server.url);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
+    const status = new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname,
+          method: "POST",
+          headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
+        },
+        (response) => resolve(response.statusCode!),
+      );
+      req.on("error", reject);
+      req.write(body.slice(0, 10));
+      // The first turn ends and the next starts while the rest of its body is still to come.
+      void (async () => {
+        await new Promise((wait) => setTimeout(wait, 50));
+        expect(await at.call("s1", "interrupt")).toMatchObject({ ok: true });
+        expect(await turn("t2")).toMatchObject({ ok: true });
+        req.end(body.slice(10));
+      })();
+    });
+    expect(await status).toBe(403);
+    expect(at.heard.some((each) => each.kind === "tool")).toBe(false);
+  });
+
+  it("#2531: ends a turn whose program asks something too long to send home, and closes its session", async () => {
+    const agent = scripted([
+      { type: "ask", id: "q1", kind: "question", prompt: "x".repeat(HARD_FRAME_BYTES) },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASKED_TOO_MUCH },
+        },
+      }),
+    );
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: { type: "session", status: "closed" },
+      }),
+    );
+  });
+
+  it("#2531: frees the place of a program that never opens, and closes it if it opens late", async () => {
+    let opens = (): void => {};
+    let closed = false;
+    const program = scripted();
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: (input) =>
+        new Promise((resolve) => {
+          opens = () =>
+            void program.openSession(input).then((session) => {
+              const close = () => ((closed = true), session.close());
+              resolve({ ...session, subscribe: (l) => session.subscribe(l), close });
+            });
+        }),
+    };
+    const clock = manualClock();
+    const at = await machineAndFakeHome(agent, {}, clock);
+    const answer = at.open("s1");
+    // Heard from the home all the while, as its pings keep a link.
+    for (let waited = 0; waited < OPEN_WAIT_MS; waited += 30_000) {
+      expect(await at.call("none", "interrupt")).toMatchObject({ ok: false });
+      clock.advance(30_000);
+    }
+    expect(await answer()).toMatchObject({ ok: false, reason: COULD_NOT_START });
+    opens();
+    await settle(() => expect(closed).toBe(true));
   });
 
   it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {

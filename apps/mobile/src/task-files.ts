@@ -37,6 +37,11 @@ export type FileSelection =
       name: string;
       size: number | null;
       updatedAt: number | null;
+      /**
+       * On the engine: a file the task changed outside the bot's folder, or in its folder on
+       * another machine, which is never read: a file of the same path here is not that one.
+       */
+      outside?: true;
     };
 export type Sort = "name" | "modified";
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
@@ -158,6 +163,9 @@ export async function readPreview(
   current: () => boolean,
 ): Promise<Preview | null> {
   if (!current() || (file.source === "task" && taskKey === null)) return null;
+  if (file.source === "task" && file.outside === true) {
+    return { status: "failed", message: outsideSentence(file.name) };
+  }
   const read = await send(
     file.source === "task"
       ? { type: "readTaskFile", key: taskKey!, path: file.path }
@@ -176,6 +184,10 @@ export async function readPreview(
     ? { ...read, data }
     : { status: "failed", message: "The file's content arrived incomplete." };
 }
+
+/** As the desktop's reader says it of a file it never reads. */
+export const outsideSentence = (name: string) =>
+  `${name} is outside the bot's workspace, so it isn't shown here.`;
 
 export const isHtmlSource = (name: string) => /\.(html?|xhtml|shtml)$/i.test(name);
 

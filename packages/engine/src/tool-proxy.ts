@@ -77,6 +77,9 @@ export async function startToolProxy(
       return void response.writeHead(404).end();
     }
     if (request.method !== "POST") return void response.writeHead(405, { Allow: "POST" }).end();
+    // The turn it came in, taken before its body is read: one that ends meanwhile gives a request
+    // no turn's authority, never the next one's.
+    const turnId = turn();
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of request) {
@@ -90,8 +93,9 @@ export async function startToolProxy(
       if (typeof value === "string") headers[name] = value;
     }
     const body = Buffer.concat(chunks).toString("utf8");
-    const turnId = turn();
-    if (turnId === undefined && !onlyDiscovery(body)) return void response.writeHead(403).end();
+    if (!onlyDiscovery(body) && (turnId === undefined || turn() !== turnId)) {
+      return void response.writeHead(403).end();
+    }
     const answer = await forward({ turnId, headers, body });
     response.writeHead(answer.status, {
       ...(answer.contentType !== undefined && { "content-type": answer.contentType }),

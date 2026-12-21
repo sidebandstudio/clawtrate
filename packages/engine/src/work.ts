@@ -137,6 +137,11 @@ export const NO_SUCH_SUBSCRIPTION =
 const REFUSED = "The machine this bot works on didn't take that.";
 /** What the home is told of a session that failed to open for a reason of the program's own. */
 export const COULD_NOT_START = "The machine this bot works on couldn't start the bot's program.";
+/** A program that hasn't opened in this long is taken as one that couldn't start. */
+export const OPEN_WAIT_MS = 5 * 60_000;
+/** Why a turn there ended when its program asked something too long to send home. */
+export const ASKED_TOO_MUCH =
+  "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
@@ -828,6 +833,7 @@ export function startWork(options: WorkOptions): Work {
       const held: Serving = { turnId: undefined };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
+      let opening: ReturnType<Work["open"]> | undefined;
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
@@ -838,7 +844,7 @@ export function startWork(options: WorkOptions): Work {
           );
         }
         if (ended) throw new Said(REFUSED);
-        made = await work.open(
+        opening = work.open(
           asked,
           proxy && {
             toolServer: {
@@ -854,9 +860,18 @@ export function startWork(options: WorkOptions): Work {
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
         );
+        made = await withinOpenWait(opening);
       } catch (error) {
         proxy?.close();
         opened.delete(sid);
+        // One that opens after the wait ended is closed as it comes, and runs nothing.
+        void opening?.then(
+          (late) => {
+            void late.session.close().catch(() => {});
+            late.heard({ type: "session", status: "closed" });
+          },
+          () => {},
+        );
         throw error;
       }
       const { session, folder } = made;
@@ -876,7 +891,15 @@ export function startWork(options: WorkOptions): Work {
           proxy?.close();
           opened.delete(sid);
         }
-        sendEvent(sid, hide(outward(event, folders)));
+        if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
+        // Its program waits on what the home never heard: the turn ends, and the session with it.
+        const failure = { kind: "other" as const, message: ASKED_TOO_MUCH };
+        send({
+          kind: "event",
+          sid,
+          event: { type: "turn_ended", turnId: event.turnId, outcome: "failed", failure },
+        });
+        void session.close().catch(() => {});
       });
       // The link ended while it opened.
       if (ended) void session.close().catch(() => {});
@@ -884,9 +907,10 @@ export function startWork(options: WorkOptions): Work {
       return { ...(permissionMode && { permissionMode }), limited };
     };
 
-    const sendEvent = (sid: string, event: AgentEvent): void => {
+    /** Whether the event went home, whole or with less of it. */
+    const sendEvent = (sid: string, event: AgentEvent): boolean => {
       const body = { kind: "event", sid, event };
-      if (Buffer.byteLength(JSON.stringify(body)) <= WORK_FRAME_BYTES) return send(body);
+      if (Buffer.byteLength(JSON.stringify(body)) <= WORK_FRAME_BYTES) return (send(body), true);
       // What can't go whole goes without its call's input and detail, or its text cut.
       let less: AgentEvent = event;
       if (event.type === "work_item") {
@@ -896,8 +920,20 @@ export function startWork(options: WorkOptions): Work {
         less = { ...event, text: event.text.slice(0, WORK_FRAME_BYTES / 8) };
       }
       const smaller = { kind: "event", sid, event: less };
-      if (Buffer.byteLength(JSON.stringify(smaller)) <= WORK_FRAME_BYTES) send(smaller);
+      if (Buffer.byteLength(JSON.stringify(smaller)) > WORK_FRAME_BYTES) return false;
+      send(smaller);
+      return true;
     };
+
+    /** The session `opening` makes, or a refusal once it has waited past any program's start. */
+    const withinOpenWait = <T>(opening: Promise<T>): Promise<T> =>
+      new Promise((resolve, reject) => {
+        const cancel = clock.after(OPEN_WAIT_MS, () => reject(new Said(COULD_NOT_START)));
+        opening.then(
+          (value) => (cancel(), resolve(value)),
+          (error: unknown) => (cancel(), reject(error)),
+        );
+      });
 
     const callFor = async (held: Serving, call: unknown, input: unknown) => {
       const { session } = held;
