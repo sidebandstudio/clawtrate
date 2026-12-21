@@ -31,7 +31,7 @@ import {
   type AvatarChoice,
   type AvatarShape,
 } from "../src/avatar.ts";
-import { fittedBox, sceneOutline, sceneReach } from "./avatar-bounds.ts";
+import { fittedBox, sceneBox, sceneOutline, sceneReach } from "./avatar-bounds.ts";
 import { readPicture as readPicture300 } from "./avatar-reader-300.ts";
 
 /** Every choice there is: each family with every combination of its parts, in every colour. */
@@ -343,6 +343,22 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
     );
   });
 
+  it("#2761: measuring all poses directly keeps every edge of the full outline", () => {
+    const choices = everyChoice();
+    for (const family of AVATAR_FAMILIES) {
+      const choice = choices.find((item) => item.family === family && item.color === "black")!;
+      for (const state of AVATAR_STATES) {
+        const scene = avatarScene(
+          { ...choice, head: "party", face: "shades", neck: "bowtie" },
+          state,
+          variation,
+          { centred: true },
+        );
+        expect(sceneBox(scene)).toEqual(fittedBox(sceneOutline(scene), scene.fit, scene.shift));
+      }
+    }
+  });
+
   it("every part, in every state and pose its motions reach, stays inside the widened drawing", () => {
     // Every creature, with and without an edge, bare and in every outfit, measured on its whole
     // outline as the fit table is (`sceneOutline`): across, the drawing is the square widened by
@@ -364,7 +380,7 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
             for (const state of AVATAR_STATES) {
               const scene = avatarScene(each, state, variation, { centred: true });
               const overhang = scene.overhang ?? NaN;
-              const box = fittedBox(sceneOutline(scene), scene.fit, scene.shift);
+              const box = sceneBox(scene);
               if (
                 !(box.left >= -overhang && box.right <= 40 + overhang) ||
                 !(box.top >= 0 && box.bottom <= 40)
