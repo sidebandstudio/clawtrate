@@ -758,17 +758,13 @@ The newer-build test in the launch check (`e2e-packaged/launch.spec.ts`) shows i
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` has read-only permissions and uses no secrets. It runs on pushes to `main`, on pull requests and by hand (`workflow_dispatch`). Its artifacts are what a failed check saw, and the Windows job's unsigned installer, each kept three days. It runs these jobs:
+GitHub requires one result, `check`, so a pull request can skip work without waiting for a job that will never start. The [CI plan](../.github/scripts/ci-plan.ts) chooses jobs from the changed files. An unknown path or a missing diff gets the full run. The [workflow](../.github/workflows/ci.yml) reports a failure if any job the plan selected fails or goes missing.
 
-- lint, typecheck and unit tests on Linux;
-- `pnpm e2e` on Linux, with `openclaw@2026.10.6` installed from npm (it needs Node 26.12.1 or later, which `setup-node` provides);
-- every screenshot test in a pinned Linux image, split across three runners;
-- on `macos-15`, what needs a Mac: the native helpers' tests, local connect's checks, the desktop update tests, the macOS screenshot set and an unsigned `pnpm package:mac`. It runs on every push to `main`, and on a pull request only when the pull request changes a file the job uses, so most interface changes need no macOS runner (#392);
-- on `windows-2025`, `pnpm package:win`, a silent install of the installer, the launch check against the installed app and a silent uninstall (see the Windows job under Packaging).
+The [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main) tests each change with the latest `main` and any entries ahead of it. Requiring authors to update their branches after every merge used to restart passing checks across the open pull requests. The queue keeps that work on the combined commit.
 
-`.github/workflows/site.yml` deploys the website to GitHub Pages with the Beta feed ([Where a beta's files live](#where-a-betas-files-live)). Its build job reads the repository and its releases; only its deploy job may write to Pages, with the `pages: write` and `id-token: write` that `actions/deploy-pages` needs. It uses no secret but the workflow's own token, and builds nothing: the release script runs on the maintainer's Mac.
+A push to `main` can reuse full suites the queue passed on that same commit. The [verification step](../.github/scripts/queue-checks.ts) checks the commit, parent and job results. Missing evidence means running the jobs again. Daily runs cover every platform together. [Testing](development/testing.md) explains the local commands, the separate workflows and what runs after a merge.
 
-The macOS launch check is not in CI yet. It needs a window session and the gateway in the macOS job, and it has only been run on a developer machine.
+The [first-run workflow](../.github/workflows/first-run.yml) starts the packaged Mac app on a fresh runner. The [site workflow](../.github/workflows/site.yml) publishes the website and the beta feed from `main`. Only its deploy job can write to Pages. Release builds stay on the maintainer's Mac.
 
 ## Web preview host
 
