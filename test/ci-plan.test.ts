@@ -455,13 +455,14 @@ describe("what the skipped jobs run", () => {
     expect(walk()).toEqual(first);
   });
 
-  it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
+  it("#2761: edits confined to unit tests run those entries and their readers", () => {
     const files = [
       "packages/core/test/no-reply.test.ts",
       "apps/mobile/test/composer.test.ts",
       "packages/engine/test/bots/record.test.ts",
       "packages/ui/test/search-palette-engine-mounted.test.ts",
       "packages/engine/test/page-preview-recovery.test.ts",
+      "test/processes.test.ts",
     ];
     const guards = [
       "test/ci-*.test.ts",
@@ -477,7 +478,7 @@ describe("what the skipped jobs run", () => {
     for (const event of ["pull_request", "merge_group"]) {
       expect(unitJobs({ event, files })).toEqual({ shards: [1], paths: [...guards, ...files] });
       expect(unitJobs({ event, files }, (file) => file !== files[1]).shards).toHaveLength(8);
-      for (const file of tests.filter((path) => !path.startsWith("test/"))) {
+      for (const file of tests.filter((file) => file !== "test/ios-jobs.test.ts")) {
         const units = unitJobs({ event, files: [file] });
         expect(units.paths, file).toEqual([...new Set([...guards, file])]);
       }
@@ -493,6 +494,55 @@ describe("what the skipped jobs run", () => {
       },
     });
     expect(imports).toEqual([]);
+  });
+
+  it("#2761: changes to the check scripts run the repository suite and all its outside readers", () => {
+    const files = [
+      "tools/check-changed.ts",
+      "test/check-changed.test.ts",
+      "docs/development/testing.md",
+    ];
+    const selected = unitJobs({ event: "pull_request", files });
+    expect(selected.shards).toEqual([1]);
+    const matches = selected.paths.map(globMatcher);
+    const included = (file: string) => matches.some((match) => match(file));
+    expect(tests.filter((file) => file.startsWith("test/")).every(included)).toBe(true);
+    expect(included("apps/desktop/test/no-home-paths.test.ts")).toBe(true);
+    expect(included("tools/credits/test/credits.test.ts")).toBe(true);
+
+    const omitted = tests.filter((file) => !included(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const imports = reached(omitted, { packages: true });
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const file of [
+        "test/ci-gate.ts",
+        "tools/lint.ts",
+        "tools/typecheck.ts",
+        ".github/scripts/ci-plan.ts",
+        ".github/scripts/changed-files.ts",
+        ".github/scripts/queue-checks.ts",
+      ])
+        expect(unitJobs({ event, files: [file] }), file).toEqual(selected);
+      expect(unitJobs({ event, files }, () => false).shards).toHaveLength(8);
+      for (const file of [
+        "test/run-temp.ts",
+        "test/temp-dir.ts",
+        "tools/scripted-files.ts",
+        "vitest.config.ts",
+      ])
+        expect(unitJobs({ event, files: [...files, file] }).shards, file).toHaveLength(8);
+      const test = "packages/engine/test/built.test.ts";
+      expect(unitJobs({ event, files: [...files, test] }).paths).toContain(test);
+    }
+    expect(unitJobs({ event: "push", files }).shards).toHaveLength(8);
+    expect(
+      [...imports].filter(
+        (file) =>
+          !unitTestFile(file) &&
+          unitJobs({ event: "merge_group", files: [file, ...files] }, () => true).shards.length ===
+            1,
+      ),
+    ).toEqual([]);
   });
 
   it("#2761: a Simulator test edit lists the checks on Linux and leaves shared iPhone code in the full phone run", () => {
