@@ -42,7 +42,7 @@ export type ChatLinkDelivery =
    */
   | { id: number; status: "pair"; link: string };
 
-/** The link's values, or null when any rule of docs/design/links.md section 1 fails. */
+/** The link's values, or null when any rule above fails. */
 export function parseChatLink(raw: string): ChatLink | null {
   if (raw.length > MAX_CHAT_LINK_BYTES || !raw.startsWith(PREFIX)) return null;
   const values = new Map<string, string>();
