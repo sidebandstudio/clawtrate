@@ -8,7 +8,6 @@
 import { describe, expect, it } from "vitest";
 import {
   mapHistory,
-  reviewNotes,
   seenThroughSkillNote,
   seenThroughUpdateNotice,
   skillNoteChanges,
@@ -20,7 +19,6 @@ import {
 import { jsonTextLength } from "../src/bounds.ts";
 import { MAX_SKILL_NOTE_CHARS } from "../src/skill-notes.ts";
 import { enforceState, MAX_TEXT_BLOCK_CHARS } from "../src/state-bounds.ts";
-import { KEY } from "./client-harness.ts";
 
 const NOTE_KEY = "skill-workshop-notice:skill-workshop-review:0357efcc-6ce0-4f3f-9f39-c9cd6905189a";
 const NOTE_TEXT =
@@ -701,60 +699,11 @@ describe("F-560 F-590: a read-only viewer's read goes past any run of quiet line
   });
 });
 
-/** One change as `skills.workshop.changes` lists it on both versions: the review's, in task `KEY`. */
-const change = (fields: Record<string, unknown> = {}) => ({
-  id: "c707cace-ad6d-4306-91fd-f5b3959f7c5f",
-  agentId: "otto",
-  skillName: "trail-check",
-  action: "create",
-  actor: "review",
-  summary: "check the trail before a hike",
-  createdAtMs: 1795618562900,
-  sessionKey: KEY,
-  runId: `skill-workshop-review:${REVIEW}`,
-  ...fields,
-});
-
 describe("F-560: a note folds only when the gateway's skill changes show its review wrote it (#875)", () => {
   it("F-560: a history mapped without the list's confirmation folds no note", () => {
     expect(mapHistory(realNote)[1]!.skillNote).toBeUndefined();
     expect(mapHistory([realNote[0], NOTE_1110], { skillNotesMarked: true })[1]!.skillNote).toBe(
       undefined,
     );
-  });
-
-  it("rebuilds each review's note as the gateway writes it, from its own changes oldest first", () => {
-    const at = (createdAtMs: number, fields: Record<string, unknown>) =>
-      change({ createdAtMs, ...fields });
-    // Newest first, as listed: a creation then an edit of the same skill keeps the creation; two
-    // edits keep the latest; an empty reason is left out.
-    const notes = reviewNotes(
-      {
-        changes: [
-          at(5, { skillName: "packing-list", action: "patch", summary: "second" }),
-          at(4, { skillName: "trail-check", action: "patch", summary: "tightened" }),
-          at(3, { skillName: "packing-list", action: "write_file", summary: "first" }),
-          at(2, { skillName: "old-route", action: "archive", summary: "  " }),
-          at(1, { skillName: "trail-check", action: "create", summary: " check the trail " }),
-          at(0, { runId: "skill-workshop-review:other", action: "restore" }),
-          { ...change(), action: "rename" },
-          null,
-        ],
-      },
-      KEY,
-    );
-    expect(notes).toEqual(
-      new Map([
-        [
-          REVIEW,
-          '💾 Learned: created `trail-check` (check the trail); archived `old-route`; updated `packing-list` (second). Say "undo" to revert this skill change.',
-        ],
-        [
-          "other",
-          '💾 Learned: restored `trail-check` (check the trail before a hike). Say "undo" to revert this skill change.',
-        ],
-      ]),
-    );
-    expect(reviewNotes({ changes: [change()] }, KEY).get(REVIEW)).toBe(NOTE_TEXT);
   });
 });

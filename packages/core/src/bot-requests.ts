@@ -10,84 +10,11 @@
 // The block is a bot's text: bounded before it is read, parsed strictly, and only ever drawn as
 // text. Nothing else is written to the gateway for it, and the file is left as the bot wrote it.
 
-import { cleanJob, MAX_BOT_JOB_CHARS } from "./bot-job.ts";
-import { reviewOf, type BotDeleteRead, type DeleteRequest } from "./bot-delete.ts";
-import {
-  judgeAsk,
-  MAX_BOT_NAME_CHARS,
-  ownFile,
-  plainName,
-  type RunFacts,
-  type RunStepFacts,
-} from "./bot-names.ts";
-import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
-
-/** The file a bot writes a request into, at the top of its own folder. */
-export const NEW_BOT_FILE = "NEW-BOT.md";
-/** The most of a request's text that is read at all: a name, a job and their labels fit. */
-export const MAX_NEW_BOT_REQUEST_CHARS = 1_024;
 /** The lines the Made line keeps here: the latest few, one per run. */
 export const MAX_NEW_BOT_LINES = 4;
 /** The runs whose request was judged, kept so none is acted on twice: the latest, by gateway. */
 export const MAX_JUDGED_RUNS = 64;
-
-/** Whether a run of this gateway's was judged already (`ClawtrateState.botRequestRuns`). */
-export const judgedRun = (
-  state: Pick<ClawtrateState, "botRequestRuns">,
-  gatewayId: string | null,
-  run: string,
-): boolean =>
-  (state.botRequestRuns ?? []).some((each) => each.gatewayId === gatewayId && each.run === run);
-
-export type NewBotRequest = { name: string; job: string };
-
-/**
- * A request's text read strictly: exactly a `Name:` line and then a `Job:` line, each with a
- * value, and nothing else but one line break at the end. The name is held to New bot's own bound
- * and cleaned as a bot's name is; the job through `cleanJob`. Anything else is no request.
- */
-export function parseNewBotRequest(content: unknown): NewBotRequest | null {
-  if (typeof content !== "string" || content.length > MAX_NEW_BOT_REQUEST_CHARS) return null;
-  const lines = content.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-  if (lines.length !== 2) return null;
-  const name = /^Name: (.+)$/.exec(lines[0]!)?.[1];
-  const job = /^Job: (.+)$/.exec(lines[1]!)?.[1];
-  if (name === undefined || job === undefined) return null;
-  const plain = plainName(name);
-  if (plain === null || Array.from(name.trim()).length > MAX_BOT_NAME_CHARS) return null;
-  if (Array.from(job.trim()).length > MAX_BOT_JOB_CHARS) return null;
-  const cleaned = cleanJob(job);
-  return cleaned === "" ? null : { name: plain, job: cleaned };
-}
-
-/**
- * A run's writes of `NEW-BOT.md`, in order: each a whole-file `write` that succeeded, with the
- * request its content holds, or null when it holds none. An edit or a patch of the file is never
- * a request: only a write gives the whole block.
- */
-export function newBotWrites(
-  steps: readonly RunStepFacts[],
-): { index: number; request: NewBotRequest | null }[] {
-  const writes: { index: number; request: NewBotRequest | null }[] = [];
-  steps.forEach((step, index) => {
-    if (!step.ok || step.toolName === null) return;
-    if (!["write", "edit", "apply_patch"].includes(step.toolName)) return;
-    if (!ownFile(step.toolName, step.args, NEW_BOT_FILE)) return;
-    if (step.toolName !== "write" || (step.args?.length ?? 0) > MAX_NEW_BOT_REQUEST_CHARS * 2) {
-      writes.push({ index, request: null });
-      return;
-    }
-    let args: Record<string, unknown> | null;
-    try {
-      args = asRecord(JSON.parse(step.args ?? "null"));
-    } catch {
-      args = null;
-    }
-    writes.push({ index, request: parseNewBotRequest(args?.content) });
-  });
-  return writes;
-}
 
 /** Why a request made nothing. */
 export type NewBotRefusal =
@@ -130,36 +57,6 @@ export type NewBotLine = {
   /** After Undo: the bot's files were left where they were (Undo never asks for them to go). */
   filesKept: boolean;
 };
-
-/**
- * What a run's request comes to, or null when the run has none (no write of the file, or one
- * whose text isn't a request: nothing is said of it). Only the run's first write counts: one bot
- * a run, and a later block in the same run makes nothing more.
- */
-export function judgeNewBot(input: {
-  steps: readonly RunStepFacts[];
-  /** What this device knows of the run (`BotNames.factsOf`); null when it can't be judged. */
-  facts: RunFacts | null;
-  /** The run is in the writer's own main conversation, the bot whose folder it wrote in. */
-  own: boolean;
-  /** This app's connection has full control of the gateway. */
-  control: boolean;
-}):
-  | { kind: "make"; request: NewBotRequest }
-  | { kind: "refused"; reason: NewBotRefusal; request: NewBotRequest }
-  | null {
-  // With facts, the steps they were read with: the write is found where the outside reads are.
-  const first = newBotWrites(input.facts?.steps ?? input.steps)[0];
-  if (!first?.request) return null;
-  const { request } = first;
-  if (!input.own) return { kind: "refused", reason: "not-asked", request };
-  if (!input.facts || input.facts.steps === null)
-    return { kind: "refused", reason: "not-asked", request };
-  const { asked, source } = judgeAsk(input.facts, first.index);
-  if (!asked) return { kind: "refused", reason: source ? "outside" : "not-asked", request };
-  if (!input.control) return { kind: "refused", reason: "no-control", request };
-  return { kind: "make", request };
-}
 
 /** The line's words, as the conversation shows them. */
 export function newBotLineWords(line: NewBotLine): string {
@@ -220,30 +117,3 @@ export const undoOffered = (
   line.createdAt !== null &&
   !line.stays &&
   !writtenTo(state, line.made);
-
-/**
- * The delete Undo sends, or why it sends none: only the bot the line made (its id, and the
- * gateway's creation record as it was when it was made), never the gateway's own bot, only while
- * nobody has written to it, on the connection the line was made on. It never asks for the bot's
- * files to go: whatever its folder holds stays where it is.
- */
-export function undoRequest(
-  line: NewBotLine,
-  read: BotDeleteRead,
-  written: boolean,
-): { request: DeleteRequest } | { error: string; stays: boolean } {
-  if (line.status !== "made" || line.made === null || line.createdAt === null || line.stays)
-    return { error: "That can no longer be undone.", stays: true };
-  if (written) return { error: `${line.name} has been written to, so it stays.`, stays: true };
-  if (read.botId !== line.made || read.main || read.createdAt !== line.createdAt)
-    return { error: "This is no longer the bot made here, so it stays.", stays: true };
-  return {
-    request: {
-      botId: line.made,
-      stamp: line.stamp,
-      deleteFiles: false,
-      reviewed: reviewOf(read),
-      typed: read.confirm.text,
-    },
-  };
-}

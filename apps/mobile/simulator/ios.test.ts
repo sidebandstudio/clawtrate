@@ -9678,15 +9678,22 @@ describe("the iOS app", () => {
               waitFor({ id: "home" }, 120_000),
               homeRow({ id: `bot-${ada}` }),
               ...openSettings,
-              // Your plan comes first: at the largest text size Computers is below it, out of view.
-              scrollTo(
-                {
-                  id: "gateway-details-open",
-                  text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+              // At the largest text size a swipe can pass the only position where the
+              // whole row fits. Stop at the row, then wait there for its connected label.
+              {
+                scrollUntilVisible: {
+                  element: { id: "gateway-details-open" },
+                  direction: "DOWN",
+                  timeout: SETTINGS_SCROLL_MS,
+                  visibilityPercentage: 50,
+                  centerElement: true,
                 },
-                "DOWN",
-                SETTINGS_SCROLL_MS,
-              ),
+              },
+              still,
+              waitFor({
+                id: "gateway-details-open",
+                text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+              }),
               notSee({ id: "disconnect" }),
               notSee({ id: "forget" }),
             ],

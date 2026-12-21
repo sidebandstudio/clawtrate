@@ -10,12 +10,10 @@
 
 import { describe, expect, it } from "vitest";
 import { AttachmentStore } from "../src/attachments.ts";
-import { MAX_CHECKED_RUN_CHARS } from "../src/bot-names.ts";
 import { MAX_PENDING_SAVES, MAX_SAVE_BYTES, PendingSaves } from "../src/files.ts";
 import {
   ATTACHMENT_NOT_WALKED,
   ATTACHMENT_OWNERS,
-  CLIENT_OWNERS,
   CLIENT_PARTS,
   SAVE_OWNERS,
   type Owner,
@@ -25,32 +23,17 @@ type Found = { path: string; size: number | null; holder: string };
 
 /** Classes whose instances the walk enters: the host's own. */
 const WALKED = new Set([
-  "ClawtrateClient",
-  "ViewerSession",
   "AttachmentStore",
   "RawTable",
-  "ChatTextBaselines",
   "ObservableStore",
   "FileTransfers",
   "PendingSaves",
-  "AccountsEngine",
-  "RoutinesEngine",
-  "UsageEngine",
-  "GatewaySettingsEngine",
-  "BotNames",
-  "OpenClawUpdates",
-  "DeviceApprovals",
-  "MachinesEngine",
-  "WaitingIndex",
-  "QuietChecks",
-  "QuietTailReads",
-  "NotRunFiles",
   "ComputerViews",
 ]);
 /**
  * Classes whose instances hold no collection of their own: handles. An `AbortController`'s
  * signal holds only the listeners of the waits under way on its connection, each taken off
- * when its wait ends (`readAgain`, "leaves no listener on its connection once a wait is over").
+ * when its wait ends.
  */
 const HANDLES = new Set(["Promise", "Timeout", "Immediate", "AbortController"]);
 
@@ -132,16 +115,7 @@ function expectRegistered(
   return found;
 }
 
-const size = (value: unknown) => JSON.stringify(value).length;
-
 describe("the registry of what the host keeps", () => {
-  it("F-552: budgets the JSON-escaped run ID of a start read", () => {
-    const start = { botId: "pip", name: "Pip" };
-    expect(size(["\u0000".repeat(MAX_CHECKED_RUN_CHARS), start])).toBeLessThanOrEqual(
-      CLIENT_OWNERS["botNames.starts"]!.each,
-    );
-  });
-
   it("names the waiting files' collections", () => {
     const store = new AttachmentStore({ newId: () => "a" });
     expectRegistered(store, ATTACHMENT_OWNERS, ATTACHMENT_NOT_WALKED);

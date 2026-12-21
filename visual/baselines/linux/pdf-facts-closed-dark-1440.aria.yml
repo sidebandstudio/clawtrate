@@ -1,0 +1,12 @@
+- button "Back to this task's files"
+- heading "lake-and-ridge-field-guide.pdf" [level=3]
+- button "About lake-and-ridge-field-guide.pdf"
+- textbox "Go to page": "1"
+- text: of 40
+- button "Find in this file"
+- button "Save lake-and-ridge-field-guide.pdf"
+- group "Zoom":
+  - button "Zoom out"
+  - 'button "Zoom: fit width"': Fit
+  - button "Zoom in"
+- button "Show in the whole window"

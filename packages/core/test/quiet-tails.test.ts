@@ -1,5 +1,4 @@
-// F-560 F-590: the reads of a task's last rows for a viewer that keeps its own memory of what it
-// read (`quiet-tails.ts`): when, how often, on which connections, and what a failure leaves.
+// F-560 F-590: what a read of a task's last rows says of its quiet lines.
 
 import { describe, expect, it } from "vitest";
 import { seenThroughQuietTail } from "../src/index.ts";

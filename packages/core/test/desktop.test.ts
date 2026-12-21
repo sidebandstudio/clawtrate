@@ -5,16 +5,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fromBase64, toBase64, utf8Bytes } from "../src/bytes.ts";
 import { ComputerViews, initialComputerState, type ComputerState } from "../src/computer.ts";
-import {
-  DESKTOP_READ_BYTES,
-  desktopSignInKey,
-  desktopSignIns,
-  HOST_DESKTOP_PATCH,
-  type DesktopSignIn,
-} from "../src/desktop.ts";
+import { DESKTOP_READ_BYTES, HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
 import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
-import { deferred, memoryStorage } from "./fake-gateway.ts";
+import { deferred } from "./helpers.ts";
 
 const KEY = "agent:pip:trip";
 // Invented, built here so no literal looks like a secret.
@@ -394,86 +388,6 @@ describe("the gateway's own computer", () => {
     expect(h.calls("desktop.observe")).toEqual([]);
     expect(h.calls("config.patch")).toEqual([]);
     expect(h.streams).toEqual([]);
-  });
-
-  it("keeps the computer's sign-in for the gateway it was typed for, never another at its address", async () => {
-    const storage = memoryStorage();
-    let gatewayId: string | null = "gateway-a";
-    const store = desktopSignIns({
-      storage,
-      secure: async () => true,
-      gatewayId: () => gatewayId,
-      deviceId: () => "device-1",
-      gatewayUrl: () => "wss://gateway.example:443",
-      session: new Map(),
-    });
-    await store.save(SIGN_IN);
-    expect(await store.load()).toEqual(SIGN_IN);
-    // Another gateway at the same address, after A was forgotten or not: nothing is offered to it.
-    gatewayId = "gateway-b";
-    expect(await store.load()).toBeNull();
-    // A record moved under B's key is still A's, and goes to no one else.
-    storage.data.set(
-      desktopSignInKey("gateway-b", "device-1"),
-      storage.data.get(desktopSignInKey("gateway-a", "device-1"))!,
-    );
-    expect(await store.load()).toBeNull();
-    // An unknown identity keeps nothing and sends nothing.
-    gatewayId = null;
-    await store.save(SIGN_IN);
-    expect(await store.load()).toBeNull();
-    gatewayId = "gateway-a";
-    await store.forget({ gatewayId: "gateway-a", gatewayUrl: "wss://gateway.example:443" });
-    expect(storage.data.has(desktopSignInKey("gateway-a", "device-1"))).toBe(false);
-    expect(await store.load()).toBeNull();
-  });
-
-  it("leaves no sign-in behind a forget that lands while it is being saved", async () => {
-    const storage = memoryStorage();
-    let release!: () => void;
-    const slow = new Promise<boolean>((resolve) => (release = () => resolve(true)));
-    let gatewayId: string | null = "gateway-a";
-    const store = desktopSignIns({
-      storage,
-      secure: () => slow,
-      gatewayId: () => gatewayId,
-      deviceId: () => "device-1",
-      gatewayUrl: () => "wss://gateway.example:443",
-      session: new Map(),
-    });
-    const saving = store.save(SIGN_IN);
-    const forgetting = store.forget({
-      gatewayId: "gateway-a",
-      gatewayUrl: "wss://gateway.example:443",
-    });
-    gatewayId = null;
-    release();
-    await Promise.all([saving, forgetting]);
-    expect([...storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual([]);
-  });
-
-  it("forgets the sign-in of a gateway whose identity this run never learnt", async () => {
-    const storage = memoryStorage();
-    const saved = desktopSignIns({
-      storage,
-      secure: async () => true,
-      gatewayId: () => "gateway-a",
-      deviceId: () => "device-1",
-      gatewayUrl: () => "wss://gateway.example:443",
-      session: new Map(),
-    });
-    await saved.save(SIGN_IN);
-    // The next start, disconnected: no identity yet.
-    const later = desktopSignIns({
-      storage,
-      secure: async () => true,
-      gatewayId: () => null,
-      deviceId: () => "device-1",
-      gatewayUrl: () => "wss://gateway.example:443",
-      session: new Map(),
-    });
-    await later.forget({ gatewayId: null, gatewayUrl: "wss://gateway.example:443" });
-    expect([...storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual([]);
   });
 
   it("leaves the tab during the stream's upgrade without an error nobody hears", async () => {

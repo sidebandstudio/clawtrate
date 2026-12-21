@@ -48,6 +48,7 @@ jobs:
       test: ${{ steps.plan.outputs.test }}
       unit-shards: ${{ steps.plan.outputs.unit-shards }}
       unit-files: ${{ steps.plan.outputs.unit-files }}
+      unit-exclude: ${{ steps.plan.outputs.unit-exclude }}
       older: ${{ steps.plan.outputs.older }}
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
@@ -55,6 +56,7 @@ jobs:
       site-only: ${{ steps.plan.outputs.site-only }}
       browser-spec: ${{ steps.plan.outputs.browser-spec }}
       visual-light: ${{ steps.plan.outputs.visual-light }}
+      visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
@@ -146,7 +148,7 @@ jobs:
           key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # App code, documentation and browser tests can use fewer unit runners.
-  # Pushes to main keep the full suite whenever the unit job runs.
+  # After a verified client run, main checks the rest of the suite.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -159,6 +161,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
+      CLAWTRATE_TEST_EXCLUDE: ${{ needs.changes.outputs.unit-exclude }}
     steps:
       - uses: actions/checkout@v7
       - *pnpm
@@ -289,8 +292,8 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # A single spec or a website-only run needs one runner. Other visual runs check
-  # every screenshot test against the text records in visual/baselines/linux/ and the rule checks,
+  # A single spec or a website-only run needs one runner. Main uses five for the light
+  # scenes left by a verified queue run. Full runs check the text records and rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
   # `pnpm visual:linux`) still use the pinned Docker image in visual/linux/.
@@ -302,7 +305,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true') && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.visual-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -342,7 +345,8 @@ jobs:
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
       # The plan keeps both themes if only one record of a pair changed.
-      - run: pnpm visual --reporter=list,github
+      - name: Run pnpm visual --reporter=list,github (${{ needs.changes.outputs.visual-light || 'all' }} ${{ matrix.shard }}/${{ strategy.job-total }})
+        run: pnpm visual --reporter=list,github
         env:
           CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

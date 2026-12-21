@@ -5,10 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   handedFileEntry,
   handedFileList,
-  listHandedFiles,
   MAX_FILE_NAME_BYTES,
   MAX_HANDED_FILES,
-  type FileReaderContext,
 } from "../src/index.ts";
 import { utf8Length } from "../src/encoding.ts";
 
@@ -27,24 +25,6 @@ const entry = (seq: number, title: string, extra: Record<string, unknown> = {}) 
 });
 
 describe("F-635: the gateway's list of a task's handed-over files", () => {
-  it("F-635: asks only artifacts.list for the task's bot messages, a read a read-only connection can make", async () => {
-    const asked: Array<[string, unknown]> = [];
-    const ctx = {
-      request: async (method: string, params: unknown) => {
-        asked.push([method, params]);
-        return { artifacts: [entry(3, "report.md"), entry(1, "notes.txt")] };
-      },
-      transfers: {} as never,
-      owner: {},
-      now: () => 0,
-    } as unknown as FileReaderContext;
-    const list = await listHandedFiles(ctx, "agent:otto:disk-space");
-    expect(asked).toEqual([
-      ["artifacts.list", { sessionKey: "agent:otto:disk-space", messageRole: "assistant" }],
-    ]);
-    expect(list.files.map((file) => file.name)).toEqual(["report.md", "notes.txt"]);
-  });
-
   it("F-635: newest message first, each message's files in their order", () => {
     const list = handedFileList({
       artifacts: [entry(1, "a.txt"), entry(5, "b.txt"), entry(5, "c.txt"), entry(3, "d.txt")],

@@ -5,13 +5,11 @@ import {
   botFastWords,
   FAST_MODE_COST,
   noFastModeWords,
-  readCatalog,
   taskFastOf,
   taskFastWords,
 } from "../src/index.ts";
 import { mapSessionRow } from "../src/mapping.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { writeTaskModel } from "../src/task-model.ts";
 
 const row = (over: Record<string, unknown>) => ({
   key: "agent:otto:dashboard:1",
@@ -77,27 +75,9 @@ describe("where a task's speed comes from, as its session row says", () => {
 });
 
 describe("what a switch writes: what was pressed, once", () => {
-  it("the task's switch goes to `sessions.patch` as `fastMode`, true or false and nothing else", async () => {
-    const sent: unknown[] = [];
-    const request = async (method: string, params: unknown) => {
-      sent.push({ method, params });
-      return { ok: true };
-    };
-    const target = { key: "agent:otto:dashboard:1", botId: "otto", sessionId: "s1" };
-    await writeTaskModel(request, target, { fastMode: true });
-    await writeTaskModel(request, target, { fastMode: false });
-    expect(sent).toEqual([
-      {
-        method: "sessions.patch",
-        params: { key: target.key, expectedSessionId: "s1", fastMode: true },
-      },
-      {
-        method: "sessions.patch",
-        params: { key: target.key, expectedSessionId: "s1", fastMode: false },
-      },
-    ]);
-    const stamp = { gatewayId: "gateway-a", target: 1 };
-    const command = { type: "setTaskModel", task: target, stamp };
+  it("the task's switch crosses the bridge as true or false and nothing else", () => {
+    const task = { key: "agent:otto:dashboard:1", botId: "otto", sessionId: "s1" };
+    const command = { type: "setTaskModel", task, stamp: { gatewayId: "gateway-a", target: 1 } };
     expect(parseBridgeCommand({ ...command, patch: { fastMode: false } })).toMatchObject({
       patch: { fastMode: false },
     });
@@ -106,22 +86,6 @@ describe("what a switch writes: what was pressed, once", () => {
       expect(() => parseBridgeCommand({ ...command, patch: { fastMode } })).toThrow(
         "invalid fast mode",
       );
-  });
-
-  it("a model the gateway confirms it does nothing for says so; unknown says nothing", () => {
-    expect(
-      readCatalog({
-        models: [
-          { id: "a", provider: "p", supportsFastMode: false },
-          { id: "b", provider: "p", supportsFastMode: true },
-          { id: "c", provider: "p" },
-        ],
-      }).map(({ id, supportsFast }) => ({ id, supportsFast })),
-    ).toEqual([
-      { id: "a", supportsFast: false },
-      { id: "b", supportsFast: true },
-      { id: "c", supportsFast: undefined },
-    ]);
   });
 });
 

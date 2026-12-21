@@ -21,9 +21,7 @@ export * from "./runs.ts";
 export * from "./not-run.ts";
 export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
-export { MAX_QUIET_TAIL_READS, QUIET_TAIL_CHARS, QUIET_TAIL_ROWS } from "./quiet-tails.ts";
 export * from "./approvals.ts";
-export * from "./approval-refusals.ts";
 export * from "./cards.ts";
 export * from "./started-task-card.ts";
 export * from "./actions.ts";
@@ -60,7 +58,6 @@ export {
   AdminNeededError,
   PictureSaveRefused,
   isActive as isSignInActive,
-  type CreateBotInput,
   type CreatedBot,
 } from "./accounts-engine.ts";
 export * from "./sidebar.ts";
@@ -68,20 +65,10 @@ export * from "./main-conversation.ts";
 export * from "./usage.ts";
 export * from "./gateway-settings.ts";
 export * from "./gateway-schema.ts";
-export {
-  COUNT_AFTER_RUN_MS,
-  COUNT_COUNTING_MS,
-  COUNT_EVERY_MS,
-  MAX_USAGE_REPORTS,
-  SESSIONS_LIMIT,
-  type UsageBusy,
-  type UsageReport,
-} from "./usage-engine.ts";
-export { READ_AGAIN_TRIES } from "./read-again.ts";
+export { SESSIONS_LIMIT, type UsageBusy, type UsageReport } from "./usage-engine.ts";
 export * from "./task-actions.ts";
-export { plainTaskName, REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
+export { REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
 export * from "./task-model.ts";
-export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./other-computer.ts";
@@ -107,7 +94,7 @@ export * from "./worst-case.ts";
 export * from "./owners.ts";
 export * from "./remote-bridge.ts";
 export * from "./scopes.ts";
-export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
+export { loopbackHost, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
@@ -122,7 +109,6 @@ export { noDesktopUpdates } from "./no-desktop-updates.ts";
 export {
   FORGOTTEN_PUT_BACK,
   forgottenItem,
-  MEMORY_NOTES_WRITABLE,
   replacedItem,
   ROOT_MEMORY,
   type MemoryChange,

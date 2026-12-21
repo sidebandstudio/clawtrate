@@ -15,7 +15,7 @@ import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/helpers.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";

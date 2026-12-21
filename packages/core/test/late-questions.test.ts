@@ -6,19 +6,10 @@
 import { describe, expect, it } from "vitest";
 import {
   askUserQuestionId,
-  lateAnswerId,
-  lateQuestionMessage,
   projectArgs,
-  MAX_OPEN_QUESTIONS_BYTES,
-  openQuestionOf,
-  openQuestionsBytes,
-  parseOpenQuestions,
   questionKind,
-  reconcileOpenQuestion,
   selectLateQuestions,
-  withoutStale,
   type LateQuestion,
-  type OpenQuestion,
   type OutgoingMessage,
   type QuestionCard,
   type Run,
@@ -204,55 +195,6 @@ describe("item 4: one gateway record is one call's", () => {
   });
 });
 
-describe("the one message a press sends", () => {
-  const card = (questions = 1): Pick<LateQuestion, "questions"> => ({
-    questions: Array.from({ length: questions }, (_, n) => ({
-      id: n ? `q${n}` : "needs_route",
-      question: n ? `When on day ${n}?` : ROUTE,
-      options: ["Lake loop", "Use tok-123 instead"],
-    })),
-  });
-  const scrub = (text: string) => text.split("tok-123").join("[credential]");
-
-  it("one question, the desk's words; the bot's text through the scrub, the person's as typed", () => {
-    expect(lateQuestionMessage(card(), { answers: [{ option: 0 }] }, scrub)).toBe(
-      `About your question "${ROUTE}": Lake loop`,
-    );
-    expect(lateQuestionMessage(card(), { answers: [{ option: 1 }] }, scrub)).toBe(
-      `About your question "${ROUTE}": Use [credential] instead`,
-    );
-    expect(lateQuestionMessage(card(), { answers: [{ text: " Town walk " }] }, scrub)).toBe(
-      `About your question "${ROUTE}": Town walk`,
-    );
-    expect(lateQuestionMessage(card(), "skip", scrub)).toBe(
-      `About your question "${ROUTE}": skipped. Don't do anything that needed my answer.`,
-    );
-  });
-
-  it("several questions: one message, a line each under one opening", () => {
-    expect(
-      lateQuestionMessage(card(2), { answers: [{ option: 0 }, { text: "Sunday" }] }, scrub),
-    ).toBe(`About your questions:\n"${ROUTE}": Lake loop\n"When on day 1?": Sunday`);
-    expect(lateQuestionMessage(card(2), "skip", scrub)).toBe(
-      `About your questions:\n"${ROUTE}": skipped. Don't do anything that needed my answer.\n"When on day 1?": skipped. Don't do anything that needed my answer.`,
-    );
-    expect(() => lateQuestionMessage(card(2), { answers: [{ option: 0 }] }, scrub)).toThrow();
-  });
-
-  it("its id is fixed by the session, run and call, and bounded", () => {
-    const id = lateAnswerId("s-1", "run-1", "call-1");
-    expect(id).toBe(lateAnswerId("s-1", "run-1", "call-1"));
-    expect(id).toMatch(/^late-[0-9a-f]{32}$/);
-    for (const other of [
-      lateAnswerId("s-2", "run-1", "call-1"),
-      lateAnswerId("s-1", "run-2", "call-1"),
-      lateAnswerId("s-1", "run-1", "call-2"),
-    ])
-      expect(other).not.toBe(id);
-    expect(lateAnswerId("s".repeat(400), "r".repeat(400), "c".repeat(400))).toHaveLength(37);
-  });
-});
-
 describe("item 2 and item 5: only ask_user is kept another way, scrubbed whole before any cut", () => {
   const secret = "held-credential-0123456789";
   const scrub = (text: string) => text.split(secret).join("[credential]");
@@ -291,81 +233,5 @@ describe("item 2 and item 5: only ask_user is kept another way, scrubbed whole b
     const args = { questions: [{ options: [{ label: "A" }] }] };
     // As on main: the label object one level too deep is cut to `{}`.
     expect(projectArgs(args, "other_tool")).toEqual({ questions: [{ options: [{}] }] });
-  });
-});
-
-describe("cut 2: the hint is one entry a task, tied to its session", () => {
-  const key = "agent:otto:dashboard:1";
-
-  it("is reconciled from the record: added while open, kept, removed once closed", () => {
-    const added = reconcileOpenQuestion([], key, "s-1", true, 10)!;
-    expect(added).toEqual([{ key, session: "s-1", since: 10 }]);
-    expect(reconcileOpenQuestion(added, key, "s-1", true, 20)).toBeNull();
-    expect(reconcileOpenQuestion(added, key, "s-1", false, 20)).toEqual([]);
-    expect(reconcileOpenQuestion([], key, "s-1", false, 20)).toBeNull();
-    // Another session of the task replaces it.
-    expect(reconcileOpenQuestion(added, key, "s-2", true, 30)).toEqual([
-      { key, session: "s-2", since: 30 },
-    ]);
-  });
-
-  it("is believed only for the session its row shows, and goes at the next write when stale", () => {
-    const hint: OpenQuestion[] = [{ key, session: "s-1", since: 10 }];
-    expect(openQuestionOf(hint, key, "s-1")?.since).toBe(10);
-    expect(openQuestionOf(hint, key, "s-2")).toBeNull();
-    expect(openQuestionOf(hint, key, null)).toBeNull();
-    expect(withoutStale(hint, () => "s-2")).toEqual([]);
-    expect(withoutStale(hint, () => undefined)).toEqual(hint);
-  });
-
-  it("is bounded by bytes: full, a new entry isn't added and none is rotated out", () => {
-    let hint: OpenQuestion[] = [];
-    let writes = 0;
-    for (let n = 0; n < 40; n += 1) {
-      const next = reconcileOpenQuestion(
-        hint,
-        `agent:otto:${"k".repeat(300)}-${n}`,
-        `s-${n}`,
-        true,
-        n,
-      );
-      if (next) {
-        hint = next;
-        writes += 1;
-      }
-    }
-    expect(openQuestionsBytes(hint)).toBeLessThanOrEqual(MAX_OPEN_QUESTIONS_BYTES);
-    expect(hint.length).toBe(writes);
-    expect(hint.length).toBeLessThan(40);
-    const full = hint;
-    // Four reconciliations of the same records: nothing more is written.
-    let again = 0;
-    for (let round = 0; round < 4; round += 1)
-      for (let n = 0; n < 40; n += 1)
-        if (reconcileOpenQuestion(full, `agent:otto:${"k".repeat(300)}-${n}`, `s-${n}`, true, 99))
-          again += 1;
-    expect(again).toBe(0);
-  });
-
-  it("is read from own fields of plain records only, exact kinds, the rest dropped", () => {
-    const good = { key, session: "s-1", since: 1 };
-    const inherited = Object.create({ key, session: "s-2", since: 2 }) as object;
-    const proto = JSON.parse(`{"__proto__":{"key":"${key}"},"session":"s-3","since":3}`) as object;
-    const ctor = { constructor: key, key: "agent:otto:c", session: "s-4", since: 4 };
-    const badKey = { key: "not a key", session: "s-unique", since: 5 };
-    expect(
-      parseOpenQuestions({
-        open: [good, inherited, proto, ctor, badKey, { ...good, since: "1" }, "no"],
-      }),
-    ).toEqual([good, { key: "agent:otto:c", session: "s-4", since: 4 }]);
-    expect(parseOpenQuestions(Object.create({ open: [good] }))).toEqual([]);
-    // A field a plain record only inherits is not its own.
-    Object.defineProperty(Object.prototype, "session", { value: "s-x", configurable: true });
-    try {
-      expect(parseOpenQuestions({ open: [{ key, since: 1 }] })).toEqual([]);
-    } finally {
-      delete (Object.prototype as { session?: unknown }).session;
-    }
-    expect(parseOpenQuestions({ open: [good, { ...good, session: "s-9" }] })).toEqual([good]);
   });
 });

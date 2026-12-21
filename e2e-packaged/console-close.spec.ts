@@ -459,32 +459,28 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
     [["--enable-logging=file"], false],
     [["--", "--enable-logging"], false],
   ] as const;
-  // Start two private consoles at a time. Wait for both starts, even if one
-  // fails, so teardown cannot race a launcher. Inspect and close them in order.
-  for (let i = 0; i < cases.length; i += 2) {
-    const starts = await Promise.allSettled(
-      cases.slice(i, i + 2).map(async ([args, stays]) => {
-        const launch = await launchFromConsole({ args: [...args] });
-        await debuggingPort(launch.userData);
-        return { launch, args, stays };
-      }),
-    );
-    for (const start of starts) {
-      if (start.status === "rejected") throw start.reason;
-      const { launch, args, stays } = start.value;
-      const mains = appProcesses(launch.userData).filter(isMain);
-      expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-      // The debugging port can open before Windows will let us close the window.
-      await expect
-        .poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 })
-        .toBe("Clawtrate");
-      const list = await lookAt(launch);
-      expect(
-        list.includes(mains[0]!.pid),
-        `the app launched with ${args.join(" ")} is on its console`,
-      ).toBe(stays);
-      expect(await finish(launch)).toEqual([]);
-    }
+  // Each launch has its own console and profile. Wait for all four starts
+  // even on failure so teardown cannot race a launcher. Close them in order.
+  const starts = await Promise.allSettled(
+    cases.map(async ([args, stays]) => {
+      const launch = await launchFromConsole({ args: [...args] });
+      await debuggingPort(launch.userData);
+      return { launch, args, stays };
+    }),
+  );
+  for (const start of starts) {
+    if (start.status === "rejected") throw start.reason;
+    const { launch, args, stays } = start.value;
+    const mains = appProcesses(launch.userData).filter(isMain);
+    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+    // The debugging port can open before Windows will let us close the window.
+    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
+    const list = await lookAt(launch);
+    expect(
+      list.includes(mains[0]!.pid),
+      `the app launched with ${args.join(" ")} is on its console`,
+    ).toBe(stays);
+    expect(await finish(launch)).toEqual([]);
   }
 });
 

@@ -119,6 +119,7 @@ const DESKTOP_PATHS = [
   "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
+  "apps/desktop/src/host/instance.ts",
   "apps/desktop/src/host/engine-runtime.ts",
   "apps/desktop/src/host/other-computer.ts",
   "apps/desktop/src/host/machines.ts",
@@ -171,9 +172,6 @@ export const MACOS_PATHS = [
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
-  "tools/dev-gateway/src/instance.ts",
-  "tools/dev-gateway/src/state-guard.ts",
-  "tools/dev-gateway/src/endpoint.ts",
 ];
 
 // The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
@@ -187,9 +185,9 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
-  "tools/dev-gateway/src/**",
   "tools/scripted-files.ts",
   "e2e/global-setup.ts",
+  "e2e/processes.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
   "e2e-engine/bot-folder.ts",
@@ -322,12 +320,10 @@ const NO_BROWSER_PATHS = [
   "e2e-packaged/**",
   "e2e-updates/**",
   "test/**",
-  "tools/brand/**",
   "tools/credits/**",
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
-  "tools/dev-gateway/test/**",
   "packages/push-sender/**",
   "apps/desktop/packaging/**",
   "apps/desktop/test/**",
@@ -347,6 +343,11 @@ const NO_BROWSER_PATHS = [
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
+  // The scene checks use the PNG reader, independently of the asset generators.
+  "tools/brand/*",
+  "tools/brand/src/make-*.ts",
+  "tools/brand/src/strip-logo.ts",
+  "tools/brand/test/**",
   "site/install.sh",
   "e2e/**",
   "e2e-engine/**",
@@ -368,6 +369,7 @@ export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
  */
 export const NO_E2E_ENGINE_PATHS = [
   ...NO_BROWSER_PATHS,
+  "tools/brand/**",
   "site/**",
   "visual/**",
   "playwright.visual.config.ts",
@@ -463,7 +465,30 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
   return "twinless";
 }
 
+/** The remaining light scenes account for about a fifth of the full suite. */
+export function visualShards(site: boolean, spec: string, light: string) {
+  if (site || spec) return [1];
+  const length = light === "twins" ? 5 : QUEUE_JOBS.visual.length;
+  return Array.from({ length }, (_, i) => i + 1);
+}
+
+type Units = { shards: number[]; paths: string[]; exclude?: string[] };
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
+
+const CLIENT_UNITS = {
+  shards: [1, 2, 3, 4, 5],
+  paths: [
+    "test/**/*.test.ts",
+    "apps/*/test/**/*.test.ts",
+    "packages/ui/test/**/*.test.ts",
+    "packages/engine-client/test/**/*.test.ts",
+    "packages/engine/test/google.test.ts",
+    "packages/engine/test/google-tools.test.ts",
+    "packages/engine/test/restart-review.test.ts",
+    "tools/credits/test/**/*.test.ts",
+    "tools/brand/test/**/*.test.ts",
+  ],
+};
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 export const PHONE_TEST_PROJECTS = new Set([
@@ -492,7 +517,7 @@ const unitEntries = (files: readonly string[]) =>
   files.length <= 8 &&
   files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
 
-export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
+export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync): Units {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
@@ -520,29 +545,11 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
-      paths: [
-        "test/**/*.test.ts",
-        "apps/desktop/test/no-home-paths.test.ts",
-        "tools/dev-gateway/test/e2e-record.test.ts",
-      ],
+      paths: ["test/**/*.test.ts", "apps/desktop/test/no-home-paths.test.ts"],
     };
 
   if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
-    return {
-      shards: [1, 2, 3, 4, 5],
-      paths: [
-        "test/**/*.test.ts",
-        "apps/*/test/**/*.test.ts",
-        "packages/ui/test/**/*.test.ts",
-        "packages/engine-client/test/**/*.test.ts",
-        "packages/engine/test/google.test.ts",
-        "packages/engine/test/google-tools.test.ts",
-        "packages/engine/test/restart-review.test.ts",
-        "tools/dev-gateway/test/e2e-record.test.ts",
-        "tools/credits/test/**/*.test.ts",
-        "tools/brand/test/**/*.test.ts",
-      ],
-    };
+    return CLIENT_UNITS;
 
   const paths = new Set<string>();
   let phone = false;
@@ -567,8 +574,6 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
     // The import checks in ci-plan.test.ts also cover the files they load.
     "!test/visual-light.test.ts",
     "!test/visual-pictures.test.ts",
-    "apps/desktop/test/auth-status-callers.test.ts",
-    "apps/desktop/test/device-pair-list-callers.test.ts",
     "packages/ui/test/appearance-paint.test.ts",
     "packages/ui/test/turn-error-row.test.ts",
     "tools/credits/test/credits.test.ts",
@@ -581,6 +586,10 @@ export interface Decision {
   plan: Plan;
   /** Why each switch is what it is, one line each. */
   why: Record<keyof Plan, string>;
+  /** Main still needs the light scenes omitted by the queue on this commit. */
+  remainingLight?: boolean;
+  /** The queue ran the fixed client selection. Main still runs everything else. */
+  remainingUnits?: Units;
 }
 
 const OUTPUTS: (keyof Plan)[] = ["code", ...new Set(Object.values(SWITCHES))];
@@ -725,19 +734,22 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const { files } = run;
   const exists = inventory && ((path: string) => inventory.has(path));
   const spec = browserSpec(run, exists);
-  const units = unitJobs(run, exists);
+  const units = decided.remainingUnits ?? unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
     console.log(
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
-  if (decided.plan.test)
-    console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
+  if (decided.plan.test) {
+    const scope = units.exclude ? `All except ${units.exclude.join(", ")}` : units.paths.join(", ");
+    console.log(`Unit jobs: ${units.shards.length}. ${scope || "All tests"}`);
+  }
   const site = siteOnly(files);
-  const light = site || spec ? "" : visualLight(run, exists);
+  const light = site || spec ? "" : decided.remainingLight ? "twins" : visualLight(run, exists);
   if (spec) console.log(`Browser checks: ${spec} only`);
   else if (site) console.log("Visual checks: website only");
+  else if (light === "twins") console.log("Visual checks run the remaining light scenes");
   else if (decided.plan.visual)
     console.log(
       light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
@@ -745,18 +757,49 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
-/** A queue selection narrower than main's can never satisfy the push.
- * Assume each path still exists so even a deleted spec gets a fresh run. */
-export function queueCandidates({ event, files }: Run, selected: Plan) {
+/** Only complete suites can replace a main job. For the two fixed filters,
+ * main runs the other half. Assume even deleted test entries still exist. */
+export function queueCandidates(
+  { event, files }: Run,
+  selected: Plan,
+  exists: (path: string) => boolean = () => true,
+) {
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
+  const units = unitJobs(queued, () => true);
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
+    if (job === "client") return selected.test && units === CLIENT_UNITS;
     if (!selected[job]) return false;
-    if (job === "test") return unitJobs(queued, () => true).paths.length === 0;
+    if (job === "test") return units.paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
+    if (job === "visual")
+      return (
+        !siteOnly(files) &&
+        !browserSpec(queued, () => true) &&
+        visualLight(queued, exists) === "twinless"
+      );
     return true;
   });
+}
+
+export function useQueueChecks(
+  decided: Decision,
+  wanted: ReturnType<typeof queueCandidates>,
+  url: string,
+) {
+  for (const job of wanted) {
+    if (job === "client") {
+      decided.remainingUnits = { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths };
+      decided.why.test = `tests outside the client selection in ${url}`;
+    } else if (job === "visual") {
+      decided.remainingLight = true;
+      decided.why.visual = `light scenes omitted from ${url}`;
+    } else {
+      decided.plan[job] = false;
+      decided.why[job] = `passed on this commit in ${url}`;
+    }
+  }
 }
 
 /** Read the test and record paths from Git, even in the planner's sparse checkout. */
@@ -772,14 +815,12 @@ async function committedPlan(run: Run) {
     inventory = changed(() => browserFiles(process.cwd()));
   if (inventory === null) return print({ ...run, files: null });
   const decided = plan(run);
-  const wanted = queueCandidates(run, decided.plan);
+  const present = new Set(inventory);
+  const wanted = queueCandidates(run, decided.plan, (file) => present.has(file));
   if (wanted.length) {
     const url = await passedQueueRun(process.env, wanted);
     if (url) {
-      for (const job of wanted) {
-        decided.plan[job] = false;
-        decided.why[job] = `passed on this commit in ${url}`;
-      }
+      useQueueChecks(decided, wanted, url);
       const summary = process.env.GITHUB_STEP_SUMMARY;
       if (summary) {
         const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
@@ -790,7 +831,7 @@ async function committedPlan(run: Run) {
       }
     }
   }
-  return print(run, new Set(inventory), decided);
+  return print(run, present, decided);
 }
 
 // These workflows decide for themselves. Only the local preview reads their
@@ -877,7 +918,10 @@ async function main(args: string[]): Promise<void> {
   });
   appendFileSync(
     env.GITHUB_OUTPUT!,
-    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
+      `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
+      `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n` +
+      `unit-exclude=${units.exclude?.join(",") ?? ""}\n`,
   );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);

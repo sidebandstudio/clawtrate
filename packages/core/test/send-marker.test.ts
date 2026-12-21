@@ -3,60 +3,20 @@
 // the field, the same message goes once more without it, under the same key, and never again
 // with it; any other refusal is the message's own, as before.
 import { describe, expect, it } from "vitest";
-import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { mapSessionRow } from "../src/mapping.ts";
 import { plainPreview } from "../src/plain-preview.ts";
-import { readMessageSearch } from "../src/search.ts";
 import {
   CLAWTRATE_WORK_CONTEXT,
   goesUnmarked,
   isAbortWord,
   MARKER_AS_SEARCHED,
-  markerRefusal,
-  snippetWithoutMarker,
   titleWithoutMarker,
 } from "../src/send-marker.ts";
 import { chatSendParams } from "../src/send-size.ts";
-import { mapArchivedRow } from "../src/task-actions.ts";
 import { gatewayPreviewOf } from "../src/update-notice.ts";
 import { KEY } from "./client-harness.ts";
 
-/** The answers OpenClaw 2026.10.6 and 2026.11.10 give, word for word. */
-const ORDINARY_ONLY = "Working context is only supported for ordinary chat messages.";
-const UNVERIFIABLE =
-  "The previous mention selections cannot be verified. Check the conversation history and use a new message ID to send again.";
-const UNKNOWN_FIELD = "invalid chat.send params: at root: unexpected property 'workContext'";
-
 describe("which answers blame the marker", () => {
-  const shaped = (message: string, code = "INVALID_REQUEST") =>
-    new GatewayProtocolRequestError({ code, message });
-  it("names a message's own refusal, a gateway that doesn't take the field, and nothing else", () => {
-    expect(markerRefusal(shaped(ORDINARY_ONLY))).toBe("message");
-    expect(markerRefusal(shaped(UNVERIFIABLE))).toBe("message");
-    expect(markerRefusal(shaped(UNKNOWN_FIELD))).toBe("gateway");
-    expect(
-      markerRefusal(
-        shaped(
-          "invalid chat.send params: at /workContext/page: must not have more than 64 characters",
-        ),
-      ),
-    ).toBe("gateway");
-    // Another field's problem, the message's own failures, another code, or no answer at all.
-    expect(
-      markerRefusal(shaped("invalid chat.send params: at root: unexpected property 'replyToId'")),
-    ).toBeNull();
-    expect(
-      markerRefusal(
-        shaped(
-          "This message ID was already used for different input. Check the conversation history and use a new message ID to send again.",
-        ),
-      ),
-    ).toBeNull();
-    expect(markerRefusal(shaped("budget exhausted"))).toBeNull();
-    expect(markerRefusal(shaped(ORDINARY_ONLY, "UNAVAILABLE"))).toBeNull();
-    expect(markerRefusal(new Error(ORDINARY_ONLY))).toBeNull();
-  });
-
   it("the marker is fixed and within the gateway's bound for a page (64 characters)", () => {
     expect(CLAWTRATE_WORK_CONTEXT).toEqual({ page: "Clawtrate" });
     expect(CLAWTRATE_WORK_CONTEXT.page.length).toBeLessThanOrEqual(64);
@@ -117,29 +77,6 @@ describe("a task's preview shows a person's words alone", () => {
       expect(mapSessionRow({ key: KEY, lastMessagePreview: listed })?.preview).toBe(`${words}...`);
     },
   );
-
-  it("two messages the gateway lists alike both show the person's words, cut, and none of the marker", () => {
-    // One person's 235 characters, sent from Clawtrate; another's 235 and " Work", also sent from
-    // Clawtrate, which is 240 and would be listed whole without the marker. Both lists end " W...".
-    const first = gatewayPreviewOf(modelCopy("a".repeat(235)))!;
-    const second = gatewayPreviewOf(modelCopy(`${"a".repeat(235)} Work`))!;
-    expect(first).toBe(second);
-    expect(first.endsWith(" W...")).toBe(true);
-    for (const listed of [first, second]) {
-      expect(plainPreview(listed)).toBe(`${"a".repeat(235)}...`);
-      expect(mapSessionRow({ key: KEY, lastMessagePreview: listed })?.preview).toBe(
-        `${"a".repeat(235)}...`,
-      );
-    }
-    // The same for a next word that starts as the marker does without being it, marked or not.
-    const welcome = gatewayPreviewOf(modelCopy(`${"a".repeat(235)} Welcome back`))!;
-    expect(welcome).toBe(first);
-    expect(gatewayPreviewOf(`${"a".repeat(235)} Write the notes`)).toBe(first);
-    // An archived task's row is read the same way.
-    expect(
-      mapArchivedRow({ key: KEY, archived: true, lastMessagePreview: first }, "otto")?.preview,
-    ).toBe(`${"a".repeat(235)}...`);
-  });
 
   // Every length to 260, in four kinds of text, through the gateway's cut (`gatewayPreviewOf`,
   // which gives what OpenClaw 2026.10.6 and 2026.11.10 give for each of these): no piece of the
@@ -408,82 +345,12 @@ describe("a stop word goes without the marker from its first frame", () => {
   });
 });
 
-describe("words the marker also has are a person's own", () => {
-  // Where the gateway didn't cut a text, nothing but the whole marker follows a person's words:
-  // a text that ends in a start of it is theirs (a command, Start as new task's first message, a
-  // message that went without the marker, a bot's reply, a title).
-  it("a text that ends in any start of the marker, where nothing was cut, keeps every word", () => {
-    for (let length = 1; length < MARKER_AS_SEARCHED.length; length += 1) {
-      const start = MARKER_AS_SEARCHED.slice(0, length).trimEnd();
-      for (const text of [`Please rename the section to ${start}`, start]) {
-        expect(snippetWithoutMarker(text)).toEqual({ text, whole: false });
-        expect(plainPreview(text)).toBe(text);
-        // A title made of a message's first sentence ends where the marker's first sentence
-        // does: that whole sentence after the words is the marker's.
-        if (text.endsWith(" Working context captured at send time.")) continue;
-        expect(titleWithoutMarker(text)).toBe(text);
-        expect(mapSessionRow({ key: KEY, derivedTitle: text })?.title).toBe(text);
-      }
-    }
-  });
-
-  it("a preview, a title or a snippet that is only such a word keeps it", () => {
-    for (const text of ["Clawtrate", "JSON", "send", "Working context", "sessions:"]) {
-      expect(snippetWithoutMarker(text)).toEqual({ text, whole: false });
-      expect(plainPreview(text)).toBe(text);
-      expect(mapSessionRow({ key: KEY, derivedTitle: text })?.title).toBe(text);
-    }
-    // A search excerpt that starts inside the marker and runs to its end: the end comes off, and
-    // the excerpt's "…" stays.
-    expect(snippetWithoutMarker(` … other sessions: {"page":"Clawtrate"}`)).toEqual({
-      text: "…",
-      whole: false,
-    });
-  });
-});
-
 describe("a preview, a title or a snippet that is the marker alone is a message with no text", () => {
-  // Both versions join the person's words and the marker with `filter(Boolean)`, so a message of
-  // files alone is the marker alone; and both versions' Markdown flatteners drop a code block, so
-  // the preview of a message that is only one is the marker alone too.
-  const MARKER_ALONE = MARKER_AS_SEARCHED;
-  /** `projectSessionDisplayMessage(…, {flattenMarkdown: true})`, run on each version's package. */
-  const FLATTENED = {
-    "2026.10.6": {
-      "```\nconst x = 1;\n```": MARKER_ALONE,
-      '```ts\nconsole.log("hi")\nreturn 2\n```': MARKER_ALONE,
-      "~~~\nls -la\n~~~": `~ ls -la ~ ${MARKER_ALONE}`,
-      "    npm run build\n    npm test": `npm run build npm test ${MARKER_ALONE}`,
-      "": MARKER_ALONE,
-    },
-    "2026.11.10": {
-      "```\nconst x = 1;\n```": MARKER_ALONE,
-      '```ts\nconsole.log("hi")\nreturn 2\n```': MARKER_ALONE,
-      "~~~\nls -la\n~~~": MARKER_ALONE,
-      "    npm run build\n    npm test": `npm run build npm test ${MARKER_ALONE}`,
-      "": MARKER_ALONE,
-    },
-  };
   /** `deriveGoalSessionTitle` of the first message's projection, the same on both versions. */
   const TITLES = {
     "": "Working context captured at send time. Treat the following…",
     "```\nconst x = 1;\n```": "``` const x = 1; ``` Working context captured at send…",
   };
-
-  it("the task's preview and the archived row's show none, so the title shows, on either version", () => {
-    for (const [version, previews] of Object.entries(FLATTENED)) {
-      for (const [words, listed] of Object.entries(previews)) {
-        // The person's text before the marker is shown as any preview is.
-        const expected =
-          listed === MARKER_ALONE ? null : plainPreview(listed.slice(0, -MARKER_ALONE.length - 1));
-        const row = { key: KEY, lastMessagePreview: listed, derivedTitle: "Check the logs" };
-        expect([version, words, mapSessionRow(row)?.preview]).toEqual([version, words, expected]);
-        expect(mapArchivedRow({ ...row, archived: true }, "otto")?.preview).toBe(expected);
-      }
-    }
-    // As for a message whose last row has no text: nothing listed, so the title shows.
-    expect(mapSessionRow({ key: KEY, lastMessagePreview: null })?.preview).toBeNull();
-  });
 
   it("a title the gateway derived from the marker alone is none, so the task's own name shows", () => {
     const untitled = mapSessionRow({ key: KEY })!.title;
@@ -492,27 +359,5 @@ describe("a preview, a title or a snippet that is the marker alone is a message 
     expect(titleWithoutMarker(TITLES[""])).toBe("");
     // A code block's title keeps the code: the person's own text is before the marker.
     expect(titleWithoutMarker(TITLES["```\nconst x = 1;\n```"])).toBe("``` const x = 1; ```");
-  });
-
-  it("a snippet of the marker alone shows no text, and a search for its words leaves it out", () => {
-    const copy = MARKER_AS_SEARCHED.replace(": {", ":\n{");
-    expect(snippetWithoutMarker(copy)).toEqual({ text: "", whole: true });
-    const reply = {
-      results: [
-        {
-          sessionKey: KEY,
-          messageId: "m1",
-          role: "user",
-          snippet: copy,
-        },
-      ],
-      sessions: [{ key: KEY, displayName: TITLES[""] }],
-    };
-    // A search for one of its words: the marker is all it shows matching.
-    expect(readMessageSearch(reply, "Clawtrate").hits).toEqual([]);
-    // Kept only where the query has no word: then it shows no text, and no title of the marker.
-    const kept = readMessageSearch(reply, "");
-    expect(kept.hits.map((hit) => hit.snippet)).toEqual([""]);
-    expect(kept.titles[KEY]).toBeUndefined();
   });
 });

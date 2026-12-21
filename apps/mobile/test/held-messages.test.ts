@@ -18,7 +18,7 @@ import type { ChatMenuRow } from "../src/presentation/chat-menu.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/helpers.ts";
 import { fullDate } from "../../../packages/ui/src/format.ts";
 import { messageOf } from "../../../packages/ui/src/message-words.ts";
 import type { Attached } from "../src/attached.ts";

@@ -148,10 +148,3 @@ export function botFastWords(own: FastMode | null, gatewayDefault: FastMode | nu
       : null;
   return first ? `${first} ${FAST_MODE_COST}` : FAST_MODE_COST;
 }
-
-/** A `models.list` row's `supportsFastMode`: false where fast mode is confirmed to do nothing. */
-export function modelFastOf(raw: unknown): { supportsFast?: boolean } {
-  const row =
-    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
-  return typeof row?.supportsFastMode === "boolean" ? { supportsFast: row.supportsFastMode } : {};
-}

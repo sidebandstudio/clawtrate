@@ -25,11 +25,12 @@ import {
   unitJobs,
   verdict,
   visualLight,
+  visualShards,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
-import { NATIVE_JOBS, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
+import { NATIVE_JOBS, OLDER_STEP, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
 import { needsChrome } from "../.github/scripts/warm-preview.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
@@ -201,6 +202,13 @@ describe("the plan", () => {
       expect(browserSpec({ event, files: [file] }, () => true)).toBe("");
   });
 
+  it("#2761: scene checks follow the PNG reader independently of icon generation", () => {
+    const reader = "tools/brand/src/png.ts";
+    expect(pr([reader])).toMatchObject({ visual: true, "e2e-engine": false });
+    expect(siteOnly([reader, "site/index.html"])).toBe(false);
+    expect(pr(["tools/brand/src/make-icons.ts"]).visual).toBe(false);
+  });
+
   it("#2761: a website change runs its browser checks without starting the app suite", () => {
     for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
       expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
@@ -216,6 +224,7 @@ describe("the plan", () => {
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm visual --reporter=list,github",
+          name: "Run pnpm visual --reporter=list,github (${{ needs.changes.outputs.visual-light || 'all' }} ${{ matrix.shard }}/${{ strategy.job-total }})",
           env: expect.objectContaining({
             CLAWTRATE_VISUAL_SITE_ONLY: "${{ needs.changes.outputs.site-only }}",
           }),
@@ -408,6 +417,25 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
+  it("#2761: overlapping CI checks each see every import in their own scope", () => {
+    const entry = "apps/desktop/src/fixture/main.tsx";
+    const local = reached([entry]);
+    const walk = () => {
+      const edges: string[] = [];
+      const files = reached([entry], {
+        packages: true,
+        onImport: (from, to) => edges.push(`${from} -> ${to}`),
+      });
+      return { files, edges };
+    };
+    const first = walk();
+    expect([...local].some((file) => file.startsWith("packages/"))).toBe(false);
+    expect(first.files).toContain("packages/core/src/index.ts");
+    expect(first.edges.length).toBeGreaterThan(0);
+    expect(reached([entry])).toEqual(local);
+    expect(walk()).toEqual(first);
+  });
+
   it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
     const files = [
       "packages/core/test/no-reply.test.ts",
@@ -477,11 +505,7 @@ describe("what the skipped jobs run", () => {
   });
 
   it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
-    const paths = [
-      "test/**/*.test.ts",
-      "apps/desktop/test/no-home-paths.test.ts",
-      "tools/dev-gateway/test/e2e-record.test.ts",
-    ];
+    const paths = ["test/**/*.test.ts", "apps/desktop/test/no-home-paths.test.ts"];
     const visual = "visual/credits.visual.spec.ts";
     const engine = "e2e-engine/tasks.spec.ts";
     const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
@@ -537,8 +561,6 @@ describe("what the skipped jobs run", () => {
       "test/ci-ios-gate.test.ts",
       "test/ios-jobs.test.ts",
       "test/ci-plan.test.ts",
-      "apps/desktop/test/auth-status-callers.test.ts",
-      "apps/desktop/test/device-pair-list-callers.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/credits/test/credits.test.ts",
     ])
@@ -581,6 +603,9 @@ describe("what the skipped jobs run", () => {
     const run = { event: "pull_request" as const, files };
     const units = unitJobs(run);
     expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    // Main can exclude these exact patterns only because the queue includes every match.
+    expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
     const host = "apps/desktop/src/host/google.ts";
     expect(unitJobs({ ...run, files: [host] })).toEqual(units);
     expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
@@ -596,7 +621,6 @@ describe("what the skipped jobs run", () => {
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
       "packages/engine/test/google-tools.test.ts",
-      "tools/dev-gateway/test/e2e-record.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])
@@ -820,13 +844,24 @@ describe("ci.yml", () => {
     }
   });
 
-  it("#2761: full unit and engine matrices do the same work on the queue and main", () => {
+  it("#2761: the queue and main run the same unit, engine and released-client checks", () => {
     // The matrix expressions and commands are checked against ci.yml below.
     const units = unitJobs({ event: "push", files: ["package.json"] });
     expect(units.paths).toEqual([]);
     expect(QUEUE_JOBS.test).toEqual(units.shards.map((n) => `test (${n})`));
     expect(QUEUE_JOBS["e2e-engine"]).toEqual([1, 2, 3, 4, 5, 6].map((n) => `e2e-engine (${n})`));
-    for (const id of ["test", "e2e-engine"]) {
+    expect(QUEUE_JOBS.older).toEqual(["older-clients"]);
+    const released = workflow.jobs["older-clients"]!;
+    const connected = released.steps.filter((step) =>
+      step.run?.includes("pnpm test:older-clients"),
+    );
+    expect(connected).toHaveLength(1);
+    const step = connected[0]!;
+    expect("Run " + step.run!.split("\n")[0]).toBe(OLDER_STEP);
+    expect(step.run).toContain("ran.numPassedTests");
+    expect(step).not.toHaveProperty("continue-on-error");
+    expect(released).not.toHaveProperty("continue-on-error");
+    for (const id of ["test", "e2e-engine", "older-clients"]) {
       const job = workflow.jobs[id]!;
       expect(job.name).toBeUndefined();
       expect(JSON.stringify(job), id).not.toMatch(
@@ -966,7 +1001,10 @@ describe("ci.yml", () => {
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
     expect(workflow.jobs.test).toMatchObject({
       strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
-      env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
+      env: {
+        CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}",
+        CLAWTRATE_TEST_EXCLUDE: "${{ needs.changes.outputs.unit-exclude }}",
+      },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
@@ -1011,21 +1049,31 @@ describe("ci.yml", () => {
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
     expect(workflow.jobs.changes).toMatchObject({
-      outputs: { "browser-spec": "${{ steps.plan.outputs.browser-spec }}" },
+      outputs: {
+        "browser-spec": "${{ steps.plan.outputs.browser-spec }}",
+        "visual-shards": "${{ steps.plan.outputs.visual-shards }}",
+      },
     });
-    for (const [job, command, total] of [
-      ["e2e-engine", "pnpm e2e:engine", 6],
-      ["visual-linux", "pnpm visual --reporter=list,github", 16],
+    const full = Array.from({ length: 16 }, (_, i) => i + 1);
+    expect(visualShards(false, "", "")).toEqual(full);
+    expect(visualShards(false, "", "twinless")).toEqual(full);
+    expect(visualShards(false, "", "twins")).toEqual([1, 2, 3, 4, 5]);
+    expect(visualShards(true, "", "")).toEqual([1]);
+    expect(visualShards(false, "visual/example.spec.ts", "")).toEqual([1]);
+    for (const [job, command, shard] of [
+      [
+        "e2e-engine",
+        "pnpm e2e:engine",
+        "${{ fromJSON(needs.changes.outputs.browser-spec && '[1]' || '[1,2,3,4,5,6]') }}",
+      ],
+      [
+        "visual-linux",
+        "pnpm visual --reporter=list,github",
+        "${{ fromJSON(needs.changes.outputs.visual-shards) }}",
+      ],
     ] as const) {
-      const all = Array.from({ length: total }, (_, i) => i + 1);
-      const single =
-        job === "visual-linux"
-          ? "(needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true')"
-          : "needs.changes.outputs.browser-spec";
       expect(workflow.jobs[job]).toMatchObject({
-        strategy: {
-          matrix: { shard: `\${{ fromJSON(${single} && '[1]' || '${JSON.stringify(all)}') }}` },
-        },
+        strategy: { matrix: { shard } },
       });
       expect(workflow.jobs[job]!.steps).toContainEqual(
         expect.objectContaining({

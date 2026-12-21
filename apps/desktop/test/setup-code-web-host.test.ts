@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { until } from "../../../packages/core/test/fake-gateway.ts";
+import { until } from "../../../packages/core/test/helpers.ts";
 import {
   ACCESS_COOKIE,
   NO_SETUP_CODES_HERE,

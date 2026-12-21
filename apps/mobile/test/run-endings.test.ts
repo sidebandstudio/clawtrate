@@ -17,7 +17,7 @@ import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
-import { until } from "../../../packages/core/test/fake-gateway.ts";
+import { until } from "../../../packages/core/test/helpers.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";
@@ -549,6 +549,26 @@ async function drawEngine(
 }
 
 describe("how a run ended on the engine, in the chat's rows (#55)", () => {
+  it("#4033: a failed run keeps its rows while the next reply streams", async () => {
+    const { chat, t, send } = await onEngine([
+      failing(),
+      [{ type: "say", pieces: ["A new", " answer", "."] }],
+    ]);
+    await send();
+    await until(() => t().runs[0]?.state === "failed");
+    chat.held.hold();
+    const sent = send("Try something else");
+    const rows = () =>
+      endingRows(t().runs[0]!, t(), "Otto", true, chat.me.client.state.bots, "Mac");
+    await chat.held.releaseUntil(() => t().live?.text === "A new");
+    const first = rows();
+    expect(first.map((row) => row.kind)).toEqual(["turn-error", "run-line"]);
+    await chat.held.releaseUntil(() => t().live?.text === "A new answer");
+    expect(rows()).toBe(first);
+    await chat.held.release();
+    await sent;
+  });
+
   it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Couldn't finish, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
     const { t } = await failedOnEngine();
     expect(kinds(t()).filter((kind) => kind !== "stamp")).toEqual([

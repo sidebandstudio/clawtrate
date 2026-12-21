@@ -7,14 +7,15 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "@clawtrate/engine";
 import type { EngineClient, HostClient, StartRecovery } from "@clawtrate/engine-client";
 import { join } from "node:path";
-import { runDirFor } from "../../../../tools/dev-gateway/src/instance.ts";
+import { validateInstanceName } from "./instance.ts";
 
-export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
+export { selectInstance } from "./instance.ts";
 export { startEngineRuntime as startHostRuntime } from "./engine-runtime.ts";
 
 /** This checkout's run folder for an instance, where a development engine keeps its home. */
 export function devRunDir(repoRoot: string, instance: string | null = null): string {
-  return runDirFor(instance, join(repoRoot, "tools/dev-gateway/.run"));
+  const root = join(repoRoot, ".run");
+  return instance === null ? root : join(root, "instances", validateInstanceName(instance));
 }
 
 export type EngineRuntimeOptions = {

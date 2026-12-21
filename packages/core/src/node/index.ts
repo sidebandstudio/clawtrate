@@ -1,7 +1,5 @@
 // Node-only host services, for Electron's main process. Never imported by shared code.
 
-export { helperHands, type HelperHands } from "./computer-hands.ts";
-
 /** The system's secure storage, as the host reaches it. */
 export type SecretBox = {
   /** Whether it can encrypt and decrypt now. */

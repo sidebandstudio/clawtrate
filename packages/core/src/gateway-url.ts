@@ -1,18 +1,5 @@
-import { jsonTextLength } from "./bounds.ts";
-
 /** A normalized address must fit whole in state, Connect, and Forget, including after restart. */
 export const MAX_GATEWAY_URL_CHARS = 65_536;
-
-export function validateGatewayUrl(raw: string): string {
-  const url = new URL(raw.trim());
-  if (url.protocol !== "ws:" && url.protocol !== "wss:") {
-    throw new Error("The gateway URL must start with ws:// or wss://");
-  }
-  const address = url.toString().replace(/\/$/, "");
-  if (jsonTextLength(address) > MAX_GATEWAY_URL_CHARS)
-    throw new Error("The gateway address is too long.");
-  return address;
-}
 
 /**
  * Whether a first pairing at this address may ask for full control: a `wss://` address that
@@ -44,70 +31,4 @@ export function loopbackHost(hostname: string): boolean {
   if (/^(127|0)\.\d+\.\d+\.\d+$/.test(host)) return true;
   // IPv6 loopback and unspecified, and IPv4-mapped loopback, as the parser writes them.
   return /^\[(::1?|::ffff:(7f[0-9a-f]{2}|0{1,4}):[0-9a-f]{1,4})\]$/.test(host);
-}
-
-/**
- * Whether this address is plain `ws://` to another computer, where the gateway token and the
- * conversation would cross the network unencrypted: the form warns before any token goes
- * (docs/decisions.md, 2026-11-25), and a first pairing there asks for read. A malformed
- * address, and a loopback one, are not.
- */
-export function plainRemoteGatewayUrl(raw: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return false;
-  }
-  return url.protocol === "ws:" && !loopbackHost(url.hostname);
-}
-
-/**
- * The endpoint an address dials, whatever its spelling: the host in lower case without a
- * trailing dot, the port (a default one written out), the path and the query. The scheme
- * isn't part of it, so `ws://` and `wss://` to one host and port are one gateway. Null for
- * an address a Connect refuses.
- */
-export function gatewayEndpoint(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(validateGatewayUrl(raw));
-  } catch {
-    return null;
-  }
-  const port = url.port || (url.protocol === "wss:" ? "443" : "80");
-  const path = url.pathname.replace(/\/$/, "");
-  return `${url.hostname.toLowerCase().replace(/\.$/, "")}:${port}${path}${url.search}`;
-}
-
-/**
- * The other spellings of this address's endpoint (`gatewayEndpoint`) a pairing may be saved
- * under: either scheme, with or without a trailing dot, each as a Connect saves it.
- */
-export function endpointSpellings(raw: string): string[] {
-  const own = validateGatewayUrl(raw);
-  // An address normalizing would change again (a query ending in `/`) names no other spelling:
-  // the spellings built from it would drop a character the dialled address keeps.
-  if (own !== raw.trim()) return [];
-  const endpoint = gatewayEndpoint(own);
-  const url = new URL(own);
-  const host = url.hostname.replace(/\.$/, "");
-  const port = url.port || (url.protocol === "wss:" ? "443" : "80");
-  const spellings = new Set<string>();
-  for (const scheme of ["wss:", "ws:"])
-    for (const name of [host, `${host}.`]) {
-      try {
-        const each = validateGatewayUrl(`${scheme}//${name}:${port}${url.pathname}${url.search}`);
-        // The same query as dialled, character for character, and the same endpoint.
-        if (
-          each !== own &&
-          new URL(each).search === url.search &&
-          gatewayEndpoint(each) === endpoint
-        )
-          spellings.add(each);
-      } catch {
-        // A name that can't take a trailing dot (an IP address) has no such spelling.
-      }
-    }
-  return [...spellings];
 }
