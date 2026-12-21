@@ -111,7 +111,7 @@ test.describe("moving between bots", () => {
   test("F-028: Cmd/Ctrl+1 to 9 open sidebar bots; Alt+Up/Down and Control+Tab move to the previous or next", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `scene=main&access=read&${OTTO_DISK}`, "light");
     // Each opens the bot where it was left: the header names the bot.
     const opened = async (bot: string) => {
       await expect(page.locator(".title-pill-name")).toHaveText(bot);
