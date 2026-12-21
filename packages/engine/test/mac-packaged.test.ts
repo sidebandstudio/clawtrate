@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ComputerActivity, ComputerHost } from "../src/computer.ts";
 import { macConnection } from "../src/mac/connection.ts";
+import { DEFAULT_FEED } from "../src/version.ts";
 import { withMacArchive } from "../src/mac/download.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
 import { macSocket } from "./mac-session.ts";
@@ -116,34 +117,30 @@ it("#3348: a Mac check alone never wakes the app or downloads an installer", asy
   const signal = new AbortController().signal;
   for (const state of ["ready", "missing", "failed", "locked", "display"] as const) {
     inspect.mockResolvedValue(state);
-    expect(await host.installation!.inspect(signal)).toBe(state);
+    expect(await host.installation!.inspect(signal)).toBe(state === "missing" ? "failed" : state);
     expect(await host.perform({ action: "check" }, signal)).toEqual({
       status: state === "missing" ? "failed" : state,
     });
   }
-  expect(await host.preview!(true)).toEqual({ status: "failed" });
+  expect(host.preview).toBeUndefined();
+  expect(host.controller).toBeUndefined();
   expect(await host.perform({ action: "screenshot" }, signal)).toEqual({ status: "failed" });
   expect(withMacArchive).not.toHaveBeenCalled();
   expect(install).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 });
 
-it("#3348: the installer gets the selected app and the same live request that saw it missing", async () => {
+it("#3348: the installed connection never offers a download or a viewer, including on a numbered release", async () => {
+  Object.assign(build, { version: "0.3.0", feed: DEFAULT_FEED });
   const { host, inspect, install, open } = fixture();
   const signal = new AbortController().signal;
-  inspect.mockResolvedValueOnce("missing");
-  vi.mocked(withMacArchive).mockImplementation((_source, lifetime, consume) =>
-    consume(13, lifetime),
-  );
-  expect(await host.installation!.inspect(signal)).toBe("missing");
-  await host.installation!.install(signal);
-  expect(inspect).toHaveBeenCalledWith(signal);
-  expect(withMacArchive).toHaveBeenCalledWith(
-    { origin, version, arch: process.arch },
-    signal,
-    install,
-  );
-  expect(install).toHaveBeenCalledWith(13, signal);
+  inspect.mockResolvedValue("missing");
+  expect(await host.installation!.inspect(signal)).toBe("failed");
+  expect(host.installation!.install).toBeUndefined();
+  expect(host.controller).toBeUndefined();
+  expect(host.preview).toBeUndefined();
+  expect(install).not.toHaveBeenCalled();
+  expect(withMacArchive).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 });
 

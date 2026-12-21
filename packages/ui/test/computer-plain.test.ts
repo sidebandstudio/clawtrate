@@ -17,6 +17,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { HelpProvider } from "../src/GetHelp.tsx";
+import { availableMac, availableScreen } from "../src/format.ts";
 import { ComputerTab, nativeScreen } from "../src/work/ComputerTab.tsx";
 import { describe, expect, it } from "vitest";
 import { browserReason, withoutPlugin } from "../src/work/computer-plain.ts";
@@ -121,6 +122,20 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
     model: null,
     isDefault: true,
   };
+  it("#3348: a paired manager can grant the service bot Mac access without a Computer tab", () => {
+    const connection = {
+      ...initialState.connection,
+      engine: true as const,
+      scopes: ["manage"],
+      macComputer: true,
+      macAccessOnly: true,
+    };
+    const managed = { ...bot, canUseMac: false };
+    expect(availableMac(connection)).toBeDefined();
+    expect(availableScreen(connection, managed)).toBeUndefined();
+    expect(availableScreen({ ...connection, macAccessOnly: false }, managed)).toBeDefined();
+  });
+
   const refusedText = JSON.stringify({
     status: "error",
     tool: "computer",

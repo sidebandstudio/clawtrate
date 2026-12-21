@@ -151,7 +151,7 @@ async function confirmApp(
   // Recheck after any wait. The Mac may have locked, the app may have changed,
   // or a viewer may have used the previous launch while the card was open.
   if ((await inspect(installation, signal, stop)) === "ready") return;
-  if (!offeredInstall) {
+  if (!offeredInstall || !installation.install) {
     stop.abort();
     return refuse(noHost);
   }
@@ -436,14 +436,15 @@ export function computerTool(host: ComputerHost | null) {
       record: ToolContext["record"],
     ): Record<string, DirectRequest | DirectCall> {
       return {
-        ...view.callers(record, (taskId) => {
-          const run = owner;
-          return (
-            run?.taskId === taskId &&
-            !run.stop.signal.aborted &&
-            record.view((state) => state.canUseMac(run.botId, taskId))
-          );
-        }),
+        ...(host?.preview &&
+          view.callers(record, (taskId) => {
+            const run = owner;
+            return (
+              run?.taskId === taskId &&
+              !run.stop.signal.aborted &&
+              record.view((state) => state.canUseMac(run.botId, taskId))
+            );
+          })),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
           return receipt.status === "refused"

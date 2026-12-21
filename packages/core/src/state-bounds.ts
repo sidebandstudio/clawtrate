@@ -1250,6 +1250,7 @@ const connection = object<ConnectionState>()({
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
+  macAccessOnly: FLAG,
   virtualScreen: FLAG,
   calls: FLAG,
   briefs: FLAG,

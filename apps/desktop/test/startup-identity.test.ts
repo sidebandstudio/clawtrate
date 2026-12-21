@@ -1314,13 +1314,47 @@ describe("Mac computer use at launch", () => {
     expect(recorded.windows).toHaveLength(0);
   });
 
+  it("#3348: the service bot reuses an open Mac app alongside its own engine with Stop in reach", async () => {
+    const host = await launch({ hidden: false });
+    host.ready();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    const win = recorded.windows[0]!;
+    await win.listeners.get("ready-to-show")!();
+    const embedded = recorded.computer!;
+    expect(host.local).toHaveBeenCalledOnce();
+    recorded.calls.length = 0;
+    await host.connect();
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    expect(recorded.calls).toEqual([]);
+    expect(host.local).toHaveBeenCalledOnce();
+    expect(host.remote).toHaveBeenCalledOnce();
+    expect(recorded.tray?.[0]?.label).toBe("Otto is using this Mac");
+    host.send({ op: "bot", id: 1, action: { action: "screenshot" } });
+    await vi.waitFor(() => expect(host.perform).toHaveBeenCalledOnce());
+    const stop = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    (recorded.tray!.find((item) => item.label === "Stop computer use")!.click as () => void)();
+    await vi.waitFor(() => expect(host.socket.destroyed).toBe(true));
+    expect(host.close).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(0);
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    const next = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop: next });
+    expect(next).not.toHaveBeenCalled();
+    embedded.activity!(null);
+    quit();
+  });
+
   it("#3348: a background request leaves a running Mac window minimized with Stop available", async () => {
     const host = await launch({ hidden: false });
     await host.connect();
     await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
     const win = recorded.windows[0]!;
     await win.listeners.get("ready-to-show")!();
-    expect(recorded.tray?.some((line) => line.label === "Stop computer use")).not.toBe(true);
+    expect(recorded.tray?.some((line) => line.label === "Stop computer use")).toBe(true);
     win.minimized = true;
     win.listeners.get("minimize")!();
     recorded.calls.length = 0;

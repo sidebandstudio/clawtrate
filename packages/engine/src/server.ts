@@ -122,8 +122,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
-  /** Only a Mac host with the private viewer can offer this to paired managers. */
-  macComputer?: true;
+  /** An installed app can accept a bot grant without sharing a viewer. */
+  macComputer?: true | "access";
   virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
@@ -523,7 +523,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             (state) => state.request(turnId, requestId)?.action?.computer,
           );
           const mayGrant =
-            scopes.includes("owner") || (options.macComputer === true && scopes.includes("manage"));
+            scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
           if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
@@ -910,7 +910,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
-      ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.macComputer &&
+        scopes.includes("manage") && {
+          macComputer: true as const,
+          ...(options.macComputer === "access" && { macAccessOnly: true as const }),
+        }),
       ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],

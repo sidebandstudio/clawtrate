@@ -2235,8 +2235,10 @@ export type ServerFrame =
       briefRoutines?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
-      /** A paired manager can watch this Mac and manage its computer use. */
+      /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
+      /** The Mac accepts grants but has no remote screen or input. */
+      macAccessOnly?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       protocol: number;

@@ -36,8 +36,17 @@ ${source}`,
     `
 if (args[0] !== "--paired" || args.length !== 2) process.exit(1);
 const role = args[1];
+if (role === "session") {
+  record("sharing");
+  const timer = setInterval(() => {
+    if (status() === "stop") process.exit(2);
+    if (status() === "lost") process.exit(1);
+  }, 20);
+  process.stdin.once("end", () => clearInterval(timer));
+}
 process.stdin.on("data", data => {
   const command = String(data);
+  if (role === "session") return console.log("ready");
   if (role !== "check") {
     record(role);
     if (status() === "stop") process.exit(2);
@@ -170,6 +179,32 @@ describe.runIf(process.platform !== "win32")(
         expect(await host.perform(shot, signal)).toEqual({ status });
         expect(commands().filter((entry) => entry === "get_desktop_state")).toHaveLength(1);
       },
+    );
+
+    it.each(["stop", "lost"])(
+      "#3348: the Mac ends bot input between screenshots without an open viewer (%s)",
+      async (cause) => {
+        const { host, commands, change, begin, show, stop } = desktop();
+        begin();
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        expect(commands().filter((entry) => entry === "sharing")).toHaveLength(1);
+        // Cross the preview's idle deadline. No request asks the helper for a second frame.
+        await new Promise((resolve) => setTimeout(resolve, 1550));
+        expect(stop).not.toHaveBeenCalled();
+        change(cause);
+        await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce(), { timeout: 3000 });
+        expect(show).toHaveBeenLastCalledWith(null);
+        change("ready");
+        begin();
+        expect(await host.perform({ action: "type", text: "late" }, signal)).toEqual({
+          status: "failed",
+        });
+        expect(commands()).not.toContain("type_text");
+        expect(commands()).not.toContain("mini");
+        expect(commands()).not.toContain("full");
+        expect(commands().filter((entry) => entry === "get_desktop_state")).toHaveLength(1);
+      },
+      15000,
     );
 
     it("#3348: stopping the paired stream cancels setup and cannot reconnect the same session", async () => {

@@ -118,7 +118,9 @@ export function availableScreen(
   if (!connection.engine || !bot) return;
   if (connection.virtualScreen && connection.scopes.includes("manage"))
     return machineName(connection);
-  return bot.canUseMac === undefined ? undefined : availableMac(connection);
+  return bot.canUseMac === undefined || connection.macAccessOnly
+    ? undefined
+    : availableMac(connection);
 }
 
 export function gatewayLabel(url: string | null): string {

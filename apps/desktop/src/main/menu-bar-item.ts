@@ -17,6 +17,7 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   let tray: Tray | undefined;
   let usual: { bar: MenuBar; actions: Actions } | undefined;
   let current: ComputerActivity | null = null;
+  let service = false;
   let shown: string | undefined;
   let shownStop: (() => void) | undefined;
   let quitting = false;
@@ -33,7 +34,8 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   function refresh() {
     if (quitting) return;
     try {
-      const actor = current && !windowVisible() ? current : null;
+      // An open window may be showing the embedded engine, with no way to stop a service bot.
+      const actor = current && (service || !windowVisible()) ? current : null;
       if (!actor && !usual) return remove();
       // Two successive sessions can show the same name but have different Stop actions.
       const next = JSON.stringify([usual?.bar, actor]);
@@ -71,13 +73,14 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
       return tray !== undefined;
     },
     /** The windowless host's local callback. Never supplied by the renderer. */
-    activity(actor: ComputerActivity | null) {
+    activity(actor: ComputerActivity | null, fromService = false) {
       if (quitting || process.platform !== "darwin") {
         actor?.stop();
         return;
       }
       const ended = current && !actor;
       current = actor;
+      service = fromService;
       refresh();
       // A replacement session can arrive in the same call that retired the old one.
       if (ended && !endPending) {
