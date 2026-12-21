@@ -41,7 +41,7 @@ async function boot() {
     }
   }
   const windowMenu = api?.platform === "win32" ? { open: api.windowMenu } : undefined;
-  const title = windowMenu && <StartupTitleBar menu={windowMenu} />;
+  const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();

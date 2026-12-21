@@ -6,7 +6,7 @@ import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX 
 import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
-import { CheckIcon, ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
@@ -17,11 +17,20 @@ import "./styles/titlebar.css";
 
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
 
-/** The mark, the name and, only when the running copy is a Beta build, the Beta pill. */
-export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
+/**
+ * The mark, the name and, only when the running copy is a Beta build, the Beta pill. Given the
+ * host's window `menu` (Windows, which shows no menu bar), the brand opens it.
+ */
+export const Brand = memo(function Brand({
+  reading,
+  menu,
+}: {
+  reading: Reading;
+  menu?: WindowMenu | undefined;
+}) {
   const beta = reading.snapshot?.runningTrack === "nightly";
-  return (
-    <div className="brand" data-testid="brand">
+  const content = (
+    <>
       <img className="brand-mark" src={logoUrl} alt="" width={20} height={20} />
       <span className="brand-name">Clawtrate</span>
       {beta && (
@@ -29,6 +38,12 @@ export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
           Beta
         </span>
       )}
+    </>
+  );
+  if (menu) return <WindowMenuBrand menu={menu}>{content}</WindowMenuBrand>;
+  return (
+    <div className="brand" data-testid="brand">
+      {content}
     </div>
   );
 });
@@ -269,17 +284,18 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 
 /** The host's window menu, where it shows no menu bar of its own (Windows). */
 export type WindowMenu = {
-  /** Opens it at a point in the page, under the menu button; `keyboard` when a key asked. */
+  /** Opens it at a point in the page, under the brand; `keyboard` when a key asked. */
   open(at: { x: number; y: number; keyboard: boolean }): void;
-  /** For hosts that rely on the button to handle a menu key. Electron opens it in main. */
+  /** For hosts that rely on the brand to handle a menu key. Electron opens it in main. */
   onKey?(listener: () => void): () => void;
 };
 
 /**
- * The window's menu on Windows, which shows no menu bar: this button at the start of the title
- * row opens it under itself, and so do F10 and Alt pressed and let go on its own, from anywhere.
+ * The window's menu on Windows, which shows no menu bar: the brand at the start of the title row
+ * opens it under itself. It looks as it does elsewhere; only its focus ring shows it is a button.
+ * F10 and Alt pressed and let go on its own open the menu from anywhere, the brand shown or not.
  */
-function WindowMenuButton({ menu }: { menu: WindowMenu }) {
+function WindowMenuBrand({ menu, children }: { menu: WindowMenu; children: JSX.Element }) {
   const button = useRef<HTMLButtonElement>(null);
   const altSpace = useRef<"down" | "up" | null>(null);
   useEffect(
@@ -295,9 +311,8 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
     <button
       ref={button}
       type="button"
-      className="icon-button window-menu"
-      data-variant="quiet"
-      aria-label="Menu"
+      className="brand window-menu"
+      data-testid="brand"
       aria-haspopup="menu"
       title="Menu (Alt)"
       onPointerDown={(event) => {
@@ -329,23 +344,19 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
         menu.open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
       }}
     >
-      <MoreIcon />
+      {children}
     </button>
   );
 }
 
-/** Before the bridge starts there is no update state or brand to show. */
-export function StartupTitleBar({ menu }: { menu: WindowMenu }) {
-  return (
-    <header className="titlebar" data-testid="titlebar">
-      <WindowMenuButton menu={menu} />
-    </header>
-  );
+/** Before the bridge starts there is no update state or brand to show: an empty row to drag by. */
+export function StartupTitleBar() {
+  return <header className="titlebar" data-testid="titlebar" />;
 }
 
 /**
- * The two-pane layout's title row. It drags the window everywhere but its buttons. On Windows it
- * starts with the menu button, and stands over the connection screens too, `bare`, with that alone.
+ * The two-pane layout's title row. It drags the window everywhere but its buttons. On Windows its
+ * brand opens the window's menu, and it stands over the connection screens too, `bare`, empty.
  */
 export const TitleBar = memo(function TitleBar({
   reading,
@@ -367,7 +378,7 @@ export const TitleBar = memo(function TitleBar({
   /** Without the brand and the update button: over a screen that isn't the app's frame. */
   bare?: boolean;
 }) {
-  // A modal page makes everything outside it inert, including the visible Menu button.
+  // A modal page makes everything outside it inert, including the brand that opens the menu.
   // Keep the same header mounted for the minimized theme editor's restore button.
   // Setup draws its own active row inside the dialog's top layer.
   if (windowMenu && setupPage)
@@ -376,8 +387,7 @@ export const TitleBar = memo(function TitleBar({
         <header className="titlebar" aria-hidden="true" inert />
         {createPortal(
           <header className="titlebar" data-testid="titlebar">
-            <WindowMenuButton menu={windowMenu} />
-            <Brand reading={reading} />
+            <Brand reading={reading} menu={windowMenu} />
           </header>,
           setupPage,
         )}
@@ -385,10 +395,9 @@ export const TitleBar = memo(function TitleBar({
     );
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
-      {windowMenu && <WindowMenuButton menu={windowMenu} />}
       {!bare && (
         <>
-          <Brand reading={reading} />
+          <Brand reading={reading} menu={windowMenu} />
           <UpdateButton
             reading={reading}
             waitingMessages={waitingMessages}

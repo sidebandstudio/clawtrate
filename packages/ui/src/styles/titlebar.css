@@ -51,14 +51,23 @@
 
 [data-host="desktop"][data-platform="win32"] .titlebar {
   height: var(--titlebar-height);
-  padding: 0 calc(var(--caption-end) + 12px) 0 calc(var(--caption-start) + 4px);
+  padding: 0 calc(var(--caption-end) + 12px) 0 calc(var(--caption-start) + 12px);
 }
 
-/* The window's menu: a square at the row's start, as the caption buttons are at its end. It and
-   the update button stay 4 px clear of the row's edges, so their focus rings stay in the window. */
-.titlebar .icon-button.window-menu {
-  width: min(32px, var(--titlebar-height, 40px) - 8px);
+/* The brand that opens the window's menu draws as the brand does elsewhere. Its padding, taken back
+   by its margin, gives the focus ring room. It and the update button stay 4 px clear of the row's
+   edges, so their focus rings stay in the window. */
+.titlebar button.brand {
   height: min(32px, var(--titlebar-height, 40px) - 8px);
+  margin: 0 -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  -webkit-app-region: no-drag;
 }
 
 [data-host="desktop"][data-platform="win32"] .titlebar .update-button {
@@ -133,7 +142,8 @@
   -webkit-app-region: no-drag !important;
 }
 
-/* The brand: the mark, the name and, on a Beta build only, the Beta pill. Not a control. */
+/* The brand: the mark, the name and, on a Beta build only, the Beta pill. A control only in the
+   Windows title row, where it opens the window's menu. */
 .brand {
   display: flex;
   flex: none;
@@ -442,13 +452,14 @@
     display: none;
   }
 
-  /* The Windows app keeps its row too, for the caption buttons, with the menu button alone. */
+  /* The Windows app keeps its row too, empty, for the caption buttons. The rail's top band shows
+     the brand; F10 and Alt still open the window's menu. */
   [data-host="desktop"][data-platform="win32"] .titlebar {
     display: flex;
   }
 
   /* A restart confirmation opened from the wider row is still in the top layer. */
-  [data-host="desktop"][data-platform="win32"] .titlebar > :not(.window-menu, :modal) {
+  [data-host="desktop"][data-platform="win32"] .titlebar > :not(:modal) {
     display: none;
   }
 
