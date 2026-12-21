@@ -274,12 +274,18 @@ function migratedSchema(): Buffer {
   return emptySchema;
 }
 
+/** Open this test's record without adding a bot. Only a new file gets the empty schema. */
+export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  const record = openRecord(path, options);
+  onTestFinished(() => record.close());
+  return record;
+}
+
 /** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
-  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
   let next = 0;
-  const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(path, { newId: () => `id-${++next}`, ...options });
   const db = new DatabaseSync(path);
   try {
     db.exec(
