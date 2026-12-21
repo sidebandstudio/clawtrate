@@ -5,7 +5,6 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { groupTasks } from "../src/mapping.ts";
 
 const KEY = "agent:main:dashboard:3f2a9c1e-6b7d-4e8f-a0b1-c2d3e4f5a6b7";
 
@@ -19,24 +18,8 @@ const NAMED_1006 = {
   derivedTitle: null,
   updatedAt: 1_700_000_000_000,
 };
-const NAMED_1110 = { ...NAMED_1006, titlePending: false, derivedTitle: "Four-day Lisbon trip" };
 
 const SESSION = NAMED_1006.sessionId;
-
-describe("the task list", () => {
-  it("shows a named task by its name, and a task named by someone by theirs", () => {
-    const grouped = groupTasks([
-      NAMED_1110,
-      { ...NAMED_1006, key: `${KEY}-2`, label: "Our May trip" },
-      { key: "agent:main:main" },
-    ]);
-    expect(grouped.main!.map((task) => task.title).sort()).toEqual([
-      "Lisbon trip on a budget",
-      "Main",
-      "Our May trip",
-    ]);
-  });
-});
 
 describe("the press's command", () => {
   it("carries the session it was pressed on, and is refused without one", () => {

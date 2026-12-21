@@ -2,6 +2,7 @@
 // §6.2). Steps are built by the engine from tool events shaped as in the
 // capability map. Test names carry the parity rows they support.
 
+import { stopAsked } from "./client-harness.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   advanceBotMessageState,
@@ -14,7 +15,6 @@ import {
   applyAgentEvent,
   emptyActivity,
   RawTable,
-  requestStop,
   runsFromHistory,
   type EngineContext,
   type TaskActivity,
@@ -233,7 +233,7 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
 
   it("Unknown when the sender was stopped before a delivery result, or the call closed without one", () => {
     let stopped = startSend();
-    stopped = requestStop(stopped, "run-s", 2_000);
+    stopped = stopAsked(stopped, "run-s", 2_000);
     stopped = tool(stopped, {
       phase: "result",
       name: "sessions_send",
@@ -508,7 +508,7 @@ describe("MCP and coding-agent cards (F-132, F-133, F-135, F-137, F-313, F-314)"
     const known = {
       mcpTools: { coder__send_message: { server: "coder", tool: "t3_thread_send" } },
     };
-    let aborted = requestStop(mcpStart(emptyActivity, "m1"), "run-s", 2_000);
+    let aborted = stopAsked(mcpStart(emptyActivity, "m1"), "run-s", 2_000);
     aborted = mcpResult(
       aborted,
       "m1",
@@ -524,7 +524,7 @@ describe("MCP and coding-agent cards (F-132, F-133, F-135, F-137, F-313, F-314)"
     });
 
     let returned = mcpResult(mcpStart(emptyActivity, "m2"), "m2", coderDetails);
-    returned = lifecycle(requestStop(returned, "run-s", 3_000), { phase: "end", aborted: true });
+    returned = lifecycle(stopAsked(returned, "run-s", 3_000), { phase: "end", aborted: true });
     expect(select(returned).mcpCalls[0]).toMatchObject({
       state: "returned",
       workMayContinue: true,

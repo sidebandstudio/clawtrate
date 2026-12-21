@@ -10,7 +10,7 @@
 // a history block with the step history rebuilt. All three must agree, and
 // the outcome must be the one the result establishes. Invented content only.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   applyAgentEvent,
   emptyActivity,
@@ -21,21 +21,7 @@ import {
   RawTable,
   runsFromHistory,
 } from "../src/index.ts";
-import type * as Runs from "../src/runs.ts";
 import type { Run, Step } from "../src/runs.ts";
-
-/** What each history request kept of the outbox, as the client handed it to `reconcileOutbox`. */
-const evidence = vi.hoisted(() => ({ asked: [] as unknown[][] }));
-vi.mock("../src/runs.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof Runs>();
-  return {
-    ...actual,
-    reconcileOutbox: (...args: Parameters<typeof actual.reconcileOutbox>) => {
-      evidence.asked.push(args[3] === undefined ? [] : [...args[3]]);
-      return actual.reconcileOutbox(...args);
-    },
-  };
-});
 
 type Rec = Record<string, unknown>;
 type Case = {

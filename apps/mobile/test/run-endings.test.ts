@@ -17,7 +17,7 @@ import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
-import { until } from "../../../packages/core/test/fake-gateway.ts";
+import { until } from "../../../packages/core/test/helpers.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";

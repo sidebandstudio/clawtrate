@@ -14,7 +14,6 @@ import {
   applyChatEvent,
   emptyActivity,
   RawTable,
-  registerSteerAlias,
   type EngineContext,
   type TaskActivity,
 } from "../src/runs.ts";
@@ -229,12 +228,6 @@ describe("how pending approvals end (F-168, F-169)", () => {
     );
     expect(run(activity).state).toBe("stopped");
     expect(approval(activity)).toMatchObject({ status: "pending", runEnded: true });
-  });
-
-  it("a steer leaves them pending", () => {
-    const activity = normalizeApprovals(registerSteerAlias(waitingOnExec(), "steer-run", "run-1"));
-    expect(approval(activity).status).toBe("pending");
-    expect(run(activity).steps[0]!.status).toBe("waiting");
   });
 
   it("a run timeout keeps its structured classification and leaves them pending", () => {

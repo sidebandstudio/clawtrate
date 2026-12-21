@@ -8,7 +8,7 @@ import { ComputerViews, initialComputerState, type ComputerState } from "../src/
 import { DESKTOP_READ_BYTES, HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
 import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
-import { deferred } from "./fake-gateway.ts";
+import { deferred } from "./helpers.ts";
 
 const KEY = "agent:pip:trip";
 // Invented, built here so no literal looks like a secret.

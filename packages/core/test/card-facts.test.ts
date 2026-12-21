@@ -3,6 +3,7 @@
 // request time is not a delivery time, an uncertain recipient outcome stays
 // uncertain, and a returned error stays visible when Stop wins the sender's run.
 
+import { stopAsked } from "./client-harness.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   linkedRunOf,
@@ -16,9 +17,7 @@ import {
   emptyActivity,
   mergeHistoryRuns,
   RawTable,
-  requestStop,
   runsFromHistory,
-  settleVanishedRuns,
   type EngineContext,
   type Step,
   type TaskActivity,
@@ -219,7 +218,7 @@ describe("a request time is not a sent time (D5)", () => {
       sentAt: null,
       resultAt: null,
     });
-    const stopped = event(requestStop(activity, "run-s", 2_100), "lifecycle", {
+    const stopped = event(stopAsked(activity, "run-s", 2_100), "lifecycle", {
       phase: "end",
       aborted: true,
     });
@@ -278,17 +277,6 @@ describe("an uncertain recipient outcome stays uncertain (D6)", () => {
     expect(card.state).toBe("recipient-outcome-unknown");
   });
 
-  it("a stopping recipient that vanished is not recipient-stopped", () => {
-    const begun = event(emptyActivity, "lifecycle", { phase: "start" }, 1, "run-r");
-    const run = requestStop(begun, "run-r", 2).runs[0]!;
-    const [vanished] = settleVanishedRuns([run], new Set(["run-r"]), new Set(), null, ctx());
-    expect(vanished).toMatchObject({ state: "stopped", outcomeKnown: false });
-    const card = select(acceptedSend(), {
-      linkedRuns: { "run-r": linkedRunOf(vanished!, PEER) },
-    }).botMessages[0]!;
-    expect(card.state).toBe("recipient-outcome-unknown");
-  });
-
   it("with a previous Working card, it moves on to the uncertain outcome, never back", () => {
     const linked = (state: LinkedRun["state"], outcomeKnown: boolean) => ({
       "run-r": {
@@ -313,7 +301,7 @@ describe("an uncertain recipient outcome stays uncertain (D6)", () => {
 
 describe("Stop does not hide a returned MCP error (D8)", () => {
   it("keeps a definitive error returned during Stop as failed, with its text", () => {
-    let activity = requestStop(mcpStart(started()), "run-s", 1_500);
+    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
     activity = mcpResult(activity, { isError: true, text: "thread not found" });
     activity = event(activity, "lifecycle", { phase: "end", aborted: true });
     expect(activity.runs[0]!.state).toBe("stopped");
@@ -326,7 +314,7 @@ describe("Stop does not hide a returned MCP error (D8)", () => {
 
   it("keeps an error returned before Stop as failed", () => {
     let before = mcpResult(mcpStart(started()), { isError: true, text: "thread not found" });
-    before = event(requestStop(before, "run-s", 2_000), "lifecycle", {
+    before = event(stopAsked(before, "run-s", 2_000), "lifecycle", {
       phase: "end",
       aborted: true,
     });
@@ -337,7 +325,7 @@ describe("Stop does not hide a returned MCP error (D8)", () => {
   });
 
   it("treats only a result that says it was aborted as uncertain delivery, still with its error", () => {
-    let activity = requestStop(mcpStart(started()), "run-s", 1_500);
+    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
     activity = mcpResult(activity, {
       isError: true,
       text: "Aborted",
@@ -352,7 +340,7 @@ describe("Stop does not hide a returned MCP error (D8)", () => {
   });
 
   it("an unreturned call closed by Stop is unknown with no error invented", () => {
-    let activity = requestStop(mcpStart(started()), "run-s", 1_500);
+    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
     activity = event(activity, "lifecycle", { phase: "end", aborted: true });
     expect(select(activity).mcpCalls[0]).toMatchObject({ state: "unknown", error: null });
   });
@@ -375,10 +363,10 @@ describe("Stop does not hide a returned Messaged-card error (C6)", () => {
       result: { content: [{ type: "text", text: "thread not found" }], details },
     });
   const stopNow = (activity: TaskActivity, at: number) =>
-    event(requestStop(activity, "run-s", at), "lifecycle", { phase: "end", aborted: true });
+    event(stopAsked(activity, "run-s", at), "lifecycle", { phase: "end", aborted: true });
 
   it("an error returned during Stop stays failed with its text", () => {
-    let activity = requestStop(sendStart(started()), "run-s", 1_500);
+    let activity = stopAsked(sendStart(started()), "run-s", 1_500);
     activity = sendError(activity);
     activity = event(activity, "lifecycle", { phase: "end", aborted: true });
     expect(select(activity).botMessages[0]).toMatchObject({
@@ -397,7 +385,7 @@ describe("Stop does not hide a returned Messaged-card error (C6)", () => {
   });
 
   it("an error returned after Stop was asked but before it took stays failed", () => {
-    let activity = requestStop(sendStart(started()), "run-s", 1_500);
+    let activity = stopAsked(sendStart(started()), "run-s", 1_500);
     activity = sendError(activity);
     expect(activity.runs[0]!.state).toBe("stopping");
     expect(select(activity).botMessages[0]).toMatchObject({
@@ -407,7 +395,7 @@ describe("Stop does not hide a returned Messaged-card error (C6)", () => {
   });
 
   it("only a result that says it was aborted leaves delivery unknown, still with its error", () => {
-    let activity = requestStop(sendStart(started()), "run-s", 1_500);
+    let activity = stopAsked(sendStart(started()), "run-s", 1_500);
     activity = sendError(activity, { aborted: true });
     activity = event(activity, "lifecycle", { phase: "end", aborted: true });
     expect(select(activity).botMessages[0]).toMatchObject({
@@ -423,7 +411,7 @@ describe("Stop does not hide a returned Messaged-card error (C6)", () => {
   });
 
   it("an established send (sentBeforeError) is still sent, not unknown", () => {
-    let activity = requestStop(sendStart(started()), "run-s", 1_500);
+    let activity = stopAsked(sendStart(started()), "run-s", 1_500);
     activity = event(activity, "tool", {
       phase: "result",
       name: "sessions_send",

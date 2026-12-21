@@ -9,31 +9,18 @@ import {
   applyChatEvent,
   applyQuestionRequested,
   applyQuestionResolved,
-  bindRun,
-  cancelQueuedRun,
   cardSaysError,
   emptyActivity,
-  failRunStart,
   MAX_STEP_TEXT,
   mergeHistoryRuns,
   newRun,
-  queueLocalRun,
   RAW_INLINE_LIMIT,
   RawTable,
-  reconcileOutbox,
-  sequenceEvidence,
-  registerSteerAlias,
   retainActivity,
-  requestStop,
-  revertStop,
   runsFromHistory,
   saidErrorRow,
   saidErrorRows,
-  settleRunFromWait,
-  startLocalRun,
-  startQueuedRun,
   type EngineContext,
-  type OutgoingMessage,
   type Run,
   type Step,
   type TaskActivity,
@@ -197,22 +184,6 @@ function view(step: Step) {
   };
 }
 
-function message(id: string, extra: Partial<OutgoingMessage> = {}): OutgoingMessage {
-  return {
-    id,
-    text: "Clear it.",
-    mode: "new",
-    status: "sending",
-    runId: null,
-    messageSeq: null,
-    leftAt: null,
-    createdAt: 1_000,
-    error: null,
-    attachments: [],
-    ...extra,
-  };
-}
-
 const only = (activity: TaskActivity, id = "run-1"): Run => {
   const run = activity.runs.find((each) => each.id === id);
   if (!run) throw new Error(`no run ${id}`);
@@ -220,12 +191,6 @@ const only = (activity: TaskActivity, id = "run-1"): Run => {
 };
 
 describe("run states: the §5.6 table (F-468)", () => {
-  it("(none) to running when the user sends to an idle task (F-081)", () => {
-    const activity = startLocalRun(emptyActivity, message("m1"), 1_000);
-    expect(only(activity, "m1")).toMatchObject({ state: "running", origin: "local", bound: false });
-    expect(activeRun(activity)?.id).toBe("m1");
-  });
-
   it("running to completed when the gateway reports the run finished (F-089)", () => {
     const { activity } = play(toolRun());
     expect(only(activity)).toMatchObject({
@@ -248,28 +213,6 @@ describe("run states: the §5.6 table (F-468)", () => {
       text: "Hi there",
       textComplete: true,
     });
-  });
-
-  it("(none) to queued with Send when it's done, then queued to running once the active run ends (F-421)", () => {
-    let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
-    activity = bindRun(activity, "m1", "run-1");
-    activity = queueLocalRun(activity, message("m2", { mode: "queue", status: "queued" }), 1_100);
-    expect(only(activity, "m2").state).toBe("queued");
-    activity = play([C("run-1", 9, "final", {})], activity).activity;
-    expect(activeRun(activity)).toBeUndefined();
-    activity = startQueuedRun(activity, "m2", 1_200);
-    expect(only(activity, "m2")).toMatchObject({ state: "running", startedAt: 1_200 });
-  });
-
-  it("queued to cancelled, and a cancelled run never starts (F-420)", () => {
-    let activity = queueLocalRun(
-      emptyActivity,
-      message("m2", { mode: "queue", status: "queued" }),
-      1_000,
-    );
-    activity = cancelQueuedRun(activity, "m2", 1_100);
-    expect(only(activity, "m2")).toMatchObject({ state: "cancelled", endedAt: 1_100 });
-    expect(startQueuedRun(activity, "m2", 1_200)).toBe(activity);
   });
 
   it("running to waiting on a question, waiting to running when it is answered (F-292)", () => {
@@ -336,175 +279,6 @@ describe("run states: the §5.6 table (F-468)", () => {
     ).activity;
     expect(only(activity)).toMatchObject({ state: "completed", pendingCards: [] });
     expect(only(activity).closedCards).toMatchObject([{ id: "ap-1", reason: "run-ended" }]);
-  });
-
-  it("a steer leaves pending cards pending, as the gateway does (F-468; differs from §5.6)", () => {
-    let { activity } = play([
-      A("run-1", 1, "lifecycle", { phase: "start" }),
-      A("run-1", 2, "lifecycle", { phase: "waiting-approval", approvalId: "ap-1" }),
-    ]);
-    // The steer send returns its own run id, which the gateway settles at once with an empty final.
-    activity = registerSteerAlias(activity, "steer-run", "run-1");
-    activity = play([C("steer-run", 1, "final", {})], activity).activity;
-    expect(activity.runs.map((run) => run.id)).toEqual(["run-1"]);
-    expect(only(activity)).toMatchObject({ state: "waiting" });
-    expect(only(activity).pendingCards.map((card) => card.id)).toEqual(["ap-1"]);
-  });
-
-  it("drops a steer's own run when its events arrived before the send answered", () => {
-    let { activity } = play([
-      A("run-1", 1, "lifecycle", { phase: "start" }),
-      C("steer-run", 1, "final", {}),
-    ]);
-    expect(activity.runs).toHaveLength(2);
-    activity = registerSteerAlias(activity, "steer-run", "run-1");
-    expect(activity.runs.map((run) => run.id)).toEqual(["run-1"]);
-  });
-
-  it("running or waiting to stopping; pending cards close as cancelled (F-097)", () => {
-    let { activity } = play([
-      A("run-1", 1, "lifecycle", { phase: "start" }),
-      A("run-1", 2, "lifecycle", { phase: "waiting-approval", approvalId: "ap-1" }),
-    ]);
-    activity = applyQuestionRequested(activity, questionRecord("ask_1"), ctx());
-    activity = requestStop(activity, "run-1", 3_000);
-    expect(only(activity)).toMatchObject({
-      state: "stopping",
-      stopRequestedAt: 3_000,
-      pendingCards: [],
-    });
-    // Held until the stop takes, so a refused Stop can restore them.
-    expect(only(activity).suspendedCards.map((card) => card.id)).toEqual(["ap-1", "ask_1"]);
-    const stopped = play([C("run-1", 9, "aborted", {})], activity).activity;
-    expect(only(stopped).closedCards.map((card) => card.reason)).toEqual([
-      "cancelled",
-      "cancelled",
-    ]);
-    // The gateway then cancels the question because the run was aborted.
-    activity = applyQuestionResolved(activity, { id: "ask_1", status: "cancelled" });
-    expect(activity.questions[0]!.status).toBe("cancelled");
-  });
-
-  it("stopping to stopped when the gateway confirms; a tool in flight fails as Aborted (F-097, F-099, F-299)", () => {
-    let { activity } = play(toolRun().slice(0, 6));
-    activity = requestStop(activity, "run-1", 3_000);
-    activity = play(
-      [
-        A("run-1", 7, "tool", {
-          phase: "result",
-          name: "ls",
-          toolCallId: "call_1",
-          isError: true,
-          result: { content: [{ type: "text", text: "Aborted" }], details: {} },
-        }),
-        C("run-1", 8, "aborted", { stopReason: "rpc" }),
-        A("run-1", 9, "lifecycle", { phase: "end", status: "cancelled", aborted: true }),
-      ],
-      activity,
-    ).activity;
-    const run = only(activity);
-    expect(run).toMatchObject({ state: "stopped", finishedBeforeStop: false });
-    // Completed steps stay; the reasoning segment is closed, the tool is failed.
-    expect(run.steps.map((step) => [step.kind, step.status, step.error])).toEqual([
-      ["reasoning", "done", null],
-      ["tool", "failed", "Aborted"],
-    ]);
-  });
-
-  it("stopping to completed when the run finished before the stop took effect (F-419)", () => {
-    let { activity } = play(toolRun().slice(0, 11));
-    activity = requestStop(activity, "run-1", 3_000);
-    activity = play(toolRun().slice(11), activity).activity;
-    expect(only(activity)).toMatchObject({ state: "completed", finishedBeforeStop: true });
-  });
-
-  it("a stop the gateway refused returns the run to running with the reason", () => {
-    let { activity } = play([A("run-1", 1, "lifecycle", { phase: "start" })]);
-    activity = revertStop(requestStop(activity, "run-1", 3_000), "run-1", "missing scope");
-    expect(only(activity)).toMatchObject({ state: "running", stopError: "missing scope" });
-  });
-
-  it("running, waiting or stopping to failed on a gateway error (F-102)", () => {
-    const viaChat = play([
-      A("run-1", 1, "lifecycle", { phase: "start" }),
-      C("run-1", 2, "error", { errorMessage: "⚠️ Coder Slow Task failed", errorKind: "tool" }),
-    ]).activity;
-    expect(only(viaChat)).toMatchObject({
-      state: "failed",
-      error: { message: "⚠️ Coder Slow Task failed", kind: "tool" },
-    });
-
-    let waiting = play([
-      A("run-1", 1, "lifecycle", { phase: "start" }),
-      A("run-1", 2, "lifecycle", { phase: "waiting-approval", approvalId: "ap-1" }),
-    ]).activity;
-    waiting = play(
-      [
-        A("run-1", 3, "lifecycle", {
-          phase: "error",
-          error: "provider timeout",
-          executionSettled: true,
-        }),
-      ],
-      waiting,
-    ).activity;
-    expect(only(waiting)).toMatchObject({
-      state: "failed",
-      error: { message: "provider timeout" },
-    });
-    expect(only(waiting).closedCards[0]!.reason).toBe("run-failed");
-
-    let stopping = play([A("run-1", 1, "lifecycle", { phase: "start" })]).activity;
-    stopping = requestStop(stopping, "run-1", 3_000);
-    stopping = play([C("run-1", 2, "error", { errorMessage: "boom" })], stopping).activity;
-    expect(only(stopping).state).toBe("failed");
-  });
-
-  it("(none) or queued to failed when the gateway refuses to start the run (F-075)", () => {
-    let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
-    activity = queueLocalRun(activity, message("m2", { mode: "queue", status: "queued" }), 1_000);
-    for (const id of ["m1", "m2"]) {
-      activity = failRunStart(
-        activity,
-        id,
-        { message: "budget exhausted", kind: "not-started" },
-        ctx(),
-      );
-      expect(only(activity, id)).toMatchObject({
-        state: "failed",
-        error: { message: "budget exhausted" },
-      });
-    }
-  });
-
-  it("a terminal state is final: later events never change it", () => {
-    let { activity } = play(toolRun());
-    const before = only(activity);
-    activity = play(
-      [
-        C("run-1", 20, "error", { errorMessage: "late" }),
-        A("run-1", 21, "thinking", { text: "late", delta: "late" }),
-        A("run-1", 22, "lifecycle", { phase: "waiting-approval" }),
-      ],
-      activity,
-    ).activity;
-    expect(only(activity)).toBe(before);
-    activity = requestStop(activity, "run-1", 9_000);
-    expect(only(activity)).toBe(before);
-  });
-
-  it("binds a local run to the gateway's id, folding in a run its events already made", () => {
-    let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
-    activity = play([A("run-1", 1, "lifecycle", { phase: "start" })], activity).activity;
-    expect(activity.runs).toHaveLength(2);
-    activity = bindRun(activity, "m1", "run-1");
-    expect(activity.runs).toHaveLength(1);
-    expect(only(activity)).toMatchObject({
-      origin: "local",
-      messageId: "m1",
-      bound: true,
-      startedAt: 1_000,
-    });
   });
 });
 
@@ -1204,259 +978,9 @@ describe("rebuilding from history (F-107, F-093)", () => {
       "reasoning:run-1:t.call_1:0",
     ]);
   });
-
-  it("keeps a run history does not know yet, and keeps queued runs last", () => {
-    let activity = play(toolRun()).activity;
-    activity = startLocalRun(activity, message("m2"), 2_000);
-    activity = queueLocalRun(activity, message("m3", { mode: "queue", status: "queued" }), 2_100);
-    const merged = mergeHistoryRuns(
-      activity.runs,
-      runsFromHistory(toolRunHistory, null, ctx()),
-      ctx(),
-    ).runs;
-    expect(merged.map((run) => [run.id, run.state])).toEqual([
-      ["run-1", "completed"],
-      ["m2", "running"],
-      ["m3", "queued"],
-    ]);
-  });
 });
 
 describe("outbox reconciliation (F-075, F-107)", () => {
-  const rows = [
-    { role: "user", content: "older", __openclaw: { id: "u0", seq: 3 } },
-    { role: "user", content: "Clear it.", __openclaw: { id: "u1", seq: 6, idempotencyKey: "m1" } },
-    { role: "user", content: [{ type: "text", text: "Second" }], __openclaw: { id: "u2", seq: 8 } },
-    { role: "user", content: "Third one", __openclaw: { id: "u3", seq: 10 } },
-  ];
-
-  it("matches by idempotency key, then by messageSeq, and never by text", () => {
-    let activity: TaskActivity = {
-      ...emptyActivity,
-      outbox: [
-        message("m1", { status: "sent" }),
-        message("m2", { status: "sent", text: "Second", messageSeq: 8 }),
-        message("m3", { status: "failed", text: "Third one" }),
-        message("m5", { status: "queued", text: "Later" }),
-      ],
-    };
-    activity = startLocalRun(activity, activity.outbox[0]!, 1_000);
-    activity = reconcileOutbox(activity, rows);
-    // m3's text is in history, but nothing ties that row to it: it stays to be retried or deleted.
-    expect(activity.outbox.map((each) => each.id)).toEqual(["m3", "m5"]);
-    expect(only(activity, "m1")).toMatchObject({ messageId: null, anchorItemId: "u1:1" });
-  });
-
-  it("is idempotent, so reloading twice never duplicates a message", () => {
-    const activity: TaskActivity = {
-      ...emptyActivity,
-      outbox: [message("m1", { status: "sent" })],
-    };
-    const once = reconcileOutbox(activity, rows);
-    expect(reconcileOutbox(once, rows)).toBe(once);
-    expect(once.outbox).toEqual([]);
-  });
-
-  it("settles a message bound to a session by its key from any history, and by its sequence number only from history of that session (F-278)", () => {
-    const activity: TaskActivity = {
-      ...emptyActivity,
-      outbox: [
-        message("m1", { status: "sent", sessionId: "s-A" }),
-        message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "s-A" }),
-      ],
-    };
-    const left = (sessionId?: string | null) =>
-      reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id);
-    // A key names one message, whichever session the gateway wrote it in: m1 is settled by any
-    // read. Another session's row at m2's sequence number, or a read that names none, is no
-    // evidence of m2.
-    expect(left("s-B")).toEqual(["m2"]);
-    expect(left(null)).toEqual(["m2"]);
-    expect(left()).toEqual(["m2"]);
-    // Its own session's rows settle it as any message: by key, then by sequence number.
-    expect(left("s-A")).toEqual([]);
-    // Not by a row at its sequence number whose key names another message, in its own session too.
-    const foreign = rows.map((row) =>
-      row.__openclaw.id === "u2"
-        ? { ...row, __openclaw: { ...row.__openclaw, idempotencyKey: "m9" } }
-        : row,
-    );
-    expect(reconcileOutbox(activity, foreign, "s-A").outbox.map((each) => each.id)).toEqual(["m2"]);
-  });
-
-  it("settles a message written in a session past the id cap by its key alone (F-278)", () => {
-    const activity: TaskActivity = {
-      ...emptyActivity,
-      outbox: [
-        message("m1", { status: "sent", sessionId: "" }),
-        message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "" }),
-      ],
-    };
-    // Kept as no id: its key settles it from any history, and its sequence number from none, as
-    // neither a named session, nor none, nor an empty one stands in for it.
-    for (const sessionId of ["s-A", null, ""]) {
-      expect(reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id)).toEqual([
-        "m2",
-      ]);
-    }
-  });
-
-  it("matches by sequence number only a number the message held when the read was asked (F-278)", () => {
-    const now = message("m2", { status: "sent", text: "Second", messageSeq: 8 });
-    const activity: TaskActivity = { ...emptyActivity, outbox: [now] };
-    // Sent after the read was asked, given its number since, or another message's number then: the
-    // row at 8 may be another message.
-    expect(reconcileOutbox(activity, rows, null, [])).toBe(activity);
-    expect(reconcileOutbox(activity, rows, null, [{ ...now, messageSeq: null }])).toBe(activity);
-    expect(reconcileOutbox(activity, rows, null, [{ ...now, messageSeq: 7 }])).toBe(activity);
-    expect(
-      reconcileOutbox(activity, rows, null, [message("m9", { status: "sent", messageSeq: 8 })]),
-    ).toBe(activity);
-    // Held when it was asked: matched, as always.
-    expect(reconcileOutbox(activity, rows, null, [now]).outbox).toEqual([]);
-    // Its own key is matched however early the read was asked.
-    const keyed: TaskActivity = {
-      ...emptyActivity,
-      outbox: [message("m1", { status: "sent", messageSeq: 99 })],
-    };
-    expect(reconcileOutbox(keyed, rows, null, []).outbox).toEqual([]);
-  });
-
-  it("matches by sequence number only with evidence of the session the message is bound to now (F-278)", () => {
-    const resent = message("m2", {
-      status: "sent",
-      text: "Second",
-      messageSeq: 8,
-      sessionId: "s-B",
-    });
-    const activity: TaskActivity = { ...emptyActivity, outbox: [resent] };
-    // Asked while it was written for another session, or bound to none: a row at 8 may be another's.
-    expect(
-      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-A" }]),
-    ).toBe(activity);
-    expect(reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8 }])).toBe(activity);
-    expect(
-      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-B" }])
-        .outbox,
-    ).toEqual([]);
-    // Its own key is matched whatever the request kept.
-    const keyed: TaskActivity = {
-      ...emptyActivity,
-      outbox: [message("m1", { status: "sent", sessionId: "s-B" })],
-    };
-    expect(reconcileOutbox(keyed, rows, "s-B", []).outbox).toEqual([]);
-  });
-
-  it("clears by a row's key only the message whose own id it is, read after read: a send's answer naming another message's id as its run is not that message (F-075, F-278)", () => {
-    // A's send was answered with B's id as its run, and with the sequence number B's row has.
-    const a = message("a", { status: "sent", runId: "b", messageSeq: 1, sessionId: "s-A" });
-    const b = message("b", { status: "sent", sessionId: "s-A" });
-    const rowOfB = {
-      role: "user",
-      content: "Clear it.",
-      __openclaw: { id: "u-b", seq: 1, idempotencyKey: "b:user" },
-    };
-    const left = (activity: TaskActivity) => activity.outbox.map((each) => each.id);
-    for (const outbox of [
-      [a, b],
-      [b, a],
-    ]) {
-      const first = reconcileOutbox(
-        startLocalRun({ ...emptyActivity, outbox }, b, 1_000),
-        [rowOfB],
-        "s-A",
-      );
-      expect(left(first)).toEqual(["a"]);
-      expect(only(first, "b")).toMatchObject({ messageId: null, anchorItemId: "u-b:0" });
-      // The same history read again, B gone from the outbox: its row is still B's, never A's.
-      expect(left(reconcileOutbox(first, [rowOfB], "s-A"))).toEqual(["a"]);
-    }
-    // A's own evidence clears it: its own key, or a row with no key at its sequence number. A row
-    // there whose key names another message does not.
-    const alone: TaskActivity = { ...emptyActivity, outbox: [a] };
-    const at = (key?: string) => ({
-      role: "user",
-      content: "Clear it.",
-      __openclaw: { id: "u-a", seq: 1, ...(key ? { idempotencyKey: key } : {}) },
-    });
-    expect(left(reconcileOutbox(alone, [at("a:user")], "s-A"))).toEqual([]);
-    expect(left(reconcileOutbox(alone, [at()], "s-A"))).toEqual([]);
-    expect(left(reconcileOutbox(alone, [at("z:user")], "s-A"))).toEqual(["a"]);
-  });
-
-  it("never clears a message by a run id: not one its send's answer named, nor the run a steer joined (F-075)", () => {
-    const named = {
-      role: "user",
-      content: "Clear it.",
-      __openclaw: { id: "u-r", seq: 1, idempotencyKey: "r-1:user" },
-    };
-    const answered = message("m1", { status: "sent", runId: "r-1" });
-    const steer = message("s1", { status: "sent", mode: "steer", runId: "r-1" });
-    for (const outgoing of [answered, steer]) {
-      expect(reconcileOutbox({ ...emptyActivity, outbox: [outgoing] }, [named]).outbox).toEqual([
-        outgoing,
-      ]);
-    }
-    // Its own key clears it, and its run follows that row.
-    const own = {
-      role: "user",
-      content: "Clear it.",
-      __openclaw: { id: "u-m", seq: 2, idempotencyKey: "m1:user" },
-    };
-    const activity = startLocalRun({ ...emptyActivity, outbox: [answered] }, answered, 1_000);
-    const settled = reconcileOutbox(activity, [named, own]);
-    expect(settled.outbox).toEqual([]);
-    expect(only(settled, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-m:1" });
-  });
-
-  it("anchors a run by its key to the person's row, and to a row the gateway wrote under that key only when there is none (#686)", () => {
-    const system = {
-      role: "user",
-      content: "The gateway restarted.",
-      provenance: { kind: "internal_system" },
-      __openclaw: { id: "sys-1", seq: 1, idempotencyKey: "m1:user" },
-    };
-    const person = {
-      role: "user",
-      content: "Clear it.",
-      __openclaw: { id: "u-1", seq: 2, idempotencyKey: "m1:user" },
-    };
-    const reply = {
-      role: "assistant",
-      content: [{ type: "text", text: "Done." }],
-      stopReason: "stop",
-      __openclaw: { id: "a-1", seq: 3, runId: "m1" },
-    };
-    const rows = [system, person, reply];
-    expect(runsFromHistory(rows, null, ctx())[0]).toMatchObject({
-      id: "m1",
-      anchorItemId: "u-1:1",
-      anchorKeyed: true,
-    });
-    // The person's row settles the message, and its run stays on that row.
-    const sent = message("m1", { status: "sent" });
-    let activity = startLocalRun({ ...emptyActivity, outbox: [sent] }, sent, 1_000);
-    activity = {
-      ...activity,
-      runs: mergeHistoryRuns(activity.runs, runsFromHistory(rows, null, ctx()), ctx()).runs,
-    };
-    activity = reconcileOutbox(activity, rows);
-    expect(activity.outbox).toEqual([]);
-    expect(only(activity, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-1:1" });
-    // The gateway's row alone settles no message, but the run it is keyed by is anchored to it.
-    const alone = [system, reply];
-    expect(runsFromHistory(alone, null, ctx())[0]).toMatchObject({
-      anchorItemId: "sys-1:0",
-      anchorKeyed: true,
-    });
-    expect(reconcileOutbox({ ...emptyActivity, outbox: [sent] }, alone).outbox).toEqual([sent]);
-    // Whichever comes first, the person's row is the one the run is anchored to.
-    expect(runsFromHistory([person, system, reply], null, ctx())[0]).toMatchObject({
-      anchorItemId: "u-1:0",
-      anchorKeyed: true,
-    });
-  });
-
   it("anchors a run the gateway continued on its own to the row it continued with, its failure too", () => {
     // `sessions.recover` (OpenClaw 2026.10.6): the gateway's own turn, keyed by the run it starts.
     const recovery = {
@@ -1487,38 +1011,6 @@ describe("outbox reconciliation (F-075, F-107)", () => {
       ...anchored,
       state: "failed",
     });
-  });
-
-  it("keeps, of the outbox a request is asked with, only ids, sequence numbers and sessions", () => {
-    const words = {
-      text: "Private words.",
-      attachments: [{ fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 4 }],
-      replyToId: "m-0",
-    };
-    expect(
-      sequenceEvidence([
-        message("m1", { status: "sent", messageSeq: 3, sessionId: "s-A", ...words }),
-        message("m2", { status: "unconfirmed", messageSeq: 4, ...words }),
-        message("m3", { status: "sent", messageSeq: null, ...words }),
-        message("m4", { status: "sending", messageSeq: 5, sessionId: "s-A", ...words }),
-        message("m5", { status: "failed", messageSeq: 6, ...words }),
-      ]),
-    ).toEqual([
-      { id: "m1", messageSeq: 3, sessionId: "s-A" },
-      { id: "m2", messageSeq: 4 },
-    ]);
-  });
-
-  it("settles a message bound to no session from any history, as before", () => {
-    const activity: TaskActivity = {
-      ...emptyActivity,
-      outbox: [
-        message("m1", { status: "sent" }),
-        message("m2", { status: "sent", text: "Second", messageSeq: 8 }),
-      ],
-    };
-    expect(reconcileOutbox(activity, rows, "s-B").outbox).toEqual([]);
-    expect(reconcileOutbox(activity, rows, null).outbox).toEqual([]);
   });
 });
 
@@ -1579,13 +1071,6 @@ describe("question cards", () => {
     ]);
     // A question for a run not seen yet brings the run in, waiting.
     expect(only(activity).state).toBe("waiting");
-  });
-
-  it("does not reopen a stopping run", () => {
-    let { activity } = play([A("run-1", 1, "lifecycle", { phase: "start" })]);
-    activity = requestStop(activity, "run-1", 3_000);
-    activity = applyQuestionRequested(activity, questionRecord("ask_1"), ctx());
-    expect(only(activity)).toMatchObject({ state: "stopping", pendingCards: [] });
   });
 });
 
@@ -2127,43 +1612,5 @@ describe("the gateway's title for a call", () => {
       ctx(),
     ).activity;
     expect(only(activity).steps[0]!.gatewayTitle).toBe("Skill Search");
-  });
-});
-
-describe("a run settled from its agent.wait record (F-097)", () => {
-  const started = () => play([A("run-1", 1, "lifecycle", { phase: "start" })]).activity;
-  const wait = (activity: TaskActivity, record: Record<string, unknown>) =>
-    settleRunFromWait(activity, "run-1", { runId: "run-1", ...record }, ctx());
-
-  it("F-097: a record of a run still going, or one the gateway does not know, leaves it running", () => {
-    expect(only(wait(started(), { status: "timeout" })).state).toBe("running");
-    expect(only(wait(started(), { status: "pending", timeoutPhase: "queue" })).state).toBe(
-      "running",
-    );
-  });
-
-  it("F-097: a run cut short by revoked access ends as stopped, as OpenClaw reads the record", () => {
-    const record = {
-      status: "error",
-      error: "unauthorized",
-      stopReason: "auth-revoked",
-      endedAt: 4_000,
-    };
-    expect(only(wait(started(), record))).toMatchObject({ state: "stopped", endedAt: 4_000 });
-  });
-
-  it("F-097: the gateway's end replaces one only inferred, and not one established", () => {
-    const inferred: TaskActivity = {
-      ...started(),
-      runs: [{ ...only(started()), state: "completed", outcomeKnown: false, endedAt: 3_000 }],
-    };
-    const record = { status: "error", error: "aborted", stopReason: "rpc", endedAt: 4_000 };
-    expect(only(wait(inferred, record))).toMatchObject({
-      state: "stopped",
-      outcomeKnown: true,
-      endedAt: 4_000,
-    });
-    const established = { ...inferred, runs: [{ ...only(inferred), outcomeKnown: true }] };
-    expect(only(wait(established, record)).state).toBe("completed");
   });
 });

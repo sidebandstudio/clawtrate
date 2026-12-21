@@ -676,7 +676,7 @@ export type ChatDocument = { id: string; name: string };
 /**
  * A file a person sent with their message, as the gateway's history names it
  * (`__openclaw.media`, OpenClaw 2026.10.6): its name, type and size, never the
- * reference the gateway keeps it under, which stays in the host (`sentSources`).
+ * reference the gateway keeps it under, which stays in the host.
  * A picture shows from the sending app's own copy, or read back from the gateway
  * at a protected address (`readSentPicture`).
  */
