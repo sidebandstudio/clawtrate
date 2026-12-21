@@ -144,7 +144,9 @@ async function stage(): Promise<Server> {
   // The system's own client, as the system resolves and trusts: the server must answer it.
   routes.set("/windows-trial/ready", Buffer.from("ready"));
   const ready = powershell(
-    `(Invoke-WebRequest -UseBasicParsing -Uri 'https://${FEED.hostname}/windows-trial/ready').Content`,
+    // Windows PowerShell may start at TLS 1.0, which the server does not speak.
+    `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+(Invoke-WebRequest -UseBasicParsing -Uri 'https://${FEED.hostname}/windows-trial/ready').Content`,
   );
   check(
     "the feed's host name reaches the staging server through the system's trust",

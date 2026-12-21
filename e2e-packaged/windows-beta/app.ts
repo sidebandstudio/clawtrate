@@ -28,10 +28,15 @@ export async function until<T>(
 
 /** Runs a PowerShell script and returns what it printed; a script that throws fails the call. */
 export function powershell(script: string): string {
+  // Windows PowerShell started from a PowerShell 7 step inherits its module path, which hides
+  // its own modules, the certificate drive among them: it finds its own without it.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
+  );
   const ran = spawnSync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { encoding: "utf8", timeout: 120_000 },
+    { encoding: "utf8", timeout: 120_000, env },
   );
   if (ran.status !== 0) throw new Error(`PowerShell failed: ${ran.stderr || ran.stdout}`);
   return ran.stdout.trim();
