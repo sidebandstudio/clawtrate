@@ -163,10 +163,9 @@ jobs:
       - *pnpm
       - *node
       - *install
-      # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
-      # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
+      # Only the full unit suite includes the private page previews.
       - if: needs.changes.outputs.unit-files == ''
-        run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
+        run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
       - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
@@ -222,10 +221,12 @@ jobs:
           key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: bash .github/scripts/install-browser.sh
-      - run: pnpm e2e:engine
-        env:
+      - run: node .github/scripts/warm-preview.ts engine
+        env: &engine-shard
           CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: pnpm e2e:engine
+        env: *engine-shard
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
