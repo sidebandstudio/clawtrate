@@ -392,6 +392,41 @@ describe("#3365: an engine whose welcome doesn't say it keeps briefs", () => {
   });
 });
 
+describe("#3890: an engine whose welcome doesn't say it writes a proposal's receipt", () => {
+  /** As an engine from before receipts, such as one rolled back to, sends them. */
+  const older = (frame: Record<string, unknown>) => {
+    if (frame.t === "welcome") delete frame.proposalReceipts;
+  };
+  const press = { messageId: "m1", proposalId: "p1", days: [1], time: "07:30", timeZone: "UTC" };
+
+  it("#3890: is sent no press from a proposal's card, and makes nothing", async () => {
+    const { me, wren } = await setUp({ reshape: older });
+    expect(me.client.state.connection.proposalReceipts).toBe(false);
+    const before = commands(me).length;
+    const answers = await Promise.all([
+      me.apply({
+        type: "createBriefRoutine",
+        input: briefRoutine(wren),
+        proposal: press,
+        stamp: stamp(me.client),
+      }),
+      me.apply({
+        type: "updateBriefRoutine",
+        id: "routine-1",
+        edit: { schedule: WEEKDAYS },
+        proposal: press,
+        stamp: stamp(me.client),
+      }),
+    ]);
+    expect(answers).toEqual([
+      { status: "not-sent", reason: "gateway" },
+      { status: "not-sent", reason: "gateway" },
+    ]);
+    expect(commands(me).slice(before)).toEqual([]);
+    expect(me.client.state.routines.routines).toEqual([]);
+  });
+});
+
 describe("#3558: a brief routine that names its chat", () => {
   /** The person's own chat with Wren, which the brief routine names. */
   async function wrensChat(me: Peer, wren: string) {

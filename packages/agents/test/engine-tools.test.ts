@@ -139,6 +139,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   read_task: { task_id: "task-2" },
   start_brief: {},
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
+  propose_brief: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },

@@ -173,6 +173,7 @@ import {
   type BriefRead,
   type BriefRoutineEdit,
   type NewBriefRoutine,
+  type ProposalPress,
   type CalendarRuns,
   type RoutineRuns,
   type RoutineHistory,
@@ -675,7 +676,14 @@ export type BridgeCommand =
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
    * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
-  | { type: "createBriefRoutine"; input: NewBriefRoutine; commandId?: string; stamp: GatewayStamp }
+  | {
+      type: "createBriefRoutine";
+      input: NewBriefRoutine;
+      commandId?: string;
+      /** Turned on from a proposal's card: what it showed, for its receipt. */
+      proposal?: ProposalPress;
+      stamp: GatewayStamp;
+    }
   /** The id made by this create on this engine, or null without its receipt. */
   | { type: "readRoutineCreate"; commandId: string; stamp: GatewayStamp }
   /**
@@ -687,6 +695,8 @@ export type BridgeCommand =
       id: string;
       edit: BriefRoutineEdit;
       ifChange?: string;
+      /** Saved from a proposal's card: what it showed, for its receipt. */
+      proposal?: ProposalPress;
       stamp: GatewayStamp;
     }
   /**
@@ -2895,6 +2905,29 @@ function briefReads(value: unknown): BriefRead[] {
   return kinds.map((kind) => ({ kind }));
 }
 
+/** A press on a proposal's card as a command gives it: its message, its id, and what it showed. */
+function proposalPress(value: unknown): ProposalPress {
+  const { messageId, proposalId, days, time, timeZone, ...rest } = record(value, "proposal");
+  if (
+    Object.keys(rest).length > 0 ||
+    !Array.isArray(days) ||
+    days.length === 0 ||
+    days.length > 7 ||
+    !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6) ||
+    typeof time !== "string" ||
+    !/^\d\d:\d\d$/.test(time) ||
+    !validTimeZone(timeZone)
+  )
+    throw new Error("invalid proposal");
+  return {
+    messageId: id(messageId, "proposal message"),
+    proposalId: id(proposalId, "proposal"),
+    days: days as number[],
+    time,
+    timeZone: timeZone as string,
+  };
+}
+
 /** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
 function briefDelivery(value: unknown): BriefDelivery {
   const { chat, phone, ...rest } = record(value, "brief delivery");
@@ -3074,6 +3107,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.commandId === undefined
           ? {}
           : { commandId: id(command.commandId, "create command") }),
+        ...(command.proposal === undefined ? {} : { proposal: proposalPress(command.proposal) }),
         input: {
           ...fields,
           botId: botId(input.botId),
@@ -3095,6 +3129,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.ifChange === undefined
           ? {}
           : { ifChange: id(command.ifChange, "routine change") }),
+        ...(command.proposal === undefined ? {} : { proposal: proposalPress(command.proposal) }),
         id: id(command.id, "routine id"),
         edit: {
           ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),

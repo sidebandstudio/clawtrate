@@ -28,6 +28,7 @@ import {
   useReducer,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -50,6 +51,7 @@ import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
+import { useNewProposalStands } from "./proposals.ts";
 import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
@@ -70,7 +72,7 @@ const WEEK: Array<[number, string, string]> = [
 const RISE_MS = 200;
 
 /** What the card chooses: the days, the time and zone, and whether the phone is told. */
-type Choice = { botId: string; days: number[]; time: string; tz: string; phone: boolean };
+export type Choice = { botId: string; days: number[]; time: string; tz: string; phone: boolean };
 
 /** The routine as it was when Edit opened, on the engine that listed it. */
 type Editor = { routine: Routine; stamp: GatewayStamp };
@@ -109,17 +111,19 @@ function chatCreates(bridge: ClawtrateBridge, key: string) {
 }
 
 /** Only a recurring brief can promise another brief. */
-const repeats = (routine: Routine) =>
+export const repeats = (routine: Routine) =>
   routine.purpose === "brief" &&
   (routine.schedule.kind === "cron" || routine.schedule.kind === "every") &&
   !routine.deleteAfterRun;
 
-/** The brief routines whose briefs come to this chat, by the record: its own, or one kept here. */
-const briefHere = (routine: Routine, brief: RoutineBrief, taskKey: string) =>
-  routine.purpose === "brief" &&
-  (routine.id === brief.routineId || routine.sharedSessionKey === taskKey);
+/**
+ * The brief routines whose briefs come to this chat, by the record: the one named (a brief's own,
+ * or the one a proposal changes), or one kept here.
+ */
+export const briefHere = (routine: Routine, routineId: string | null, taskKey: string) =>
+  routine.purpose === "brief" && (routine.id === routineId || routine.sharedSessionKey === taskKey);
 
-const pausedLine = (name: string) => `${name}'s brief is paused.`;
+export const pausedLine = (name: string) => `${name}'s brief is paused.`;
 
 /** "HH:MM" of `ms` on the wall clock in `tz`. */
 function wallTime(ms: number, tz: string): string {
@@ -147,7 +151,7 @@ function draftFor(choice: Choice, now: number): Draft {
 }
 
 /** A routine's choice as the card would hold it: its schedule as the editor reads it. */
-function choiceOf(routine: Routine, now: number): Choice | null {
+export function choiceOf(routine: Routine, now: number): Choice | null {
   const draft = draftOf(routine, now);
   if (draft.locked || draft.cron || !["daily", "weekdays", "weekly", "days"].includes(draft.when))
     return null;
@@ -182,11 +186,11 @@ function pastDayWords(ms: number, now: number, tz: string): string {
  */
 const LINED_FAILURES: ReadonlySet<RoutineFailure> = new Set(["not-started"]);
 
-const clockIn = (ms: number, tz: string) =>
+export const clockIn = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
 
 /** "weekdays at 7:30 AM", from the schedule as written. */
-function cadenceWords(routine: Routine): string {
+export function cadenceWords(routine: Routine): string {
   const { text } = scheduleWords(routine.schedule);
   return text[0]!.toLowerCase() + text.slice(1);
 }
@@ -212,7 +216,7 @@ function onLine(routine: Routine, bot: string, now: number): { lead: string; res
 const CHANGED_SINCE = "the routine has changed since.";
 
 /** What a write that wasn't saved says. */
-function writeNote(word: string, result: RoutineWrite): string | null {
+export function writeNote(word: string, result: RoutineWrite): string | null {
   switch (result.status) {
     case "saved":
       return null;
@@ -254,10 +258,11 @@ const NOT_SAVED = {
  */
 type Asked = { botId: string; choice?: Choice | undefined; id?: string | undefined };
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 /** The input a Turn on writes: this brief's choice, its reads all the engine records. */
-function newRoutine(
+export function newRoutine(
   choice: Choice,
   botName: string,
   taskKey: string | null,
@@ -282,7 +287,7 @@ const goesThere = (routines: Routine[], input: NewBriefRoutine) =>
     : routines.find((each) => each.purpose === "brief" && each.sharedSessionKey === input.taskId);
 
 /** Only what differs between the card's choice and a routine's: its schedule, its phone, or both. */
-function changesFrom(routine: Routine, choice: Choice, now: number): BriefRoutineEdit {
+export function changesFrom(routine: Routine, choice: Choice, now: number): BriefRoutineEdit {
   const was = choiceOf(routine, now);
   const sameDays = was !== null && [...was.days].sort().join() === [...choice.days].sort().join();
   const sameSchedule =
@@ -407,7 +412,7 @@ async function createBrief(
         retry: true,
         // The original create can be drawn here now. Its line takes the card's place, so the
         // error goes where it stays in view, even when only the phone choice was to change.
-        ...(briefHere(made, brief, env.taskKey) ? { close: true } : {}),
+        ...(briefHere(made, brief.routineId, env.taskKey) ? { close: true } : {}),
       };
     await refresh();
     return { made: result.routine, change: result.change ?? null, back };
@@ -423,7 +428,8 @@ async function createBrief(
     } else {
       // A brief routine here, even one the chat's list leaves out, is the chat's already.
       const existing =
-        goesThere(before, input) ?? before.find((each) => briefHere(each, brief, env.taskKey));
+        goesThere(before, input) ??
+        before.find((each) => briefHere(each, brief.routineId, env.taskKey));
       if (existing) return occupied(existing);
     }
   }
@@ -465,7 +471,7 @@ async function createBrief(
   // identify the routine to show, but never proves who created it.
   const existing =
     goesThere(after ?? [], input) ??
-    (unknown && after?.find((each) => briefHere(each, brief, env.taskKey)));
+    (unknown && after?.find((each) => briefHere(each, brief.routineId, env.taskKey)));
   if (existing) return occupied(existing, keep);
   if (unknown && after) await refresh();
   return {
@@ -480,7 +486,7 @@ async function createBrief(
  * The time, an hour at a time: what the line and the card say changes with the day, and a chat open
  * for hours redraws them a few times, not every half minute.
  */
-function useHourClock(): number {
+export function useHourClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 3_600_000);
@@ -648,8 +654,21 @@ function useKeptRoom({ items, outbox }: CardEnv["transcript"]) {
   return [box, keep, hold, marker] as const;
 }
 
-/** The card, filled from this brief, for the brief's own bot. */
-function RepeatCard({
+/**
+ * A card that proposes a brief, or a change to one, rather than repeating a brief: its title and
+ * press, what it shows above and below the choices, and Cancel in place of Close. Its bot is the
+ * one that proposed it, and it never takes the keyboard as it opens.
+ */
+export type CardProposal = {
+  title: string;
+  confirm: string;
+  lead?: ReactNode;
+  rows: ReactNode;
+  onCancel: () => void;
+};
+
+/** The card, filled from this brief, for the brief's own bot; or filled from a proposal. */
+export function RepeatCard({
   env,
   start,
   editing,
@@ -665,6 +684,7 @@ function RepeatCard({
   onTurnOn,
   onSave,
   onTurnOff,
+  proposal,
 }: {
   env: CardEnv;
   start: Choice;
@@ -684,6 +704,7 @@ function RepeatCard({
   onTurnOn: (choice: Choice) => void;
   onSave: (choice: Choice) => void;
   onTurnOff: () => void;
+  proposal?: CardProposal;
 }) {
   const [choice, setChoice] = useState(start);
   const ids = useId();
@@ -691,7 +712,10 @@ function RepeatCard({
   // The card opens below the brief's end: all of it comes into view at once, then its title takes
   // the keyboard. A chat followed at its end would otherwise show only its title until it re-pins.
   const reads = useRef(useWholeReadsContext());
+  // A proposal comes with the bot's reply, while the person may be typing: it never takes the keys.
+  const quiet = useRef(proposal !== undefined);
   useEffect(() => {
+    if (quiet.current) return;
     reads.current?.holdPlace();
     head.current?.closest(".rrepeat-card")?.scrollIntoView({ block: "nearest" });
     head.current?.focus({ preventScroll: true });
@@ -700,12 +724,13 @@ function RepeatCard({
   const draft = draftFor(choice, now);
   const tz = zoneOf(draft);
   const changes = editing && changesFrom(editing, choice, now);
-  const first =
-    editing && !changes?.schedule
-      ? editing.nextRunAt
-      : choice.days.length
-        ? nextRuns(draft, now)[0]
-        : undefined;
+  // The routine's next run as the engine recorded it, while the schedule stays as it is.
+  const recorded = editing !== null && !changes?.schedule;
+  const first = recorded
+    ? editing.nextRunAt
+    : choice.days.length
+      ? nextRuns(draft, now)[0]
+      : undefined;
   const away = !env.connected;
   const botName = bots.find((each) => each.id === choice.botId)?.name ?? "This bot";
   // This chat only for the brief's own bot: another bot's briefs go to that bot's chat.
@@ -720,7 +745,7 @@ function RepeatCard({
   const where = `${fresh ? "a new task" : chat}${choice.phone ? " and your phone" : ""}`;
   const changed = changes && Object.keys(changes).length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (proposal || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     onClose();
@@ -734,23 +759,26 @@ function RepeatCard({
     >
       <header className="rrepeat-card-head">
         <h3 id={`${ids}-title`} ref={head} tabIndex={-1}>
-          {editing ? "Edit this brief" : "Repeat this brief"}
+          {proposal?.title ?? (editing ? "Edit this brief" : "Repeat this brief")}
         </h3>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Close"
-          onClick={onClose}
-        >
-          <CloseIcon />
-        </button>
+        {!proposal && (
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        )}
       </header>
+      {proposal?.lead}
       <div className="rrepeat-field">
         <label className="rrepeat-label" id={`${ids}-bot-name`} htmlFor={`${ids}-bot`}>
           Bot
         </label>
-        {editing ? (
+        {editing || proposal ? (
           <span
             className="rrepeat-value"
             aria-labelledby={`${ids}-bot-name`}
@@ -843,7 +871,10 @@ function RepeatCard({
           />
         </div>
       </div>
+      {proposal?.rows}
       <footer className="rrepeat-foot">
+        {/* A paused brief sends nothing, so it names no next brief. A proposal names only the time
+            the engine recorded: before its write, only where the brief goes. */}
         <p className="rrepeat-first" role={note ? "alert" : undefined} data-testid="repeat-first">
           {note ? (
             <span className="rrepeat-note">{note}</span>
@@ -851,7 +882,9 @@ function RepeatCard({
             "Choose at least one day."
           ) : checking ? (
             "Checking this brief…"
-          ) : first === null ? null : (
+          ) : first === null || (editing && !editing.enabled) ? null : proposal && !recorded ? (
+            `From ${botName} to ${where}.`
+          ) : (
             <>
               {editing ? "Next brief " : "First brief "}
               <b>
@@ -862,7 +895,12 @@ function RepeatCard({
           )}
         </p>
         <div className="rrepeat-acts">
-          {editing && (
+          {proposal && (
+            <button type="button" className="button" disabled={busy} onClick={proposal.onCancel}>
+              Cancel
+            </button>
+          )}
+          {editing && !proposal && (
             <button type="button" className="button" disabled={busy || away} onClick={onTurnOff}>
               Turn off
             </button>
@@ -874,7 +912,7 @@ function RepeatCard({
             disabled={busy || away || first === undefined || (editing !== null && !changed)}
             onClick={() => (editing ? onSave(choice) : onTurnOn(choice))}
           >
-            {editing ? "Save" : "Turn on"}
+            {proposal?.confirm ?? (editing ? "Save" : "Turn on")}
           </button>
         </div>
       </footer>
@@ -883,7 +921,7 @@ function RepeatCard({
 }
 
 /** The words of the line, drawn again only when the routine, its bot's name or the hour changes. */
-const OnLine = memo(function OnLine({
+export const OnLine = memo(function OnLine({
   routine,
   bot,
   now,
@@ -959,6 +997,8 @@ function RepeatHere({
   const shown = useRef(open);
   const bridge = useBridge();
   const [box, keepRoom, hold, marker] = useKeptRoom(env.transcript);
+  // A bot's proposal of a new brief offers the same: while it stands, this offers nothing.
+  const proposed = useNewProposalStands(bridge, env.connection.gatewayId, env.transcript.items);
   const setOpen = (next: OpenCard) => {
     shown.current = next;
     setOpenState(next);
@@ -992,7 +1032,11 @@ function RepeatHere({
   ) => {
     // A write can finish after the chat closed, or before a separate read
     // confirms its schedule. Save the id even if this row never draws it.
-    if (routine && env.connection.gatewayId !== null && briefHere(routine, brief, env.taskKey))
+    if (
+      routine &&
+      env.connection.gatewayId !== null &&
+      briefHere(routine, brief.routineId, env.taskKey)
+    )
       rememberId(bridge, recentKey, routine.id);
     const at = ++remembered.current;
     setKnown((previous) => ({
@@ -1011,7 +1055,7 @@ function RepeatHere({
   };
   /** What a Turn on's reads and answers showed of this chat's routine. */
   const seen: Seen = (found, missed, read) => {
-    const match = found.find((each) => briefHere(each, brief, env.taskKey));
+    const match = found.find((each) => briefHere(each, brief.routineId, env.taskKey));
     if (match || missed) remember(match ?? null, missed, match?.botId ?? read?.botId ?? null);
     // A complete read with nothing here: what that bot's earlier reads showed no longer stands.
     else if (read) setKnown((previous) => afterAbsence(previous, { ...read, omitted: 0 }));
@@ -1019,12 +1063,14 @@ function RepeatHere({
   const mark = () => remembered.current;
   const complete = status === "loaded" && omitted === 0 && missing === 0;
   // On or paused, a brief routine here is the chat's: it is shown, and no other is offered.
-  const here = routines.filter((each) => briefHere(each, brief, env.taskKey));
+  const here = routines.filter((each) => briefHere(each, brief.routineId, env.taskKey));
   const listedHere = here.find((each) => each.enabled) ?? here[0];
   // A create refreshes the list before its receipt returns. Its id can
   // arrive after that new revision has already omitted the routine.
   const saved =
-    current?.routine && briefHere(current.routine, brief, env.taskKey) ? current.routine : null;
+    current?.routine && briefHere(current.routine, brief.routineId, env.taskKey)
+      ? current.routine
+      : null;
   const extra =
     !listedHere &&
     saved &&
@@ -1055,7 +1101,7 @@ function RepeatHere({
   const found = checked.status === "ready" ? checked.value : extra;
   const routine = unverified
     ? null
-    : (listedHere ?? (found && briefHere(found, brief, env.taskKey) ? found : null));
+    : (listedHere ?? (found && briefHere(found, brief.routineId, env.taskKey) ? found : null));
   useLayoutEffect(() => {
     if (env.connection.gatewayId === null) return;
     if (routine) rememberId(bridge, recentKey, routine.id);
@@ -1300,7 +1346,7 @@ function RepeatHere({
       return tell("danger", writeNote("turn it on", { status: "conflict", current: made })!);
     const name = env.bots.find((each) => each.id === made.botId)?.name ?? bot.name;
     if (!made.enabled) {
-      if (!briefHere(made, brief, env.taskKey)) return tell("info", pausedLine(name));
+      if (!briefHere(made, brief.routineId, env.taskKey)) return tell("info", pausedLine(name));
       // The line here already says it is paused and offers Turn on.
       undoing.current = null;
       return runner.dismiss();
@@ -1641,7 +1687,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered && (!unverified || press === "down") ? (
+      ) : admin && offered && !proposed && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12

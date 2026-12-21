@@ -96,6 +96,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "start_brief",
   // Writes the person's brief as the bot's own reply in its own task.
   "publish_brief",
+  // Shows the person a card proposing a brief on a schedule; it schedules nothing.
+  "propose_brief",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the
   // person's profile.
   "remember",
