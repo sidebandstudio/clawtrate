@@ -10382,11 +10382,15 @@ describe("the iOS app", () => {
         "Question check",
       );
       onTestFinished(() => engineSkipQuestions(url, credential, key));
+      // Send refocuses the composer. Drag down in the transcript to put the keyboard away.
+      const dismissQuestionKeyboard: Step = {
+        swipe: { ...dismissKeyboard.swipe, direction: "DOWN" },
+      };
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
         // The folded Duo's right edge is outside the transcript.
-        dismissKeyboard,
+        dismissQuestionKeyboard,
         still,
         scrollTo({ id: "question-title" }, "UP"),
         still,
