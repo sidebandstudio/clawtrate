@@ -4,10 +4,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { CheckIcon, CloseIcon, SearchIcon, SortIcon } from "../icons.tsx";
 import { LIBRARY_KINDS, LIBRARY_SORTS, type LibraryFilter } from "./library.ts";
 
-/** The search matches file names only, never the text inside files, and says so (#3864). */
-export const LIBRARY_SEARCH = "Search file names";
+/**
+ * The search matches file names and the folders they are in, never the text inside files, and
+ * says so (#3864).
+ */
+export const LIBRARY_SEARCH = "Search file names and folders";
 /** Said under "No matching files". */
-export const LIBRARY_SEARCH_SCOPE = "Search matches file names, not the text inside files.";
+export const LIBRARY_SEARCH_SCOPE =
+  "Search matches file names and folders, not the text inside files.";
 
 export function LibrarySearch({
   filter,

@@ -38,7 +38,7 @@ import {
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
 import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
 import { TableChart } from "./TableChart.tsx";
-import { AskCells, cellsQuote, KeptRange } from "./cells-quote.ts";
+import { AskCells, cellsQuote, isHeld, KeptRange } from "./cells-quote.ts";
 import { ASK_WORDS } from "./ask-about-this.tsx";
 import "./table-view.css";
 
@@ -78,8 +78,7 @@ export function openingRange(
 export function keptOf(
   range: CellRange,
   order: readonly number[],
-  shownAs: Pick<KeptCells, "sheet" | "sort" | "query">,
-  quoted: boolean,
+  shownAs: Pick<KeptCells, "sort" | "query">,
 ): KeptCells | null {
   const anchor = order[range.anchor.row];
   const focus = order[range.focus.row];
@@ -88,7 +87,6 @@ export function keptOf(
     ...shownAs,
     anchor: { row: anchor, column: range.anchor.column },
     focus: { row: focus, column: range.focus.column },
-    ...(quoted ? { quoted: true as const } : {}),
   };
 }
 
@@ -118,7 +116,7 @@ export function TableView({
   const body = useMemo(() => table.rows.slice(1), [table]);
   // The cells kept when the file was last open (#3864), with the order and filter they were in.
   const kept = useContext(KeptRange);
-  const [restored] = useState(() => (kept?.kept?.sheet === sheet ? kept.kept : null));
+  const [restored] = useState(() => kept?.kept(sheet) ?? null);
   const [sort, setSort] = useState<Sort>(() => restored?.sort ?? null);
   // The table, or the chart drawn from the rows it shows (F-640): the choice is kept while the
   // file is open, each column's kind read from all the rows, so a filter never changes what
@@ -138,10 +136,6 @@ export function TableView({
   // The same file rows and columns selected again, wherever they are shown now.
   const [range, setRange] = useState<CellRange | null>(() =>
     openingRange(restored, shownOrder(body, restored?.query ?? "", restored?.sort ?? null), width),
-  );
-  /** The range just quoted, or kept as quoted: asking again about the same cells adds nothing. */
-  const [asked, setAsked] = useState<CellRange | null>(() =>
-    range !== null && restored?.quoted ? range : null,
   );
   /** The latest thing said about the selection or a copy, politely. */
   const [said, setSaid] = useState("");
@@ -296,11 +290,9 @@ export function TableView({
   // and opening the file again finds the same cells selected.
   // Kept by the file's rows it covers, never by where they are shown, with the order and filter.
   const keep = kept?.keep;
-  const keepNow = (next: CellRange | null, quoted: boolean) =>
-    keep?.(next ? keptOf(next, order, { sheet, sort, query }, quoted) : null);
   useEffect(() => {
-    keep?.(range ? keptOf(range, order, { sheet, sort, query }, asked === range) : null);
-  }, [keep, range, order, sheet, sort, query, asked]);
+    keep?.(sheet, range ? keptOf(range, order, { sort, query }) : null);
+  }, [keep, range, order, sheet, sort, query]);
   // A range the file opened with is brought into sight; the tab stop stays where it starts.
   const opened = useRef(range);
   useLayoutEffect(() => {
@@ -352,29 +344,33 @@ export function TableView({
   // At the bound, the sentence that says so, for the range it was said for: any other range,
   // however it was made, drops it.
   const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
-  /** Whether the range made a passage to quote: blank cells under blank headings make none. */
+  /** The passage the range makes, or null: blank cells under blank headings make none. */
+  const rangeQuote = () =>
+    range && askCells
+      ? cellsQuote({
+          title: askCells.title,
+          sheet,
+          head,
+          rows: shownRows,
+          range,
+          filtered: query !== "",
+          sorted: sort !== null,
+        })
+      : null;
+  // Quoted, the cells stay selected beside the message about them, and say so while their passage
+  // waits in the message field (#3864): removed from it, they can be quoted again.
+  const quoted = (() => {
+    const quote = rangeQuote();
+    return quote !== null && askCells !== null && isHeld(askCells.held, quote);
+  })();
+  /** Whether the range made a passage to quote. */
   const askRange = () => {
-    if (!range || !askCells) return false;
-    const quote = cellsQuote({
-      title: askCells.title,
-      sheet,
-      head,
-      rows: shownRows,
-      range,
-      filtered: query !== "",
-      sorted: sort !== null,
-    });
-    if (!quote) return false;
-    // The same cells just quoted are quoted once; the key goes no further.
-    if (asked === range) return true;
+    const quote = rangeQuote();
+    if (!quote || !askCells) return false;
+    // The same cells waiting in the field are quoted once; the key goes no further.
+    if (quoted) return true;
     const result = askCells.ask(quote);
-    if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
-    // Quoted, the cells stay selected beside the message about them (#3864), kept as quoted at
-    // once: a narrow window's pane gives way to the message field before the table draws again.
-    else if (result === "added") {
-      setAsked(range);
-      keepNow(range, true);
-    }
+    if (result === "full") setAskNote({ range: range!, words: ASK_WORDS.full });
     return true;
   };
   const copyMarkdown = () => {
@@ -714,7 +710,7 @@ export function TableView({
               <CopyFace copied={cellsCopy.copied}>Copy cells</CopyFace>
             </button>
             {askCells &&
-              (asked === range ? (
+              (quoted ? (
                 <span className="table-quoted" data-testid="cells-quoted">
                   <CheckIcon aria-hidden="true" />
                   {ASK_WORDS.quoted}

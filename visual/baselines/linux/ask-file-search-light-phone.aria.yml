@@ -76,12 +76,12 @@
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search file names": ridge top
+    - searchbox "Search file names and folders": ridge top
     - button "Clear search"
     - button "Filter and sort"
     - status: 0 of 7 files
     - heading "No matching files" [level=3]
-    - paragraph: Search matches file names, not the text inside files.
+    - paragraph: Search matches file names and folders, not the text inside files.
     - button "Show all files"
     - list:
       - listitem:

@@ -130,7 +130,7 @@
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search file names"
+    - searchbox "Search file names and folders"
     - button "Filter and sort"
     - heading "Pinned" [level=3]
     - list "Pinned":

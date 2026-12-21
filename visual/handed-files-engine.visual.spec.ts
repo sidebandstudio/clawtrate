@@ -114,7 +114,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await shownPicture(page);
       await page.getByRole("button", { name: "Show work panel" }).click();
       await page.getByRole("tab", { name: "Library" }).click();
-      const filter = page.getByRole("searchbox", { name: "Search file names" });
+      const filter = page.getByRole("searchbox", { name: "Search file names and folders" });
       const names = page.getByTestId("sent-in-chat").locator(".file-name");
       await expect(filter).toBeVisible();
       await expect(names).toHaveText(["disk-chart.png"]);

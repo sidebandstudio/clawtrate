@@ -155,7 +155,7 @@
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search file names": disk-chart
+    - searchbox "Search file names and folders": disk-chart
     - button "Clear search"
     - button "Filter and sort"
     - status: 1 of 45 files

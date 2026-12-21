@@ -60,10 +60,10 @@ async function keptAsLeft(page: Page) {
 test("#3864: a quoted range and its draft are kept through the whole window and closing the file, and the answer comes beside the file", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Lupin");
+  const botId = await seedBot(HOST, "Sloe");
   await seedTask(HOST, botId, "Stall list");
   madeByBot(botId, { "stall.csv": STALL });
-  await openTask(page, HOST, "Lupin", "Stall list");
+  await openTask(page, HOST, "Sloe", "Stall list");
   await handOver(page, ["stall.csv"]);
   await openStall(page);
 
@@ -118,10 +118,10 @@ const tab = (page: Page, name: "Preview" | "Source") => reader(page).getByRole("
 test("#3864: a quoted range in a sorted or filtered table comes back on the same file rows, through Source and Preview and opening the file again", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Tansy");
+  const botId = await seedBot(HOST, "Damson");
   await seedTask(HOST, botId, "Stall order");
   madeByBot(botId, { "stall.csv": STALL });
-  await openTask(page, HOST, "Tansy", "Stall order");
+  await openTask(page, HOST, "Damson", "Stall order");
   await handOver(page, ["stall.csv"]);
   await openStall(page);
 
@@ -160,12 +160,12 @@ test("#3864: a quoted range in a sorted or filtered table comes back on the same
 });
 
 test("#3864: a file whose content is gone says so, with nothing to try again", async ({ page }) => {
-  const botId = await seedBot(HOST, "Sorrel");
+  const botId = await seedBot(HOST, "Bilberry");
   await seedTask(HOST, botId, "Stall costs");
   // Its own bytes, so the stored copy removed is this file's alone.
   const own = `${STALL}Plums,Ren,2\n`;
   madeByBot(botId, { "stall.csv": own });
-  await openTask(page, HOST, "Sorrel", "Stall costs");
+  await openTask(page, HOST, "Bilberry", "Stall costs");
   await handOver(page, ["stall.csv"]);
 
   // The engine no longer keeps its content.
@@ -184,7 +184,7 @@ test("#3864: a file whose content is gone says so, with nothing to try again", a
 test("#3864: a file the person chooses goes as its bytes; its folder is never reachable through it", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Yarrow");
+  const botId = await seedBot(HOST, "Cobnut");
   await seedTask(HOST, botId, "Shared list");
   const folder = mkdtempSync(join(tmpdir(), "clawtrate-chosen-"));
   try {
@@ -212,7 +212,7 @@ test("#3864: a file the person chooses goes as its bytes; its folder is never re
           url: request.url(),
         });
     });
-    await openTask(page, HOST, "Yarrow", "Shared list");
+    await openTask(page, HOST, "Cobnut", "Shared list");
     await page.locator('input[type="file"]').first().setInputFiles(chosen);
     await expect(page.getByTestId("composer").getByText("list.csv")).toBeVisible();
     await field(page).fill("Here is the list.");

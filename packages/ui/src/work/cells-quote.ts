@@ -12,23 +12,34 @@ import type { KeptCells } from "./read-places.ts";
 import { rectOf, type CellRange } from "./table-copy.ts";
 
 /**
- * What a table in a handed-over file may quote with: the file's name, and the reader's own "Ask
- * about this", which keeps the passage with the task, the gateway and the session it was made in.
- * Null where the reader offers no action (a read-only connection, or a workspace file).
+ * What a table in a handed-over file may quote with: the file's name, the reader's own "Ask about
+ * this", which keeps the passage with the task, the gateway and the session it was made in, and
+ * the passages waiting in that task's message field now. Null where the reader offers no action (a
+ * read-only connection, or a workspace file).
  */
 export const AskCells = createContext<{
   title: string;
   ask: (quote: Quote) => "added" | "full" | "nowhere";
+  held: readonly Quote[];
 } | null>(null);
 
 /**
- * Where a table in the reader keeps its selected cells (#3864): the cells kept for the file when it
- * was last open, kept through expanding and closing the viewer, and what keeps the selection as it
- * changes. Null where nothing is kept.
+ * Whether `quote` is waiting in the message field: a passage of the same item, place and text.
+ * Removed from the field, it is not, and the same cells can be quoted again (#3864).
+ */
+export const isHeld = (held: readonly Quote[], quote: Quote): boolean =>
+  held.some(
+    (each) => each.title === quote.title && each.where === quote.where && each.text === quote.text,
+  );
+
+/**
+ * Where a table in the reader keeps its selected cells (#3864), each sheet of a spreadsheet its
+ * own: the cells kept for it when the file was last open, kept through expanding and closing the
+ * viewer, and what keeps the selection as it changes. Null where nothing is kept.
  */
 export const KeptRange = createContext<{
-  kept: KeptCells | null;
-  keep: (cells: KeptCells | null) => void;
+  kept: (sheet: string | null) => KeptCells | null;
+  keep: (sheet: string | null, cells: KeptCells | null) => void;
 } | null>(null);
 
 /** A cell on one line: its line breaks and tabs as spaces, so each row stays one line. */

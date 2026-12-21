@@ -38,24 +38,17 @@ export type KeptPlace = {
   zoom?: KeptZoom;
   /** Where a recording or video was paused or closed, in seconds from its start. */
   played?: number;
-  /** The table's selected cells, and the sheet they are on in a spreadsheet (#3864). */
-  cells?: KeptCells;
+  /** Each table's selected cells (#3864), by its sheet in a spreadsheet ("" for a file's one table). */
+  cells?: Record<string, KeptCells>;
 };
 
 /**
  * A table's selected cells by the file's own rows and columns, never by where they are shown: the
  * cell the range started from and the one it reaches, each with its row in the file (0 is the
  * first row under the heading); the order and filter the rows were shown in, which the table
- * takes back when it is drawn again; and whether the cells were quoted.
+ * takes back when it is drawn again.
  */
-export type KeptCells = {
-  sheet: string | null;
-  anchor: CellAt;
-  focus: CellAt;
-  sort: Sort;
-  query: string;
-  quoted?: true;
-};
+export type KeptCells = { anchor: CellAt; focus: CellAt; sort: Sort; query: string };
 
 /** The zoom a file was read at: one small field, two numbers' worth at most. */
 export type KeptZoom =
@@ -176,10 +169,20 @@ export function keepPlayed(where: PlaceWhere, version: string, played: number) {
   files.set(where.fileKey, { ...place, played });
 }
 
-/** The table's selected cells kept for this content, or null; read without making it the newest. */
-export function keptCells(where: PlaceWhere, version: string): KeptCells | null {
+/** A sheet's key among a file's kept cells: its name, or "" for a file's one table. */
+const sheetKey = (sheet: string | null) => sheet ?? "";
+
+/**
+ * The cells kept for the table of `sheet` (null for a file's one table) in this content, or null;
+ * read without making the file the newest.
+ */
+export function keptCells(
+  where: PlaceWhere,
+  version: string,
+  sheet: string | null,
+): KeptCells | null {
   const place = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
-  return place?.version === version ? (place.cells ?? null) : null;
+  return place?.version === version ? (place.cells?.[sheetKey(sheet)] ?? null) : null;
 }
 
 /**
@@ -187,13 +190,22 @@ export function keptCells(where: PlaceWhere, version: string): KeptCells | null 
  * only; null forgets them. Kept through expanding and closing the viewer, so the file opens again
  * with the same cells selected.
  */
-export function keepCells(where: PlaceWhere, version: string, cells: KeptCells | null) {
+export function keepCells(
+  where: PlaceWhere,
+  version: string,
+  sheet: string | null,
+  cells: KeptCells | null,
+) {
   if (!sameGateway(keptOn, where.gateway)) return;
   const files = taskOf(where.gateway, where.taskKey, false)?.files;
   const place = files?.get(where.fileKey);
   if (!files || place?.version !== version) return;
+  // Each sheet keeps its own: another sheet's cells stay as they are.
+  const kept = { ...place.cells };
+  if (cells) kept[sheetKey(sheet)] = cells;
+  else delete kept[sheetKey(sheet)];
   const next: KeptPlace = { ...place };
-  if (cells) next.cells = cells;
+  if (Object.keys(kept).length > 0) next.cells = kept;
   else delete next.cells;
   files.set(where.fileKey, next);
 }
@@ -210,7 +222,8 @@ export function keepRead(
   const page = keptPage(where, place.version);
   const zoom = keptZoom(where, place.version);
   const played = keptPlayed(where, place.version);
-  const cells = keptCells(where, place.version);
+  const old = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
+  const cells = old?.version === place.version ? old.cells : undefined;
   keepPlace(where, {
     ...place,
     ...(page ? { page } : {}),

@@ -72,6 +72,7 @@ import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./R
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells, KeptRange } from "./cells-quote.ts";
+import { useQuotes } from "../quotes.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -589,22 +590,27 @@ export function ArtifactReader({
   };
 
   // A table's selected cells are quoted the same way (`AskCells`).
+  // The passages waiting in the task's message field, in the session it reads now, so a table's
+  // cells say they are quoted only while their passage is there.
+  const held = useQuotes({
+    ...place,
+    sessionId: bridge.getState().transcripts[taskKey]?.sessionId || undefined,
+  });
   const cells = useMemo(
-    () => (askQuote ? { title: file.name, ask: askQuote } : null),
-    [askQuote, file.name],
+    () => (askQuote ? { title: file.name, ask: askQuote, held } : null),
+    [askQuote, file.name, held],
   );
   // And kept with the file's place as they change, for this content (#3864): the file opens again,
-  // or in the whole window, with the same cells selected. Read as a table is drawn, so a table
-  // drawn again (Source, then Preview) finds the cells kept last.
+  // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
+  // drawn, so a table drawn again (Source, then Preview, or another sheet and back) finds them.
   const keptRange = useMemo(
     () =>
       version === null
         ? null
         : {
-            get kept() {
-              return keptCells(zoomWhere, version);
-            },
-            keep: (kept: Parameters<typeof keepCells>[2]) => keepCells(zoomWhere, version, kept),
+            kept: (sheet: string | null) => keptCells(zoomWhere, version, sheet),
+            keep: (sheet: string | null, kept: Parameters<typeof keepCells>[3]) =>
+              keepCells(zoomWhere, version, sheet, kept),
           },
     [version, zoomWhere],
   );

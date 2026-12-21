@@ -126,17 +126,17 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-sorted-${theme}-${size.name}.png`);
       });
 
-      test("#3864: the Library's search says it matches file names, not the text inside", async ({
+      test("#3864: the Library's search says it matches file names and folders, not the text inside", async ({
         page,
       }) => {
         await open(page, theme);
         await page.getByRole("button", { name: "Show work panel" }).first().click();
         await page.getByRole("tab", { name: "Library" }).click();
-        const search = page.getByRole("searchbox", { name: "Search file names" });
-        await expect(search).toHaveAttribute("placeholder", "Search file names");
+        const search = page.getByRole("searchbox", { name: "Search file names and folders" });
+        await expect(search).toHaveAttribute("placeholder", "Search file names and folders");
         await search.fill("ridge top");
         await expect(page.getByTestId("library-no-match")).toContainText(
-          "No matching filesSearch matches file names, not the text inside files.",
+          "No matching filesSearch matches file names and folders, not the text inside files.",
         );
         await settle(page);
         await picture(page, `ask-file-search-${theme}-${size.name}.png`);
@@ -165,3 +165,68 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-gone-${theme}-${size.name}.png`);
       });
     });
+
+test.describe("asking about a file, its rules", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#3864: Quoted shows only while the quote waits in the message field; removed, the cells can be quoted again", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await show(page);
+    await cell(page, 3, 1).click();
+    await reader(page).getByTestId("ask-about-cells").click();
+    await expect(chips(page)).toHaveCount(1);
+    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+    await chips(page).first().getByRole("button").click();
+    await expect(chips(page)).toHaveCount(0);
+    await expect(reader(page).getByTestId("cells-quoted")).toHaveCount(0);
+    await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
+    await expect.poll(() => places(page)).toEqual(["3:1"]);
+    // The same cell, by the key: quoted again.
+    await cell(page, 3, 1).focus();
+    await page.keyboard.press("ControlOrMeta+l");
+    await expect(chips(page)).toHaveCount(1);
+    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  });
+
+  test("#3864: a quote on a workbook's second sheet keeps its cells there, through closing and opening the file", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    const book = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("trail-budget.xlsx", { exact: true }) })
+      .locator(".bot-file-open");
+    const sheet = (name: string) => reader(page).getByRole("tab", { name, exact: true });
+    await book.click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    await sheet("Hours").click();
+    await cell(page, 0, 1).click();
+    await reader(page).getByTestId("ask-about-cells").click();
+    await expect(chips(page)).toContainText("sheet Hours");
+    const words = await cell(page, 0, 1).innerText();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await expect(reader(page)).toHaveCount(0);
+    await book.click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    await sheet("Hours").click();
+    await expect.poll(() => places(page)).toEqual(["0:1"]);
+    await expect(cell(page, 0, 1)).toHaveText(words);
+    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  });
+
+  test("#3864: the Library's search matches a folder in a file's path, as its words say", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files&files=loaded`, "dark");
+    const library = page.locator("#work-tabpanel-files");
+    const search = library.getByRole("searchbox", { name: "Search file names and folders" });
+    await search.fill("notes/");
+    await expect(library.locator(".file-row", { hasText: "media-box.md" }).first()).toBeVisible();
+    await search.fill("ridge top");
+    await expect(library.getByTestId("library-no-match")).toContainText(
+      "Search matches file names and folders, not the text inside files.",
+    );
+  });
+});
