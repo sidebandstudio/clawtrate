@@ -1000,8 +1000,7 @@ function RoutineDetail({
               {lines}
             </VStack>
           );
-          // On the engine a run that failed before its message went says why behind Get help, as
-          // the Mac's does: about the routine's bot, since the run has no turn to ask about.
+          // Any failed run on the engine offers Get help, about the routine's bot: the subject has no turn.
           return engine && each.status === "error" ? (
             <Fragment key={key}>
               {row}
