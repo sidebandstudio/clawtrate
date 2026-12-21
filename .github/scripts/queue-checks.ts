@@ -1,5 +1,5 @@
-// Native jobs do the same work in the merge queue and on main. Only a first
-// push run can reuse them. A rerun always gives the maintainer a fresh build.
+// Only the first push run can reuse a complete job from the merge queue.
+// A rerun always gives the maintainer a fresh build and tests.
 import { execFileSync } from "node:child_process";
 
 const REPO = "sidebandstudio/clawtrate";
@@ -8,16 +8,22 @@ export const NATIVE_JOBS = {
   windows: ["windows", "windows-package"],
   engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
 } as const;
-type Native = keyof typeof NATIVE_JOBS;
+const shards = (id: string, length: number) => Array.from({ length }, (_, i) => `${id} (${i + 1})`);
+export const QUEUE_JOBS = {
+  ...NATIVE_JOBS,
+  test: shards("test", 8),
+  "e2e-engine": shards("e2e-engine", 6),
+};
+type QueueJob = keyof typeof QUEUE_JOBS;
 const SHA = /^[0-9a-f]{40}$/;
 
 const checkout = () =>
   execFileSync("git", ["show", "-s", "--format=%H %P", "HEAD"], { encoding: "utf8" }).trim();
 
 /** A link to the successful queue run, or no evidence. Never use a PR run or a branch tip. */
-export async function nativeQueueRun(
+export async function passedQueueRun(
   env: NodeJS.ProcessEnv,
-  wanted: readonly Native[],
+  wanted: readonly QueueJob[],
   request = fetch,
   revision = checkout,
 ): Promise<string | undefined> {
@@ -76,7 +82,7 @@ export async function nativeQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
-    const names = ["changes", "check", ...wanted.flatMap((key) => [...NATIVE_JOBS[key]])];
+    const names = ["changes", "check", ...wanted.flatMap((key) => [...QUEUE_JOBS[key]])];
     for (const name of names) {
       const matches = jobs.filter((job) => job.name === name);
       if (matches.length !== 1) return;
@@ -89,6 +95,26 @@ export async function nativeQueueRun(
         job.conclusion !== "success"
       )
         return;
+      // The job can pass even if a step was skipped. Verify the command on
+      // every shard, including the total in the unit runner's arguments.
+      const unit = QUEUE_JOBS.test.indexOf(name);
+      const step =
+        unit >= 0
+          ? `Run pnpm test --shard=${unit + 1}/${QUEUE_JOBS.test.length}`
+          : QUEUE_JOBS["e2e-engine"].includes(name)
+            ? "Run pnpm e2e:engine"
+            : undefined;
+      if (step) {
+        const { steps } = job;
+        if (!Array.isArray(steps)) return;
+        const found = steps.filter((s) => s.name === step);
+        if (
+          found.length !== 1 ||
+          found[0].status !== "completed" ||
+          found[0].conclusion !== "success"
+        )
+          return;
+      }
     }
     return `https://github.com/${REPO}/actions/runs/${run.id}`;
   } catch {

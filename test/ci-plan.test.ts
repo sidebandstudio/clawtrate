@@ -29,7 +29,7 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
-import { NATIVE_JOBS } from "../.github/scripts/queue-checks.ts";
+import { NATIVE_JOBS, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
@@ -725,6 +725,21 @@ describe("ci.yml", () => {
         );
       }
       expect(actual).toEqual(names);
+    }
+  });
+
+  it("#2761: full unit and engine matrices do the same work on the queue and main", () => {
+    // The matrix expressions and commands are checked against ci.yml below.
+    const units = unitJobs({ event: "push", files: ["package.json"] });
+    expect(units.paths).toEqual([]);
+    expect(QUEUE_JOBS.test).toEqual(units.shards.map((n) => `test (${n})`));
+    expect(QUEUE_JOBS["e2e-engine"]).toEqual([1, 2, 3, 4, 5, 6].map((n) => `e2e-engine (${n})`));
+    for (const id of ["test", "e2e-engine"]) {
+      const job = workflow.jobs[id]!;
+      expect(job.name).toBeUndefined();
+      expect(JSON.stringify(job), id).not.toMatch(
+        /\bgithub\.(?!com\b)|GITHUB_(?:EVENT|REF|HEAD_REF|BASE_REF)/i,
+      );
     }
   });
 
