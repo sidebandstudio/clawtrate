@@ -342,6 +342,8 @@ function PendingQuestion({
   // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
   // to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
+    // A key an input method takes (ending or cancelling a composition) is its own, not the card's.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -459,6 +461,8 @@ function PendingQuestion({
                     if (
                       instant &&
                       event.key === "Enter" &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229 &&
                       !event.shiftKey &&
                       !event.metaKey &&
                       !event.ctrlKey &&
