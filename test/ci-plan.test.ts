@@ -2,6 +2,7 @@
 // `check` that holds each job's result to it. A job is skipped only where what it runs is shown
 // not to reach the changed files: the walks below hold the plan's lists to what the screenshot
 // fixture, the engine's suite and the Windows job import.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -1334,6 +1335,50 @@ describe("ci.yml", () => {
     for (const job of ["typecheck", "test"]) {
       expect(installs(job), job).toEqual(["pnpm install --frozen-lockfile"]);
     }
+  });
+
+  it("#2761: both browser suites share a versioned headless shell and check its libraries on cache hits", () => {
+    const key =
+      "playwright-shell-ubuntu24-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}";
+    for (const job of ["e2e-engine", "visual-linux"]) {
+      const steps = workflow.jobs[job]!.steps;
+      const index = steps.findIndex((step) => step.run?.includes("install-browser.sh"));
+      expect(steps[index - 1], job).toMatchObject({
+        id: "playwright-cache",
+        with: { path: "~/.cache/ms-playwright", key },
+      });
+      expect(steps[index], job).toEqual({
+        run: 'bash .github/scripts/install-browser.sh "${{ steps.playwright-cache.outputs.cache-hit }}"',
+      });
+    }
+    // No real package manager or system changes. A cache hit still needs the runner's libraries.
+    const setup = (hit: string, libraries: string) =>
+      execFileSync(
+        "bash",
+        [
+          "-c",
+          `
+        PATH=
+        find() { echo chrome-headless-shell; }
+        ldd() { echo "$LIBRARIES"; }
+        pnpm() { echo "$*"; }
+        sudo() { while read -r line; do :; done; }
+        timeout() { shift 2; "$@"; }
+        node() { echo launch; }
+        source .github/scripts/install-browser.sh "$HIT"
+      `,
+        ],
+        {
+          cwd: ROOT,
+          env: { PATH: process.env.PATH, HOME: ".", HIT: hit, LIBRARIES: libraries },
+          encoding: "utf8",
+        },
+      );
+    expect(setup("", "ok")).toBe("exec playwright install --only-shell chromium\n");
+    expect(setup("true", "ok")).toBe("");
+    expect(setup("true", "libnss3.so => not found")).toBe(
+      "exec playwright install-deps chromium\nlaunch\n",
+    );
   });
 
   it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
