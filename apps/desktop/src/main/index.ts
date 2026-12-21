@@ -942,6 +942,8 @@ async function startInterface(): Promise<void> {
     arch: process.arch,
     downloadDir: join(userDir, "updates"),
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
+    // The Windows installer waits for the app to quit before it updates it.
+    ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);

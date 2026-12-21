@@ -177,11 +177,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(updates).toMatchObject({
     install: {
       kind: "unavailable-in-this-build",
-      reason: !signed
-        ? "build-not-signed"
-        : WINDOWS
+      // An unsigned Windows build installs what its signed feed names; a signed one waits on #308.
+      reason: WINDOWS
+        ? signed
           ? "windows-install-pending-trial"
-          : "no-verified-download",
+          : "no-verified-download"
+        : signed
+          ? "no-verified-download"
+          : "build-not-signed",
     },
     lastAttempt: null,
   });
