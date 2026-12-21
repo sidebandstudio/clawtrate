@@ -131,7 +131,8 @@ for (const size of [DESKTOP, PHONE])
       test("F-523: on Windows the first launch keeps the title row, empty, for the caption buttons", async ({
         page,
       }) => {
-        await openFixture(page, onWindows("scene=connect"), theme);
+        // Before its engine answers, the app shows the connection screen under the row.
+        await openFixture(page, onWindows("scene=connecting&engine=on"), theme);
         await expect(bar(page)).toBeVisible();
         await expect(bar(page).getByRole("button")).toHaveCount(0);
         // The row drags the window in place of the welcome screen's own band.
@@ -248,9 +249,9 @@ test.describe("Windows window menu", () => {
   test("#312: where the title row shows no brand, F10 and Alt open the window's menu at its foot", async ({
     page,
   }) => {
-    // The welcome screen's row has no brand. The window opens the menu at the row's start, as it
-    // does before the page has started.
-    await openFixture(page, onWindows("scene=connect"));
+    // The connection screen's row has no brand. The window opens the menu at the row's start, as
+    // it does before the page has started.
+    await openFixture(page, onWindows("scene=connecting&engine=on"));
     await expect(page.locator(".window-menu")).toHaveCount(0);
     await page.keyboard.press("F10");
     await page.keyboard.press("Alt");
@@ -265,6 +266,7 @@ test.describe("Windows window menu", () => {
     const zoom = 1.5;
     await page.setViewportSize({ width: 900 / zoom, height: 600 / zoom });
     await openFixture(page, onWindows(CHAT, zoom));
+    await showList(page);
     await expect(bar(page).locator(":scope > :visible")).toHaveCount(0);
     const rail = page.locator(".rail-top > .brand");
     await expect(rail).toBeVisible();
@@ -305,7 +307,7 @@ const OVERLAYS: [string, string, (page: Page) => Promise<void>][] = [
   ],
   [
     "Settings on the first launch",
-    "scene=connect",
+    "scene=connecting&engine=on",
     async (page) => {
       await page.keyboard.press("Control+,");
       await expect(settingsPage(page).first()).toBeVisible();

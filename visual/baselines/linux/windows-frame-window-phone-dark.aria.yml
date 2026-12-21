@@ -1,8 +1,7 @@
-- banner:
-  - button "Menu"
+- banner
 - status: "Restart to Update: Clawtrate 0.2.0-beta.20261116.1"
 - navigation "Bots":
-  - text: Clawtrate Beta
+  - button "Clawtrate Beta"
   - 'button "Restart to Update: Clawtrate 0.2.0-beta.20261116.1"'
   - button "Search"
   - list:

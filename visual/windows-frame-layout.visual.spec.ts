@@ -192,9 +192,9 @@ test("#312: the minimized Windows theme draft can reopen after machine setup clo
 
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await expect(settings.getByRole("button", { name: /^Machines/ }).first()).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^Computers/ }).first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
