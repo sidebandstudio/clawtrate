@@ -19,7 +19,6 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   askBecame,
   askLabel,
-  asksListed,
   askTaken,
   attemptAfter,
   attemptDone,
@@ -36,13 +35,15 @@ import {
   firstRequestAsk,
   heldAskFor,
   keptAttempt,
+  madeBotNow,
+  type Listing,
+  type MadeBot,
   listedSince,
   placeOnce,
   requestLine,
   unconfirmedWords,
   unsentDraft,
   type CreateChoices,
-  type HeldAsk,
 } from "../src/bots/first-request.ts";
 import type { SetupAsk } from "../src/bots/setup-ask.ts";
 import { remember } from "../src/bots/memory.ts";
@@ -392,11 +393,12 @@ describe("New bot's first request", () => {
     attemptDone(ON);
     attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
     const html = draw("Plan my week.", true);
-    expect(text(html)).toContain(unconfirmedWords("Juniper"));
+    // Shown as its press sent it, Ada, whatever the first setup draft found says.
+    expect(text(html)).toContain(unconfirmedWords("Ada"));
     expect(html).toContain('data-testid="create-unconfirmed"');
     expect(text(html)).not.toContain("Check the bot list before trying again");
     // The name, the job and the subscription stay as sent; the request can still change.
-    expect(/<input[^>]*value="Juniper"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
+    expect(/<input[^>]*value="Ada"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     expect(/<textarea[^>]*id="b-job"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     for (const [radio] of html.matchAll(/<button[^>]*role="radio"[^>]*>/g))
       expect(radio).toMatch(/disabled=""|aria-disabled="true"/);
@@ -543,16 +545,51 @@ describe("New bot's first request", () => {
     );
   });
 
-  it("#3734: a Create answered once the dialog stands on another engine stays with its own, held, under its id", () => {
+  it("#3734: a Create answered once the dialog stands on another engine stays with its own, held, under its id, with the bot its answer named", () => {
     const going = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
-    const held = attemptHeld(going);
-    expect(held).toEqual({ ...going, unconfirmed: true });
+    const bot: MadeBot = { on: ON, botId: "ada", made: 5 };
+    const held = attemptHeld(going, bot);
+    expect(held).toEqual({ ...going, unconfirmed: true, bot });
     expect(keptAttempt(ON)).toEqual(held);
     expect(keptAttempt("another")).toBeNull();
-    // Back on its engine, the next try goes under the same id, with what its press chose and sent.
+    // Back on its engine, the next try goes under the same id, with what its press chose and sent,
+    // and the same bot.
     const again = attemptFor(held, held.request, ["otto", "ada"], ON, { ...CHOSE, name: "Other" });
-    expect(again).toMatchObject({ id: going.id, request: "Plan my week.", choices: CHOSE });
+    expect(again).toMatchObject({ id: going.id, request: "Plan my week.", choices: CHOSE, bot });
     attemptDone(ON);
+  });
+});
+
+describe("A held Create's bot and a kept ask's bot: one bot on one engine", () => {
+  const bot: MadeBot = { on: ON, botId: "ada", made: 5 };
+  const listing = (
+    bots: Listing["bots"],
+    gatewayId: string | null = ON,
+    read: string | null = gatewayId,
+  ): Listing => ({
+    connection: { gatewayId },
+    bots,
+    discovery: { botsRead: read === null ? null : { ...READ, gatewayId: read } },
+  });
+
+  it("#3734: only the bot listed on its engine as it was made is here", () => {
+    expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }]))).toBe("here");
+    // Removed, or made again under its id.
+    expect(madeBotNow(bot, listing([]))).toBe("other");
+    expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 9 }]))).toBe("other");
+    expect(madeBotNow(bot, listing([{ id: "ada" }]))).toBe("other");
+    // On another engine, or with another engine's list still shown: nothing is known of it.
+    expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }], "another"))).toBe("unknown");
+    expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }], ON, "another"))).toBe("unknown");
+    // With no list read, the connection's engine is the list's.
+    expect(madeBotNow(bot, listing([{ id: "ada", createdAt: 5 }], ON, null))).toBe("here");
+  });
+
+  it("#3734: where a gateway keeps no record of when it made a bot, its id alone is matched", () => {
+    const unrecorded: MadeBot = { ...bot, made: undefined };
+    expect(madeBotNow(unrecorded, listing([{ id: "ada" }]))).toBe("here");
+    expect(madeBotNow(unrecorded, listing([{ id: "ada", createdAt: 9 }]))).toBe("here");
+    expect(madeBotNow(unrecorded, listing([]))).toBe("other");
   });
 });
 
@@ -571,75 +608,71 @@ describe("Refused first requests, kept per engine and bot", () => {
     stamp: STAMP,
     state: "unasked",
   });
+  const madeOn = (on: string, botId: string, made = 5): MadeBot => ({ on, botId, made });
+  const here = (on: string, ...bots: { id: string; createdAt?: number }[]): Listing => ({
+    connection: { gatewayId: on },
+    bots,
+    discovery: { botsRead: { ...READ, gatewayId: on } },
+  });
+  const listed = here(ON, { id: "ada", createdAt: 5 }, { id: "otto", createdAt: 5 });
 
   it("#3734: another bot made, with or without a request, never clears a request not sent yet", () => {
     const ada = request("ada", "Refused.");
-    let held = askTaken([], ada, ON);
-    held = askTaken(held, null, ON);
-    expect(heldAskFor(held, ON, "ada")).toBe(ada);
+    let held = askTaken([], ada, madeOn(ON, "ada"));
+    held = askTaken(held, null, madeOn(ON, "otto"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
     const otto = request("otto");
-    held = askTaken(held, otto, ON);
-    expect(heldAskFor(held, ON, "ada")).toBe(ada);
-    expect(heldAskFor(held, ON, "otto")).toBe(otto);
+    held = askTaken(held, otto, madeOn(ON, "otto"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    expect(heldAskFor(held, listed, "otto")?.ask).toBe(otto);
     // Only on its own engine.
-    expect(heldAskFor(held, "another", "ada")).toBeNull();
+    expect(heldAskFor(held, here("another", { id: "ada", createdAt: 5 }), "ada")).toBeNull();
   });
 
   it("#3734: an ask for the same bot on the same engine takes its place, and another engine's stays", () => {
     const there = request("ada", "Refused there.");
-    const here = request("ada", "Refused here.");
-    let held = askTaken([], there, "another");
-    held = askTaken(held, here, ON);
+    const ask = request("ada", "Refused here.");
+    let held = askTaken([], there, madeOn("another", "ada"));
+    held = askTaken(held, ask, madeOn(ON, "ada"));
     const newer = request("ada");
-    held = askTaken(held, newer, ON);
-    expect(held.map((each) => [each.on, each.ask])).toEqual([
+    held = askTaken(held, newer, madeOn(ON, "ada"));
+    expect(held.map((each) => [each.bot.on, each.ask])).toEqual([
       ["another", there],
       [ON, newer],
     ]);
   });
 
   it("#3734: an ask to set up gives way to the next ask, as the one ask held always did", () => {
-    let held = askTaken([], setUp("ada"), ON);
-    held = askTaken(held, null, ON);
-    expect(heldAskFor(held, ON, "ada")).toBeNull();
-    held = askTaken(askTaken([], setUp("ada"), ON), request("otto"), ON);
-    expect(heldAskFor(held, ON, "ada")).toBeNull();
+    let held = askTaken([], setUp("ada"), madeOn(ON, "ada"));
+    held = askTaken(held, null, madeOn(ON, "otto"));
+    expect(heldAskFor(held, listed, "ada")).toBeNull();
+    held = askTaken(
+      askTaken([], setUp("ada"), madeOn(ON, "ada")),
+      request("otto"),
+      madeOn(ON, "otto"),
+    );
+    expect(heldAskFor(held, listed, "ada")).toBeNull();
   });
 
   it("#3734: a request goes once it is sent, and a refusal is kept in its place", () => {
     const ada = request("ada");
     const otto = request("otto", "Refused.");
-    const held = askTaken(askTaken([], otto, ON), ada, ON);
+    const held = askTaken(askTaken([], otto, madeOn(ON, "otto")), ada, madeOn(ON, "ada"));
     const sending: SetupAsk = { ...ada, state: "sending" };
     const going = askBecame(held, ada, sending);
-    expect(heldAskFor(going, ON, "ada")).toBe(sending);
+    expect(heldAskFor(going, listed, "ada")?.ask).toBe(sending);
     const refused: SetupAsk = { ...ada, state: "unasked", refused: "No." };
-    expect(heldAskFor(askBecame(going, sending, refused), ON, "ada")).toBe(refused);
+    expect(heldAskFor(askBecame(going, sending, refused), listed, "ada")?.ask).toBe(refused);
     const sent = askBecame(going, sending, null);
-    expect(heldAskFor(sent, ON, "ada")).toBeNull();
-    expect(heldAskFor(sent, ON, "otto")).toBe(otto);
+    expect(heldAskFor(sent, listed, "ada")).toBeNull();
+    expect(heldAskFor(sent, listed, "otto")?.ask).toBe(otto);
   });
 
-  it("#3734: a request goes with its bot once the engine no longer lists it as it was made", () => {
+  it("#3734: a request is never offered to a bot made again under its id, or once its bot is removed", () => {
     const ada = request("ada", "Refused.");
-    const there = request("ada", "Refused there.");
-    const held: HeldAsk[] = [
-      { ask: ada, on: ON },
-      { ask: there, on: "another" },
-    ];
-    // Not listed yet, as right after Create: kept.
-    expect(asksListed(held, ON, [])).toBe(held);
-    const listed = asksListed(held, ON, [{ id: "ada", createdAt: 5 }]);
-    expect(listed).toEqual([
-      { ask: ada, on: ON, listed: { made: 5 } },
-      { ask: there, on: "another" },
-    ]);
-    // Read again with nothing changed: the same.
-    expect(asksListed(listed, ON, [{ id: "ada", createdAt: 5 }])).toBe(listed);
-    // Removed, or made again under the same id: let go. Another engine's stays.
-    expect(asksListed(listed, ON, [])).toEqual([{ ask: there, on: "another" }]);
-    expect(asksListed(listed, ON, [{ id: "ada", createdAt: 9 }])).toEqual([
-      { ask: there, on: "another" },
-    ]);
+    const held = askTaken([], ada, madeOn(ON, "ada", 5));
+    expect(heldAskFor(held, here(ON, { id: "ada", createdAt: 5 }), "ada")?.ask).toBe(ada);
+    expect(heldAskFor(held, here(ON, { id: "ada", createdAt: 9 }), "ada")).toBeNull();
+    expect(heldAskFor(held, here(ON), "ada")).toBeNull();
   });
 });

@@ -12,6 +12,9 @@ import {
   MAX_MESSAGE_CHARS,
   randomId,
   type AccountsState,
+  type Bot,
+  type ConnectionState,
+  type DiscoveryState,
   type GatewayStamp,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -127,6 +130,8 @@ export type CreateAttempt = {
   on: string;
   /** What its press chose to create: once its answer was lost, every try sends these. */
   choices: CreateChoices;
+  /** The bot its answer named, once one came where the dialog couldn't finish it. */
+  bot?: MadeBot;
 };
 
 const KEPT = "new-bot-create";
@@ -162,6 +167,7 @@ export function attemptFor(
     listed,
     on,
     choices: own?.unconfirmed ? own.choices : choices,
+    ...(own?.unconfirmed && own.bot ? { bot: own.bot } : {}),
   };
   remember(keptAt(first, on), attempt);
   return attempt;
@@ -223,8 +229,8 @@ export const attemptDone = (on: string, first = false) => remember(keptAt(first,
  * as one whose answer was lost, so the dialog sends it again under the same id once that engine is
  * current, and finishes it there as the press would have.
  */
-export function attemptHeld(attempt: CreateAttempt, first = false): CreateAttempt {
-  const held = { ...attempt, unconfirmed: true };
+export function attemptHeld(attempt: CreateAttempt, bot: MadeBot, first = false): CreateAttempt {
+  const held = { ...attempt, unconfirmed: true, bot };
   remember(keptAt(first, attempt.on), held);
   return held;
 }
@@ -274,62 +280,69 @@ export function firstRequestAsk(
 }
 
 /**
- * An ask the shell holds for a bot's main conversation: the engine it was made on (`on`) and, once
- * that engine has listed its bot, when that bot was made (`listed`).
+ * A bot as its engine made it (#3734): that engine (`on`), the bot's id, and when the engine made
+ * it (`made`). A held Create's bot and a kept ask's bot are this one only.
  */
-export type HeldAsk = { ask: SetupAsk; on: string | null; listed?: { made: number | undefined } };
+export type MadeBot = { on: string | null; botId: string; made: number | undefined };
+
+/** What the window holds that says which bots there are, and on which engine. */
+export type Listing = {
+  connection: Pick<ConnectionState, "gatewayId">;
+  bots: readonly Pick<Bot, "id" | "createdAt">[];
+  discovery: Pick<DiscoveryState, "botsRead">;
+};
+
+/**
+ * Where `bot` stands in the window now: the one check a held Create and a kept ask go through
+ * before either is offered or sent (#3734). `here`: the window is on its engine, with that
+ * engine's list, which lists it as it was made. `other`: that list has no such bot: it was
+ * removed, or another was made under its id. `unknown`: the window isn't on its engine's list.
+ * Only `here` is ever sent to. Where a gateway keeps no record of when it made a bot (`made`
+ * unknown), its id alone is matched.
+ */
+export function madeBotNow(bot: MadeBot, now: Listing): "here" | "other" | "unknown" {
+  const read = now.discovery.botsRead?.gatewayId ?? now.connection.gatewayId;
+  if (bot.on !== now.connection.gatewayId || read !== bot.on) return "unknown";
+  return now.bots.some(
+    (each) => each.id === bot.botId && (bot.made === undefined || each.createdAt === bot.made),
+  )
+    ? "here"
+    : "other";
+}
+
+/** The bot `botId` as the window lists it now, on its engine: what an ask taken now is for. */
+export const madeBotOf = (botId: string, on: string | null, now: Listing): MadeBot => ({
+  on,
+  botId,
+  made: now.bots.find((each) => each.id === botId)?.createdAt,
+});
+
+/** An ask the shell holds for a bot's main conversation, with the bot it is for. */
+export type HeldAsk = { ask: SetupAsk; bot: MadeBot };
 
 /**
  * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made
  * with nothing to send): `ask` in place of that bot's own on that engine. A first request that
- * wasn't sent yet stays, for its engine and bot, until it goes or its bot is removed: another bot
- * never clears it. Any other ask gives way, as the one ask held always did.
+ * wasn't sent yet stays, for its engine and bot, until it goes: another bot never clears it. Any
+ * other ask gives way, as the one ask held always did.
  */
-export function askTaken(
-  held: readonly HeldAsk[],
-  ask: SetupAsk | null,
-  on: string | null,
-): HeldAsk[] {
+export function askTaken(held: readonly HeldAsk[], ask: SetupAsk | null, bot: MadeBot): HeldAsk[] {
   const kept = held.filter(
-    (each) => each.ask.request === true && !(ask && each.on === on && each.ask.botId === ask.botId),
+    (each) =>
+      each.ask.request === true && !(ask && each.bot.on === bot.on && each.bot.botId === bot.botId),
   );
-  return ask ? [...kept, { ask, on }] : kept;
+  return ask ? [...kept, { ask, bot }] : kept;
 }
 
-/** The ask held for this bot on this engine, if any. */
-export const heldAskFor = (held: readonly HeldAsk[], on: string | null, botId: string) =>
-  held.find((each) => each.on === on && each.ask.botId === botId)?.ask ?? null;
+/**
+ * The ask held for `botId` that the window may offer now: only while its bot is `here`
+ * (`madeBotNow`). One for a bot removed, or made again under its id, is never offered.
+ */
+export const heldAskFor = (held: readonly HeldAsk[], now: Listing, botId: string) =>
+  held.find((each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here") ?? null;
 
 /** What is held once the ask `was` became `now`: let go once sent (null). */
 export const askBecame = (held: readonly HeldAsk[], was: SetupAsk, now: SetupAsk | null) =>
   now === null
     ? held.filter((each) => each.ask !== was)
     : held.map((each) => (each.ask === was ? { ...each, ask: now } : each));
-
-/**
- * What is held against the whole list of bots the engine `on` reads (a list cut at its bound says
- * nothing of a bot past it): an ask notes its bot's making the first time the bot is listed, and
- * is let go once no bot is listed as it was made, so a bot made again under the same id is never
- * offered the removed one's. The same array when nothing changes.
- */
-export function asksListed(
-  held: readonly HeldAsk[],
-  on: string,
-  bots: readonly { id: string; createdAt?: number }[],
-): readonly HeldAsk[] {
-  let changed = false;
-  const next: HeldAsk[] = [];
-  for (const each of held) {
-    if (each.on !== on) {
-      next.push(each);
-      continue;
-    }
-    const bot = bots.find((one) => one.id === each.ask.botId);
-    if (!each.listed) {
-      if (bot) changed = true;
-      next.push(bot ? { ...each, listed: { made: bot.createdAt } } : each);
-    } else if (bot && bot.createdAt === each.listed.made) next.push(each);
-    else changed = true;
-  }
-  return changed ? next : held;
-}

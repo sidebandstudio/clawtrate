@@ -41,6 +41,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
+    // With its id, which bot this is: one made again under the same id is another (#3734).
+    createdAt: bot.createdAt,
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),

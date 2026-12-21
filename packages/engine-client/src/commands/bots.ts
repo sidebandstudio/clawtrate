@@ -202,7 +202,8 @@ export const BOT_COMMANDS = {
     await made(client, botId).catch((error: Error) => {
       throw Object.assign(error, { made: ids });
     });
-    return { botId, missing: [] };
+    const createdAt = client.bot(botId)?.createdAt;
+    return { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) };
   },
   /** Held to `seen`, the name the field opened on; a second Enter sends the name it was shown. */
   async renameBot(command, { client }) {

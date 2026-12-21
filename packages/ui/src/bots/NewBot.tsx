@@ -59,8 +59,10 @@ import {
   attemptFor,
   attemptHeld,
   attemptOn,
+  madeBotNow,
   choicesUsable,
   choiceGoneWords,
+  type CreateAttempt,
   type CreateChoices,
   CREATE,
   askLabel,
@@ -178,7 +180,13 @@ export function NewBot({
    * `setup`: the first message for a bot made here, to send in its main conversation, or say isn't
    * sent. `unsent`: words typed in the request that no press sent, to wait in its message field.
    */
-  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk, unsent?: UnsentDraft) => void;
+  onCreated: (
+    botId: string,
+    taskKey?: string,
+    setup?: SetupAsk,
+    unsent?: UnsentDraft,
+    made?: number,
+  ) => void;
   /** Whether this person may set the engine's agents up: Set up where no account is. */
   canSetUp?: boolean;
 }) {
@@ -216,12 +224,10 @@ export function NewBot({
   );
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // The Create from its first press until its answer is known (#3734), New bot's or first
-  // setup's. One found on opening, for the engine it opens on, may have made its bot while the
-  // dialog was closed: it is tried again as it was sent. Another engine's is never tried here.
-  const [attempt, setAttempt] = useState(() => {
-    const kept = keptAttempt(connection.engine ? connection.gatewayId : null, first);
-    return kept && { ...kept, unconfirmed: true };
-  });
+  // setup's. One kept for the engine the dialog opens on may have made its bot while the dialog
+  // was closed: it is loaded below, with what its press chose, and tried again as it was sent,
+  // whatever New bot did on another engine since. Another engine's is never tried here.
+  const [attempt, setAttempt] = useState<CreateAttempt | null>(null);
   // This opening of the dialog: whether it still stands, the connection it was opened on, the
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -275,8 +281,9 @@ export function NewBot({
   const [madeFirst, setMadeFirst] = useState<{ botId: string; name: string } | null>(null);
   // The first bot's ask to set up, held while its starters are made: sent once it opens.
   const madeSetup = useRef<SetupAsk | undefined>(undefined);
-  // With it, the words in the request that no press sent (#3734).
+  // With it, the words in the request that no press sent (#3734), and when the engine made the bot.
   const madeUnsent = useRef<UnsentDraft | undefined>(undefined);
+  const madeAt = useRef<number | undefined>(undefined);
   const [starterRows, setStarterRows] = useState<Partial<Record<StarterBotId, StarterRow>>>({});
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
@@ -459,9 +466,9 @@ export function NewBot({
   const ready =
     accountsReady(state) && connection.gatewayId === openedOn && connection.target === target;
   const showAccounts = noHomes || (readAccounts && ready);
-  // A Create kept for the engine the dialog stands on now, after it opened on another or came back
-  // to this one after a close (#3734): that engine's, held as it was sent, with what its press chose
-  // shown again before a switch can clear the plan. Another engine's is never loaded here.
+  // A Create kept for the engine the dialog stands on now, as it opens or after it opened on another
+  // (#3734): that engine's, held as it was sent, with what its press chose shown again before a
+  // switch can clear the plan. Another engine's is never loaded here.
   let standing = attempt;
   if (opening.connection.engine && openedOn !== null && attempt?.on !== openedOn) {
     const kept = keptAttempt(openedOn, first);
@@ -657,7 +664,7 @@ export function NewBot({
     const choices = heldChoices ?? pressed;
     if (!choices) return;
     if (heldChoices ? !heldUsable : !(first || listedChoice)) return;
-    if (!first && !jobGiven(sent.job)) return;
+    if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
     if (pending.current || !canSubmitHere || !admin) return;
     pending.current = true;
@@ -726,6 +733,18 @@ export function NewBot({
             choices,
             first,
           );
+    // A Create whose answer named its bot goes again only to that bot, as its engine made it
+    // (`madeBotNow`): one removed, or made again under its id, ends it, and nothing is sent.
+    if (tried?.bot) {
+      const now = madeBotNow(tried.bot, bridge.getState());
+      if (now !== "here") {
+        if (now === "other") {
+          attemptDone(tried.on, first);
+          if (open.current) setAttempt(null);
+        } else setAttempt(tried);
+        return null;
+      }
+    }
     if (tried) setAttempt(tried);
     try {
       if (homeId) {
@@ -758,10 +777,18 @@ export function NewBot({
       const { botId } = made;
       if (tried) {
         // Answered once the dialog stood on another engine: the Create stays with its own, held,
-        // and goes again there under the same id, to finish as the press would have.
+        // with the bot its answer named, and goes again there under the same id, to finish as the
+        // press would have, only while that bot is listed as it was made.
         if (!matchesOpening(bridge.getState().connection)) {
-          const kept = attemptHeld(tried, first);
+          const bot = { on: tried.on, botId, made: made.createdAt };
+          const kept = attemptHeld(tried, bot, first);
           if (open.current) setAttempt(kept);
+          return null;
+        }
+        // An answer naming another bot than the one held is none of its: nothing is sent.
+        if (tried.bot && tried.bot.botId !== botId) {
+          attemptDone(tried.on, first);
+          if (open.current) setAttempt(null);
           return null;
         }
         // The Create is answered: the next press is a new one, whatever the dialog shows by then.
@@ -782,7 +809,8 @@ export function NewBot({
         tried,
       );
       madeUnsent.current = unsentDraft(botId, sent.request ?? "", draft.request ?? "");
-      if (opens) onCreated(botId, undefined, madeSetup.current, madeUnsent.current);
+      madeAt.current = made.createdAt;
+      if (opens) onCreated(botId, undefined, madeSetup.current, madeUnsent.current, madeAt.current);
       return made;
     } catch (error) {
       // A Create whose answer was lost keeps its id for the next try, and says so above Create.
@@ -867,7 +895,8 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) onCreated(botId, undefined, madeSetup.current, madeUnsent.current);
+    if (allAdded)
+      onCreated(botId, undefined, madeSetup.current, madeUnsent.current, madeAt.current);
     else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
@@ -929,7 +958,13 @@ export function NewBot({
   // request its press sent goes once: never an edit made since, which waits in its message field.
   // Before paint, so the note that it may not have been made never shows beside it.
   // Only on the engine it was sent to, and only while what its press chose can still be sent.
-  const finishing = listedSince(own, bots) && heldUsable && !preparing && canSubmitHere && admin;
+  const finishing =
+    listedSince(own, bots) &&
+    heldUsable &&
+    !preparing &&
+    canSubmitHere &&
+    admin &&
+    (own?.bot === undefined || madeBotNow(own.bot, state) !== "unknown");
   useLayoutEffect(() => {
     if (finishing && own) void create(false, own.request);
     // Once each time it comes due: the try lists the new bot as seen.
@@ -1050,7 +1085,13 @@ export function NewBot({
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
           if (stands())
-            onCreated(madeFirst.botId, undefined, madeSetup.current, madeUnsent.current);
+            onCreated(
+              madeFirst.botId,
+              undefined,
+              madeSetup.current,
+              madeUnsent.current,
+              madeAt.current,
+            );
         }}
         data-testid="create"
       >

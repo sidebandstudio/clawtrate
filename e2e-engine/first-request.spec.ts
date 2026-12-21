@@ -1286,3 +1286,190 @@ test("#3734: a refused first request stays offered to its bot after another bot 
     await engine.remove();
   }
 });
+
+/**
+ * The window's bridge with the first Create's answer, the bot made, held back until `release()`.
+ * `ids`: each Create's name and the id it went under.
+ */
+async function holdFirstAnswer(page: Page) {
+  const ids: { name: string; id: string | undefined }[] = [];
+  let release: (() => void) | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
+    const server = ws.connectToServer();
+    const creates = new Set<string>();
+    ws.onMessage((message) => {
+      const sent = JSON.parse(String(message)) as BridgeClientMessage;
+      if (sent.command.type === "createBot") {
+        creates.add(sent.id);
+        ids.push({ name: sent.command.name, id: sent.command.commandId });
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const answered = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answered.type === "result" && creates.has(answered.id) && release === undefined) {
+        release = () => ws.send(message);
+        return;
+      }
+      ws.send(message);
+    });
+  });
+  return { ids, held: () => release !== undefined, release: () => release!() };
+}
+
+/**
+ * Create and ask on `one` for `name`, its answer held until the window is on `two`, then New bot
+ * closed there: the Create is held for `one`. Returns the bot `one` made.
+ */
+async function answeredOnTheOther(
+  page: Page,
+  one: AccountsEngine,
+  two: AccountsEngine,
+  answers: Awaited<ReturnType<typeof holdFirstAnswer>>,
+  name: string,
+) {
+  const dialog = await toRunsOn(page, name);
+  await request(page).fill(ASKED);
+  await dialog.getByTestId("create").click();
+  const botId = await madeOnClaude(one, name);
+  await expect.poll(answers.held).toBe(true);
+  await one.reconnect(two.address);
+  await expect(listed(page, "Wexford")).toBeVisible();
+  answers.release();
+  await expect(dialog.getByTestId("create")).not.toHaveText("Creating…");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  return botId;
+}
+
+/** The bot `botId` on `engine` removed and another made under its id, out of the window's sight. */
+async function madeAgainUnderItsId(engine: AccountsEngine, botId: string, name: string) {
+  const made = engine.owner.bot(botId)!.createdAt;
+  await engine.owner.command("bot.remove", { botId, stopWork: true });
+  await expect.poll(() => engine.owner.bot(botId)?.status).toBe("removed");
+  await engine.owner.command("bot.purge", { botId });
+  await expect.poll(() => engine.owner.bot(botId)).toBeUndefined();
+  await engine.owner.command("bot.create", {
+    name,
+    agent: "codex",
+    model: "default",
+    job: "Keeps another list.",
+  });
+  await expect.poll(() => engine.owner.bot(botId)?.createdAt).toBeGreaterThan(made);
+}
+
+// The owner keeps one app window as its host moves between two scripted engines.
+test("#3734: a Create held for one engine is its own: a bot made with New bot on another meanwhile leaves it, and back there it finishes", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+    await makeBot(await one.openAsOwner(page), "Ostrel");
+    const botId = await answeredOnTheOther(page, one, two, answers, "Tindall");
+
+    // On the other engine, another bot is made with New bot, with nothing to send.
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+    await page.keyboard.press("ControlOrMeta+n");
+    const dialog = page.getByTestId("new-bot");
+    await dialog.getByRole("button", { name: "Back to the picture" }).click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Ambrin");
+    await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await subscription(page).click();
+    await request(page).fill("");
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await inItsChat(page, "Ambrin");
+    await madeOnClaude(two, "Ambrin");
+
+    // Back on the first engine, New bot finishes the held Create under its id, as it was sent.
+    await one.reconnect();
+    await expect(listed(page, "Ostrel")).toBeVisible();
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+    await page.keyboard.press("ControlOrMeta+n");
+    await inItsChat(page, "Tindall");
+    await expect(dialog).toHaveCount(0);
+    await chatHolds(page, one, botId, ASKED, "Send a message to start");
+    const tindall = answers.ids.filter((each) => each.name === "Tindall").map((each) => each.id);
+    expect(tindall).toHaveLength(2);
+    expect(tindall[1]).toBe(tindall[0]);
+    expect(answers.ids.map((each) => each.name)).toEqual(["Tindall", "Ambrin", "Tindall"]);
+    expect(two.turns).toHaveLength(0);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
+
+test("#3734: a refused first request is never offered to a bot made again under its bot's id while the window was away", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const attempts = await refuseFirstSetup(page);
+    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+    await makeBot(await one.openAsOwner(page), "Ostrel");
+    const dialog = await toRunsOn(page, "Kestrin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    const botId = await madeOnClaude(one, "Kestrin");
+    const retry = page.getByRole("button", { name: "Ask Kestrin", exact: true });
+    await inItsChat(page, "Kestrin");
+    await expect(retry).toBeVisible();
+
+    // While the window is on another engine, Kestrin is removed and another made under its id.
+    await one.reconnect(two.address);
+    await expect(listed(page, "Wexford")).toBeVisible();
+    await madeAgainUnderItsId(one, botId, "Kestrin");
+    await one.reconnect();
+    await expect(listed(page, "Ostrel")).toBeVisible();
+    await listed(page, "Kestrin").click();
+    await inItsChat(page, "Kestrin");
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+    await expect(page.getByTestId("transcript").getByRole("heading", { level: 2 })).toBeVisible();
+    // The new Kestrin is offered nothing of the first one's request, and is sent nothing.
+    await expect(retry).toHaveCount(0);
+    expect(await page.getByTestId("transcript").innerText()).not.toContain(ASKED);
+    expect(attempts).toHaveLength(1);
+    expect(one.turns).toHaveLength(0);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
+
+test("#3734: a held Create never finishes on a bot made again under its id: nothing is sent, and New bot is a new Create", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+    await makeBot(await one.openAsOwner(page), "Ostrel");
+    const botId = await answeredOnTheOther(page, one, two, answers, "Calloway");
+    // While the window is on the other engine, Calloway is removed and another made under its id.
+    await madeAgainUnderItsId(one, botId, "Calloway");
+
+    await one.reconnect();
+    await expect(listed(page, "Ostrel")).toBeVisible();
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+    await page.keyboard.press("ControlOrMeta+n");
+    const dialog = page.getByTestId("new-bot");
+    // The held Create ends without a try: New bot is an ordinary one again, Back there to press.
+    await expect(dialog.getByRole("button", { name: "Back to the picture" })).toBeVisible();
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    expect(answers.ids.map((each) => each.name)).toEqual(["Calloway"]);
+    expect(one.turns).toHaveLength(0);
+    expect(two.turns).toHaveLength(0);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
