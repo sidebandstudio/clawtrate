@@ -20,6 +20,8 @@ Run `pnpm check:changed` while you work. It checks the branch against its merge 
 
 `pnpm check:changed` asks Playwright to list the edited visual, engine, packaged launch and desktop update specs once per suite. It checks each file for tests and catches duplicate names and focused cases without starting a browser or the app. Engine specs also run their recovery and bot name checks. Packaged launch specs run the sandbox checks. Run the spec itself to verify behavior, for example `pnpm visual visual/messages.visual.spec.ts`.
 
+For an edit to the [Simulator suite](../../apps/mobile/simulator/ios.test.ts), `pnpm check:changed` checks the iPhone job lists and the workflow paths that cover its imports. It collects the phone and Duo tests without booting a Simulator. Changes to shared helpers still run related tests.
+
 An unchanged local run reuses the last successful result. If you edit tests from that run or add an untracked unit test, it rechecks those files and their projects. Staging a new test, removing or renaming a test, or changing a source file runs the usual checks again. The checker saves input digests in `node_modules/.cache/check-changed` and checks the inputs again before saving it. Use `pnpm check:changed --fresh` to run the checks again. Use `pnpm check:changed --plan` to preview the local checks without changing the saved result. It also accepts `--fresh`. CI, runs with test exclusions and real-agent runs always run fresh.
 
 None of these checks require OpenClaw or a real agent program. `test/no-machine-openclaw.test.ts` fails if a test or tool starts reaching a machine-wide OpenClaw install.

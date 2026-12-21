@@ -401,6 +401,22 @@ test("#4022: a Simulator suite edit checks which iPhone jobs will run it", async
   expect((await run()).vitest).toContain("./test/ios-jobs.test.ts");
 });
 
+test("#2761: editing Simulator checks runs their readers directly and keeps shared helpers in discovery", async () => {
+  const { put, run } = repository();
+  const suite = "apps/mobile/simulator/ios.test.ts";
+  const helper = "apps/mobile/simulator/harness.ts";
+  const direct = ["run", "./test/ios-jobs.test.ts", "./test/ci-ios-gate.test.ts"];
+  put(suite);
+  expect((await run()).vitest).toEqual(direct);
+  put(helper);
+  const shared = (await run()).vitest;
+  expect(shared?.[0]).toBe("related");
+  expect(shared).toContain("./" + helper);
+  put(suite, "// edited again");
+  expect((await run()).vitest).toEqual(direct);
+  expect((await run(["--fresh"])).vitest).toEqual(shared);
+});
+
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
   const { put, run } = repository();
   put(".github/workflows/ci.yml");

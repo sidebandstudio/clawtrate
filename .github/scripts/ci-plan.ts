@@ -552,7 +552,7 @@ const browserInput = (file: string) =>
 // neither a glob nor a second line can be part of a selected path.
 const UNIT_ENTRY =
   /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
-const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
+export const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
 const unitEntries = (files: readonly string[]) =>
   files.length <= 8 &&
   files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
