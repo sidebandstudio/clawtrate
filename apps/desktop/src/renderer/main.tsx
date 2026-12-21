@@ -3,6 +3,7 @@ import {
   appearanceStore,
   BridgeProvider,
   leaveUndoKeyToMenu,
+  markEditsForChecks,
   runUndoOnOffer,
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -13,6 +14,9 @@ import { createWebBridge } from "./bridge-web.ts";
 import { keepCaptionColor } from "./caption-color.ts";
 import { followComputerKeys } from "./computer-keys.ts";
 import { dispatchMenuShortcut } from "./menu-shortcut.ts";
+
+// The end-to-end build shows "Mark an edit" on a page for its checks (page-edits.ts).
+if (import.meta.env.MODE === "engine-test") markEditsForChecks();
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
