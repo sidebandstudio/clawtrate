@@ -8526,9 +8526,7 @@ describe("the iOS app", () => {
         // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
         textSize("large");
         await reread("default", true);
-        await steps("engine-fast-off", [
-          tap({ ...fast, checked: true, enabled: true }),
-        ]);
+        await steps("engine-fast-off", [tap({ ...fast, checked: true, enabled: true })]);
         await until("the engine keeps fast mode off", async () => !(await kept()).fast);
         await steps("engine-fast-off-shown", [
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
