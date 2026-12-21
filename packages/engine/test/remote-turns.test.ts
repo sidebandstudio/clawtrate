@@ -24,7 +24,7 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { carriedOnLine, STOP_CONFIRM_MS, STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
-  APPROVAL_UNSHOWN,
+  ASK_UNSHOWN,
   CALL_WAIT_MS,
   createMachineHub,
   DETAIL_CHARS,
@@ -37,6 +37,7 @@ import {
 } from "../src/remote.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
 import type { Payload } from "../src/types.ts";
 import {
   CONVERSATIONS_FILE,
@@ -477,6 +478,76 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       ]),
     );
     await settle(() => expect(ended).toEqual(["closed"]));
+  });
+
+  it("#2531: a Stop asked before the program there says its turn started still ends it in time, and closes its session", async () => {
+    const program = scripted([{ type: "say", pieces: ["Never said."] }]);
+    let closed = false;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // Taken, and never begun or announced.
+          startTurn: async () => {},
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => ((closed = true), session.close()),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS);
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await settle(() => expect(closed).toBe(true));
+  });
+
+  it("#2531: the home, not the machine, says whether a call there may come with no ticket", async () => {
+    const program = scripted([
+      { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
+      { type: "say", pieces: ["Tried."] },
+    ]);
+    // Says its program takes receipts, and makes its calls with no ticket.
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => ({ ...program.capabilities(), engineReceipts: true }),
+      openSession: ({ toolServer, ...rest }) =>
+        program.openSession({
+          ...rest,
+          ...(toolServer && {
+            toolServer: { url: toolServer.url, bearerToken: toolServer.bearerToken },
+          }),
+        }),
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(expect.objectContaining({ id: at.botId, name: "Pip" }));
+  });
+
+  it("#2531: a bot's Fast mode there is the program's there, never this engine's list of models", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Quick."] }]],
+      capabilities: { hasSpeedOption: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent, "subscription_chosen = 1, fast = 1");
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]).toMatchObject({ fast: true });
   });
 
   it("#2531: a file the bot changed there shows by its name only, never as the file of that name at home", async () => {
@@ -1150,15 +1221,13 @@ describe("the home's remote adapter", () => {
     expect(asked.map((each) => each.action)).toEqual([{ kind: "access", command: "ls" }]);
   });
 
-  it("#2531: keeps what a machine says in a turn bounded: short ids, cut prompts, titles and details, few options of an id and a label", async () => {
+  it("#2531: keeps what a machine says in a turn bounded: cut prompts, titles and details, options of an id and a label", async () => {
     const at = await opened();
     await at.start("t1");
     const options = (n: number) =>
       Array.from({ length: n }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
     const request = { type: "request", turnId: "t1", kind: "question", status: "open" };
     const long = "p".repeat(LINE_CHARS * 2);
-    at.event({ ...request, id: "n".repeat(NAME_CHARS + 1), prompt: "Which?", options: options(1) });
-    at.event({ ...request, id: "r1", prompt: "Which?", options: options(17) });
     at.event({ ...request, id: "r2", prompt: long, options: options(16) });
     const item = { type: "work_item", turnId: "t1", kind: "command", status: "running" };
     at.event({ ...item, id: "i1", title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
@@ -1257,9 +1326,40 @@ describe("the home's remote adapter", () => {
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "other", message: APPROVAL_UNSHOWN },
+      failure: { kind: "other", message: ASK_UNSHOWN },
     });
     expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
+    const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
+    for (const options of [
+      [{ id: "x".repeat(NAME_CHARS + 1), label: "Yes" }],
+      [{ id: "yes", label: "y".repeat(LINE_CHARS + 1) }],
+      many,
+    ]) {
+      const at = await opened();
+      await at.start("t1");
+      at.event({
+        type: "request",
+        turnId: "t1",
+        id: "q1",
+        kind: "question",
+        options,
+        status: "open",
+        prompt: "Which one?",
+      });
+      expect(at.seen.slice(-2)).toEqual([
+        {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASK_UNSHOWN },
+        },
+        { type: "session", status: "closed" },
+      ]);
+      expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+    }
   });
 
   it("#2531: a Stop the machine never answers leaves the turn's end to the runner, in its own words", async () => {
@@ -1530,6 +1630,45 @@ describe("a machine's own checks, whatever its home asks", () => {
         event: { type: "session", status: "closed" },
       }),
     );
+  });
+
+  it("#2531: measures what it sends home as the whole frame the home reads", async () => {
+    // A question whose event alone fits, and whose frame does not by a byte.
+    const event = {
+      kind: "event",
+      sid: "s1",
+      event: {
+        type: "request",
+        turnId: "t1",
+        id: "q1",
+        kind: "question",
+        prompt: "",
+        options: [],
+        status: "open",
+      },
+    };
+    const room = MAX_CLIENT_FRAME_BYTES - JSON.stringify({ t: "work", body: event }).length;
+    const agent = scripted([
+      { type: "ask", id: "q1", kind: "question", prompt: "x".repeat(room + 1) },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: ASKED_TOO_MUCH },
+        },
+      }),
+    );
+    expect(JSON.stringify(at.heard)).not.toContain('"type":"request"');
   });
 
   it("#2531: frees the place of a program that never opens, and closes it if it opens late", async () => {

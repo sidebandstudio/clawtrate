@@ -758,6 +758,8 @@ export function startWork(options: WorkOptions): Work {
   const { botsRoot } = prepareHome(home);
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
+  /** Sessions still opening, for any link: each holds its place among the most there may be. */
+  let opening = 0;
   /** The link, once the home has welcomed it. */
   let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
   let wake = (): void => {};
@@ -833,7 +835,6 @@ export function startWork(options: WorkOptions): Work {
       const held: Serving = { turnId: undefined };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
-      let opening: ReturnType<Work["open"]> | undefined;
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
@@ -844,7 +845,7 @@ export function startWork(options: WorkOptions): Work {
           );
         }
         if (ended) throw new Said(REFUSED);
-        opening = work.open(
+        made = await work.open(
           asked,
           proxy && {
             toolServer: {
@@ -860,18 +861,9 @@ export function startWork(options: WorkOptions): Work {
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
         );
-        made = await withinOpenWait(opening);
       } catch (error) {
         proxy?.close();
         opened.delete(sid);
-        // One that opens after the wait ended is closed as it comes, and runs nothing.
-        void opening?.then(
-          (late) => {
-            void late.session.close().catch(() => {});
-            late.heard({ type: "session", status: "closed" });
-          },
-          () => {},
-        );
         throw error;
       }
       const { session, folder } = made;
@@ -907,10 +899,13 @@ export function startWork(options: WorkOptions): Work {
       return { ...(permissionMode && { permissionMode }), limited };
     };
 
+    /** Measured as the frame the home reads: a larger one ends the link. */
+    const fits = (body: object): boolean =>
+      Buffer.byteLength(JSON.stringify({ t: "work", body })) <= WORK_FRAME_BYTES;
     /** Whether the event went home, whole or with less of it. */
     const sendEvent = (sid: string, event: AgentEvent): boolean => {
       const body = { kind: "event", sid, event };
-      if (Buffer.byteLength(JSON.stringify(body)) <= WORK_FRAME_BYTES) return (send(body), true);
+      if (fits(body)) return (send(body), true);
       // What can't go whole goes without its call's input and detail, or its text cut.
       let less: AgentEvent = event;
       if (event.type === "work_item") {
@@ -920,20 +915,10 @@ export function startWork(options: WorkOptions): Work {
         less = { ...event, text: event.text.slice(0, WORK_FRAME_BYTES / 8) };
       }
       const smaller = { kind: "event", sid, event: less };
-      if (Buffer.byteLength(JSON.stringify(smaller)) > WORK_FRAME_BYTES) return false;
+      if (!fits(smaller)) return false;
       send(smaller);
       return true;
     };
-
-    /** The session `opening` makes, or a refusal once it has waited past any program's start. */
-    const withinOpenWait = <T>(opening: Promise<T>): Promise<T> =>
-      new Promise((resolve, reject) => {
-        const cancel = clock.after(OPEN_WAIT_MS, () => reject(new Said(COULD_NOT_START)));
-        opening.then(
-          (value) => (cancel(), resolve(value)),
-          (error: unknown) => (cancel(), reject(error)),
-        );
-      });
 
     const callFor = async (held: Serving, call: unknown, input: unknown) => {
       const { session } = held;
@@ -1190,7 +1175,7 @@ export function startWork(options: WorkOptions): Work {
       const adapter = isOffered(asked.agent) ? agents.get(asked.agent) : undefined;
       if (adapter === undefined)
         throw new Said(`No agent "${asked.agent}" is set up on the machine this bot works on.`);
-      if (sessions.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
+      if (sessions.size + opening >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       // Each home's bots apart: a bot of another home with the same id never shares its folder or
       // its conversations. The engine's id is a UUID, which a folder's name takes as it is.
       const { engineId } = state.home;
@@ -1214,7 +1199,7 @@ export function startWork(options: WorkOptions): Work {
       const resumes =
         resumeSessionId !== undefined &&
         reportedConversations(home)[whose]?.includes(resumeSessionId) === true;
-      const session = await adapter.openSession({
+      const pending = adapter.openSession({
         cwd,
         instructions: asked.instructions,
         env: { ...env },
@@ -1227,6 +1212,27 @@ export function startWork(options: WorkOptions): Work {
         ...(rules !== undefined && { rules }),
         ...own,
       });
+      // Its place is held until it opens, fails or has waited past any program's start; one that
+      // opens after that is closed as it comes, and runs nothing.
+      opening += 1;
+      let session: AgentSession;
+      try {
+        session = await new Promise<AgentSession>((resolve, reject) => {
+          const cancel = clock.after(OPEN_WAIT_MS, () => {
+            reject(new Said(COULD_NOT_START));
+            void pending.then(
+              (late) => late.close().catch(() => {}),
+              () => {},
+            );
+          });
+          pending.then(
+            (value) => (cancel(), resolve(value)),
+            (error: unknown) => (cancel(), reject(error)),
+          );
+        });
+      } finally {
+        opening -= 1;
+      }
       // The switch may have turned off, or the home been left, while it opened.
       const still = now();
       if (

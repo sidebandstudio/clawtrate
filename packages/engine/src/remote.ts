@@ -59,8 +59,8 @@ export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** A call the machine hasn't answered in this long ends: past any program's own start. */
 export const CALL_WAIT_MS = 5 * 60_000;
 /** Why a turn ended when its program asked for an approval too long to show here whole. */
-export const APPROVAL_UNSHOWN =
-  "The bot asked to do something too long to show here, so its turn was stopped.";
+export const ASK_UNSHOWN =
+  "The bot asked something that can't be shown here, so its turn was stopped.";
 
 const NO_CAPABILITIES: AgentCapabilities = {
   canSteer: false,
@@ -310,7 +310,7 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
-  /** Its program asked in `turnId` for an approval that can't be shown whole. */
+  /** Its program asked in `turnId` something that can't be shown, or not whole. */
   unshown(turnId: unknown): void;
 }
 
@@ -496,7 +496,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       },
       unshown(turnId) {
         if (!isText(turnId) || turnId !== remote.turn?.id) return;
-        const failure = { kind: "other" as const, message: APPROVAL_UNSHOWN };
+        const failure = { kind: "other" as const, message: ASK_UNSHOWN };
         remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
         // Its program waits on that approval there: the session ends, there as here.
         closeThere();
@@ -635,8 +635,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (remote === undefined || !isObject(body.event)) return;
               const event = heardEvent(body.event);
               if (event === undefined) {
-                const { type, kind, turnId } = body.event;
-                if (type === "request" && kind === "approval") remote.unshown(turnId);
+                const { type, turnId } = body.event;
+                // Its program waits on an answer to what nobody here can see.
+                if (type === "request") remote.unshown(turnId);
                 return;
               }
               if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;

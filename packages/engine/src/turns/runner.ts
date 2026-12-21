@@ -10,6 +10,7 @@ import {
   SignInNeededError,
   unenforced,
   type AgentAdapter,
+  type AgentCapabilities,
   type BotRules,
   type AgentEvent,
   type AgentSession,
@@ -384,16 +385,21 @@ const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
  * only when the models its program last listed say the model can; `fastUnavailable` says it was
  * asked and could not be.
  */
+/**
+ * `there`: the agent's capabilities on the machine the bot works on, whose models this engine's
+ * list doesn't hold: there a fast mode is the program's own, at its own tier.
+ */
 function choiceFor(
   task: Task,
   bot: BotSetup,
   models: readonly KeptModel[] | null,
+  there?: AgentCapabilities,
 ): { choice: TurnChoice; fastUnavailable: boolean } {
   const model = task.model ?? bot.model;
   const effort = task.effort ?? bot.effort;
   const asked = task.fast ?? bot.fast ?? false;
-  const entry = entryFor(models, model);
-  const fast = asked && entry?.fast === true;
+  const entry = there === undefined ? entryFor(models, model) : undefined;
+  const fast = asked && (there === undefined ? entry?.fast === true : there.hasSpeedOption);
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
@@ -1093,16 +1099,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * running as far as anyone here knows: it ends now, and its session with its tools. The wait
    * lasts until the turn ends, not until the program answers: a program can take a Stop and run on.
    */
+  const unconfirmed = (turn: Running, held: Held): void => {
+    if (turn.ended || turn.session !== held) return;
+    finish(turn, "failed", { kind: "other" }, STOP_UNCONFIRMED);
+    void closeSession(turn.taskId, held);
+  };
+  /** From when the Stop is asked, its program's start announced or not. */
+  const awaitStop = (turn: Running): void => {
+    turn.stopWait ??= clock.after(STOP_CONFIRM_MS, () => {
+      // A session still opening is given nothing once open: its turn ends as stopped there.
+      if (turn.session !== undefined) unconfirmed(turn, turn.session);
+    });
+  };
   const interrupt = (turn: Running): void => {
     const held = turn.session;
     if (held === undefined) return;
-    const unconfirmed = (): void => {
-      if (turn.ended || turn.session !== held) return;
-      finish(turn, "failed", { kind: "other" }, STOP_UNCONFIRMED);
-      void closeSession(turn.taskId, held);
-    };
-    turn.stopWait ??= clock.after(STOP_CONFIRM_MS, unconfirmed);
-    void held.session.interruptTurn().catch(unconfirmed);
+    awaitStop(turn);
+    void held.session.interruptTurn().catch(() => unconfirmed(turn, held));
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
@@ -1504,7 +1517,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const calls = {};
     const granted = tools?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
-      ...(adapter.capabilities().engineReceipts === true ? { receipts: true } : {}),
+      // Whether its calls come with no ticket, by this engine's own adapter of that kind: a machine
+      // that says so of its program never lets a call go without one.
+      ...((machine === undefined ? adapter : agents.get(bot.agent))?.capabilities()
+        .engineReceipts === true && { receipts: true }),
       ...(machine !== undefined && { elsewhere: true }),
     });
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
@@ -1699,7 +1715,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;
-    const { choice, fastUnavailable } = choiceFor(task, bot, modelsOf(bot));
+    const { choice, fastUnavailable } =
+      machine === undefined
+        ? choiceFor(task, bot, modelsOf(bot))
+        : choiceFor(task, bot, null, adapter.capabilities());
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
@@ -1942,6 +1961,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       if (turn === undefined) return undefined;
       turn.stopRequested = true;
+      awaitStop(turn);
       if (turn.started) interrupt(turn);
       return undefined;
     },

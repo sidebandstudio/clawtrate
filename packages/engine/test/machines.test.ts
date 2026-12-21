@@ -32,6 +32,7 @@ import {
   joinHome,
   LOCK_FILE,
   leaveHome,
+  MAX_SESSIONS,
   NOT_JOINED,
   readWork,
   RECONNECT_FIRST_MS,
@@ -41,6 +42,7 @@ import {
   startWork,
   stricter,
   SWITCH_OFF,
+  TOO_MANY_SESSIONS,
   type WorkClock,
 } from "../src/work.ts";
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
@@ -965,6 +967,30 @@ describe("what the machine keeps for itself", () => {
     // On again: the machine kept its session, and dials again by itself.
     setWork(work, { on: true });
     await connected(at.me);
+  });
+
+  it("#2531: holds a place for each session still opening, whichever link asked, and frees it when its open fails", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const program = new ScriptedAgent({ turns: [] });
+    const waits: { reject(error: Error): void }[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: () => new Promise<AgentSession>((_, reject) => void waits.push({ reject })),
+    };
+    onTestFinished(() => {
+      for (const wait of waits) wait.reject(new Error("Ended."));
+    });
+    const running = working(work, { agents: new Map([["codex", agent]]) });
+    const opens = Array.from({ length: MAX_SESSIONS }, () => running.open(asked));
+    for (const each of opens) void each.catch(() => {});
+    await vi.waitFor(() => expect(waits).toHaveLength(MAX_SESSIONS));
+    await expect(running.open(asked)).rejects.toThrow(TOO_MANY_SESSIONS);
+    waits[0]!.reject(new Error("Couldn't start."));
+    await expect(opens[0]).rejects.toThrow("Couldn't start.");
+    void running.open(asked).catch(() => {});
+    await vi.waitFor(() => expect(waits).toHaveLength(MAX_SESSIONS + 1));
   });
 
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {

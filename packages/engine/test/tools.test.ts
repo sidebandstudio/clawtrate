@@ -4084,11 +4084,14 @@ describe("migration 42", () => {
 });
 
 describe("a tool call from a session on a machine bots work on", () => {
-  it("#2531: runs only in the turn the home says it was made in, while that turn still runs, a memory write too", async () => {
+  it("#2531: runs only in the turn the home says it was made in, while that turn still runs, a memory write too, and with no ticket only where it gives a receipt", async () => {
     const e = await engine();
     const { taskId } = await e.working("ada");
     const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
-    const token = e.tools.grant("ada", taskId, { elsewhere: true })!.toolServer.bearerToken;
+    // A program that takes no receipts: each of its calls comes with its ticket.
+    const granted = e.tools.grant("ada", taskId, { elsewhere: true, engineCall: () => {} })!;
+    const ticket = (itemId: string) => granted.toolServer.ticket!(turnId, itemId);
+    let token = granted.toolServer.bearerToken;
     const remember = async (headers: Record<string, string>, text: string, ticket?: string) => {
       const response = await fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
         method: "POST",
@@ -4114,8 +4117,13 @@ describe("a tool call from a session on a machine bots work on", () => {
       };
       return { text: result.content[0]?.text, error: result.isError === true };
     };
-    expect(await remember({}, "Not from any turn.")).toEqual({ text: NOT_ITS_TURN, error: true });
-    expect(await remember({ [CALL_TURN_HEADER]: "an-ended-turn" }, "From an old turn.")).toEqual({
+    expect(await remember({}, "Not from any turn.", ticket("a"))).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: "an-ended-turn" }, "From an old turn.", ticket("b")),
+    ).toEqual({
       text: NOT_ITS_TURN,
       error: true,
     });
@@ -4125,7 +4133,18 @@ describe("a tool call from a session on a machine bots work on", () => {
         await remember({ [CALL_TURN_HEADER]: turnId }, "From a stray ticket.", ticket),
       ).toEqual({ text: NOT_ITS_TURN, error: true });
     }
-    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "Keep it short.")).toMatchObject({
+    // Left out, where this engine gives no receipt: nothing would say whose the call was.
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "With no ticket.")).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: turnId }, "Keep it short.", ticket("c")),
+    ).toMatchObject({ error: false });
+    // Where this engine gives one, a call may come without.
+    token = e.tools.grant("ada", taskId, { elsewhere: true, receipts: true })!.toolServer
+      .bearerToken;
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "Then a receipt.")).toMatchObject({
       error: false,
     });
     const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
@@ -4134,6 +4153,8 @@ describe("a tool call from a session on a machine bots work on", () => {
     expect(kept).not.toContain("old turn");
     expect(kept).not.toContain("any turn");
     expect(kept).not.toContain("stray ticket");
+    expect(kept).not.toContain("no ticket");
+    expect(kept).toContain("Then a receipt.");
   });
 });
 
