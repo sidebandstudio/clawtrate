@@ -366,9 +366,10 @@ describe("what a message_bot call asked (#3844)", () => {
     e.record().snapshot(taskId, 20).items,
   ];
 
-  it("names the words the started task was given, live, in a page and after a restart", () => {
+  it("names the words the call's request kept, live, in a page and after a restart", () => {
     const e = handoffs();
     const ada = e.source();
+    call(e, ada.turnId, { status: "running", input: { bot: "bo", message: "Help", wait: true } });
     const bo = e.sent(ada, "bo");
     const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
     expect(live).toMatchObject({ asked: "Help" });
@@ -426,79 +427,98 @@ describe("what a message_bot call asked (#3844)", () => {
     }
   });
 
-  it("#3871 review: the live event and a reread say the same of what was asked, in every state", () => {
-    const said = (payload: { asked?: unknown; askedBot?: unknown } | undefined) => ({
-      asked: payload?.asked,
-      askedBot: payload?.askedBot,
-    });
-    const input = { bot: "Bo", message: "Help", wait: true };
-    const cases: [
-      string,
-      (
-        e: ReturnType<typeof handoffs>,
-        ada: { taskId: string; turnId: string },
-      ) => Record<string, unknown> | undefined,
-    ][] = [
-      [
-        "its task there",
-        (e, ada) => {
-          const bo = e.sent(ada, "bo");
-          return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
-        },
-      ],
-      [
-        "its task deleted while the call waits",
-        (e, ada) => {
-          call(e, ada.turnId, { status: "running", input });
-          const bo = e.sent(ada, "bo");
-          e.commit("task.delete", { taskId: bo.taskId });
-          return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
-        },
-      ],
-      ["running", (e, ada) => call(e, ada.turnId, { status: "running", input })],
-      [
-        "refused",
-        (e, ada) => {
-          call(e, ada.turnId, { status: "running", input });
-          return call(e, ada.turnId, { status: "failed", detail: "Bo is not ready." });
-        },
-      ],
-      [
-        "a call the engine didn't take",
-        (e, ada) =>
-          e
-            .commit("turn.item", {
-              turnId: ada.turnId,
-              itemId: "call-1",
-              kind: "tool_call",
-              status: "running",
-              title: "message_bot",
-              input,
-            })
-            .events.find((event) => event.kind === "item.changed")?.payload,
-      ],
-    ];
-    const seen: Record<string, unknown> = {};
-    for (const [state, run] of cases) {
-      const e = handoffs();
-      const ada = e.source();
-      const live = said(run(e, ada));
-      for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
-      // A restart ends a call still running, a state of its own; every other is read the same.
-      if (state !== "running") {
-        e.restart();
-        for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
-      }
-      seen[state] = live;
-    }
-    expect(seen).toEqual({
-      "its task there": { asked: "Help", askedBot: undefined },
-      "its task deleted while the call waits": { asked: "Help", askedBot: undefined },
-      running: { asked: "Help", askedBot: "Bo" },
-      refused: { asked: "Help", askedBot: "Bo" },
-      "a call the engine didn't take": { asked: undefined, askedBot: undefined },
-    });
+  it("#3871 review: a first turn whose message differs from the call's kept request doesn't change what was asked", () => {
+    const e = handoffs();
+    const ada = e.source();
+    call(e, ada.turnId, { status: "running", input: { bot: "bo", message: "Help", wait: true } });
+    const started = String(
+      e.commit("task.start", {
+        botId: "bo",
+        text: "Something else entirely",
+        startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" },
+      }).events[0]?.taskId,
+    );
+    const live = call(e, ada.turnId, { status: "completed", startedTaskId: started });
+    expect(live).toMatchObject({ asked: "Help" });
+    for (const items of reads(e, ada.taskId))
+      expect(items).toEqual([expect.objectContaining({ asked: "Help" })]);
   });
+
+  for (const message of ["Help", "Help\u0000with the build", "Help\ud800with the build"])
+    it(`#3871 review: the live event and a reread say the same of what was asked, in every state (${JSON.stringify(message)})`, () => {
+      const said = (payload: { asked?: unknown; askedBot?: unknown } | undefined) => ({
+        asked: payload?.asked,
+        askedBot: payload?.askedBot,
+      });
+      const input = { bot: "Bo", message, wait: true };
+      const cases: [
+        string,
+        (
+          e: ReturnType<typeof handoffs>,
+          ada: { taskId: string; turnId: string },
+        ) => Record<string, unknown> | undefined,
+      ][] = [
+        [
+          "its task there",
+          (e, ada) => {
+            call(e, ada.turnId, { status: "running", input });
+            const bo = e.sent(ada, "bo");
+            return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+          },
+        ],
+        [
+          "its task deleted while the call waits",
+          (e, ada) => {
+            call(e, ada.turnId, { status: "running", input });
+            const bo = e.sent(ada, "bo");
+            e.commit("task.delete", { taskId: bo.taskId });
+            return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+          },
+        ],
+        ["running", (e, ada) => call(e, ada.turnId, { status: "running", input })],
+        [
+          "refused",
+          (e, ada) => {
+            call(e, ada.turnId, { status: "running", input });
+            return call(e, ada.turnId, { status: "failed", detail: "Bo is not ready." });
+          },
+        ],
+        [
+          "a call the engine didn't take",
+          (e, ada) =>
+            e
+              .commit("turn.item", {
+                turnId: ada.turnId,
+                itemId: "call-1",
+                kind: "tool_call",
+                status: "running",
+                title: "message_bot",
+                input,
+              })
+              .events.find((event) => event.kind === "item.changed")?.payload,
+        ],
+      ];
+      const seen: Record<string, unknown> = {};
+      for (const [state, run] of cases) {
+        const e = handoffs();
+        const ada = e.source();
+        const live = said(run(e, ada));
+        for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
+        // A restart ends a call still running, a state of its own; every other is read the same.
+        if (state !== "running") {
+          e.restart();
+          for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
+        }
+        seen[state] = live;
+      }
+      expect(seen).toEqual({
+        "its task there": { asked: message, askedBot: undefined },
+        "its task deleted while the call waits": { asked: message, askedBot: undefined },
+        running: { asked: message, askedBot: "Bo" },
+        refused: { asked: message, askedBot: "Bo" },
+        "a call the engine didn't take": { asked: undefined, askedBot: undefined },
+      });
+    });
 
   /** Ada's task, the one her call started for Bo, and Bo's own task started from that one. */
   const askedChain = (e: ReturnType<typeof handoffs>) => {
@@ -582,6 +602,7 @@ describe("what a message_bot call asked (#3844)", () => {
       engineTool: "message_bot",
       status: "completed",
       startedTaskId: bo.taskId,
+      input: { bot: "bo", message: "Help" },
     });
     let before: { version: unknown; columns: string[] } | undefined;
     fromBefore75(e, (raw) => {

@@ -18,9 +18,8 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
+import { askedOfCall, keptInput } from "./call-asked.ts";
 import {
-  MAX_ASKED_BOT_CHARS,
-  MAX_ASKED_CHARS,
   recoveryOf,
   type RequestAction,
   type TaskChange,
@@ -63,31 +62,6 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model FROM turns`;
 
 /**
- * What a `message_bot` call asked, as `askedOf` reads it when its item changes: the message its
- * started task's first turn was given; once that task is deleted, the message its kept input named;
- * else, while it runs or once it was refused, the message and the bot its kept input named. Null
- * for any other.
- */
-const ASKED = `(SELECT json_object('text', m.text)
-    FROM handoffs h JOIN turns ft ON ft.id = h.turn_id JOIN messages m ON m.id = ft.message_id
-    WHERE h.task_id = items.started_task_id AND h.tool = 'message_bot'
-      AND h.source_task_id = items.task_id)`;
-const ASKED_JSON = `CASE
-    WHEN items.started_task_id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM handoffs WHERE handoffs.task_id = items.started_task_id)
-    THEN COALESCE(${ASKED}, CASE
-      WHEN items.engine_tool = 'message_bot' AND json_valid(items.input_json)
-        AND EXISTS (SELECT 1 FROM handoffs WHERE handoffs.task_id = items.started_task_id
-          AND handoffs.tool = 'message_bot' AND handoffs.source_task_id = items.task_id)
-      THEN json_object('text', json_extract(items.input_json, '$.message'))
-    END)
-    WHEN items.engine_tool = 'message_bot' AND items.status IN ('running', 'failed')
-      AND json_valid(items.input_json)
-    THEN json_object('text', json_extract(items.input_json, '$.message'),
-      'bot', json_extract(items.input_json, '$.bot'))
-  END`;
-
-/**
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
@@ -96,7 +70,12 @@ export const ITEMS = `SELECT items.*, (SELECT json_object(
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END)
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
-  AS handoff, ${ASKED_JSON} AS asked_json FROM items`;
+  AS handoff,
+  CASE WHEN items.started_task_id IS NULL THEN NULL
+    WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
+      AND h.tool = 'message_bot' AND h.source_task_id = items.task_id) THEN 'asked'
+    WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id) THEN 'other'
+  END AS asked_handoff FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -188,18 +167,17 @@ function destination(row: Row): Partial<WorkItem> {
 }
 
 /** A row's `asked` and `askedBot`, as `askedOf` gives them; nothing for none. */
-function askedOfRow(row: Row): Pick<WorkItem, "asked" | "askedBot"> {
-  if (row.asked_json == null) return {};
-  const { text, bot } = JSON.parse(String(row.asked_json)) as Record<string, unknown>;
-  if (typeof text !== "string" || text === "") return {};
-  const asked = text.slice(0, MAX_ASKED_CHARS);
-  if (bot !== undefined) {
-    return typeof bot === "string" && bot !== ""
-      ? { asked, askedBot: bot.slice(0, MAX_ASKED_BOT_CHARS) }
-      : {};
-  }
-  return { asked };
-}
+/** What a row's call asked: the one rule the live event uses, on the input the row keeps. */
+const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
+  askedOfCall({
+    status: row.status,
+    engineTool: row.engine_tool,
+    handoff:
+      row.asked_handoff === "asked" || row.asked_handoff === "other"
+        ? row.asked_handoff
+        : undefined,
+    input: () => keptInput(row.input_json),
+  });
 
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
@@ -268,6 +246,7 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "itemInput"
+  | "itemStartedTask"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -360,7 +339,13 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db
         .prepare("SELECT input_json FROM items WHERE turn_id = ? AND id = ?")
         .get(turnId, itemId);
-      return row?.input_json == null ? undefined : (JSON.parse(String(row.input_json)) as unknown);
+      return keptInput(row?.input_json);
+    },
+    itemStartedTask(turnId, itemId) {
+      const row = db
+        .prepare("SELECT started_task_id FROM items WHERE turn_id = ? AND id = ?")
+        .get(turnId, itemId);
+      return row?.started_task_id == null ? undefined : String(row.started_task_id);
     },
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);

@@ -211,6 +211,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** The task an item's call started, as its row keeps it: undefined for none. */
+  itemStartedTask(turnId: string, itemId: string): string | undefined;
   /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
