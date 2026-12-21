@@ -466,6 +466,36 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # Whole files. Each count includes all cases expanded by Vitest, including parameterized tests.
+      - name: Check engine startup, home locking and stand-in agent processes on Windows
+        run: |
+          $expected = [ordered]@{
+            'packages/engine/test/start.test.ts' = 26
+            'packages/agents/test/codex/process.test.ts' = 6
+            'packages/agents/test/codex/adapter.test.ts' = 24
+            'packages/agents/test/stop.test.ts' = 3
+            'packages/agents/test/acp/binding.test.ts' = 32
+          }
+          $files = @($expected.Keys)
+          $report = Join-Path $env:RUNNER_TEMP 'startup-processes.json'
+          node node_modules/vitest/vitest.mjs run @files --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ran = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if (-not $ran.success -or $ran.testResults.Count -ne $files.Count) {
+            throw "Expected $($files.Count) passing files, got $($ran.testResults.Count) files."
+          }
+          foreach ($file in $files) {
+            $path = (Join-Path $PWD $file).Replace('\', '/')
+            $result = @($ran.testResults | Where-Object { $_.name.Replace('\', '/') -eq $path })
+            if ($result.Count -ne 1 -or $result[0].status -ne 'passed') {
+              throw "Expected one passing result for $file."
+            }
+            $cases = $result[0].assertionResults
+            $passed = @($cases | Where-Object { $_.status -eq 'passed' }).Count
+            if ($cases.Count -ne $expected[$file] -or $passed -ne $expected[$file]) {
+              throw "Expected $($expected[$file]) passing cases in $file, got $passed of $($cases.Count)."
+            }
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

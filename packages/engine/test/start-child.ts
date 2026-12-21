@@ -1,8 +1,21 @@
-// Run by start.test.ts as a process of its own: starts an engine in the home it is given, with no
-// agents, says "started" or the name of the error that refused it, then closes the engine
-// ("close") or ends without closing it ("exit").
+// Run by start.test.ts in a home of its own, with no agents.
 import { startEngine } from "../src/start.ts";
 
+// With the app's arguments, read the owner's secret from its pipe and stop on end of input.
+if (process.argv[2] === "--home") {
+  const { runEngine } = await import("../src/bin.ts");
+  const { closed } = await runEngine({
+    argv: process.argv.slice(2),
+    agents: new Map(),
+    env: {},
+    stdin: process.stdin,
+    stdout: process.stdout,
+  });
+  await closed;
+  process.exit(0);
+}
+
+// The lock test asks for a normal close ("close") or an exit with the home still held ("exit").
 const [home = "", ending = "close"] = process.argv.slice(2);
 try {
   const engine = await startEngine({

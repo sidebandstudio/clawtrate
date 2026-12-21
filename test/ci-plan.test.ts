@@ -135,6 +135,23 @@ describe("the plan", () => {
       expect(pr([file]).macos, file).toBe(true);
   });
 
+  it("#2110: each startup helper and stand-in agent fixture selects Windows on its own", () => {
+    for (const file of [
+      "packages/engine/src/bin.ts",
+      "packages/engine/src/home.ts",
+      "packages/engine/test/start-child.ts",
+      "packages/agents/test/codex/fake-codex.mjs",
+      "packages/agents/test/codex/outlived.mjs",
+      "packages/agents/test/codex/replay.ts",
+      "packages/agents/test/recordings/simple/codex_transcript.ndjson",
+      "packages/agents/test/acp/fake-acp.mjs",
+      "test/temp-dir.ts",
+      "test/run-temp.ts",
+    ]) {
+      expect(pr([file]).windows, file).toBe(true);
+    }
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
