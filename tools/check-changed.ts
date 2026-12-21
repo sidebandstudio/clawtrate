@@ -87,6 +87,12 @@ function readers(file: string): string[] {
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
     return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
+  if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
+    return file === "playwright.visual.config.ts"
+      ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]
+      : ["test/playwright-configs.test.ts"];
+  if (file === "visual/durations.json" || file === "e2e-engine/durations.json")
+    return ["test/playwright-shard.test.ts"];
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];

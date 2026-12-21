@@ -12,7 +12,7 @@ pnpm visual         # the fixture mode's screens: their words, rule checks and b
 pnpm mobile:check   # on a Mac, after pnpm mobile:build: the iOS app in the Simulator (see ios.md)
 ```
 
-Run `pnpm ci:plan` to see which jobs a pull request would run and why. The preview includes staged, unstaged and new files. Actions compares only commits. Pass a base such as `main` to compare against it instead of `origin/main`.
+Run `pnpm ci:plan` to see which jobs a pull request would run and why. The preview includes staged, unstaged and new files. Run `pnpm ci:plan --committed` to see only the changes committed on this branch. Both commands accept a base such as `main` in place of `origin/main`.
 
 Run `pnpm check:changed` while you work. It checks the branch against its merge base with `origin/main` and includes staged, unstaged and new files. Pass a different base as the first argument. It checks test names, locations, titles and skip rules before starting any tools. Put unit tests under the root or package `test/` folder and end their names in `.test.ts`. Engine and visual browser tests need `.spec.ts` for CI to collect them. A change confined to unit tests checks the TypeScript projects that include them. If none includes an edited package test, the command reports the file and stops. Vitest follows JavaScript and TypeScript imports. The command also runs the checks that read UI stylesheets, workflows, release instructions, credits and site pages directly, even when no TypeScript file changed. Moving or removing a JavaScript or TypeScript file checks every project. For a move Git recognises or a deleted unit test, the command runs the related tests and repository guards if no unchanged file still names the module. Other removals and changes to project or dependency settings run the full suite.
 
@@ -27,6 +27,8 @@ CI runs lint (`oxlint` and `oxfmt`), `tsgo` typecheck and the unit tests on Linu
 Run `pnpm ci:plan` to see which tests a pull request or merge group selects. Documentation alone uses one unit job if tests read it. Changes to iPhone source or tests use three jobs. Those jobs include repository checks and any tests that read the changed files or accompanying guides.
 
 Changes to desktop or shared UI source, styles or tests use five jobs. They cover both apps, the UI, the engine client and tests elsewhere that read those files. The same five jobs can cover accompanying iPhone edits, browser specs, text records and guides. Other shared code, configuration changes and unknown diffs keep all eight jobs. So do unit runs on `main`. Browser and packaging checks follow their own rules.
+
+A pull request or merge group that changes a single browser spec runs that spec in one browser job. A visual spec runs both themes. The unit job keeps the repository checks, including the privacy and recovery checks. Deleting or renaming a spec keeps its full suite. Use the path from `pnpm ci:plan` to repeat the run, for example `pnpm visual visual/memory.visual.spec.ts` or `pnpm e2e:engine e2e-engine/tasks.spec.ts`.
 
 To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. The jobs divide files by recorded run time before Playwright loads them.
 

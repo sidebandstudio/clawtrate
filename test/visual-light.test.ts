@@ -23,7 +23,14 @@ async function list(light: string): Promise<string[]> {
       maxBuffer: 256 * 1024 * 1024,
       env: {
         ...process.env,
+        // Always list the whole suite on stdout, even from a shell set up to replay one job.
         CLAWTRATE_VISUAL_LIGHT: light,
+        CLAWTRATE_PLAYWRIGHT_SHARD: undefined,
+        CLAWTRATE_PLAYWRIGHT_SPEC: undefined,
+        CLAWTRATE_VISUAL_SITE_ONLY: undefined,
+        PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+        PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
+        TEST_WORKER_INDEX: undefined,
         PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(cache, light || "all"),
       },
     },
