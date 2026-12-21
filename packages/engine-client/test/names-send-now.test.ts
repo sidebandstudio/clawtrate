@@ -71,6 +71,7 @@ function shelfRow(message: OutgoingMessage, taskKey: string): string {
     taskKey,
     stopping: false,
     asking: false,
+    steers: true,
     act: () => {},
     onTakenBack: () => {},
     onNotice: () => {},
