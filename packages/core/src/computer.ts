@@ -56,7 +56,6 @@ export const COMPUTER_TABS_METHOD = "clawtrate-computer.tabs";
  * development instance); elsewhere it watches only.
  */
 export const CONTROL_TAKE_METHOD = "clawtrate-computer.control.take";
-export const CONTROL_EVENT = "plugin.clawtrate-computer.control";
 export const STREAM_PATH = "/clawtrate-computer/stream";
 /** The gateway's own browser route, in the hello's methods when its browser control is loaded. */
 export const BROWSER_REQUEST_METHOD = "browser.request";

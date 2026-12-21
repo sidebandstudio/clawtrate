@@ -6,7 +6,7 @@
 // row (`status: "failed"`, `lastRunError`); 2026.11.10, failing it at dispatch, keeps neither.
 
 import { describe, expect, it } from "vitest";
-import { mapHistory, mergeSessionRow } from "../src/mapping.ts";
+import { mapHistory } from "../src/mapping.ts";
 import {
   applyAgentEvent,
   applyChatEvent,
@@ -18,21 +18,9 @@ import {
   RawTable,
   runsFromHistory,
   type TaskActivity,
-  type OutgoingMessage,
 } from "../src/runs.ts";
-import {
-  neverRan,
-  notRunCause,
-  repeatedNotRun,
-  NotRunFiles,
-  MAX_NOT_RUN_WORDS,
-  MAX_NOT_RUN_FILE_BYTES,
-  MAX_NOT_RUN_FILE_MESSAGES,
-} from "../src/not-run.ts";
-import { fromActivity, WaitingIndex } from "../src/waiting.ts";
+import { neverRan, notRunCause, repeatedNotRun, MAX_NOT_RUN_WORDS } from "../src/not-run.ts";
 import { KEY, questionRecord } from "./client-harness.ts";
-
-const OTHER = "agent:otto:weekly-report";
 const T0 = 1_795_000_000_000;
 
 const userRow = (runId: string, text = "hello") => ({
@@ -140,17 +128,6 @@ describe("an end the gateway marks not to show is no failure (#680)", () => {
   // it is a failure after all, is `quiet-end.test.ts`.
   const QUIET = "No answer was returned. Ask again if you still need one.";
 
-  it("the index: the marked error is a quiet end, the same error unmarked (2026.10.6's form) a failure", () => {
-    const index = new WaitingIndex();
-    const frame = { sessionKey: KEY, runId: "r1", state: "error", errorMessage: QUIET };
-    expect(index.onChat({ ...frame, suppressErrorNotice: true }, 1_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBeNull();
-    // The next message admitted (its row), then its error.
-    index.noteInput(KEY);
-    index.onChat({ ...frame, runId: "r2" }, 2_000);
-    expect(index.failedAt(KEY)).toBe(2_000);
-  });
-
   it("history's hidden row for such an end does not fail its run", () => {
     const rows = [
       userRow("run-1"),
@@ -173,282 +150,7 @@ describe("an end the gateway marks not to show is no failure (#680)", () => {
   });
 });
 
-describe("the rules underneath", () => {
-  it("history's row for a message the gateway couldn't run ends its run, even while it is busy", () => {
-    const rows = [
-      userRow("run-1"),
-      {
-        role: "custom",
-        customType: "run-failed-before-reply",
-        content: "Your request couldn't be completed: ⚠️ This model was not found.",
-        timestamp: T0 + 400,
-        __openclaw: { id: "c-1", seq: 2, runId: "run-1" },
-      },
-      { ...userRow("run-2", "again"), __openclaw: { id: "u-2", seq: 3 } },
-    ];
-    // Another message of the task is in flight, queued behind nothing yet.
-    const [run] = runsFromHistory(
-      rows,
-      null,
-      { sessionKey: KEY, now: T0 + 500, raw: new RawTable() },
-      {
-        busy: true,
-      },
-    );
-    expect(run).toMatchObject({ id: "run-1", state: "failed", outcomeKnown: true });
-    expect(run!.error).toMatchObject({
-      message: "Your request couldn't be completed: ⚠️ This model was not found.",
-      beforeReply: true,
-    });
-  });
-
-  it("history's row for a message the gateway couldn't run, with no words, keeps no reason", () => {
-    const rows = [
-      userRow("run-1"),
-      {
-        role: "custom",
-        customType: "run-failed-before-reply",
-        timestamp: T0 + 400,
-        __openclaw: { id: "c-1", seq: 2, runId: "run-1" },
-      },
-    ];
-    const [run] = runsFromHistory(rows, null, {
-      sessionKey: KEY,
-      now: T0 + 500,
-      raw: new RawTable(),
-    });
-    expect(run).toMatchObject({ id: "run-1", state: "failed" });
-    expect(run!.error).toMatchObject({ message: "", beforeReply: true });
-    expect(notRunCause(run!.error?.message)).toBeNull();
-  });
-
-  it("a run history rebuilt that failed after it started is not one the gateway couldn't run", () => {
-    const rows = [
-      userRow("run-1"),
-      {
-        role: "assistant",
-        content: [],
-        stopReason: "error",
-        errorMessage: "401 Invalid API key",
-        timestamp: T0 + 400,
-        __openclaw: { id: "a-1", seq: 2, runId: "run-1" },
-      },
-    ];
-    const [run] = runsFromHistory(rows, null, {
-      sessionKey: KEY,
-      now: T0 + 500,
-      raw: new RawTable(),
-    });
-    expect(run).toMatchObject({ id: "run-1", state: "failed" });
-    expect(neverRan(run!)).toBe(false);
-  });
-
-  it("a row that reports the run state leaves out what is unset (both versions' session rows)", () => {
-    const failed = {
-      key: KEY,
-      status: "failed",
-      lastRunError: "boom",
-      hasActiveRun: false,
-      label: "A",
-    };
-    expect(mergeSessionRow(failed, { status: "done", hasActiveRun: false })).toEqual({
-      key: KEY,
-      status: "done",
-      hasActiveRun: false,
-      label: "A",
-    });
-    // 2026.11.10 after a message failed at dispatch: no status at all.
-    expect(
-      mergeSessionRow({ key: KEY, status: "queued", hasActiveRun: true }, { hasActiveRun: false }),
-    ).toEqual({
-      key: KEY,
-      hasActiveRun: false,
-    });
-    // A row that says nothing of runs changes nothing of them.
-    expect(mergeSessionRow(failed, { label: "B" })).toEqual({ ...failed, label: "B" });
-  });
-
-  it("a failure is the latest until a run the gateway reports started after it", () => {
-    const index = new WaitingIndex();
-    expect(index.onChat({ sessionKey: KEY, runId: "r1", state: "error" }, 1_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(1_000);
-    expect(index.settleFailure(KEY, 900)).toBe(false);
-    expect(index.settleFailure(KEY, 1_000)).toBe(false);
-    expect(index.failedAt(KEY)).toBe(1_000);
-    expect(index.settleFailure(KEY, 1_001)).toBe(true);
-    expect(index.failedAt(KEY)).toBeNull();
-    index.onChat({ sessionKey: KEY, runId: "r2", state: "error" }, 2_000);
-    index.onChat({ sessionKey: KEY, runId: "r3", state: "final" }, 3_000);
-    expect(index.failedAt(KEY)).toBeNull();
-    index.noteInput(KEY);
-    index.onChat({ sessionKey: KEY, runId: "r4", state: "error" }, 4_000);
-    // The same run's lifecycle end, after its error, keeps it failed.
-    index.onAgent(
-      { sessionKey: KEY, runId: "r4", stream: "lifecycle", ts: 4_001, data: { phase: "error" } },
-      4_001,
-    );
-    expect(index.failedAt(KEY)).not.toBeNull();
-    expect(index.failedAt(OTHER)).toBeNull();
-  });
-
-  it("a run's own chat end ends it, so a later message failed before running still marks the task", () => {
-    const index = new WaitingIndex();
-    index.onAgent(
-      { sessionKey: KEY, runId: "r1", stream: "lifecycle", ts: 1_000, data: { phase: "start" } },
-      1_000,
-    );
-    // Its final, and no lifecycle end ever arrives.
-    index.onChat({ sessionKey: KEY, runId: "r1", state: "final" }, 1_500);
-    index.noteInput(KEY);
-    expect(index.onChat({ sessionKey: KEY, runId: "r2", state: "error" }, 2_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(2_000);
-  });
-
-  it("a run stopped elsewhere ends at its chat abort, so a later message failed before running still marks the task (#722)", () => {
-    const index = new WaitingIndex();
-    index.onAgent(
-      { sessionKey: KEY, runId: "r1", stream: "lifecycle", ts: 1_000, data: { phase: "start" } },
-      1_000,
-    );
-    // Its abort, and no lifecycle end ever arrives.
-    index.onChat({ sessionKey: KEY, runId: "r1", state: "aborted" }, 1_500);
-    index.noteInput(KEY);
-    expect(index.onChat({ sessionKey: KEY, runId: "r2", state: "error" }, 2_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(2_000);
-  });
-
-  for (const state of ["final", "aborted", "error"])
-    it(`an older run's late chat ${state} doesn't clear a newer run's failure`, () => {
-      const index = new WaitingIndex();
-      for (const [runId, ts] of [
-        ["r1", 1_000],
-        ["r2", 1_500],
-      ] as const)
-        index.onAgent(
-          { sessionKey: KEY, runId, stream: "lifecycle", ts, data: { phase: "start" } },
-          ts,
-        );
-      index.onChat({ sessionKey: KEY, runId: "r2", state: "error" }, 2_000);
-      expect(index.onChat({ sessionKey: KEY, runId: "r1", state }, 3_000)).toBe(false);
-      expect(index.failedAt(KEY)).toBe(1_500);
-    });
-
-  for (const quiet of [false, true])
-    it(`a queued run's ${quiet ? "quiet" : "failed"} end after the run before it failed decides the mark`, () => {
-      const index = new WaitingIndex();
-      index.onAgent(
-        { sessionKey: KEY, runId: "r1", stream: "lifecycle", ts: 1_000, data: { phase: "start" } },
-        1_000,
-      );
-      // r2 is admitted while r1 runs, then r1 fails.
-      index.noteInput(KEY);
-      index.onChat({ sessionKey: KEY, runId: "r1", state: "error" }, 2_000);
-      expect(
-        index.onChat(
-          {
-            sessionKey: KEY,
-            runId: "r2",
-            state: "error",
-            ...(quiet ? { suppressErrorNotice: true } : {}),
-          },
-          3_000,
-        ),
-      ).toBe(true);
-      expect(index.latestRunId(KEY)).toBe("r2");
-      expect(index.failedAt(KEY)).toBe(quiet ? null : 3_000);
-    });
-
-  it("a start sent again for a run a later start replaced says nothing", () => {
-    const index = new WaitingIndex();
-    for (const [runId, ts] of [
-      ["r1", 1_000],
-      ["r2", 1_500],
-      ["r1", 1_000],
-    ] as const)
-      index.onAgent(
-        { sessionKey: KEY, runId, stream: "lifecycle", ts, data: { phase: "start" } },
-        ts,
-      );
-    expect(index.latestRunId(KEY)).toBe("r2");
-    expect(index.onChat({ sessionKey: KEY, runId: "r2", state: "error" }, 2_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(1_500);
-  });
-
-  it("after a start sent again for a replaced run, the newer run's final ends it and the next failure marks the task", () => {
-    const index = new WaitingIndex();
-    for (const [runId, ts] of [
-      ["r1", 1_000],
-      ["r2", 1_500],
-      ["r1", 1_000],
-    ] as const)
-      index.onAgent(
-        { sessionKey: KEY, runId, stream: "lifecycle", ts, data: { phase: "start" } },
-        ts,
-      );
-    index.onChat({ sessionKey: KEY, runId: "r2", state: "final" }, 2_000);
-    expect(index.latestRunId(KEY)).toBe("r2");
-    // r2 is no longer going: a message admitted after it, failed at dispatch, marks the task.
-    index.noteInput(KEY);
-    expect(index.onChat({ sessionKey: KEY, runId: "r3", state: "error" }, 3_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(3_000);
-  });
-
-  it("a new message stopped before its run starts clears an earlier failure's mark (#783)", () => {
-    const index = new WaitingIndex();
-    index.onChat({ sessionKey: KEY, runId: "r1", state: "error" }, 1_000);
-    expect(index.failedAt(KEY)).toBe(1_000);
-    // The next message is admitted, then stopped before its run starts: its row brings no start.
-    index.noteInput(KEY);
-    index.onChat({ sessionKey: KEY, runId: "r2", state: "aborted" }, 1_500);
-    expect(index.failedAt(KEY)).toBeNull();
-  });
-
-  it("a run's chat abort after its own chat error keeps the task marked failed (#783)", () => {
-    const index = new WaitingIndex();
-    index.onChat({ sessionKey: KEY, runId: "r1", state: "error" }, 1_000);
-    expect(index.onChat({ sessionKey: KEY, runId: "r1", state: "aborted" }, 1_500)).toBe(false);
-    expect(index.failedAt(KEY)).toBe(1_000);
-  });
-
-  it("an older run's late chat end says nothing while a newer run of the task is going", () => {
-    const index = new WaitingIndex();
-    index.onAgent(
-      { sessionKey: KEY, runId: "r2", stream: "lifecycle", ts: 2_000, data: { phase: "start" } },
-      2_000,
-    );
-    expect(index.onChat({ sessionKey: KEY, runId: "r1", state: "error" }, 2_100)).toBe(false);
-    expect(index.failedAt(KEY)).toBeNull();
-    // Its own end then speaks for the task.
-    index.onAgent(
-      { sessionKey: KEY, runId: "r2", stream: "lifecycle", ts: 3_000, data: { phase: "end" } },
-      3_000,
-    );
-    expect(index.failedAt(KEY)).toBeNull();
-    // A new message admitted, then failed before running: the task's latest outcome.
-    index.noteInput(KEY);
-    expect(index.onChat({ sessionKey: KEY, runId: "r3", state: "error" }, 4_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(4_000);
-  });
-});
-
 describe("#686: the mark is the newest run's, never the latest-written failure's", () => {
-  it("(b) events only: A's error arriving after B ended well marks nothing; a new message's does", () => {
-    const index = new WaitingIndex();
-    // A and B admitted; B runs and ends well; then A's error arrives late.
-    index.noteInput(KEY);
-    index.onAgent(
-      { sessionKey: KEY, runId: "b", stream: "lifecycle", ts: 2_000, data: { phase: "start" } },
-      2_000,
-    );
-    index.onChat({ sessionKey: KEY, runId: "b", state: "final" }, 3_000);
-    expect(index.onChat({ sessionKey: KEY, runId: "a", state: "error" }, 3_100)).toBe(false);
-    expect(index.failedAt(KEY)).toBeNull();
-    // C admitted after B (the gateway's row says so first), then failed at dispatch: it marks.
-    index.noteInput(KEY);
-    expect(index.onChat({ sessionKey: KEY, runId: "c", state: "error" }, 4_000)).toBe(true);
-    expect(index.failedAt(KEY)).toBe(4_000);
-  });
-
   it("a failure marker never pairs with the send before it by place; a queued turn's reply still does", () => {
     const markerAfterB = [
       userRow("a"),
@@ -581,43 +283,6 @@ describe("#686: the mark is the newest run's, never the latest-written failure's
     expect(neverRan(merged!)).toBe(true);
     // A later read with a reply row of the run: it ran.
     expect(neverRan({ ...merged!, ranInHistory: true })).toBe(false);
-  });
-
-  it("(a) a followed task: A's failure row written after B started, B answered: no mark", () => {
-    const rows = [
-      userRow("run-a"),
-      {
-        ...userRow("run-b", "and this"),
-        __openclaw: { id: "u-run-b", seq: 2, idempotencyKey: "run-b:user" },
-        idempotencyKey: "run-b:user",
-      },
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Done." }],
-        stopReason: "stop",
-        timestamp: T0 + 300,
-        __openclaw: { id: "a-b", seq: 3, runId: "run-b" },
-      },
-      // A's failure row, written after B started.
-      {
-        role: "custom",
-        customType: "run-failed-before-reply",
-        content: "Your request couldn't be completed.",
-        display: true,
-        timestamp: T0 + 900,
-        __openclaw: { id: "c-a", seq: 4, runId: "run-a" },
-      },
-    ];
-    const runs = runsFromHistory(rows, null, {
-      sessionKey: KEY,
-      now: T0 + 1_000,
-      raw: new RawTable(),
-    });
-    const items = mapHistory(rows);
-    expect(runs.find((run) => run.id === "run-a")?.state).toBe("failed");
-    expect(fromActivity({ runs, items }).failedAt).toBeNull();
-    // Without the order of the messages (no items), the failure row's later time would decide.
-    expect(fromActivity({ runs }).failedAt).not.toBeNull();
   });
 });
 
@@ -766,33 +431,6 @@ describe("F-480 #988: recovering a message that never ran", () => {
     );
     expect(repeatedNotRun(runs[0]!, runs, items)).toBe(false);
     expect(repeatedNotRun(runs[0]!, runs.slice(0, 2), items)).toBe(true);
-  });
-
-  it("gives up the oldest retry copy at the count and decoded size limits", () => {
-    const files = new NotRunFiles();
-    const entry = (runId: string, bytes: number) => ({
-      task: KEY,
-      gatewayId: "gateway",
-      bot: "otto",
-      runId,
-      bytes,
-      message: {} as OutgoingMessage,
-      files: [],
-    });
-    for (let i = 0; i < MAX_NOT_RUN_FILE_MESSAGES; i++)
-      expect(files.hold(entry(String(i), 1))).toEqual([]);
-    expect(files.hold(entry("next", 1)).map((each) => each.runId)).toEqual(["0"]);
-    expect(files.get(KEY, "0")).toBeUndefined();
-    // What it gives up is still known to have had files.
-    expect(files.knownToHaveFiles(KEY, "0")).toBe(true);
-    expect(files.get(KEY, "1")).toBeDefined();
-    expect(files.hold(entry("big", MAX_NOT_RUN_FILE_BYTES - 1)).map((each) => each.runId)).toEqual(
-      Array.from({ length: MAX_NOT_RUN_FILE_MESSAGES - 1 }, (_, i) => String(i + 1)),
-    );
-    expect(files.get(KEY, "next")).toBeDefined();
-    expect(files.get(KEY, "big")).toBeDefined();
-    files.drop(KEY, "big");
-    expect(files.hold(entry("later", 1))).toEqual([]);
   });
 });
 

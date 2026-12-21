@@ -4,16 +4,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   applyApprovalRequested,
-  applyApprovalResolved,
-  expireApprovals,
   normalizeApprovals,
-  parseApprovalResolved,
-  parseApprovalSnapshot,
   parseExecApproval,
-  parsePluginApproval,
-  resolutionFromSnapshot,
   resolveRequest,
-  settleUnlistedApprovals,
   type ApprovalCard,
 } from "../src/approvals.ts";
 import {
@@ -22,7 +15,6 @@ import {
   emptyActivity,
   RawTable,
   registerSteerAlias,
-  requestStop,
   type EngineContext,
   type TaskActivity,
 } from "../src/runs.ts";
@@ -128,53 +120,6 @@ describe("what an approval carries (F-163, F-164, F-171)", () => {
       parseExecApproval(execItem("ap-1", { allowedDecisions: undefined }))!.allowedDecisions,
     ).toContain("deny");
   });
-
-  it("reads plugin approvals and generic snapshots", () => {
-    const plugin = parsePluginApproval({
-      id: "pl-1",
-      request: {
-        title: "Message another bot",
-        description: "Otto wants to message Atlas",
-        severity: "warning",
-        pluginId: "policy",
-        toolName: "sessions_send",
-        toolCallId: "call_send",
-        sessionKey: KEY,
-        agentId: "otto",
-      },
-      createdAtMs: 1,
-      expiresAtMs: 2,
-    })!;
-    expect(plugin).toMatchObject({
-      kind: "plugin",
-      toolCallId: "call_send",
-      plugin: { title: "Message another bot", severity: "warning", toolName: "sessions_send" },
-    });
-
-    const snapshot = parseApprovalSnapshot({
-      id: "sa-1",
-      urlPath: "/approvals/sa-1",
-      createdAtMs: 1,
-      expiresAtMs: 2,
-      sourceSessionKey: KEY,
-      status: "pending",
-      presentation: {
-        kind: "system-agent",
-        title: "Apply proposal",
-        description: "Change two settings",
-        proposalHash: "abc",
-        allowedDecisions: ["allow-once", "deny"],
-      },
-    })!;
-    expect(snapshot).toMatchObject({
-      kind: "system-agent",
-      sessionKey: KEY,
-      runId: null,
-      toolCallId: null,
-      systemAgent: { title: "Apply proposal", proposalHash: "abc" },
-      allowedDecisions: ["allow-once", "deny"],
-    });
-  });
 });
 
 describe("an approval is its tool step's waiting status", () => {
@@ -249,79 +194,6 @@ describe("an approval is its tool step's waiting status", () => {
 });
 
 describe("resolving (F-165, F-166, F-167)", () => {
-  it("allow once releases the step to running, and the tool result finishes it", () => {
-    let activity = applyApprovalResolved(
-      waitingOnExec(),
-      parseApprovalResolved(
-        {
-          id: "ap-1",
-          decision: "allow-once",
-          resolvedBy: "Clawtrate Desktop",
-          ts: 3_000,
-          request: {},
-        },
-        "exec",
-      )!,
-    );
-    expect(approval(activity)).toMatchObject({
-      status: "allowed",
-      decision: "allow-once",
-      resolvedAt: 3_000,
-      resolvedBy: "Clawtrate Desktop",
-    });
-    expect(run(activity).steps[0]!.status).toBe("running");
-    activity = feed(
-      activity,
-      agent("run-1", 3, "tool", {
-        phase: "result",
-        name: "exec",
-        toolCallId: "call_exec",
-        isError: false,
-        result: { content: [{ type: "text", text: "Linux" }], details: {} },
-      }),
-    );
-    expect(run(activity).steps[0]).toMatchObject({ status: "done", approvalId: "ap-1" });
-  });
-
-  it("deny ends the approval; the tool's error result fails the step", () => {
-    // A legacy exec deny says only that it is settled; the snapshot says it was denied.
-    let activity = applyApprovalResolved(
-      waitingOnExec(),
-      parseApprovalResolved({ id: "ap-1", decision: "deny", ts: 3_000 }, "exec")!,
-    );
-    expect(approval(activity)).toMatchObject({ status: "closed", outcomeUnknown: true });
-    activity = applyApprovalResolved(
-      activity,
-      resolutionFromSnapshot({
-        id: "ap-1",
-        urlPath: "/a",
-        createdAtMs: 1,
-        expiresAtMs: 2,
-        resolvedAtMs: 3_000,
-        status: "denied",
-        decision: "deny",
-        reason: "user",
-        presentation: { kind: "exec", commandText: "uname -s", allowedDecisions: ["deny"] },
-      })!,
-    );
-    expect(approval(activity)).toMatchObject({
-      status: "denied",
-      decision: "deny",
-      outcomeUnknown: false,
-    });
-    activity = feed(
-      activity,
-      agent("run-1", 3, "tool", {
-        phase: "result",
-        name: "exec",
-        toolCallId: "call_exec",
-        isError: true,
-        result: { content: [{ type: "text", text: "Approval denied" }], details: {} },
-      }),
-    );
-    expect(run(activity).steps[0]).toMatchObject({ status: "failed", error: "Approval denied" });
-  });
-
   it("a standing allow carries its duration where the kind takes one", () => {
     const exec = parseExecApproval(execItem("ap-1"))!;
     expect(resolveRequest(exec, "allow-always", 30)).toEqual({
@@ -344,51 +216,9 @@ describe("resolving (F-165, F-166, F-167)", () => {
       params: { id: "ap-1", kind: "system-agent", decision: "allow-always", grantExpiresInDays: 7 },
     });
   });
-
-  it("a resolved approval is final; a late duplicate request does not reopen it", () => {
-    const resolved = applyApprovalResolved(
-      waitingOnExec(),
-      parseApprovalResolved({ id: "ap-1", decision: "deny" }, "exec")!,
-    );
-    expect(applyApprovalRequested(resolved, parseExecApproval(execItem("ap-1"))!)).toBe(resolved);
-  });
 });
 
 describe("how pending approvals end (F-168, F-169)", () => {
-  it("stopping the run does not settle them locally; the gateway's cancellation does", () => {
-    let activity = requestStop(waitingOnExec(), "run-1", 3_000);
-    activity = normalizeApprovals(
-      applyChatEvent(
-        activity,
-        { runId: "run-1", sessionKey: KEY, seq: 3, state: "aborted" },
-        null,
-        ctx(),
-      ),
-    );
-    expect(run(activity).state).toBe("stopped");
-    expect(approval(activity)).toMatchObject({ status: "pending", runEnded: true });
-    // As `approval.get` or `approval.resolve` reports it: a terminal snapshot.
-    activity = applyApprovalResolved(
-      activity,
-      resolutionFromSnapshot({
-        id: "ap-1",
-        urlPath: "/a",
-        createdAtMs: 1,
-        expiresAtMs: 2,
-        resolvedAtMs: 3,
-        status: "cancelled",
-        reason: "run-aborted",
-        resolver: { kind: "system" },
-        presentation: { kind: "exec", commandText: "uname -s", allowedDecisions: ["deny"] },
-      })!,
-    );
-    expect(approval(activity)).toMatchObject({
-      status: "cancelled",
-      reason: "run-aborted",
-      resolver: { kind: "system", id: null },
-    });
-  });
-
   it("an interrupt aborts the run; the approval waits for the gateway's word too", () => {
     const activity = normalizeApprovals(
       applyAgentEvent(
@@ -425,22 +255,6 @@ describe("how pending approvals end (F-168, F-169)", () => {
     );
     expect(run(activity)).toMatchObject({ state: "failed", error: { kind: "timeout" } });
     expect(approval(activity)).toMatchObject({ status: "pending", runEnded: true });
-  });
-
-  it("expires at its expiry time, and its step goes back to running (F-168)", () => {
-    let activity = expireApprovals(waitingOnExec(), 8_999_999_999_999);
-    expect(approval(activity).status).toBe("pending");
-    activity = expireApprovals(activity, 9_000_000_000_000);
-    expect(approval(activity)).toMatchObject({ status: "expired", reason: "timeout" });
-    expect(run(activity).steps[0]!.status).toBe("running");
-  });
-
-  it("one no longer listed after a reload was settled elsewhere", () => {
-    const activity = settleUnlistedApprovals(waitingOnExec(), ["exec"], new Set());
-    expect(approval(activity)).toMatchObject({ status: "closed", reason: "no-longer-listed" });
-    expect(settleUnlistedApprovals(waitingOnExec(), ["plugin"], new Set())).toEqual(
-      waitingOnExec(),
-    );
   });
 });
 

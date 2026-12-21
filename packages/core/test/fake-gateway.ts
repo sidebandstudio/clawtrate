@@ -2,7 +2,7 @@
 // shapes the pinned client expected: `connect.challenge`, then `connect`, then
 // requests. Scenarios override the connect response and method handlers.
 
-import type { ClawtrateHost, KeyValueStore, WebSocketLike } from "../src/host.ts";
+import type { KeyValueStore, WebSocketLike } from "../src/host.ts";
 
 export type Frame = { type: string; id?: string; method?: string; params?: unknown };
 type ErrorShape = { code: string; message: string; details?: unknown };
@@ -173,18 +173,6 @@ export function memoryStorage(initial: Record<string, string> = {}): KeyValueSto
     get: async (key) => data.get(key) ?? null,
     set: async (key, value) => void data.set(key, value),
     delete: async (key) => void data.delete(key),
-  };
-}
-
-export function testHost(gateway: FakeGateway, storage = memoryStorage()): ClawtrateHost {
-  return {
-    createWebSocket: gateway.createWebSocket,
-    storage,
-    signer: {
-      loadIdentity: async () => ({ deviceId: "device-1", publicKey: "public-key" }),
-      sign: async () => "signature",
-    },
-    client: { displayName: "Clawtrate Test", version: "0.0.0", platform: "test" },
   };
 }
 

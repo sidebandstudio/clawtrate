@@ -2214,9 +2214,6 @@ const MAX_LABEL_CHARS = 512;
 const MAX_LINKED_TASKS = 200;
 /** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
 const MAX_DESKTOP_WRITE_CHARS = 48_000;
-/** Why a held or queued message cannot be taken back to edit: its files would not fit. */
-export const TAKE_BACK_NO_ROOM =
-  "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
 const MAX_ANSWER_CHARS = 4000;
 
 /** The chips' task keys a message carries, when it carries any. */
@@ -2969,10 +2966,6 @@ function secretText(value: unknown): string {
     throw new Error("invalid entry");
   return value;
 }
-
-/** Why a host other than the Mac app refuses to move a bot onto Claude Code, or undo it. */
-export const CLAUDE_CODE_ELSEWHERE =
-  "This works in Clawtrate for Mac, for a gateway on the same Mac.";
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {

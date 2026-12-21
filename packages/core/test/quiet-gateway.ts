@@ -3,8 +3,7 @@
 // preview, but no `sessions.changed` says so; the list is read again on the next event
 // (docs/research/skill-notes.md). The rows are the shape development gateways return.
 
-import { QUIET_TAIL_ROWS } from "../src/index.ts";
-import { FakeGateway, GatewayError, helloOk, memoryStorage, tokenKey } from "./fake-gateway.ts";
+import { memoryStorage, tokenKey } from "./fake-gateway.ts";
 
 export const PIP_KEY = "agent:pip:trail";
 /** The gateway's clock: rows and the list are its times. */
@@ -75,104 +74,6 @@ export const followedRun = (gatewayId: string, succeededAt: number) =>
   JSON.stringify({
     runs: [{ gatewayId, runId: RUN, to: "2026.11.10", at: Date.now(), succeededAt }],
   });
-
-/** The gateway's preview of a row: its text, flattened as the gateway does for these rows. */
-const previewOf = (row: { content: Array<{ text: string }> }) =>
-  row.content[0]!.text.replace(/`([^`]*)`/g, "$1");
-
-export class QuietGateway {
-  readonly fake = new FakeGateway();
-  readonly rows = new Map<string, Record<string, unknown>>();
-  readonly histories = new Map<string, unknown[]>();
-  /** A read of a task's last rows is refused. */
-  failTails = false;
-  /** Reads of a task's last rows wait for this before they answer. */
-  holdTails: Promise<void> | null = null;
-  /**
-   * The bot's skill changes (`skills.workshop.changes`): by default the review's change that
-   * wrote the note, `[]` for none, `"refused"`, or `"slow"` for a list that never answers.
-   */
-  skillChanges: unknown[] | "refused" | "slow" = [
-    {
-      agentId: "pip",
-      skillName: "trail-check",
-      action: "create",
-      actor: "review",
-      summary: "check the trail before a hike",
-      createdAtMs: T + 39_000,
-      sessionKey: PIP_KEY,
-      runId: `skill-workshop-review:${REVIEW}`,
-    },
-  ];
-
-  /** `version`: the OpenClaw it reports; 2026.11.10 marks its skill notes, 2026.10.6 doesn't. */
-  constructor(identity: string, version = "2026.11.10") {
-    const fake = this.fake;
-    fake.connectReply = (params) => {
-      const { scopes } = params as { scopes: string[] };
-      const hello = helloOk(scopes, "device-token");
-      return {
-        ok: true,
-        payload: { ...hello, server: { ...hello.server, version } },
-      };
-    };
-    const list = () => ({ sessions: [...this.rows.values()], hasMore: false });
-    fake.handlers["agents.list"] = () => ({
-      defaultId: "pip",
-      agents: [{ id: "pip", identity: { name: "Pip" } }],
-    });
-    fake.handlers["sessions.list"] = list;
-    fake.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: list() });
-    fake.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
-    fake.handlers["skills.workshop.changes"] = () => {
-      if (this.skillChanges === "slow") return new Promise(() => {});
-      if (this.skillChanges === "refused")
-        throw new GatewayError({
-          code: "INVALID_REQUEST",
-          message: "missing scope: operator.read",
-        });
-      return { changes: this.skillChanges };
-    };
-    fake.handlers["chat.history"] = async (params) => {
-      const { sessionKey, limit } = params as { sessionKey: string; limit: number };
-      const tail = limit === QUIET_TAIL_ROWS;
-      if (tail && this.holdTails) await this.holdTails;
-      if (tail && this.failTails) throw new Error("unavailable");
-      const all = this.histories.get(sessionKey) ?? [];
-      const page = all.slice(-limit);
-      return { sessionKey, messages: page, hasMore: page.length < all.length };
-    };
-  }
-
-  /** A task listed with nothing in it yet, unread by the gateway's word. */
-  task(key: string, extra: Record<string, unknown> = {}): void {
-    this.rows.set(key, { key, sessionId: `s-${key}`, updatedAt: T, unread: true, ...extra });
-    this.histories.set(key, []);
-  }
-
-  /** The gateway writes a row into a task: `updatedAt` stamped just after, the row its preview. */
-  write(key: string, row: { timestamp: number; content: Array<{ text: string }> }): void {
-    this.histories.get(key)!.push(row);
-    this.rows.set(key, {
-      ...this.rows.get(key),
-      updatedAt: row.timestamp + 5,
-      lastMessagePreview: previewOf(row),
-    });
-  }
-
-  /** Another event: the client reads the list again, as it does on a `sessions.changed` it can't merge. */
-  relist(): void {
-    this.fake.emit("sessions.changed", { reason: "other" });
-  }
-
-  /** The reads of a task's last rows so far. */
-  tailReads(key = PIP_KEY): number {
-    return this.fake.calls("chat.history").filter((params) => {
-      const { sessionKey, limit } = params as { sessionKey: string; limit: number };
-      return sessionKey === key && limit === QUIET_TAIL_ROWS;
-    }).length;
-  }
-}
 
 export const URL_A = "ws://127.0.0.1:19001";
 export const URL_B = "ws://127.0.0.1:19002";

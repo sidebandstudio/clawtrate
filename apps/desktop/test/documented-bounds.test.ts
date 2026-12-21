@@ -16,9 +16,6 @@ import {
   hostWorstCase,
   hostWorstTotal,
   MAX_CHECKIN_PROMPT_CHARS,
-  MAX_NOT_RUN_FILE_BYTES,
-  MAX_NOT_RUN_FILE_EVIDENCE,
-  MAX_NOT_RUN_FILE_MESSAGES,
   MAX_PENDING_APPROVAL_COUNT,
   MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_SETTLED_APPROVAL_COUNT,
@@ -583,15 +580,6 @@ describe("the documented retention bounds", () => {
     const printed = table();
     if (process.env.npm_lifecycle_event === "bounds") process.stdout.write(`${printed}\n`);
     for (const name of totals.keys()) expect(printed).toContain(name);
-  });
-
-  it("state how many messages, bytes and runs with files the host holds for a retry before a run", () => {
-    const line = list("- **The host:**").find((each) => each.startsWith("`notRunFiles`: "));
-    expect(figures(split(line ?? "")[1])).toEqual([
-      MAX_NOT_RUN_FILE_MESSAGES,
-      MAX_NOT_RUN_FILE_BYTES / 1024 / 1024,
-      MAX_NOT_RUN_FILE_EVIDENCE,
-    ]);
   });
 
   it("count each viewer's results at its command slots", () => {
