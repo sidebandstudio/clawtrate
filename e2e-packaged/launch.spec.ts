@@ -45,7 +45,7 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
-import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
+import { checkOverlay, overlayEvidence } from "./overlay-diagnostics.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
@@ -515,7 +515,7 @@ test("shows tasks needing attention as an overlay on its taskbar button, and cle
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
   // The page reports the count through the bridge, as the renderer does for
   // waiting or unread tasks; the main process sets the overlay icon, whose description
-  // Windows gives as the taskbar button's help text. The button is the one
+  // Windows includes in the taskbar button's help text. The button is the one
   // with the app's own id, the bundle id its installer gives its shortcuts,
   // from the first launch on: not the executable's path.
   const setBadge = (count: number) =>
@@ -524,25 +524,10 @@ test("shows tasks needing attention as an overlay on its taskbar button, and cle
         window as unknown as { clawtrateHost: { setBadge(n: number): void } }
       ).clawtrateHost.setBadge(value);
     }, count);
-  const steps = overlay.begin();
-  const phase = async (name: OverlayStep["phase"], count: number, expected: string) => {
-    const step: OverlayStep = {
-      phase: name,
-      expected,
-      started: Date.now(),
-      badgeCallReturned: false,
-      reads: [],
-    };
-    steps.push(step);
-    await setBadge(count);
-    step.badgeCallReturned = true;
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
-      .toBe(expected);
-  };
   try {
-    await phase("set", 3, "3 tasks need attention");
-    await phase("clear", 0, "");
+    await checkOverlay(overlay.begin(), setBadge, (reads) =>
+      taskbarOverlayDescription(APP_ID, reads),
+    );
   } catch (error) {
     // A report CI keeps, in this test's output folder; the test fails with its own error.
     await overlay.failed(test.info());

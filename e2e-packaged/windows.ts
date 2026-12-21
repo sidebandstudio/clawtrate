@@ -1,6 +1,7 @@
 // What the launch check needs to ask Windows about processes, through
 // PowerShell, which every Windows has. Used only when the check runs there.
 import { execFileSync } from "node:child_process";
+import { constants } from "node:os";
 
 export type WindowsProcess = { pid: number; ppid: number; command: string };
 
@@ -14,6 +15,7 @@ function powershell(
     encoding: "utf8",
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", stderr],
+    windowsHide: true,
     timeout,
     killSignal: "SIGKILL",
   });
@@ -60,7 +62,7 @@ export function mainWindowTitle(pid: number): string {
 /**
  * What the taskbar says about the app's button, through UI Automation: the
  * button's help text is the description of the overlay icon the app set on it
- * ("3 unread"), and is empty while there is no overlay. The button is found by
+ * ("3 tasks need attention"), and is empty while there is no overlay. The button is found by
  * its application id, which the packaged app sets to its bundle id, compared
  * without regard to case.
  * Returns null only if the search finished and no taskbar has a button with
@@ -98,11 +100,12 @@ export function taskbarOverlayDescription(
 function readFailure(error: unknown): string {
   const { status, signal, code } = error as { status?: unknown; signal?: unknown; code?: unknown };
   if (code === "ETIMEDOUT") return "timed out";
-  if (typeof status === "number") return `failed with exit ${status}`;
-  const name = [signal, code].find(
-    (each): each is string => typeof each === "string" && /^[A-Z][A-Z0-9_]*$/.test(each),
-  );
-  return name ? `failed with ${name}` : "failed";
+  if (Number.isInteger(status)) return `failed with exit ${status}`;
+  if (typeof signal === "string" && Object.hasOwn(constants.signals, signal))
+    return `failed with ${signal}`;
+  if (typeof code === "string" && Object.hasOwn(constants.errno, code))
+    return `failed with ${code}`;
+  return "failed";
 }
 
 export type OverlayRead = { at: string; ms: number } & (
@@ -123,6 +126,7 @@ function readOverlay(appId: string): string {
   return powershell(
     `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $ae = [Windows.Automation.AutomationElement]
 $want = 'Appid: ' + $env:CLAWTRATE_CHECK_APP_ID
@@ -135,7 +139,8 @@ foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Childr
 if ($null -ne $found) { $found } else { '${ABSENT}' }`,
     { CLAWTRATE_CHECK_APP_ID: appId },
     5_000,
-  ).trim();
+    "ignore",
+  ).replace(/\r?\n$/, "");
 }
 
 /**
