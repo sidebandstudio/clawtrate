@@ -1,0 +1,29 @@
+/* The Windows download page: the unsigned beta's steps, set as the first task's list, and the
+   installer's check. Everything else is public.css, as on the Mac page. */
+.terminal-band .steps {
+  padding-left: 1.25em;
+  margin: 0;
+  color: var(--soft);
+  font-size: clamp(18px, 1.5vw, 21px);
+}
+.terminal-band .steps li + li {
+  margin-top: 20px;
+}
+.terminal-band .steps b {
+  color: var(--fg);
+}
+.release-band h2 + p {
+  margin-top: 20px;
+  color: var(--soft);
+  font-size: var(--lead);
+  letter-spacing: -0.02em;
+}
+.release-band .install {
+  margin: 26px 0 40px;
+}
+.release-band .sha {
+  margin-top: 14px;
+  color: var(--sub);
+  font-size: var(--small);
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,42 @@
+- main:
+  - heading "Clawtrate for Windows" [level=1]
+  - paragraph: Free and open source for 64-bit Windows 10 and 11. An early beta that isn't signed yet.
+  - link "Download for Windows":
+    - /url: https://github.com/sidebandstudio/clawtrate/releases/download/v0.3.0/Clawtrate-0.3.0-win-x64.exe
+  - paragraph: For PCs with an Intel or AMD processor. The installer is 113 MB.
+  - link "Windows beta 0.3.0":
+    - /url: https://github.com/sidebandstudio/clawtrate/releases/tag/v0.3.0
+  - link "Check the installer":
+    - /url: "#check"
+  - link "Clawtrate for Mac":
+    - /url: ../mac/
+  - img "A mint Claw and its headphones arrive in a flight case."
+  - heading "An unsigned beta" [level=2]
+  - paragraph: The installer has no publisher signature yet, so Windows can't tell who made it. It warns you the first time you open it.
+  - list:
+    - listitem: Keep the download. Your browser may say the file isn't commonly downloaded. Choose to keep it.
+    - listitem: Open it anyway. Microsoft Defender SmartScreen shows "Windows protected your PC" and names an unknown publisher. Choose More info, then Run anyway.
+    - listitem: Choose who it's for. Installed only for you, it needs no administrator. Installed for everyone on the PC, Windows asks an administrator first.
+    - listitem: Updates check themselves. Clawtrate installs an update from Settings, Updates only after a signed update feed vouches for that exact file.
+  - heading "Your first task" [level=2]
+  - list:
+    - listitem: Open Clawtrate from the Start menu.
+    - listitem:
+      - text: Choose a provider. Sign in to
+      - link "a provider":
+        - /url: ../../integrations/#platforms
+      - text: on the PC your bots will use.
+    - listitem:
+      - text: Give your bot a job. Start with a new bot or
+      - link "import one":
+        - /url: ../../docs/#import-bots
+      - text: .
+  - heading "Check the installer" [level=2]
+  - paragraph: GitHub keeps a record of the build that made this file, from the same commit as the Mac beta 0.3.0. Check it with the GitHub CLI.
+  - code: gh attestation verify Clawtrate-0.3.0-win-x64.exe --repo sidebandstudio/clawtrate
+  - button "Copy command": Copy
+  - paragraph:
+    - text: SHA-256
+    - code: EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+  - link "All releases":
+    - /url: https://github.com/sidebandstudio/clawtrate/releases

@@ -30,6 +30,10 @@ Or use the Terminal installer.
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
+## Install on Windows
+
+Download the [Windows beta](https://clawtrate.dev/download/windows/) for 64-bit Windows 10 and 11. It is not signed yet, so Windows warns you the first time you open it.
+
 ## Install on iPhone
 
 Open the [iPhone beta in TestFlight](https://testflight.apple.com/join/eHGeScRV) on your iPhone, then [connect to your Mac](https://clawtrate.dev/docs/#iphone-beta).
