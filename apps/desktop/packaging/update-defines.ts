@@ -11,7 +11,7 @@ import type {
   MacEnginePackage,
 } from "../src/main/engine-package.ts";
 
-import { REPOSITORY } from "./beta-files.ts";
+import { REPOSITORY, WINDOWS_BETA_FEED_URL } from "./beta-files.ts";
 import { checkDesktopTrial, MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { macSigningRequested, windowsSigningRequested } from "./signing.ts";
@@ -31,6 +31,11 @@ export function updateDefines(env: Env, now: Date, proof?: ComputerProof): Recor
   }
   const address = feed("CLAWTRATE_UPDATE_FEED_URL");
   const nightly = feed("CLAWTRATE_NIGHTLY_UPDATE_FEED_URL");
+  // With a Stable feed as well, a three-number Windows beta would run on Stable.
+  if (nightly === WINDOWS_BETA_FEED_URL && address)
+    throw new Error(
+      `A Windows beta reads ${WINDOWS_BETA_FEED_URL} alone. Leave CLAWTRATE_UPDATE_FEED_URL unset.`,
+    );
   return {
     __CLAWTRATE_SIGNED_MAC__: JSON.stringify(macSigningRequested(env)),
     __CLAWTRATE_SIGNED_WINDOWS__: JSON.stringify(windowsSigningRequested(env)),
