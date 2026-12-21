@@ -15,9 +15,12 @@ on:
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
-      - "!apps/mobile/test/**/*.test.ts"
+      # These TypeScript tests, their helpers and the two typecheck configs run in CI.
+      - "!apps/mobile/test/**/*.ts"
+      - "!apps/mobile/tsconfig.node.json"
+      - "!apps/mobile/tsconfig.render.json"
       - "packages/engine*/**"
-      - "!packages/engine*/test/**/*.test.ts"
+      - "!packages/engine*/test/**/*.ts"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
       - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
