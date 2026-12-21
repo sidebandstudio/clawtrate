@@ -11560,7 +11560,8 @@ describe("the iOS app", () => {
         waitFor({ text: lit(ENGINE_CORRECTED) }, 120_000),
         scrollTo(receipt, "DOWN", TRANSCRIPT_SCROLL_MS),
         see("Wren updated what it remembers."),
-        see({ text: `Before: ${lit(ENGINE_WAS)}` }),
+        // Then who saved it, where the engine records that.
+        see({ text: `Before: ${lit(ENGINE_WAS)}(, .+ saved this today\\.)?` }),
         see({ text: `Now: ${lit(ENGINE_NOW)}` }),
         see({ ...line, text: "Only Wren gets this, from its next run." }),
         see(undo),

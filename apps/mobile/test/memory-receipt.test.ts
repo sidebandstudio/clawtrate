@@ -243,5 +243,55 @@ describe("#3736: a memory a bot replaced, on iPhone", () => {
       expect(byId(root, "memory-receipt-undo")).toEqual([]);
       expect(announced).toEqual([refusal]);
     });
+
+    it("once the engine put it back, says so even when the read after it fails", async () => {
+      let reads = 0;
+      send.mockImplementation(async (command) => {
+        if (command.type === "undoMemoryChange") return undefined;
+        if (reads++ > 0) throw new Error("The engine isn't reachable.");
+        return change();
+      });
+      const root = await open();
+      await press(root);
+      expect(text(root, "memory-receipt-line")).toBe("Undone. It's back to what it was.");
+      expect(byId(root, "memory-receipt-undo")).toEqual([]);
+    });
+
+    it("leaves no Undo after a refusal, even when the read after it fails", async () => {
+      const refusal = "That memory is already back.";
+      let reads = 0;
+      send.mockImplementation(async (command) => {
+        if (command.type === "undoMemoryChange") throw new Error(refusal);
+        if (reads++ > 0) throw new Error("The engine isn't reachable.");
+        return change();
+      });
+      const root = await open();
+      await press(root);
+      expect(text(root, "memory-receipt-line")).toBe(refusal);
+      expect(byId(root, "memory-receipt-undo")).toEqual([]);
+    });
+
+    it("sends one Undo for two quick taps, and holds the button while it is sent", async () => {
+      let settle!: () => void;
+      send.mockImplementation((command) =>
+        command.type === "undoMemoryChange"
+          ? new Promise<undefined>((resolve) => (settle = () => resolve(undefined)))
+          : Promise.resolve(change()),
+      );
+      const root = await open();
+      const [button] = root.findAll(
+        (node) => node.props.testID === "memory-receipt-undo" && !!node.props.onPress,
+      );
+      await act(async () => {
+        button!.props.onPress({ nativeEvent: {} });
+        button!.props.onPress({ nativeEvent: {} });
+      });
+      const held = byId(root, "memory-receipt-undo");
+      expect(held.length).toBeGreaterThan(0);
+      expect(held.every((node) => node.props.disabled === true)).toBe(true);
+      await act(async () => settle());
+      const undos = send.mock.calls.filter(([command]) => command.type === "undoMemoryChange");
+      expect(undos).toHaveLength(1);
+    });
   });
 });

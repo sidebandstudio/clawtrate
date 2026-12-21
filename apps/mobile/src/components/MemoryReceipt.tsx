@@ -24,6 +24,8 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const pressed = useRef(false);
+  // Held until the request settles, before `busy` disables the button on the next render.
+  const sending = useRef(false);
   const botId = item?.botId;
   const turnId = item?.turnId;
   const itemId = item?.itemId;
@@ -60,14 +62,20 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
   }, [line]);
   if (!item || !view) return null;
   const undo = () => {
+    if (sending.current) return;
+    sending.current = true;
     pressed.current = true;
     setBusy(true);
     setRefused(null);
     send({ type: "undoMemoryChange", ...item, stamp: gatewayStamp(client.store.get().connection) })
-      .catch((error: unknown) =>
-        setRefused(redact(error instanceof Error ? error.message : String(error))),
+      .then(
+        // The engine put it back: that stands, should the read after it fail.
+        () => setChange((now) => now && { ...now, state: "undone", current: now.was.text }),
+        (error: unknown) =>
+          setRefused(redact(error instanceof Error ? error.message : String(error))),
       )
       .finally(() => {
+        sending.current = false;
         setBusy(false);
         // What it reads now, either way: a refusal names a newer edit, which then shows first.
         setRevision((value) => value + 1);
@@ -84,15 +92,15 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
       }}
     >
       <Txt testID="memory-receipt-title" weight="medium">
-        {view.title}
+        {redact(view.title)}
       </Txt>
       {view.values.map((value) => (
         <View
           key={value.label}
           accessible
-          accessibilityLabel={[`${value.label}: ${redact(value.text)}`, value.saved]
-            .filter(Boolean)
-            .join(", ")}
+          accessibilityLabel={redact(
+            [`${value.label}: ${value.text}`, value.saved].filter(Boolean).join(", "),
+          )}
           style={{ gap: 2 }}
         >
           {value.old ? (
@@ -104,7 +112,7 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
           )}
           {value.saved && (
             <Txt size={S["text-sm"]} color="text-muted">
-              {value.saved}
+              {redact(value.saved)}
             </Txt>
           )}
         </View>
@@ -122,11 +130,13 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
       >
         {line}
       </Txt>
-      {view.undo !== null && (
+      {/* A refusal leaves no Undo, whatever the read after it says. */}
+      {view.undo !== null && refused === null && (
         <Button
           label={MEMORY_WORDS.undo}
           small
           busy={busy}
+          disabled={busy}
           spoken={redact(view.undo)}
           testID="memory-receipt-undo"
           style={{ alignSelf: "flex-start" }}
