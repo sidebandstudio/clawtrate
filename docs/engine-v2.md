@@ -230,7 +230,7 @@ Take control pauses bot input across the Mac. When a second device takes control
 
 A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
 
-When the app has no visible window, the menu bar shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. For the embedded engine the extra lines go away when the window appears. For the service they stay until the session ends. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
+While a bot uses the Mac, the menu bar names the bot and offers “Stop computer use”. Both stay available between screenshots, even when the window shows another machine. The menu keeps its usual actions and work count. With no visible window, the menu also identifies a paired device watching or controlling the Mac. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 

@@ -1562,34 +1562,34 @@ describe("a Mac session in the menu bar", () => {
     expect(ended).toHaveBeenCalledOnce();
   });
 
-  it("#3348: closing and reopening the window adds and removes Stop on the same menu", async () => {
+  it("#3348: a bot keeps Stop on one menu as the Mac window closes and reopens", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { window, host, perform, end } = await session();
     const usual = labels()!;
     expect(usual[0]).toBe("1 bot working on this Mac");
     const stop = vi.fn();
     const actor = { kind: "bot", name: "Otto", stop } as const;
+    const working = ["Otto is using this Mac", "Stop computer use", "—", ...usual];
     host.activity!(actor);
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     window.minimized = true;
     window.listeners.get("minimize")!();
-    expect(labels()).toEqual(["Otto is using this Mac", "Stop computer use", "—", ...usual]);
+    expect(labels()).toEqual(working);
     expect(recorded.trayCount).toBe("1");
     const updates = recorded.trayUpdates;
     host.activity!(actor);
     expect(recorded.trayUpdates).toBe(updates);
     window.minimized = false;
     window.listeners.get("restore")!();
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     close(window);
     emit("window-all-closed");
     expect(labels()![0]).toBe("Otto is using this Mac");
     click("Open Clawtrate")();
     const next = recorded.windows[1]!;
-    // The replacement window starts hidden. Stop stays available until it actually appears.
     expect(labels()![1]).toBe("Stop computer use");
     await next.listeners.get("ready-to-show")!();
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     next.visible = false;
     next.listeners.get("hide")!();
     host.activity!({ kind: "watching", name: undefined, stop });
@@ -1603,6 +1603,21 @@ describe("a Mac session in the menu bar", () => {
     expect(recorded.trayCreated).toBe(1);
     expect(recorded.quits).toBe(0);
     expect(perform).not.toHaveBeenCalled();
+  });
+
+  it("#3348: Stop ends a local bot while the window shows another machine", async () => {
+    const { window, host, end, viewer } = await session();
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    await switchAway(viewer);
+    expect(window.visible).toBe(true);
+    expect(labels()?.slice(0, 2)).toEqual(["Otto is using this Mac", "Stop computer use"]);
+    click("Stop computer use")();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()).not.toContain("Stop computer use");
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.quits).toBe(0);
   });
 
   it("#3721: the Mac menu stays on a remote chat and drops a previous session's click", async () => {

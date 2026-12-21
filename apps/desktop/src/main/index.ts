@@ -1325,7 +1325,7 @@ const computer =
               botComputer(
                 installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
               ),
-            (actor) => menuItem.activity(actor, true),
+            menuItem.activity,
             ended,
           ),
         menuItem.activity,
