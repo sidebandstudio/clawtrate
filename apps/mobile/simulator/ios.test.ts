@@ -159,6 +159,7 @@ import {
 import { loadOrTryAgain, triedAgain } from "./load-or-try-again.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
+import { USAGE_PLAN } from "./usage-plan.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -1224,10 +1225,6 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
-      // The plan reads as one element, by its name, the window with the least left first and the
-      // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
-      const plan =
-        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -1236,7 +1233,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
         waitFor({ id: "usage-screen" }, 20_000),
-        waitFor(plan, 60_000),
+        waitFor(USAGE_PLAN, 60_000),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
