@@ -31,16 +31,24 @@ function switchable(key = 0x5a) {
     refuse: false,
     asked: 0,
     decrypted: 0,
+    encrypted: 0,
+    refuseFrom: Infinity,
     hold: Promise.resolve() as Promise<unknown>,
   };
+  const waiting: { n: number; started: () => void }[] = [];
   const box: SecretBox = {
     available: async () => {
       state.asked += 1;
       return state.available;
     },
     encrypt: async (text) => {
+      const n = (state.encrypted += 1);
+      for (const each of waiting.splice(0)) {
+        if (n >= each.n) each.started();
+        else waiting.push(each);
+      }
       await state.hold;
-      if (state.refuse) throw new Error("Secure storage refused.");
+      if (state.refuse || n >= state.refuseFrom) throw new Error("Secure storage refused.");
       return Buffer.from(text, "utf8").map((byte) => byte ^ key);
     },
     decrypt: async (data) => {
@@ -51,7 +59,11 @@ function switchable(key = 0x5a) {
       return text;
     },
   };
-  return { box, state };
+  const encrypting = (n: number) =>
+    new Promise<void>((started) =>
+      state.encrypted >= n ? started() : waiting.push({ n, started }),
+    );
+  return { box, state, encrypting };
 }
 
 /** What the file at `path` holds, unsealed with `key`; null when there is none. */
@@ -312,11 +324,12 @@ async function launch(
   kept: Profile,
   transport: ReturnType<typeof boxTransport>["transport"],
   open: (url: string) => EngineSocket = (url) => new WebSocket(url) as unknown as EngineSocket,
+  sealer: SecretBox | null = kept.box,
 ) {
   let saving: Promise<unknown> = Promise.resolve();
   let stopped = false;
   let late = 0;
-  const inner = sealedComputerStore(kept.computer, kept.box);
+  const inner = sealedComputerStore(kept.computer, sealer);
   const store: ComputerStore = {
     load: () => inner.load(),
     save(next) {
@@ -336,8 +349,8 @@ async function launch(
   const runtime = await withMachines({
     computers,
     transport,
-    store: sealedMachineStore(kept.machine, kept.box),
-    views: savedViews(kept.views, kept.box, { writeMs: 5 }),
+    store: sealedMachineStore(kept.machine, sealer),
+    views: savedViews(kept.views, sealer, { writeMs: 5 }),
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
@@ -345,18 +358,20 @@ async function launch(
   const settle = async () => {
     for (let seen: Promise<unknown> | null = null; seen !== saving;) await (seen = saving);
   };
+  let halting: Promise<void> | null = null;
+  /** Stops the host without waiting for its saves. */
+  const halt = () => (halting ??= runtime.stop().then(() => void (stopped = true)));
   let quitting: Promise<void> | null = null;
   const quit = () =>
     (quitting ??= (async () => {
-      await runtime.stop();
-      stopped = true;
+      await halt();
       await settle();
     })());
   onTestFinished(async () => {
     await quit();
     expect(late, "saves asked after the host stopped").toBe(0);
   });
-  return { runtime, quit, settle };
+  return { runtime, quit, settle, halt };
 }
 
 /** The homes a launch shows once each is connected and each other computer's has its bots. */
@@ -408,6 +423,7 @@ function relay(url: string) {
   const refuse = new Set<string>();
   const answer = new Map<string, string>();
   const live = new Map<string, WebSocket>();
+  const sockets = new Map<string, WebSocket[]>();
   const open = (dial: string): EngineSocket => {
     const real = new WebSocket(dial);
     if (dial !== url) return real as unknown as EngineSocket;
@@ -426,6 +442,7 @@ function relay(url: string) {
         if (frame.t === "hello") {
           credential = frame.credential ?? "";
           live.set(credential, real);
+          sockets.set(credential, [...(sockets.get(credential) ?? []), real]);
           if (refuse.has(credential)) {
             refused = true;
             real.close();
@@ -443,7 +460,7 @@ function relay(url: string) {
     real.onopen = () => outer.onopen?.();
     real.onmessage = (event) => {
       let data = String(event.data);
-      const engineId = answer.get(credential);
+      const engineId = answer.get(credential) ?? answer.get("*");
       const frame = JSON.parse(data) as { t?: string };
       if (engineId !== undefined && frame.t === "welcome")
         data = JSON.stringify({ ...frame, engineId });
@@ -455,7 +472,13 @@ function relay(url: string) {
     real.onerror = () => outer.onerror?.();
     return outer as unknown as EngineSocket;
   };
-  return { open, refuse, answer, drop: (credential: string) => live.get(credential)?.close() };
+  return {
+    open,
+    refuse,
+    answer,
+    sockets,
+    drop: (credential: string) => live.get(credential)?.close(),
+  };
 }
 
 /** Each computer the profile keeps, the first and then the others. */
@@ -983,5 +1006,153 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     expect(
       before.find((each) => each.id === homeIdOf(fourth, paired))?.name.startsWith(a.name!),
     ).toBe(true);
+  }, 40_000);
+  it("#3872: without secure storage, pairing a computer again lets the earlier pairing go there and stops its client", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const watched = relay(a.url);
+    const host = await launch(kept, ssh, watched.open, null);
+    expect(await host.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const [first] = [...host.runtime.pairings().values()];
+    await connectedOnce(host, first!);
+    const [firstCredential] = [...watched.sockets.keys()].filter((each) => each !== "");
+    expect(await host.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const [second] = [...host.runtime.pairings().values()];
+    expect(second).not.toBe(first);
+    await connectedOnce(host, second!);
+    for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(first!); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(await a.deviceIds()).toEqual([second]);
+    // The earlier pairing's client is stopped: every socket it opened is closed.
+    const earlier = watched.sockets.get(firstCredential!)!;
+    for (let tries = 0; tries < 50 && earlier.some((each) => each.readyState !== 3); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(earlier.map((each) => each.readyState)).toEqual(earlier.map(() => 3));
+    await host.quit();
+    expect(existsSync(kept.computer)).toBe(false);
+  }, 40_000);
+
+  it("#3872: pairing again at one address never takes the place of a computer at another address that reports the same engine id", async () => {
+    const [a, b] = await Promise.all([computerWith("Ada"), computerWith("Bea")]);
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    // B's endpoint answers every session with A's engine id.
+    const sameId = relay(b.url);
+    sameId.answer.set("*", a.id!);
+    const first = await launch(kept, ssh, sameId.open);
+    expect(await first.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    const [atB] = [...first.runtime.pairings().values()];
+    await connectedOnce(first, atB!);
+    await first.quit();
+    expect(recordsOf(kept).map((each) => [each.device.id, each.engineId])).toEqual([[atB, a.id]]);
+
+    // A launch that couldn't read, then A's first pairing once storage answers: B's record, at
+    // another address with the same id, is kept.
+    kept.state.available = false;
+    const second = await launch(kept, ssh, sameId.open);
+    kept.state.available = true;
+    expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const atA = [...second.runtime.pairings().values()].find((each) => each !== atB)!;
+    await second.quit();
+    expect(recordsOf(kept).map((each) => [each.device.id, each.engineId])).toEqual([
+      [atA, a.id],
+      [atB, a.id],
+    ]);
+
+    // B put in use, so it comes first.
+    const third = await launch(kept, ssh, sameId.open);
+    await codeHomesOnce(third.runtime);
+    expect(third.runtime.useBotHome(homeIdOf(third, atB!)!)).toBe(true);
+    await third.quit();
+    expect(recordsOf(kept)[0]!.device.id).toBe(atB);
+
+    // A paired again: only A's pairing is replaced. The new one is in use, as asked; B stays.
+    const fourth = await launch(kept, ssh, sameId.open);
+    await codeHomesOnce(fourth.runtime);
+    expect(await fourth.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const again = [...fourth.runtime.pairings().values()].find(
+      (each) => each !== atA && each !== atB,
+    )!;
+    await connectedOnce(fourth, again);
+    expect([...fourth.runtime.pairings().values()].sort()).toEqual([atB, again].sort());
+    expect(currentHome(fourth)).toBe(homeIdOf(fourth, again));
+    await fourth.quit();
+    expect(recordsOf(kept).map((each) => [each.device.id, each.engineId, each.current])).toEqual([
+      [again, a.id, true],
+      [atB, a.id, false],
+    ]);
+    for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(atA); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect([await a.deviceIds(), await b.deviceIds()]).toEqual([[again], [atB]]);
+
+    const fifth = await launch(kept, ssh, sameId.open);
+    expect([...fifth.runtime.pairings().values()].sort()).toEqual([atB, again].sort());
+    expect((await codeHomesOnce(fifth.runtime)).map((home) => home.gatewayId)).toEqual([
+      a.id,
+      a.id,
+    ]);
+    expect(currentHome(fifth)).toBe(homeIdOf(fifth, again));
+  }, 40_000);
+
+  it("#3872: a save already under way when a computer is paired again lets nothing go, and a failed save waits for one that is kept", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const host = await launch(kept, ssh);
+    expect(await host.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const [first] = [...host.runtime.pairings().values()];
+    await connectedOnce(host, first!);
+    await host.settle();
+
+    // A save starts and is held; it still lists the pairing about to be replaced.
+    const held = Promise.withResolvers<void>();
+    kept.state.hold = held.promise;
+    const switching = host.runtime.use("this");
+    await kept.encrypting(kept.state.encrypted + 1);
+    const pairing = host.runtime.connect(await a.link());
+    const fresh = () => [...host.runtime.pairings().values()].find((each) => each !== first);
+    await until(host.runtime.client.store, () => fresh() !== undefined);
+    // The held save goes through; the new pairing's own save is refused.
+    kept.state.refuseFrom = kept.state.encrypted + 1;
+    held.resolve();
+    await switching;
+    await expect(pairing).rejects.toThrow("refused");
+    expect((await a.deviceIds()).sort()).toEqual([first, fresh()].sort());
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([first]);
+
+    // The next save is kept: now the replaced pairing is let go there.
+    kept.state.refuseFrom = Infinity;
+    await host.runtime.use("other");
+    for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(first!); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(await a.deviceIds()).toEqual([fresh()]);
+    await host.quit();
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([fresh()]);
+  }, 40_000);
+
+  it("#3872: a pairing's save that lands after the app stopped lets nothing go there", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const host = await launch(kept, ssh);
+    expect(await host.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const [first] = [...host.runtime.pairings().values()];
+    await connectedOnce(host, first!);
+    await host.settle();
+
+    const held = Promise.withResolvers<void>();
+    kept.state.hold = held.promise;
+    const writes = kept.state.encrypted;
+    const pairing = host.runtime.connect(await a.link());
+    await kept.encrypting(writes + 1);
+    await host.halt();
+    held.resolve();
+    expect(await pairing).toEqual({ kind: "connected" });
+    await host.quit();
+    const [saved] = recordsOf(kept);
+    expect(saved!.device.id).not.toBe(first);
+    // Kept on disk after the stop, but nothing is let go once stopped: best effort, as documented.
+    expect((await a.deviceIds()).sort()).toEqual([first, saved!.device.id].sort());
   }, 40_000);
 });

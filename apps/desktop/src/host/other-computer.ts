@@ -67,7 +67,10 @@ type Computers = KeptComputer & { others?: KeptComputer[] };
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
   load(): Promise<Computers | null>;
-  /** Whether it reached the disk: false when it is kept only while the app runs. */
+  /**
+   * Whether it is kept as this store keeps anything: false when a store that keeps a file couldn't
+   * write it now. A store with no secure storage keeps nothing past the run, so it says true.
+   */
   save(kept: Computers | null): Promise<boolean>;
 }
 
@@ -152,6 +155,8 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
         if (engineId !== undefined) engines.add(JSON.stringify([host, engineId]));
       }
       const write = async () => {
+        // Kept only while the app runs, as always without secure storage: no file to protect.
+        if (box === null) return true;
         if (!(await sealed())) return false;
         if (skipped) {
           // Read as a launch reads it: a file it can't unseal or use is replaced, as then.
@@ -289,7 +294,7 @@ export async function withOtherComputer(
   };
   /**
    * Pairings a new code for the same engine replaced, still let in there: each is let go once a
-   * save that leaves it out reaches the disk, so the next launch never reads one already revoked.
+   * save asked after it was replaced is kept, so the next launch never reads one already revoked.
    */
   const replaced = new Set<Remote>();
   const save = () => {
@@ -693,9 +698,12 @@ export async function withOtherComputer(
       if (!("device" in outcome)) return outcome;
       seen.delete(link.code);
       const { device, engineId } = outcome;
-      // A second code for the same engine replaces only that pairing. It is let go there once
-      // this pairing is on disk; until then, it is what the next launch reads.
-      const before = [...remotes.values()].find((each) => each.kept.engineId === engineId);
+      // A second code for the same engine at the same address replaces only that pairing: an engine
+      // id alone doesn't say it is the same computer. It is let go there once this pairing is kept;
+      // until then, it is what the next launch reads.
+      const before = [...remotes.values()].find(
+        (each) => each.kept.engineId === engineId && each.kept.host === link.host,
+      );
       if (before) {
         before.stop();
         remotes.delete(before.id);
