@@ -13,6 +13,17 @@ export function tracked(...pathspecs: string[]): string[] {
   return out.toString("utf8").split("\0").filter(Boolean);
 }
 
+// Playwright discovers files on disk, including new specs before git add.
+// Keep this list independent of the glob the shard planner uses.
+export function workingSpecs(cwd: string, suite: "visual" | "e2e-engine"): string[] {
+  const out = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", `${suite}/*.spec.ts`],
+    { cwd, encoding: "utf8" },
+  );
+  return out.split("\0").filter((file) => file && existsSync(join(cwd, file)));
+}
+
 /** A relative import's file: the specifier as written, or with a TypeScript extension. */
 function resolveImport(from: string, specifier: string): string | undefined {
   const base = resolve(dirname(from), specifier);
