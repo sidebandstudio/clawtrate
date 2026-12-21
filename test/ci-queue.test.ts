@@ -145,6 +145,15 @@ it("#2761: main reuses whole-tree lint only when the queue restored the tools an
     ])
       expect((await proof({ ...job, steps }))?.jobs).toEqual(engineJobs);
   }
+  // Filtered steps cannot prove both themes, but the same run still proves the other jobs.
+  const records = [...jobs, job];
+  const mixed = await passedQueueRun(
+    push,
+    [...candidates, "visual"],
+    actions(runs, { jobs: records, total_count: records.length }),
+    checkout,
+  );
+  expect(mixed?.jobs).toEqual([...engineJobs, "lint"]);
   for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]) {
     const change = { ...input, files: [...input.files, file] };
     expect(queueCandidates(change, plan(change).plan)).not.toContain("lint");

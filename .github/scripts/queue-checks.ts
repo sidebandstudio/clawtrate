@@ -119,14 +119,10 @@ export async function passedQueueRun(
     if (selection && jobs.filter((job) => job.name.startsWith("test (")).length !== units.length)
       return;
     const filtered = wanted.includes("twinless");
-    const both = wanted.includes("visual");
-    if (filtered && both) return;
-    if (
-      (filtered || both) &&
-      jobs.filter((job) => job.name.startsWith("visual-linux (")).length !== visualJobs.length
-    )
-      return;
+    if (filtered && wanted.includes("visual")) return;
+    const visualCount = jobs.filter((job) => job.name.startsWith("visual-linux (")).length;
     const confirmed = (name: string) => {
+      if (visualJobs.includes(name) && visualCount !== visualJobs.length) return false;
       const matches = jobs.filter((job) => job.name === name);
       if (matches.length !== 1) return false;
       const [job] = matches;
@@ -158,7 +154,9 @@ export async function passedQueueRun(
     const verified: QueueJob[] = [];
     for (const key of wanted) {
       if (QUEUE_JOBS[key].every(confirmed)) verified.push(key);
-      else if (key !== "lint") return;
+      // A warm lint cache or a full pass of both themes can each save a repeat.
+      // Missing either leaves that job on main without losing the other results.
+      else if (key !== "lint" && key !== "visual") return;
     }
     if (!verified.length) return;
     return { url: `https://github.com/${REPO}/actions/runs/${run.id}`, jobs: verified };
