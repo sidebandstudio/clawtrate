@@ -531,10 +531,11 @@ export const PHONE_TEST_PROJECTS = new Set([
   "apps/mobile/tsconfig.node.json",
   "apps/mobile/tsconfig.render.json",
 ]);
+const PHONE_JOBS_TEST = "test/ios-jobs.test.ts";
 const phoneInput = (file: string) =>
   /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
   PHONE_TEST_PROJECTS.has(file) ||
-  file === "test/ios-jobs.test.ts";
+  file === PHONE_JOBS_TEST;
 const clientSource = (file: string) =>
   /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
   /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
@@ -551,11 +552,28 @@ const browserInput = (file: string) =>
 // Keep the output small and literal. Commas separate Vitest patterns, and
 // neither a glob nor a second line can be part of a selected path.
 const UNIT_ENTRY =
-  /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
+  /^(?:(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/)?test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
 export const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
-const unitEntries = (files: readonly string[]) =>
+// Only the repository tests import these scripts. Shared test helpers and
+// runner configuration still need the full suite.
+const CHECK_SCRIPTS = new Set([
+  ".github/scripts/changed-files.ts",
+  ".github/scripts/ci-plan.ts",
+  ".github/scripts/queue-checks.ts",
+  "test/ci-gate.ts",
+  "tools/check-changed.ts",
+  "tools/lint.ts",
+  "tools/typecheck.ts",
+]);
+const focusedUnits = (files: readonly string[]) =>
   files.length <= 8 &&
-  files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
+  files.every(
+    (file) =>
+      file === SIMULATOR_SUITE ||
+      CHECK_SCRIPTS.has(file) ||
+      file === "docs/development/testing.md" ||
+      (file !== PHONE_JOBS_TEST && file.length <= 512 && UNIT_ENTRY.test(file)),
+  );
 
 export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync): Units {
   const { event, files } = run;
@@ -563,20 +581,25 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
 
   // Test entries are never shared helpers. Keep the checks that read the
   // test tree, including the CI import guards and the title and privacy rules.
-  if (unitEntries(files)) {
+  if (focusedUnits(files)) {
     if (!files.every(exists)) return FULL_UNITS;
-    const paths = new Set([
-      "test/ci-*.test.ts",
-      "test/addresses.test.ts",
-      "test/lint-guardrails.test.ts",
-      "test/no-machine-openclaw.test.ts",
-      "test/parity.test.ts",
-      "test/run-temp.test.ts",
-      HOME_GUARD,
-      "tools/credits/test/credits.test.ts",
+    const repository = files.some((file) => CHECK_SCRIPTS.has(file));
+    const guards = repository
+      ? ["test/**/*.test.ts"]
+      : [
+          "test/ci-*.test.ts",
+          "test/addresses.test.ts",
+          "test/lint-guardrails.test.ts",
+          "test/no-machine-openclaw.test.ts",
+          "test/parity.test.ts",
+          "test/run-temp.test.ts",
+        ];
+    const paths = new Set([...guards, HOME_GUARD, "tools/credits/test/credits.test.ts"]);
+    for (const file of files) {
       // The Linux job lists the Simulator suite. The iOS workflow runs it.
-      ...files.map((file) => (file === SIMULATOR_SUITE ? "test/ios-jobs.test.ts" : file)),
-    ]);
+      const test = file === SIMULATOR_SUITE ? PHONE_JOBS_TEST : file;
+      if (UNIT_ENTRY.test(test) && !(repository && test.startsWith("test/"))) paths.add(test);
+    }
     return { shards: [1], paths: [...paths] };
   }
 
@@ -841,7 +864,7 @@ export function useQueueChecks(
 async function committedPlan(run: Run) {
   const files = run.files;
   let inventory: string[] | null = [];
-  if (files?.length && unitEntries(files))
+  if (files?.length && focusedUnits(files))
     inventory = changed(() => unitFiles(process.cwd(), files));
   else if (
     files?.some((file) => file.startsWith("visual/baselines/")) ||
