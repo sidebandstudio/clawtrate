@@ -6,14 +6,15 @@
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
-// A job is skipped only when nothing it runs can be affected by the changed files. Where that is
-// not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
+// A job is skipped only when it is unaffected or the queue already ran that full job on the
+// exact commit. A path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
+import { branchDiff, browserFiles, changes, diffNames, unitFiles } from "./changed-files.ts";
+import { QUEUE_JOBS, passedQueueRun } from "./queue-checks.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -141,7 +142,6 @@ const DESKTOP_PATHS = [
   "assets/brand/generated.json",
   "e2e/ports.ts",
   "e2e-updates/**",
-  "e2e-packaged/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
   ...ENGINE_PACKAGE_PATHS,
@@ -164,6 +164,9 @@ export const IPHONE_SWIFT_INPUTS = [
 // job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
 export const MACOS_PATHS = [
   ...DESKTOP_PATHS,
+  // The updater uses these two helpers. Only Windows runs the packaged launch suite in CI.
+  "e2e-packaged/desktop-driver.ts",
+  "e2e-packaged/windows.ts",
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
@@ -179,6 +182,7 @@ export const MACOS_PATHS = [
 // test/ci-windows-gate.test.ts checks this list against the job's steps.
 export const WINDOWS_PATHS = [
   ...DESKTOP_PATHS,
+  "e2e-packaged/**",
   "playwright.packaged.config.ts",
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
@@ -225,6 +229,7 @@ export const OLDER_CLIENT_PATHS = [
   ".github/workflows/ci.yml",
   ".github/scripts/ci-plan.ts",
   ".github/scripts/changed-files.ts",
+  ".github/scripts/queue-checks.ts",
   ".npmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -406,6 +411,7 @@ const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
 const inNoVisual = anyOf(NO_VISUAL_PATHS);
 const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
 const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
+const knownPath = (file: string) => DOCS.test(file) || KNOWN.includes(file.split("/")[0]!);
 
 const needsVisual = (file: string) =>
   !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
@@ -427,6 +433,12 @@ export interface Run {
 
 const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
 const BROWSER_RECORD = /^visual\/baselines\/(?:linux|darwin)\/[a-z0-9][a-z0-9._-]*\.aria\.yml$/;
+// Desktop specs are entry points too, but the platform jobs always run their whole suite.
+// Their helpers also have callers in package tests.
+const specOrHelper = (file: string) =>
+  BROWSER_SOURCE.test(file) ||
+  BROWSER_RECORD.test(file) ||
+  /^e2e-(?:packaged|updates)\/[a-z0-9][a-z0-9.-]*\.spec\.ts$/.test(file);
 
 // A single changed spec can run by itself. Renames, deletions, shared inputs
 // and runs on main keep the full suite. Only simple paths reach job outputs.
@@ -471,16 +483,41 @@ const clientInput = (file: string) =>
   /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
-// Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
+// Keep the output small and literal. Commas separate Vitest patterns, and
+// neither a glob nor a second line can be part of a selected path.
+const UNIT_ENTRY =
+  /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
+const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
+const unitEntries = (files: readonly string[]) =>
+  files.length <= 8 &&
+  files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
+
 export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
+  // Test entries are never shared helpers. Keep the checks that read the
+  // test tree, including the CI import guards and the title and privacy rules.
+  if (unitEntries(files)) {
+    if (!files.every(exists)) return FULL_UNITS;
+    const paths = new Set([
+      "test/ci-*.test.ts",
+      "test/addresses.test.ts",
+      "test/lint-guardrails.test.ts",
+      "test/no-machine-openclaw.test.ts",
+      "test/parity.test.ts",
+      "test/run-temp.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+      // The Linux job lists the Simulator suite. The iOS workflow runs it.
+      ...files.map((file) => (file === SIMULATOR_SUITE ? "test/ios-jobs.test.ts" : file)),
+    ]);
+    return { shards: [1], paths: [...paths] };
+  }
+
   // Shared helpers and records need the full browser suite. The unit tests
   // that can read them are the same ones that read a single spec.
-  if (
-    files.every((file) => (BROWSER_SOURCE.test(file) || BROWSER_RECORD.test(file)) && exists(file))
-  )
+  if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
       paths: [
@@ -586,7 +623,7 @@ export function plan(run: Run): Decision {
   const files = run.files;
   if (files === null || files === undefined) return every(true, "the changed files are not known");
   const code = files.filter((file) => !DOCS.test(file));
-  const unknown = code.find((file) => !KNOWN.includes(file.split("/")[0]!));
+  const unknown = code.find((file) => !knownPath(file));
   if (unknown !== undefined) return every(true, `${unknown}, which the plan does not know`);
 
   const decided = every(false, "no change it can be affected by");
@@ -659,6 +696,22 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   return { passed, lines };
 }
 
+// The event's base can predate the merge GitHub actually checked out. Its
+// first parent is the base only if the second is the submitted PR head.
+function pullRequestBase(merge: string | undefined, head: string | undefined) {
+  try {
+    const commits = execFileSync("git", ["rev-list", "-1", "--parents", "HEAD"], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split(" ");
+    if (commits.length === 3 && commits[0] === merge && commits[2] === head) return commits[1];
+  } catch {
+    // An unverified checkout keeps every check.
+  }
+  return undefined;
+}
+
 /** A missing base or unreadable checkout always plans every job. */
 function changed(read: () => string[]): string[] | null {
   try {
@@ -668,8 +721,7 @@ function changed(read: () => string[]): string[] | null {
   }
 }
 
-function print(run: Run, inventory?: ReadonlySet<string>) {
-  const decided = plan(run);
+function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const { files } = run;
   const exists = inventory && ((path: string) => inventory.has(path));
   const spec = browserSpec(run, exists);
@@ -693,14 +745,52 @@ function print(run: Run, inventory?: ReadonlySet<string>) {
   return { decided, units, site, spec, light };
 }
 
-/** Read the spec and record paths from Git, even in the planner's sparse checkout. */
-function committedPlan(run: Run) {
-  const inventory =
-    run.files?.some((file) => file.startsWith("visual/baselines/")) ||
-    (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
-      ? changed(() => browserFiles(process.cwd()))
-      : [];
-  return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
+/** A queue selection narrower than main's can never satisfy the push.
+ * Assume each path still exists so even a deleted spec gets a fresh run. */
+export function queueCandidates({ event, files }: Run, selected: Plan) {
+  if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
+  const queued = { event: "merge_group", files };
+  const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
+  return jobs.filter((job) => {
+    if (!selected[job]) return false;
+    if (job === "test") return unitJobs(queued, () => true).paths.length === 0;
+    if (job === "e2e-engine") return !browserSpec(queued, () => true);
+    return true;
+  });
+}
+
+/** Read the test and record paths from Git, even in the planner's sparse checkout. */
+async function committedPlan(run: Run) {
+  const files = run.files;
+  let inventory: string[] | null = [];
+  if (files?.length && unitEntries(files))
+    inventory = changed(() => unitFiles(process.cwd(), files));
+  else if (
+    files?.some((file) => file.startsWith("visual/baselines/")) ||
+    (files?.length && files.every(specOrHelper))
+  )
+    inventory = changed(() => browserFiles(process.cwd()));
+  if (inventory === null) return print({ ...run, files: null });
+  const decided = plan(run);
+  const wanted = queueCandidates(run, decided.plan);
+  if (wanted.length) {
+    const url = await passedQueueRun(process.env, wanted);
+    if (url) {
+      for (const job of wanted) {
+        decided.plan[job] = false;
+        decided.why[job] = `passed on this commit in ${url}`;
+      }
+      const summary = process.env.GITHUB_STEP_SUMMARY;
+      if (summary) {
+        const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
+        appendFileSync(
+          summary,
+          `These jobs passed on this commit in [the merge queue](${url}).\n\n${jobs.map((name) => "- " + name).join("\n")}\n`,
+        );
+      }
+    }
+  }
+  return print(run, new Set(inventory), decided);
 }
 
 // These workflows decide for themselves. Only the local preview reads their
@@ -735,7 +825,7 @@ function workflowMatch(name: string, files: string[] | null, committed: boolean)
   }
 }
 
-function main(args: string[]): void {
+async function main(args: string[]): Promise<void> {
   const env = process.env;
   if (args[0] === "verdict") {
     const { passed, lines } = verdict(JSON.parse(env.NEEDS ?? "{}") as Needs);
@@ -755,7 +845,7 @@ function main(args: string[]): void {
       return [...files, ...deleted].sort();
     });
     const run = { event: "pull_request", files };
-    if (committed) committedPlan(run);
+    if (committed) await committedPlan(run);
     else print(run);
     console.log("Separate pull request workflows (path filters for main)");
     for (const [name, label] of Object.entries(PR_WORKFLOWS))
@@ -763,17 +853,20 @@ function main(args: string[]): void {
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
+  const prBase =
+    event === "pull_request" ? pullRequestBase(env.GITHUB_SHA, env.PR_HEAD) : undefined;
+  if (prBase) appendFileSync(env.GITHUB_OUTPUT!, `pr-base=${prBase}\n`);
   const committed = (base: string | undefined, head: string | undefined) =>
     base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =
     event === "pull_request"
-      ? committed(env.PR_BASE, "HEAD")
+      ? committed(prBase, "HEAD")
       : event === "merge_group"
         ? committed(env.MERGE_GROUP_BASE, env.MERGE_GROUP_HEAD)
         : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
-  const { decided, units, site, spec, light } = committedPlan({
+  const { decided, units, site, spec, light } = await committedPlan({
     event,
     files,
     inputs: {
@@ -790,4 +883,4 @@ function main(args: string[]): void {
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));

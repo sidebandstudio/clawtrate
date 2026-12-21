@@ -29,6 +29,8 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
+import { NATIVE_JOBS, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
+import { needsChrome } from "../.github/scripts/warm-preview.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
@@ -135,6 +137,19 @@ describe("the plan", () => {
       "apps/desktop/test/mac/retire-host.ts",
     ])
       expect(pr([file]).macos, file).toBe(true);
+  });
+
+  it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
+    for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
+      expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+      expect(pr([file, "apps/desktop/src/main/index.ts"]).macos).toBe(true);
+    }
+    for (const file of [
+      "e2e-packaged/desktop-driver.ts",
+      "e2e-packaged/windows.ts",
+      "e2e-updates/updates.spec.ts",
+    ])
+      expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
   });
 
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
@@ -306,7 +321,8 @@ describe("the plan", () => {
     const helper = "packages/engine-client/test/engine.ts";
     const test = "packages/ui/test/search-palette-engine-mounted.test.ts";
     const source = "packages/engine-client/src/client.ts";
-    const client = unitJobs({ event: "pull_request", files: [test] });
+    const client = unitJobs({ event: "pull_request", files: [helper] });
+    expect(client.shards).toHaveLength(5);
     for (const event of ["pull_request", "merge_group"]) {
       const run = { event, files: [helper, test] };
       expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
@@ -392,6 +408,74 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
+  it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
+    const files = [
+      "packages/core/test/no-reply.test.ts",
+      "apps/mobile/test/composer.test.ts",
+      "packages/engine/test/bots/record.test.ts",
+      "packages/ui/test/search-palette-engine-mounted.test.ts",
+      "packages/engine/test/page-preview-recovery.test.ts",
+    ];
+    const guards = [
+      "test/ci-*.test.ts",
+      "test/addresses.test.ts",
+      "test/lint-guardrails.test.ts",
+      "test/no-machine-openclaw.test.ts",
+      "test/parity.test.ts",
+      "test/run-temp.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+    ];
+    for (const guard of guards) expect(tests.some(globMatcher(guard)), guard).toBe(true);
+    for (const event of ["pull_request", "merge_group"]) {
+      expect(unitJobs({ event, files })).toEqual({ shards: [1], paths: [...guards, ...files] });
+      expect(unitJobs({ event, files }, (file) => file !== files[1]).shards).toHaveLength(8);
+      for (const file of tests.filter((path) => !path.startsWith("test/"))) {
+        const units = unitJobs({ event, files: [file] });
+        expect(units.paths, file).toEqual([...new Set([...guards, file])]);
+      }
+    }
+
+    // A shared helper must never look like a standalone test.
+    const imports: string[] = [];
+    reached(tests, {
+      packages: true,
+      onImport(from, to) {
+        if (unitTestFile(to) || to === "apps/mobile/simulator/ios.test.ts")
+          imports.push(`${from} imports ${to}`);
+      },
+    });
+    expect(imports).toEqual([]);
+  });
+
+  it("#2761: a Simulator test edit lists the checks on Linux and leaves shared iPhone code in the full phone run", () => {
+    const suite = "apps/mobile/simulator/ios.test.ts";
+    const test = "apps/mobile/test/composer.test.ts";
+    for (const event of ["pull_request", "merge_group"]) {
+      const run = { event, files: [suite] };
+      const { shards, paths } = unitJobs(run);
+      expect(shards).toEqual([1]);
+      expect(paths).toContain("test/ios-jobs.test.ts");
+      expect(paths).not.toContain(suite);
+      expect(unitJobs({ event, files: [suite, test] }).paths).toEqual([...paths, test]);
+      expect(unitJobs(run, () => false).shards).toHaveLength(8);
+      for (const file of ["apps/mobile/simulator/harness.ts", "apps/mobile/src/App.tsx"])
+        expect(unitJobs({ event, files: [suite, file] }).shards).toHaveLength(3);
+    }
+    expect(unitJobs({ event: "push", files: [suite] }).shards).toHaveLength(8);
+  });
+
+  it("#2761: Vitest filters never interpret a changed file name as a pattern or another output", () => {
+    const path = "packages/core/test/";
+    const files = (name: string) => [`${path}${name}.test.ts`];
+    for (const changed of [
+      ...["*", "?", "[ab]", "a,b", "a\nb", "../a", "a/../b", "a\\b", "a".repeat(512)].map(files),
+      Array.from({ length: 9 }, (_, i) => `${path}t${i}.test.ts`),
+      [`${path}helper.ts`, ...files("valid")],
+    ])
+      expect(unitJobs({ event: "pull_request", files: changed }, () => true).paths).toEqual([]);
+  });
+
   it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
     const paths = [
       "test/**/*.test.ts",
@@ -402,6 +486,14 @@ describe("what the skipped jobs run", () => {
     const engine = "e2e-engine/tasks.spec.ts";
     const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
     for (const event of ["pull_request", "merge_group"]) {
+      for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-updates/updates.spec.ts"]) {
+        const run = { event, files: [file] };
+        expect(unitJobs(run)).toEqual({ shards: [1], paths });
+        expect(unitJobs(run, () => false).shards).toHaveLength(8);
+        expect(browserSpec(run)).toBe("");
+      }
+      for (const file of ["e2e-packaged/windows.ts", "e2e-updates/global-setup.ts"])
+        expect(unitJobs({ event, files: [file] }).shards).toHaveLength(8);
       for (const files of [
         [visual],
         [engine],
@@ -461,7 +553,7 @@ describe("what the skipped jobs run", () => {
 
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
     const source = "apps/mobile/test/composer.test.ts";
-    const phone = unitJobs({ event: "pull_request", files: [source] });
+    const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     for (const event of ["pull_request", "merge_group"]) {
       for (const file of [
         "apps/mobile/tsconfig.node.json",
@@ -568,6 +660,7 @@ describe("what the skipped jobs run", () => {
     for (const event of ["push", "schedule", "workflow_dispatch"])
       for (const file of [
         phone,
+        "packages/core/test/steer-record.test.ts",
         "packages/ui/src/Composer.tsx",
         "packages/engine-client/test/engine.ts",
         "packages/engine-client/src/client.ts",
@@ -700,6 +793,48 @@ describe("what the skipped jobs run", () => {
 describe("ci.yml", () => {
   const jobs = Object.keys(workflow.jobs).filter((job) => job !== "changes" && job !== "check");
 
+  it("#2761: the queue and main run the same native jobs with full packaging", () => {
+    for (const [key, names] of Object.entries(NATIVE_JOBS)) {
+      const group = Object.entries(SWITCHES).filter(([, output]) => output === key);
+      const actual: string[] = [];
+      for (const [id] of group) {
+        const job = workflow.jobs[id]! as Job & {
+          strategy?: { matrix: { include: { target: string }[] } };
+        };
+        if (job.strategy) {
+          const matrix = job.strategy.matrix;
+          expect(Object.keys(matrix)).toEqual(["include"]);
+          for (const { target } of matrix.include)
+            actual.push(job.name!.replace("${{ matrix.target }}", target));
+        } else actual.push(job.name ?? id);
+        // Only the PR build can opt out of a target or use fast compression.
+        const definition = JSON.stringify(job).replaceAll(
+          "${{ github.event_name == 'pull_request' && '1' || '' }}",
+          "",
+        );
+        expect(definition, id).not.toMatch(
+          /\bgithub\.(?!com\b)|GITHUB_(?:EVENT|REF|HEAD_REF|BASE_REF)/i,
+        );
+      }
+      expect(actual).toEqual(names);
+    }
+  });
+
+  it("#2761: full unit and engine matrices do the same work on the queue and main", () => {
+    // The matrix expressions and commands are checked against ci.yml below.
+    const units = unitJobs({ event: "push", files: ["package.json"] });
+    expect(units.paths).toEqual([]);
+    expect(QUEUE_JOBS.test).toEqual(units.shards.map((n) => `test (${n})`));
+    expect(QUEUE_JOBS["e2e-engine"]).toEqual([1, 2, 3, 4, 5, 6].map((n) => `e2e-engine (${n})`));
+    for (const id of ["test", "e2e-engine"]) {
+      const job = workflow.jobs[id]!;
+      expect(job.name).toBeUndefined();
+      expect(JSON.stringify(job), id).not.toMatch(
+        /\bgithub\.(?!com\b)|GITHUB_(?:EVENT|REF|HEAD_REF|BASE_REF)/i,
+      );
+    }
+  });
+
   it("#2761: the local preview lists every pull request workflow with a path filter", () => {
     const filtered = tracked(".github/workflows/*.yml", ".github/workflows/*.yaml").filter(
       (file) => {
@@ -760,7 +895,8 @@ describe("ci.yml", () => {
       with: {
         path,
         key:
-          prefix + "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
+          prefix +
+          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || github.sha }}",
         "restore-keys": prefix,
       },
     });
@@ -772,6 +908,9 @@ describe("ci.yml", () => {
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { "pr-base": "${{ steps.plan.outputs.pr-base }}" },
+    });
     expect(workflow.jobs.changes!.steps[0]).toMatchObject({
       with: {
         "fetch-depth": 2,
@@ -781,7 +920,7 @@ describe("ci.yml", () => {
     });
     expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
       env: {
-        PR_BASE: "${{ github.event.pull_request.base.sha }}",
+        PR_HEAD: "${{ github.event.pull_request.head.sha }}",
         MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
         MERGE_GROUP_HEAD: "${{ github.event.merge_group.head_sha }}",
       },
@@ -827,10 +966,10 @@ describe("ci.yml", () => {
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
     expect(workflow.jobs.test).toMatchObject({
       strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
+      env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
-          env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
         }),
       ]),
     });
@@ -845,6 +984,29 @@ describe("ci.yml", () => {
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
     expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
+  });
+
+  it("#3202: only shards that exercise the real private preview start system Chrome", () => {
+    const unit = (file: string) => needsChrome("unit", "2/8", "", () => [file]);
+    expect(unit("packages/engine/test/tools.test.ts")).toBe(true);
+    expect(unit("packages/engine/test/page-preview-recovery.test.ts")).toBe(true);
+    // The slow-start check uses a stand-in browser.
+    expect(unit("packages/engine/test/page-preview.test.ts")).toBe(false);
+    expect(unit("packages/agents/test/engine-tools.test.ts")).toBe(false);
+    const selected = [1, 2, 3, 4, 5, 6].filter((i) => needsChrome("engine", `${i}/6`, ""));
+    expect(selected).toHaveLength(1);
+    expect(needsChrome("engine", "1/1", "e2e-engine/page-runtime.spec.ts")).toBe(true);
+    expect(needsChrome("engine", "1/1", "e2e-engine/tasks.spec.ts")).toBe(false);
+
+    const prepare = "node .github/scripts/warm-preview.ts";
+    const units = workflow.jobs.test!.steps;
+    expect(units.at(-2)).toEqual({
+      run: prepare + " unit ${{ matrix.shard }}/${{ strategy.job-total }}",
+    });
+    const engine = workflow.jobs["e2e-engine"]!.steps;
+    const run = engine.findIndex((step) => step.run === "pnpm e2e:engine");
+    const { env } = engine[run] as { env: Record<string, string> };
+    expect(engine[run - 1]).toMatchObject({ run: prepare + " engine", env });
   });
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
