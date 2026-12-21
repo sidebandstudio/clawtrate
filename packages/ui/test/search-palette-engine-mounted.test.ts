@@ -3,13 +3,13 @@
 // queue to a real engine in this process, over the test socket, and what crosses the wire is
 // counted, request by request. A palette asks no longer wanted are never sent; on the same engine's
 // return it asks once, afresh; another engine in its place is asked nothing, and none of its text
-// reaches it. Time for the client is the test's own clock; the palette's pause after typing is real
-// time, or held and let go by the test where its timing is the point.
+// reaches it. The test advances the client clock and ends the palette's typing pause. Real file
+// reads finish in order, however long the engine takes to answer.
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createElement } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseBridgeCommand, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
 import { PAUSE_MS } from "../src/search/rules.ts";
 import { createEngineSession, RETRY_FIRST_MS } from "../../engine-client/src/index.ts";
@@ -43,10 +43,6 @@ afterAll(() => {
 });
 
 const WAIT = 8_000;
-/** Past the palette's pause after typing (250 ms), in real time. */
-const PAUSE = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
-/** Lets the engine's answers and the client's queue run. */
-const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
 
 /** Every file search sent, on every socket in order, with its request id and query. */
 const searches = (me: Peer) =>
@@ -63,34 +59,43 @@ const queries = (me: Peer) =>
     .flat()
     .map((each) => each.query);
 
-/** Holds the engine's answers to this client's reads of `kinds`, until `free`. */
-function holdAnswers(me: Peer, kinds: Set<string>) {
+/** Signal when the reply actually reaches the socket, and release it on demand. */
+function holdAnswer(me: Peer, kind: string) {
+  const held = Promise.withResolvers<void>();
+  me.hold.onHeld = held.resolve;
   me.hold.when = (frame) =>
     frame.t === "answer" &&
     me.sockets.some((socket) =>
-      socket.sent.some((each) => each.id === frame.id && kinds.has(String(each.kind))),
+      socket.sent.some((each) => each.id === frame.id && each.kind === kind),
     );
   return {
+    arrived: held.promise,
     free() {
       me.hold.when = null;
+      delete me.hold.onHeld;
       for (const each of me.hold.frames.splice(0)) each.deliver();
     },
   };
 }
 
 let tree: Renderer | null = null;
+let pauses: ReturnType<typeof holdPauses>;
+beforeEach(() => {
+  pauses = holdPauses();
+});
 afterEach(async () => {
-  if (tree) await act(() => tree!.unmount());
-  tree = null;
-  pauses?.restore();
-  pauses = null;
+  try {
+    if (tree) await act(() => tree!.unmount());
+  } finally {
+    tree = null;
+    pauses.restore();
+  }
 });
 
 /**
  * The palette's pause after typing, held until the test lets it go: no wall clock decides whether
  * it ends before or after a connection's change. Every other timer runs as it would.
  */
-let pauses: ReturnType<typeof holdPauses> | null = null;
 function holdPauses() {
   const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   const held = new Map<object, () => void>();
@@ -138,13 +143,16 @@ async function open() {
 async function mount(me: Peer) {
   const viewer = createEngineSession(me.client, {}, me.clock);
   const asked: string[] = [];
+  const replies: Promise<unknown>[] = [];
   let closed = 0;
   bridge = {
     info: { engine: true },
-    invoke: async (command: { type: string; query?: string }) => {
+    invoke: (command: { type: string; query?: string }) => {
       if (command.type === "searchFiles") asked.push(`search ${command.query}`);
       if (command.type === "endFileSearches") asked.push("end");
-      return viewer.apply(parseBridgeCommand(command) as never);
+      const reply = viewer.apply(parseBridgeCommand(command) as never);
+      replies.push(reply);
+      return reply;
     },
   } as unknown as ClawtrateBridge;
   const view = () =>
@@ -164,6 +172,16 @@ async function mount(me: Peer) {
     text: () => field().props.value as string,
     viewer,
     asked,
+    // Each file reply can start the next bot's read. Flush that work through
+    // React before checking the queue again, including on a reconnect.
+    async finishSearch() {
+      await pauses.end();
+      while (replies.length) {
+        await act(async () => {
+          await Promise.allSettled(replies.splice(0));
+        });
+      }
+    },
     closes: () => closed,
     /** Draws the palette with the client's state as it is now. */
     refresh: () => act(async () => tree!.update(view())),
@@ -195,20 +213,19 @@ describe("the palette over the engine client's queue: a query no longer wanted (
     it(`F-033: "garden" waiting, then ${change === "" ? "cleared" : change === "close" ? "closed" : `"${change}"`}: "garden" never goes${change === "plan" ? ', and "plan" goes once for each bot' : ""}`, async () => {
       const at = await open();
       const [first] = at.me.client.state.bots;
-      const held = holdAnswers(at.me, new Set(["bot.workspace"]));
+      const held = holdAnswer(at.me, "bot.workspace");
       const tab = at.me.apply({ type: "listWorkspace", botId: first!.id, path: "", offset: 0 });
-      await settle();
+      await held.arrived;
       await at.type("garden");
-      await PAUSE();
+      await pauses.end();
       expect(at.asked).toContain("search garden");
       expect(queries(at.me)).toEqual([]);
       if (change === "close") await at.close();
       else await at.type(change);
-      await PAUSE();
+      await pauses.end();
       held.free();
       await tab;
-      await settle();
-      await settle();
+      await at.finishSearch();
       expect(queries(at.me)).not.toContain("garden");
       if (change === "plan") expect(queries(at.me)).toEqual(["plan", "plan"]);
       else expect(queries(at.me)).toEqual([]);
@@ -233,15 +250,13 @@ describe("the palette over the engine client's queue: its connection ends and co
       ({ connection }) => connection.status === "connected" && connection.hello > hello,
     );
     await at.refresh();
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
   }
 
   it("F-033: still open on the same engine, it asks once afresh, for the text typed while it was away, as new requests", async () => {
     const at = await open();
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(queries(at.me)).toEqual(["garden", "garden"]);
     const before = searches(at.me).flat();
     const hello = await drop(at);
@@ -249,7 +264,7 @@ describe("the palette over the engine client's queue: its connection ends and co
     expect(at.status().join(" ")).toContain("Messages and files weren't searched.");
     expect(at.lines().join(" ")).not.toMatch(/refused|didn't answer/);
     await at.type("plan");
-    await PAUSE();
+    await pauses.end();
     expect(searches(at.me).flat()).toEqual(before);
     await back(at, hello);
     // One batch, for "plan", on the new connection, under ids never used before.
@@ -264,8 +279,7 @@ describe("the palette over the engine client's queue: its connection ends and co
   it("F-033: closed while away, nothing goes when the engine comes back", async () => {
     const at = await open();
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     const hello = await drop(at);
     await at.close();
     at.me.clock.advance(RETRY_FIRST_MS);
@@ -273,22 +287,21 @@ describe("the palette over the engine client's queue: its connection ends and co
       at.me.client,
       ({ connection }) => connection.status === "connected" && connection.hello > hello,
     );
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(searches(at.me).at(-1)).toEqual([]);
     at.viewer.dispose();
   });
 
   it("F-033: a search cut off by the connection ending is said with the offline line, and goes again only as the one fresh batch", async () => {
     const at = await open();
-    const held = holdAnswers(at.me, new Set(["bot.workspace.search"]));
+    const held = holdAnswer(at.me, "bot.workspace.search");
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await pauses.end();
+    await held.arrived;
     expect(queries(at.me)).toEqual(["garden"]);
     const hello = await drop(at);
     held.free();
-    await settle();
+    await at.finishSearch();
     await at.refresh();
     expect(at.status().join(" ")).toContain("Messages and files weren't searched.");
     expect(at.lines().join(" ")).not.toMatch(/refused|didn't answer|waiting for another folder/);
@@ -299,19 +312,18 @@ describe("the palette over the engine client's queue: its connection ends and co
 
   it("F-033: a timeout alone, and then its late answer, start nothing", async () => {
     const at = await open();
-    const held = holdAnswers(at.me, new Set(["bot.workspace.search"]));
+    const held = holdAnswer(at.me, "bot.workspace.search");
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await pauses.end();
+    await held.arrived;
     expect(queries(at.me)).toEqual(["garden"]);
     at.me.clock.advance(WAIT);
-    await settle();
+    await at.finishSearch();
     await at.refresh();
     expect(at.lines()).toContain("Clover: your computer didn't answer in 8 seconds.");
-    await PAUSE();
+    await pauses.end();
     held.free();
-    await settle();
-    await PAUSE();
+    await at.finishSearch();
     expect(queries(at.me)).toEqual(["garden"]);
     at.viewer.dispose();
   });
@@ -319,8 +331,7 @@ describe("the palette over the engine client's queue: its connection ends and co
   it("F-033: another engine at the same address is asked nothing, and the palette closes", async () => {
     const at = await open();
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(queries(at.me)).toEqual(["garden", "garden"]);
     await at.started.close();
     await until(at.me.client, ({ connection }) => connection.status === "reconnecting");
@@ -331,8 +342,7 @@ describe("the palette over the engine client's queue: its connection ends and co
     await until(at.me.client, (state) => state.connection.gatewayId === fresh.engineId);
     expect(at.me.sockets.at(-1)!.requested).toBe(at.started.address);
     await at.refresh();
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(at.closes()).toBe(1);
     expect(searches(at.me).slice(1).flat()).toEqual([]);
     at.viewer.dispose();
@@ -352,12 +362,11 @@ describe("the palette over the engine client's queue: its connection ends and co
     expect(me.client.state.connection.gatewayId).toBeNull();
     const at = await mount(me);
     await at.type("garden");
-    await PAUSE();
+    await pauses.end();
     await until(me.client, ({ connection }) => connection.gatewayId === started.engineId);
     await until(me.client, (state) => state.bots.length === 2);
     await at.refresh();
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(searches(me)).toEqual([
       [expect.objectContaining({ query: "garden" }), expect.objectContaining({ query: "garden" })],
     ]);
@@ -368,10 +377,8 @@ describe("the palette over the engine client's queue: its connection ends and co
   it("F-033: a query still in its pause when the connection drops and comes back is asked once: one batch, not two", async () => {
     const at = await open();
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     // Typed while connected: its pause is held, and the drop and the return both come inside it.
-    pauses = holdPauses();
     await at.type("plan");
     expect(pauses.running()).toBe(1);
     const hello = await drop(at);
@@ -382,9 +389,7 @@ describe("the palette over the engine client's queue: its connection ends and co
     );
     await at.refresh();
     // The return started its own batch and cleared the pause: letting pauses end adds nothing.
-    await pauses.end();
-    await settle();
-    await PAUSE();
+    await at.finishSearch();
     expect(
       searches(at.me)
         .at(-1)!
@@ -453,8 +458,7 @@ describe("the palette over the engine client's queue: another engine takes the a
       const at = await open();
       if (mode.startsWith("asked")) {
         await at.type("garden");
-        await PAUSE();
-        await settle();
+        await at.finishSearch();
         expect(readsWith(at.me, "garden")).toContain("bot.workspace.search");
       }
       if (mode.includes("inside the pause")) await at.type("garden");
@@ -463,8 +467,7 @@ describe("the palette over the engine client's queue: another engine takes the a
       if (mode === "typed while away") await at.type("garden");
       await b.welcome();
       await at.refresh();
-      await PAUSE();
-      await settle();
+      await at.finishSearch();
       expect(readsWith(at.me, "garden")).toEqual([]);
       expect(at.closes()).toBe(1);
       await reopenedHoldsNothing(at.me);
@@ -477,13 +480,11 @@ describe("the palette over the engine client's queue: another engine takes the a
     await until(me.client, ({ connection }) => connection.gatewayId === started.engineId);
     const at = await mount(me);
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     const b = await replace(me, started);
     await b.welcome();
     await at.refresh();
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(readsWith(me, "garden")).toEqual([]);
     expect(at.closes()).toBe(1);
     await reopenedHoldsNothing(me);
@@ -504,15 +505,13 @@ describe("the palette over the engine client's queue: another engine takes the a
       return asked(command as never);
     }) as typeof bridge.invoke;
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await pauses.end();
     expect([...new Set(held)].sort()).toEqual(["searchFiles", "searchMessages"]);
     const b = await replace(at.me, at.started);
     await b.welcome();
     // In order, before the palette draws anything of B.
     letGo();
-    await settle();
-    await settle();
+    await at.finishSearch();
     expect(readsWith(at.me, "garden")).toEqual([]);
     await at.refresh();
     expect(at.closes()).toBe(1);
@@ -521,14 +520,11 @@ describe("the palette over the engine client's queue: another engine takes the a
 
   it("F-033: B welcomed while the palette still draws A, and A's pause ends before the next drawing: B gets none of it", async () => {
     const at = await open();
-    pauses = holdPauses();
     await at.type("garden");
     expect(pauses.running()).toBe(1);
     const b = await replace(at.me, at.started);
     await b.welcome();
-    await pauses.end();
-    await settle();
-    await settle();
+    await at.finishSearch();
     expect(readsWith(at.me, "garden")).toEqual([]);
     await at.refresh();
     expect(at.closes()).toBe(1);
@@ -537,9 +533,14 @@ describe("the palette over the engine client's queue: another engine takes the a
 
   it("F-033: the same engine welcoming again with nothing drawn in between gets one fresh batch, and the palette stays open with its text", async () => {
     const at = await open();
+    // #3995: the second search cannot start until the first bot answers.
+    const held = holdAnswer(at.me, "bot.workspace.search");
     await at.type("garden");
-    await PAUSE();
-    await settle();
+    await pauses.end();
+    await held.arrived;
+    expect(queries(at.me)).toEqual(["garden"]);
+    held.free();
+    await at.finishSearch();
     expect(queries(at.me)).toEqual(["garden", "garden"]);
     const hello = at.me.client.state.connection.hello;
     at.me.sockets.at(-1)!.socket.close();
@@ -550,8 +551,7 @@ describe("the palette over the engine client's queue: another engine takes the a
       ({ connection }) => connection.status === "connected" && connection.hello > hello,
     );
     await at.refresh();
-    await PAUSE();
-    await settle();
+    await at.finishSearch();
     expect(at.closes()).toBe(0);
     expect(at.text()).toBe("garden");
     expect(
@@ -586,11 +586,10 @@ describe("the palette over the engine client's queue: another engine takes the a
       }
       const at = await mount(me);
       await at.type("garden");
-      await PAUSE();
+      await pauses.end();
       await b.welcome();
       await at.refresh();
-      await PAUSE();
-      await settle();
+      await at.finishSearch();
       expect(readsWith(me, "garden")).toEqual([]);
       expect(at.closes()).toBe(1);
       await reopenedHoldsNothing(me);
