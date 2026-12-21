@@ -417,6 +417,25 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
+  it("#2761: overlapping CI checks each see every import in their own scope", () => {
+    const entry = "apps/desktop/src/fixture/main.tsx";
+    const local = reached([entry]);
+    const walk = () => {
+      const edges: string[] = [];
+      const files = reached([entry], {
+        packages: true,
+        onImport: (from, to) => edges.push(`${from} -> ${to}`),
+      });
+      return { files, edges };
+    };
+    const first = walk();
+    expect([...local].some((file) => file.startsWith("packages/"))).toBe(false);
+    expect(first.files).toContain("packages/core/src/index.ts");
+    expect(first.edges.length).toBeGreaterThan(0);
+    expect(reached([entry])).toEqual(local);
+    expect(walk()).toEqual(first);
+  });
+
   it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
     const files = [
       "packages/core/test/no-reply.test.ts",
