@@ -89,15 +89,20 @@ public static int[] List() { int[] all = new int[64]; int n = GetConsoleProcessL
  * by its handle.
  */
 function helperScript(launch: string, userData: string): string {
+  // Owning a console doesn't mean PowerShell has reached Start-Process yet.
+  // Only the launcher in this private profile can report that it returned.
+  const started = quoted(join(userData, "launcher-started"));
+  const command = `$ErrorActionPreference = 'Stop'; ${launch}; [IO.File]::WriteAllText(${started}, ''); Start-Sleep -Seconds 900`;
   return String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$readyBy = [DateTime]::UtcNow.AddSeconds(120)
 Add-Type -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
 ${NATIVE}
 '@
 function Say($value) { [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
 $userData = ${quoted(userData)}
-$launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(launch)}'
+$launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(command)}'
 $null = $launcher.Handle
 function Look {
   $null = [ClawtrateCheck.Console]::FreeConsole()
@@ -125,8 +130,13 @@ function Look {
 }
 try {
   $first = Look
+  if ($first.refused) { Say $first; return }
+  while (-not [IO.File]::Exists(${started})) {
+    if ($launcher.HasExited) { Say @{ refused = 'the launcher exited before starting the app' }; return }
+    if ([DateTime]::UtcNow -ge $readyBy) { Say @{ refused = 'the launcher did not start the app in time' }; return }
+    Start-Sleep -Milliseconds 100
+  }
   Say $first
-  if ($first.refused) { return }
   for (;;) {
     $asked = [Console]::In.ReadLine()
     if ($asked -eq 'look') { Say (Look); continue }
@@ -167,7 +177,7 @@ function helperArgs(exe: string, args: string[], userData: string, padded?: numb
     "-NoProfile",
     "-NonInteractive",
     "-EncodedCommand",
-    encoded(helperScript(`${launch}; Start-Sleep -Seconds 900`, userData)),
+    encoded(helperScript(launch, userData)),
   ];
 }
 
@@ -507,8 +517,9 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
       return { launch, args, stays };
     }),
   );
-  for (const start of starts) {
-    if (start.status === "rejected") throw start.reason;
+  for (const [index, start] of starts.entries()) {
+    if (start.status === "rejected")
+      throw new Error(`Windows logging case ${index + 1} did not start`, { cause: start.reason });
     const { launch, args, stays } = start.value;
     const mains = appProcesses(launch.userData).filter(isMain);
     expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
