@@ -195,6 +195,14 @@ describe("botAnswering", () => {
     }
   });
 
+  it("#3884 review: a turn waiting on the person holds the ones queued after it: the bot waits", () => {
+    for (const phase of ["listening", "working"] as const) {
+      expect(botAnswering(phase, runs("waiting", "queued"))).toBe(false);
+      expect(botAnswering(phase, runs("queued", "waiting"))).toBe(false);
+      expect(botAnswering(phase, runs("waiting", "running"))).toBe(false);
+    }
+  });
+
   it("#3878: something said and sent is answering before its turn is in the record; listening with none is not", () => {
     expect(botAnswering("working", runs("completed"))).toBe(true);
     expect(botAnswering("listening", runs("completed"))).toBe(false);

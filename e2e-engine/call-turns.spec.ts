@@ -31,7 +31,7 @@ const REPLY = "You have two meetings today, at ten and at three.";
 const SUBJECT = "Today's meetings";
 
 /** An engine of this check's own with a scripted agent of every kind, its owner connected. */
-async function callEngine(holdFailure?: Promise<void>) {
+async function callEngine(holdFailure?: Promise<void>, first?: ScriptStep[]) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "call-turns-engine-")));
   const path = join(dir, "path");
   mkdirSync(path);
@@ -50,6 +50,7 @@ async function callEngine(holdFailure?: Promise<void>) {
       const turns: ScriptStep[][] = [REPLY, "Noted.", "Noted.", "Noted."].map((words) => [
         { type: "say" as const, pieces: [words] },
       ]);
+      if (first) turns[0] = first;
       if (holdFailure)
         turns[0] = [
           { type: "pause", ms: 1 },
@@ -716,3 +717,61 @@ test("#3878: muted while a typed message's turn runs, the strip says the bot can
     await engine.remove();
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`#3884 review: muted, a question the bot waits on holds a message sent for when it's done: the bot waits for you, at ${width}`, async ({
+    page,
+  }) => {
+    const asked: ScriptStep[] = [
+      {
+        type: "ask",
+        id: "gutter",
+        kind: "question",
+        prompt: "Which gutter first?",
+        options: [
+          { id: "front", label: "The front one" },
+          { id: "back", label: "The back one" },
+        ],
+      },
+      { type: "say", pieces: ["Cleared the one you chose."] },
+    ];
+    const engine = await callEngine(undefined, asked);
+    try {
+      const bot = `Trewint ${width}`;
+      await openToday(engine, page, bot);
+      // Opened from the sidebar, then at the width under test.
+      await page.setViewportSize({ width, height: 900 });
+      const composer = page.getByTestId("composer");
+      const hears = page.getByTestId("call-hears");
+      await composer.getByTestId("call").click();
+      await expect(page.getByTestId("call-state")).toContainText("Listening", { timeout: 20_000 });
+      await page.getByTestId("call-strip").getByRole("button", { name: "Mute" }).click();
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      // A typed message: the bot asks a question and waits on it.
+      await composer.getByTestId("composer-input").fill("Clear the gutters");
+      await composer.getByTestId("send").click();
+      await expect(page.getByRole("heading", { name: "Which gutter first?" })).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      // Another, sent for when it's done: queued behind the question, which still holds both.
+      const question = page.getByTestId("question-card");
+      await expect(question).toHaveAttribute("data-state", "pending");
+      await composer.getByTestId("composer-input").fill("Then sweep the path");
+      await page.getByRole("button", { name: "How to send: Answer" }).click();
+      const item = page.getByRole("menuitemradio", { name: "Send when it's done" });
+      await (
+        width < 500 ? item.or(page.getByRole("radio", { name: "Send when it's done" })) : item
+      ).click();
+      await composer.getByTestId("composer-input").press("Enter");
+      await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
+      await expect(question).toHaveAttribute("data-state", "pending");
+      await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+      expect(await microphoneOn(page)).toBe(false);
+      await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
+      await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    } finally {
+      await engine.remove();
+    }
+  });
+}
