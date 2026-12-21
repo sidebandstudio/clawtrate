@@ -105,7 +105,6 @@ export function connectionsCommand(
   if (
     command.type !== "setGoogleAccess" &&
     command.type !== "removeGoogleAccess" &&
-    command.type !== "disconnectGoogle" &&
     command.type !== "readGoogleActivity"
   )
     return undefined;
@@ -123,15 +122,6 @@ export function connectionsCommand(
         accounts: held.accounts.map((each) => (each.id === next.id ? next : each)),
       },
     });
-  if (command.type === "disconnectGoogle") {
-    change({
-      ...account,
-      state: "disconnected",
-      offered: [],
-      bots: [],
-    });
-    return Promise.resolve();
-  }
   const { botId } = command;
   const others = account.bots.filter((each) => each.botId !== botId);
   if (command.type === "removeGoogleAccess") {

@@ -1,7 +1,8 @@
-// The owner's choices on a Google account: a bot's abilities set to Allow or Off, a disconnect,
-// and the account's recent attempts. Each is held to the connection the window drew them on.
+// The owner's choices on a Google account: a bot's abilities set to Allow or Off, or all its access
+// removed, and the account's recent attempts. Each is held to the connection the window drew them on.
 import {
   GOOGLE_ABILITIES,
+  randomId,
   type GoogleAbility,
   type GoogleActivity,
   type HelloStamp,
@@ -34,9 +35,29 @@ function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: strin
 const isAbility = (value: string): value is GoogleAbility =>
   (GOOGLE_ABILITIES as readonly string[]).includes(value);
 
+/**
+ * The account, on the connection the window drew, whose own shell said its grants are known: a
+ * grant write goes only there. A new connection has no accounts before its first shell.
+ */
+function grantsKnownOn(client: EngineClient, stamp: HelloStamp, connectionId: string) {
+  const account = ownAccount(client, stamp, connectionId);
+  if (!account.grantsKnown) throw new NotAvailable();
+  return account;
+}
+
+/**
+ * A grant write, sent once under its own id: never sent again, here or on a later connection. A
+ * drop before its answer ends it unknown, and nothing goes for it on the next socket.
+ */
+const writeGrant = (
+  client: EngineClient,
+  kind: string,
+  payload: Parameters<EngineClient["commandOnce"]>[1],
+) => client.commandOnce(kind, payload, `grant:${randomId()}`);
+
 export const CONNECTION_COMMANDS = {
   async setGoogleAccess({ stamp, connectionId, botId, abilities, mode, reviewed }, { client }) {
-    const account = ownAccount(client, stamp, connectionId);
+    const account = grantsKnownOn(client, stamp, connectionId);
     // Only a confirmed, connected account offers access, and only what its sign-in holds.
     if (
       mode === "allow" &&
@@ -45,10 +66,12 @@ export const CONNECTION_COMMANDS = {
         !abilities.every((each) => account.offered.includes(each)))
     )
       throw new NotAvailable();
-    // The first change is held to what the owner saw; each next one to the change before it.
+    // The first change is held to what the owner saw; each next one to the change before it. Each
+    // is checked again on its own connection first: one cut off, or a connection gone, ends the rest.
     let seen = reviewed;
     for (const capability of abilities) {
-      const { sequence } = await client.command("grant.set", {
+      grantsKnownOn(client, stamp, connectionId);
+      const { sequence } = await writeGrant(client, "grant.set", {
         connectionId,
         botId,
         capability,
@@ -63,14 +86,8 @@ export const CONNECTION_COMMANDS = {
   // each grant still works (`grantsKnown`) is offered it. An account no longer listed is refused
   // before anything is sent.
   async removeGoogleAccess({ stamp, connectionId, botId, reviewed }, { client }) {
-    if (!ownAccount(client, stamp, connectionId).grantsKnown) throw new NotAvailable();
-    await client.command("grant.remove", { connectionId, botId, reviewed });
-  },
-  // A disconnect only takes access away, from every bot at once: it names none.
-  async disconnectGoogle({ stamp, connectionId }, { client }) {
-    const account = ownAccount(client, stamp, connectionId);
-    if (account.state === "disconnected") throw new NotAvailable();
-    await client.call("connection.disconnect", { connectionId, confirmed: true });
+    grantsKnownOn(client, stamp, connectionId);
+    await writeGrant(client, "grant.remove", { connectionId, botId, reviewed });
   },
   async readGoogleActivity({ stamp, connectionId, since }, { client, signal }) {
     const found: GoogleActivity[] = [];

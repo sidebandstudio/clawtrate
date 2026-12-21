@@ -33,7 +33,6 @@
       - button "Cancel"
       - button "Turn off"
     - button "Remove Otto's access"
-    - button "Disconnect account"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
   - status
 - status

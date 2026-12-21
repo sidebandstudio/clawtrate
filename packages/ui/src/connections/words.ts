@@ -22,11 +22,9 @@ export const ACCESS_WORDS = {
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Clawtrate only saves drafts here, and no bot can send.",
   remove: (bot: string) => `Remove ${bot}'s access`,
-  disconnect: "Disconnect account",
   cancel: "Cancel",
   turnOff: "Turn off",
   removeAccess: "Remove access",
-  disconnectNow: "Disconnect",
   others: "Other bots keep theirs.",
   disconnected: "Account disconnected",
   disconnectedLine: (address: string) =>
@@ -113,17 +111,6 @@ export function removeWords(bot: string, abilities: readonly GoogleAbility[], ad
   return {
     title: `Remove ${bot}'s access to ${address}?`,
     body: `${bot} loses ${names}. ${ACCESS_WORDS.others}`,
-  };
-}
-
-/**
- * The confirmation before the account is disconnected. It names no bot: a disconnect only takes
- * access away, from every bot at once, those not listed here too.
- */
-export function disconnectWords(address: string) {
-  return {
-    title: `Disconnect ${address}?`,
-    body: ACCESS_WORDS.signInAgainLine(address),
   };
 }
 

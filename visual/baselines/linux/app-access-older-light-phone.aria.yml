@@ -11,7 +11,6 @@
     - tab "Today"
   - tabpanel "Access":
     - paragraph: Update the engine to choose which bots can use this account.
-    - button "Disconnect account"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
   - status
 - status

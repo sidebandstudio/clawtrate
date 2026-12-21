@@ -1,9 +1,9 @@
 // Settings › App access, the engine's owner alone: for each Google account, every bot and what it
 // may do there, read Gmail, save drafts and read the calendar, each Off or Allow and all off at
 // first. An account whose identity isn't confirmed offers nothing. Turning access off, for one
-// ability or all of a bot's, and disconnecting the account each ask first, naming who loses
-// access, from the state as it is now. Today's tab lists the account's attempts, allowed and
-// refused, without anything a bot read or wrote.
+// ability or all of a bot's, asks first, naming who loses access, from the state as it is now.
+// Today's tab lists the account's attempts, allowed and refused, without anything a bot read or
+// wrote.
 
 import type {
   Bot,
@@ -27,7 +27,6 @@ import {
   holdsAny,
   renewFor,
   botLine,
-  disconnectWords,
   outcomeWord,
   removeWords,
   startOfDay,
@@ -47,14 +46,16 @@ const ICONS: Record<GoogleAbility, ReactNode> = {
 /** A question open, with the account and bot it was asked about: it acts on those alone. */
 type Asking =
   | { kind: "off"; ability: GoogleAbility; accountId: string; botId: string }
-  | { kind: "remove"; accountId: string; botId: string }
-  | { kind: "disconnect"; accountId: string };
+  | { kind: "remove"; accountId: string; botId: string };
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 type Activity =
   | { status: "reading" }
   | { status: "failed" }
   | { status: "read"; rows: GoogleActivity[]; at: number };
+
+/** No accounts: one list, the same every time, so nothing that reads it starts again. */
+const NO_ACCOUNTS: readonly GoogleAccount[] = [];
 
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
@@ -73,7 +74,7 @@ export function useAppAccessSection({
 }): SectionView {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const accounts = state.connections?.accounts ?? [];
+  const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
   const stamp: HelloStamp = { gatewayId, target, hello };
@@ -84,17 +85,18 @@ export function useAppAccessSection({
     accounts.find((each) => each.id === accountId) ??
     accounts.find((each) => each.state === "connected" && each.confirmed) ??
     accounts[0];
-  // The account shown stays shown: disconnecting it never moves the section to another.
+  // The account shown stays shown: a change to it never moves the section to another.
   if (account && accountId === null) setAccountId(account.id);
   const [botId, setBotId] = useState<string | null>(null);
   const bot = bots.find((each) => each.id === botId) ?? bots[0];
   const [tab, setTab] = useState<"access" | "today">("access");
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
-  // What each account's last write answered when it went wrong, by account, and the bot it was
-  // for: drawn once, in that account's card, in Access and Today alike, while that bot is shown.
-  // It goes only when a new write for that account is sent, or the account leaves the list;
-  // opening or cancelling a question never clears it.
+  // A refusal, the answer of an account's last write when it went wrong (a write that worked is
+  // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
+  // in that account's card, in Access and Today alike, while that bot is shown. It goes only when
+  // a new write for that account is sent, or the account leaves the list; opening or cancelling a
+  // question never clears it.
   const [answers, setAnswers] = useState<
     Readonly<Record<string, { botId?: string | undefined; text: string }>>
   >({});
@@ -104,24 +106,30 @@ export function useAppAccessSection({
   const askRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const botPicker = useRef<HTMLSelectElement>(null);
-  const accountPicker = useRef<HTMLSelectElement>(null);
-  // A picker with the keyboard can go with what it picks: the account (a new connection's accounts
-  // start empty until its first shell), or the bot row. The keyboard is then nowhere, and it goes
-  // to the section's heading.
-  const pickerHeld = useRef(false);
-  const holdPicker = {
+  // A control here with the keyboard can go with what it belongs to: the account (a new
+  // connection's accounts start empty until its first shell), the bot row, or a switch. The
+  // keyboard is then nowhere, and it goes to the section's heading. A move elsewhere, made while the
+  // control is still there, lets it go.
+  const keyboardHere = useRef(false);
+  const holdKeyboard = {
     onFocus: () => {
-      pickerHeld.current = true;
+      keyboardHere.current = true;
     },
-    onBlur: (event: { currentTarget: HTMLElement }) => {
-      if (event.currentTarget.isConnected) pickerHeld.current = false;
+    onBlur: (event: {
+      target: EventTarget;
+      relatedTarget: EventTarget | null;
+      currentTarget: HTMLElement;
+    }) => {
+      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+        return;
+      if (event.target instanceof Node && event.target.isConnected) keyboardHere.current = false;
     },
   };
   useLayoutEffect(() => {
-    if (!pickerHeld.current || !shown) return;
+    if (!keyboardHere.current || !shown) return;
     const now = document.activeElement;
     if (now !== null && now !== document.body) return;
-    pickerHeld.current = false;
+    keyboardHere.current = false;
     document.getElementById("b-section-title")?.focus();
   });
 
@@ -139,12 +147,8 @@ export function useAppAccessSection({
     asking !== null &&
     !!account &&
     account.id === asking.accountId &&
-    (asking.kind === "disconnect" || bot?.id === asking.botId) &&
-    (asking.kind === "disconnect"
-      ? account.state !== "disconnected"
-      : asking.kind === "remove"
-        ? allowed.length > 0
-        : allowed.includes(asking.ability));
+    bot?.id === asking.botId &&
+    (asking.kind === "remove" ? allowed.length > 0 : allowed.includes(asking.ability));
   useEffect(() => {
     if (asking && !stillAsking) setAsking(null);
   }, [asking, stillAsking]);
@@ -190,50 +194,51 @@ export function useAppAccessSection({
     opener.current = from;
     setAsking(next);
   };
+  // Each account's times leaving the list: a write whose account left while it was under way
+  // drops its answer, even once the account is back.
+  const leaves = useRef(new Map<string, number>());
+  const listed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    const now = new Set(accounts.map((each) => each.id));
+    for (const was of listed.current)
+      if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
+    listed.current = now;
     setAnswers((held) => {
-      const kept = Object.entries(held).filter(([of]) => accounts.some((each) => each.id === of));
+      const kept = Object.entries(held).filter(([of]) => now.has(of));
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
-  // Remove and Disconnect leave the person on their picker the moment they are confirmed, and it
-  // stays there whatever answers: the bot picker after Remove, the account picker after
-  // Disconnect, or the section's heading when that picker is gone.
-  const land = (then: "picker" | "account") => {
-    const picker = then === "account" ? accountPicker.current : botPicker.current;
-    (picker?.isConnected ? picker : document.getElementById("b-section-title"))?.focus();
+  // Where a write leaves the person, the moment it is confirmed and again however it ends: an
+  // ability's switch, or the bot picker after Remove; the section's heading when that is gone.
+  const land = (to: "switch" | "picker") => {
+    const target = to === "picker" ? botPicker.current : opener.current;
+    (target?.isConnected ? target : document.getElementById("b-section-title"))?.focus();
   };
-  // One action at a time: while one is under way the section's others wait, and what it answers
-  // goes on its own account's card. Any other action, done, leaves focus on the control that
-  // asked, or the bot picker when that control is gone.
+  // One action at a time: while one is under way the section's others wait, holding the keyboard
+  // but ignoring presses. Confirming closes its question at once, so nothing is cancelled while
+  // it goes, and what it answers goes on its own account's card.
   const run = async (
     work: () => Promise<unknown>,
     said: string,
     of: Scope,
-    then: "opener" | "picker" | "account" = "opener",
+    to: "switch" | "picker" = "switch",
   ) => {
     setBusy(true);
+    setAsking(null);
     // A new write for the account is sent: what it answered before goes.
     setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
-    if (then !== "opener") land(then);
+    const left = leaves.current.get(of.accountId) ?? 0;
+    requestAnimationFrame(() => land(to));
     try {
       await work();
       announce(said);
-      setAsking(null);
-      requestAnimationFrame(() => {
-        if (then !== "opener") return land(then);
-        const from = opener.current;
-        (from?.isConnected && !from.matches(":disabled")
-          ? from
-          : (botPicker.current ?? accountPicker.current)
-        )?.focus();
-      });
     } catch (failure) {
       const text = failure instanceof Error ? failure.message : String(failure);
-      setAnswers((held) => ({ ...held, [of.accountId]: { botId: of.botId, text } }));
-      if (then !== "opener") requestAnimationFrame(() => land(then));
+      if ((leaves.current.get(of.accountId) ?? 0) === left)
+        setAnswers((held) => ({ ...held, [of.accountId]: { botId: of.botId, text } }));
     } finally {
       setBusy(false);
+      requestAnimationFrame(() => land(to));
     }
   };
   const held = account ? answers[account.id] : undefined;
@@ -272,8 +277,6 @@ export function useAppAccessSection({
           )}
         </span>
         <select
-          ref={accountPicker}
-          {...holdPicker}
           className="input aa-choose"
           aria-label={ACCESS_WORDS.account}
           value={account.id}
@@ -299,7 +302,6 @@ export function useAppAccessSection({
           </span>
           <select
             ref={botPicker}
-            {...holdPicker}
             className="input aa-choose"
             aria-label={ACCESS_WORDS.bot}
             value={bot.id}
@@ -373,45 +375,15 @@ export function useAppAccessSection({
           type="button"
           className="button"
           data-tone="danger"
-          disabled={busy}
+          aria-disabled={busy || undefined}
           aria-busy={busy || undefined}
-          onClick={onAct}
+          onClick={() => {
+            if (!busy) onAct();
+          }}
         >
           {act}
         </button>
       </div>
-    </div>
-  );
-
-  const disconnectQuestion =
-    account &&
-    asking?.kind === "disconnect" &&
-    stillAsking &&
-    (() => {
-      const words = disconnectWords(account.address);
-      // The account it was asked about, never the one shown at the press.
-      const { accountId } = asking;
-      return question(words.title, words.body, ACCESS_WORDS.disconnectNow, () =>
-        run(
-          () => bridge.invoke({ type: "disconnectGoogle", connectionId: accountId, stamp }),
-          `${account.address} disconnected`,
-          { accountId },
-          "account",
-        ),
-      );
-    })();
-
-  const disconnectLink = account && account.state !== "disconnected" && (
-    <div className="aa-bar">
-      <span />
-      <button
-        type="button"
-        className="link-button aa-quiet"
-        disabled={busy}
-        onClick={(event) => ask({ kind: "disconnect", accountId: account.id }, event.currentTarget)}
-      >
-        {ACCESS_WORDS.disconnect}
-      </button>
     </div>
   );
 
@@ -431,8 +403,6 @@ export function useAppAccessSection({
         <p className="aa-line" data-testid="access-update">
           {ACCESS_WORDS.chooseNeedsUpdate}
         </p>
-        {disconnectLink}
-        {disconnectQuestion}
       </>
     );
   else if (account && account.state === "disconnected")
@@ -440,27 +410,15 @@ export function useAppAccessSection({
       <>{notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address))}</>
     );
   else if (account && !account.confirmed)
-    accessBody = (
-      <>
-        {notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address))}
-        {disconnectLink}
-        {disconnectQuestion}
-      </>
-    );
+    accessBody = <>{notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address))}</>;
   else if (account && account.state === "needs-reconnect")
     accessBody = (
-      <>
-        {notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address))}
-        {disconnectLink}
-        {disconnectQuestion}
-      </>
+      <>{notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address))}</>
     );
   else if (account && !bot)
     accessBody = (
       <>
         <p className="aa-line">{ACCESS_WORDS.noBots}</p>
-        {disconnectLink}
-        {disconnectQuestion}
       </>
     );
   else if (account && bot) {
@@ -522,9 +480,11 @@ export function useAppAccessSection({
                   aria-checked={on}
                   aria-labelledby={`${id}-${ability}`}
                   data-testid={`access-${ability}`}
-                  disabled={!canGrant || (!held && !on) || busy}
+                  disabled={!canGrant || (!held && !on)}
+                  aria-disabled={busy || undefined}
                   aria-busy={busy || undefined}
                   onClick={(event) => {
+                    if (busy) return;
                     if (on)
                       return ask(
                         { kind: "off", ability, accountId: account.id, botId: bot.id },
@@ -573,8 +533,10 @@ export function useAppAccessSection({
             type="button"
             className="button"
             data-tone="danger"
-            disabled={!holds || busy}
+            disabled={!holds}
+            aria-disabled={busy || undefined}
             onClick={(event) => {
+              if (busy) return;
               if (allowed.length > 0)
                 return ask(
                   { kind: "remove", accountId: account.id, botId: bot.id },
@@ -592,19 +554,8 @@ export function useAppAccessSection({
           >
             {ACCESS_WORDS.remove(bot.name)}
           </button>
-          <button
-            type="button"
-            className="link-button aa-quiet"
-            disabled={busy}
-            onClick={(event) =>
-              ask({ kind: "disconnect", accountId: account.id }, event.currentTarget)
-            }
-          >
-            {ACCESS_WORDS.disconnect}
-          </button>
         </div>
         {removeQuestion}
-        {disconnectQuestion}
       </>
     );
   }
@@ -656,7 +607,7 @@ export function useAppAccessSection({
     title: ACCESS_WORDS.section,
     back,
     body: (
-      <div className="settings-cards app-access" data-testid="app-access">
+      <div className="settings-cards app-access" data-testid="app-access" {...holdKeyboard}>
         {head}
         {tabs}
         <div

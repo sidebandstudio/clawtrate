@@ -662,6 +662,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (address === null) return;
     if (how === "silent" && wasWelcomed) requests.silenced();
     else requests.dropped();
+    // The Google accounts go with their connection: none is drawn while it redials, nor guards a
+    // write, until the next one's own first shell says them.
+    if (store.get().connections !== undefined)
+      update((state) => {
+        const { connections: _droppedConnection, ...rest } = state;
+        return rest;
+      });
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     // The engine's own update restarts it: tried again on an even, short wait until its welcome or
     // the restart's wait ends. The count starts again there, so the backoff after starts afresh.

@@ -8,7 +8,6 @@ import {
   allowedFor,
   botLine,
   holdsAny,
-  disconnectWords,
   outcomeWord,
   removeWords,
   renewFor,
@@ -72,11 +71,6 @@ describe("App access words", () => {
     expect(removeWords("Pip", ["read", "calendar-read"], "desk@example.com")).toEqual({
       title: "Remove Pip's access to desk@example.com?",
       body: "Pip loses Read Gmail and Read calendar. Other bots keep theirs.",
-    });
-    // A disconnect names no bot: every bot loses access, those the window doesn't list too.
-    expect(disconnectWords("desk@example.com")).toEqual({
-      title: "Disconnect desk@example.com?",
-      body: "No bot can use desk@example.com until it's signed in again.",
     });
     expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
       "Update the engine to choose which bots can use this account.",

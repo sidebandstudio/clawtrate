@@ -1,9 +1,8 @@
 // Settings › App access on an engine of the check's own (#3635), with Google played by a stand-in
 // on this computer: two accounts and two bots. Every bot starts off; Wren is allowed to read the
 // calendar on one account and Moss is not; both try, and today's attempts show one allowed and one
-// refused. Turning Wren's access off names Wren first, and Wren is refused after. Disconnecting
-// takes every bot's access at once. The other account, whose identity was never confirmed, offers
-// no access at all. No real account is used and nothing leaves this computer.
+// refused. Turning Wren's access off names Wren first, and Wren is refused after. The other
+// account, whose identity was never confirmed, offers no access at all. No real account is used and nothing leaves this computer.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -53,7 +52,7 @@ function readsCalendar(): AgentAdapter {
   };
 }
 
-test("#3635: the owner allows one bot one ability, sees today's attempts, turns it off and disconnects, turning off naming who loses access", async ({
+test("#3635: the owner allows one bot one ability, sees today's attempts and turns it off, naming who loses access", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -306,16 +305,6 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
     expect(mossOf()).toEqual({ botId: moss, allowed: ["read"], renew: [], stored: true });
 
-    // Disconnecting takes every bot's access at once, and names none.
-    await access.getByRole("button", { name: "Disconnect account" }).click();
-    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
-    await expect(ask).toContainText(`No bot can use ${DESK} until it's signed in again.`);
-    await expect(ask).not.toContainText("Moss");
-    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
-    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
-    await expect(access.getByRole("switch")).toHaveCount(0);
-    expect(remote.fake.revocations).toBe(1);
-
     // The account never confirmed offers no access at all.
     await access.getByRole("combobox", { name: "Account" }).selectOption({ label: CLUB });
     await expect(access.getByTestId("access-notice")).toContainText(
@@ -323,7 +312,6 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     );
     await expect(access.getByTestId("access-account-state")).toHaveText("Waiting to confirm");
     await expect(access.getByRole("switch")).toHaveCount(0);
-    await expect(access.getByRole("button", { name: "Disconnect account" })).toBeVisible();
   } finally {
     owner.stop();
     await web?.close().catch(() => {});
@@ -533,69 +521,6 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
   }
 });
 
-test("#3881 review: Disconnect takes every bot's access on the account at once, and names none", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const desk = await crowdedDesk(page);
-  try {
-    const { access, made, set } = desk;
-    const ask = access.getByTestId("access-confirm");
-    for (const id of made) await set(id, "read", "allow");
-
-    await access.getByRole("button", { name: "Disconnect account" }).click();
-    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
-    await expect(ask).toContainText(`No bot can use ${DESK} until it's signed in again.`);
-    await expect(ask).not.toContainText("Ledger");
-    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
-    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
-    expect(desk.errors).toEqual([]);
-
-    const record = await desk.close();
-    try {
-      expect(record.prepare("SELECT COUNT(*) AS n FROM connection_grants").get()).toEqual({ n: 0 });
-    } finally {
-      record.close();
-    }
-  } finally {
-    await desk.remove();
-  }
-});
-
-test("#3881 review: an open Disconnect question goes, sending nothing, once its account is no longer listed", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  const desk = await crowdedDesk(page, 1);
-  try {
-    const { access, owner, signIn } = desk;
-    for (let at = 1; at < 32; at++) await signIn(`stand-in-${at}@example.com`);
-    const picker = access.getByRole("combobox", { name: "Account" });
-    await expect(picker.locator("option")).toHaveCount(32);
-    const old = owner.state.connections!.accounts.at(-1)!;
-    await picker.selectOption(old.id);
-    await access.getByRole("button", { name: "Disconnect account" }).click();
-    const ask = access.getByTestId("access-confirm");
-    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${old.address}?`);
-    // More accounts signed in elsewhere push it off the list, which keeps the first by id.
-    for (let at = 32; at < 40; at++) {
-      await signIn(`stand-in-${at}@example.com`);
-      if (!owner.state.connections!.accounts.some((each) => each.id === old.id)) break;
-    }
-    expect(owner.state.connections!.accounts.some((each) => each.id === old.id)).toBe(false);
-    const shown = owner.state.connections!.accounts[0]!;
-    await expect(picker).toHaveValue(shown.id);
-    // The question was about that account alone: it goes, and the account now shown stays.
-    await expect(ask).toHaveCount(0);
-    expect(owner.state.connections!.accounts.find((each) => each.id === shown.id)?.state).toBe(
-      "connected",
-    );
-    expect(desk.errors).toEqual([]);
-  } finally {
-    await desk.remove();
-  }
-});
-
 test("#3881 review: Remove for an account no longer listed says nothing changed, never to update a current engine", async ({
   page,
 }) => {
@@ -664,79 +589,6 @@ test("#3881 review: Remove for an account no longer listed says nothing changed,
   }
 });
 
-/** The access commands the page sends, in order, as its socket carries them. */
-function accessCommands(page: Page) {
-  const commands: { type: string; connectionId?: string }[] = [];
-  page.on("websocket", (socket) => {
-    if (!new URL(socket.url()).pathname.endsWith("/bridge")) return;
-    socket.on("framesent", ({ payload }) => {
-      const { command } = JSON.parse(String(payload)) as {
-        command?: { type: string; connectionId?: string };
-      };
-      if (
-        command &&
-        ["setGoogleAccess", "removeGoogleAccess", "disconnectGoogle"].includes(command.type)
-      )
-        commands.push(command);
-    });
-  });
-  return commands;
-}
-
-for (const status of [200, 500]) {
-  test(`#3881 review: while a Disconnect is under way (HTTP ${status}) no other is asked, and its answer is its account's alone`, async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    const commands = accessCommands(page);
-    const desk = await crowdedDesk(page, 1);
-    const gate = Promise.withResolvers<void>();
-    try {
-      const { access, owner, signIn, remote } = desk;
-      await signIn(CLUB);
-      const club = owner.state.connections!.accounts.find(({ address }) => address === CLUB)!;
-      const picker = access.getByRole("combobox", { name: "Account" });
-      const ask = access.getByTestId("access-confirm");
-      const disconnect = access.getByRole("button", { name: "Disconnect account" });
-      await expect(picker).toHaveValue(desk.desk);
-      remote.fake.revokeStatus = status;
-      remote.fake.beforeRevoke = () => gate.promise;
-      await disconnect.click();
-      await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
-      await expect.poll(() => remote.fake.revocations).toBe(1);
-      // Another account shown meanwhile: nothing else can be asked until this one answers.
-      await picker.selectOption(club.id);
-      await expect(disconnect).toBeDisabled();
-      gate.resolve();
-      await expect
-        .poll(() => owner.state.connections!.accounts.find(({ id }) => id === desk.desk)?.state)
-        .toBe(status === 200 ? "disconnected" : "needs-reconnect");
-      // What it answered stays with its own account: nothing shows on the one shown now.
-      await expect(disconnect).toBeEnabled();
-      await expect(ask).toHaveCount(0);
-      await expect(access.getByRole("alert")).toHaveCount(0);
-      expect(owner.state.connections!.accounts.find(({ id }) => id === club.id)?.state).toBe(
-        "connected",
-      );
-      expect(commands.map(({ type, connectionId }) => [type, connectionId])).toEqual([
-        ["disconnectGoogle", desk.desk],
-      ]);
-      // Back on its own account, a refusal is there, whatever state the account is in now.
-      await picker.selectOption(desk.desk);
-      if (status === 200) await expect(access.getByRole("alert")).toHaveCount(0);
-      else {
-        await expect(access.getByTestId("access-notice")).toContainText(
-          "This account needs to sign in again",
-        );
-        await expect(access.getByRole("alert")).toHaveText(/\S/);
-      }
-    } finally {
-      gate.resolve();
-      await desk.remove();
-    }
-  });
-}
-
 /**
  * The page's socket to its host, able to hold what reaches the page: the state's updates, or the
  * answers to its commands, as a window that hasn't heard yet. `release` lets all of it through.
@@ -785,31 +637,6 @@ async function heldBridge(page: Page) {
       }),
   };
 }
-
-test("#3881 review: after Disconnect, focus goes to the account picker, also when the updated record comes after the answer", async ({
-  page,
-}) => {
-  const wire = await heldBridge(page);
-  const desk = await crowdedDesk(page, 1);
-  try {
-    const { access } = desk;
-    await access.getByRole("button", { name: "Disconnect account" }).click();
-    const ask = access.getByTestId("access-confirm");
-    // The answer reaches the page before the record it changed.
-    await wire.patches();
-    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
-    await expect(ask).toHaveCount(0);
-    const picker = access.getByRole("combobox", { name: "Account" });
-    await expect(picker).toBeFocused();
-    await expect.poll(wire.waiting).toBeGreaterThan(0);
-    await wire.release();
-    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
-    await expect(picker).toBeFocused();
-  } finally {
-    await wire.release().catch(() => {});
-    await desk.remove();
-  }
-});
 
 for (const action of ["Off", "Remove"]) {
   test(`#3881 review: after ${action}, focus goes ${action === "Off" ? "back to its switch" : "to the bot picker"}, also when the updated record comes after the answer`, async ({
@@ -967,22 +794,32 @@ const focused = (page: Page) =>
 
 /**
  * A stand-in between the window and the engine at `port`: each connection's shell is held until
- * `release`, `reshape` changes each frame the engine sends, and a grant.remove is answered here as
- * an unknown command, never reaching the engine.
+ * `release`, and `reshape` changes each frame the engine sends. A command of a kind in `refuse` is
+ * answered here as unknown; one in `swallow` is taken and never answered. Neither reaches the
+ * engine.
  */
-async function between(port: number, reshape: (frame: Record<string, unknown>) => void = () => {}) {
+async function between(
+  port: number,
+  reshape: (frame: Record<string, unknown>) => void = () => {},
+  { refuse = ["grant.remove"], swallow = [] }: { refuse?: string[]; swallow?: string[] } = {},
+) {
   const require = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
   const { WebSocket: Socket, WebSocketServer } = require("ws");
   const proxy = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   const held: (() => void)[] = [];
-  const removes: string[] = [];
+  const refused: string[] = [];
+  const swallowed: string[] = [];
   let holding = true;
   proxy.on("connection", (viewer: InstanceType<typeof Socket>) => {
     const engine = new Socket(`ws://127.0.0.1:${port}/ws`);
     viewer.on("message", (raw: Buffer) => {
       const frame = JSON.parse(String(raw)) as Record<string, unknown>;
-      if (frame.t === "command" && frame.kind === "grant.remove") {
-        removes.push(String(frame.kind));
+      if (frame.t === "command" && swallow.includes(String(frame.kind))) {
+        swallowed.push(String(frame.kind));
+        return;
+      }
+      if (frame.t === "command" && refuse.includes(String(frame.kind))) {
+        refused.push(String(frame.kind));
         viewer.send(
           JSON.stringify({
             t: "result",
@@ -1013,7 +850,8 @@ async function between(port: number, reshape: (frame: Record<string, unknown>) =
   return {
     port: (proxy.address() as AddressInfo).port,
     held: () => held.length,
-    removes,
+    refused,
+    swallowed,
     release: () => {
       holding = false;
       for (const send of held.splice(0)) send();
@@ -1057,136 +895,248 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
     await expect(access.getByTestId("access-update")).toBeVisible();
     await expect(access.getByTestId("access-account-state")).toHaveCount(0);
     await expect(access.getByRole("switch")).toHaveCount(0);
-    expect(proxy.removes).toEqual([]);
+    expect(proxy.refused).toEqual([]);
   } finally {
     await desk.remove();
     await proxy.close();
   }
 });
 
-/** Disconnect's controls in App access, and its answer line in the account card. */
-const disconnecting = (access: ReturnType<Page["getByTestId"]>) => ({
-  opener: access.getByRole("button", { name: "Disconnect account", exact: true }),
-  confirm: access
-    .getByTestId("access-confirm")
-    .getByRole("button", { name: "Disconnect", exact: true }),
-  cancel: access.getByTestId("access-confirm").getByRole("button", { name: "Cancel", exact: true }),
+/** Ledger 1's Read Gmail and Remove, their question, and the account card's answer line. */
+const writing = (access: ReturnType<Page["getByTestId"]>) => ({
+  gmail: access.getByRole("switch", { name: "Read Gmail", exact: true }),
+  remove: access.getByRole("button", { name: "Remove Ledger 1's access" }),
+  ask: access.getByTestId("access-confirm"),
   answer: access.getByTestId("access-answer"),
-  picker: access.getByRole("combobox", { name: "Account" }),
+  botPicker: access.getByRole("combobox", { name: "Bot", exact: true }),
 });
+type Desk = Awaited<ReturnType<typeof crowdedDesk>>;
+type Wire = Awaited<ReturnType<typeof heldBridge>>;
 
-test("#3881 review: a Disconnect refused while Today is open shows on Today, in the account card", async ({
+/**
+ * Ledger 1 allowed to read Gmail, then the account changed elsewhere while the page's view is
+ * held: what the page sends next is refused, "The bot or account has changed."
+ */
+async function staleDraft(desk: Desk, wire: Wire) {
+  await desk.set(desk.made[0]!, "read", "allow");
+  await expect(writing(desk.access).gmail).toHaveAttribute("aria-checked", "true");
+  await wire.patches();
+  await desk.owner.command("grant.set", {
+    connectionId: desk.desk,
+    botId: desk.made[0]!,
+    capability: "draft",
+    mode: "allow",
+    reviewed: desk.owner.state.connections!.reviewed,
+  });
+}
+
+test("#3881 review: a Remove refused while Today is open shows on Today, in the account card", async ({
   page,
 }) => {
+  const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 1);
-  const reply = Promise.withResolvers<void>();
   try {
-    const { opener, confirm, answer } = disconnecting(desk.access);
-    desk.remote.fake.revokeStatus = 500;
-    desk.remote.fake.beforeRevoke = () => reply.promise;
-    await opener.click();
-    await confirm.click();
-    await expect.poll(() => desk.remote.fake.revocations).toBe(1);
+    const { remove, ask, answer } = writing(desk.access);
+    await staleDraft(desk, wire);
+    await remove.click();
+    await wire.results();
+    await ask.getByRole("button", { name: "Remove access" }).press("Enter");
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
     await desk.access.getByRole("tab", { name: /^Today/ }).click();
-    await expect(desk.access.getByRole("heading", { name: "No attempts today" })).toBeVisible();
-    reply.resolve();
-    await expect(answer).toHaveText(/\S/);
+    await wire.release();
+    await expect(answer).toHaveText("The bot or account has changed.");
     await expect(desk.access.getByRole("alert")).toHaveCount(1);
     await desk.access.getByRole("tab", { name: "Access", exact: true }).click();
-    await expect(answer).toHaveText(/\S/);
-    await expect(desk.access.getByRole("alert")).toHaveCount(1);
+    await expect(answer).toHaveText("The bot or account has changed.");
   } finally {
-    reply.resolve();
+    await wire.release().catch(() => {});
     await desk.remove();
   }
 });
 
-test("#3881 review: opening and cancelling a Disconnect keeps its earlier refusal, and a new Disconnect clears it once sent", async ({
+test("#3881 review: opening and cancelling a Remove keeps its earlier refusal, and a new Remove clears it once sent", async ({
   page,
 }) => {
+  const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 1);
-  const reply = Promise.withResolvers<void>();
   try {
-    const { opener, confirm, cancel, answer } = disconnecting(desk.access);
-    desk.remote.fake.revokeStatus = 500;
-    await opener.click();
-    await confirm.click();
-    await expect(answer).toHaveText(/\S/);
-    const said = await answer.textContent();
-    await cancel.click();
-    await expect(answer).toHaveText(said!);
-    await opener.click();
-    await expect(answer).toHaveText(said!);
-    await cancel.click();
-    await expect(answer).toHaveText(said!);
-    // Sent again, and held: the earlier answer goes as it is sent.
-    desk.remote.fake.beforeRevoke = () => reply.promise;
-    await opener.click();
-    await confirm.click();
-    await expect.poll(() => desk.remote.fake.revocations).toBe(2);
+    const { remove, ask, answer } = writing(desk.access);
+    await staleDraft(desk, wire);
+    await remove.click();
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(answer).toHaveText("The bot or account has changed.");
+    // The page hears the change now.
+    await wire.release();
+    await remove.click();
+    await expect(answer).toHaveText("The bot or account has changed.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(answer).toHaveText("The bot or account has changed.");
+    // Sent again with what the page now knows, its answer held: the earlier refusal goes as it's sent.
+    await wire.results();
+    await remove.click();
+    await ask.getByRole("button", { name: "Remove access" }).click();
     await expect(answer).toHaveCount(0);
-    reply.resolve();
-    await expect(answer).toHaveText(/\S/);
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
+    await wire.release();
+    await expect(remove).toBeDisabled();
+    await expect(answer).toHaveCount(0);
   } finally {
-    reply.resolve();
+    await wire.release().catch(() => {});
     await desk.remove();
   }
 });
 
-for (const outcome of ["HTTP 500", "the engine shut down", "success"] as const)
-  test(`#3881 review: confirming Disconnect puts focus on the account picker at once, and it stays there on ${outcome}`, async ({
-    page,
-  }) => {
-    const desk = await crowdedDesk(page, 1);
-    const reply = Promise.withResolvers<void>();
-    try {
-      const { opener, confirm, picker, answer } = disconnecting(desk.access);
-      if (outcome === "HTTP 500") desk.remote.fake.revokeStatus = 500;
-      desk.remote.fake.beforeRevoke = () => reply.promise;
-      await opener.click();
-      await confirm.focus();
-      await page.keyboard.press("Enter");
-      await expect.poll(() => desk.remote.fake.revocations).toBe(1);
-      await expect(picker).toBeFocused();
-      if (outcome === "the engine shut down") await desk.halt();
-      reply.resolve();
-      if (outcome === "success")
-        await expect(desk.access.getByTestId("access-notice")).toContainText(
-          "Account disconnected",
-        );
-      else await expect(answer).toHaveText(/\S/);
-      await expect(picker).toBeFocused();
-    } finally {
-      reply.resolve();
-      await desk.remove();
-    }
-  });
+for (const action of ["Off", "Remove"] as const)
+  for (const ending of ["success", "a refusal", "the engine shutting down"] as const)
+    test(`#3881 review: ${action === "Off" ? "an Off" : "a Remove"} confirmed with Enter puts focus ${action === "Off" ? "on its switch" : "on the bot picker"} at once, and it stays there on ${ending}`, async ({
+      page,
+    }) => {
+      const wire = await heldBridge(page);
+      const desk = await crowdedDesk(page, 1);
+      // Through a stand-in that takes the write and never answers it, when the engine shuts down.
+      const proxy =
+        ending === "the engine shutting down"
+          ? await between(desk.port, undefined, {
+              refuse: [],
+              swallow: [action === "Off" ? "grant.set" : "grant.remove"],
+            })
+          : null;
+      try {
+        const { gmail, remove, ask, answer, botPicker } = writing(desk.access);
+        if (proxy) {
+          await desk.runtime.reattach({
+            port: proxy.port,
+            engineId: desk.engineId,
+            ownerSecret: desk.ownerSecret,
+          });
+          await expect.poll(proxy.held).toBeGreaterThan(0);
+          proxy.release();
+        }
+        if (ending === "a refusal") await staleDraft(desk, wire);
+        else {
+          await desk.set(desk.made[0]!, "read", "allow");
+          await expect(gmail).toHaveAttribute("aria-checked", "true");
+        }
+        if (action === "Off") await gmail.click();
+        else await remove.click();
+        if (!proxy) await wire.results();
+        await ask
+          .getByRole("button", { name: action === "Off" ? "Turn off" : "Remove access" })
+          .press("Enter");
+        const target = action === "Off" ? gmail : botPicker;
+        await expect(ask).toHaveCount(0);
+        await expect(target).toBeFocused();
+        if (proxy) {
+          await expect.poll(() => proxy.swallowed.length).toBe(1);
+          await desk.halt();
+          // The connection goes with the engine, and the account with it: the heading has the keyboard.
+          await expect(target).toHaveCount(0);
+          await expect
+            .poll(() => focused(page))
+            .toMatchObject({ tag: "H3", id: "b-section-title" });
+          return;
+        }
+        await expect.poll(wire.waiting).toBeGreaterThan(0);
+        await wire.release();
+        if (ending === "success") await expect(gmail).toHaveAttribute("aria-checked", "false");
+        else await expect(answer).toHaveText("The bot or account has changed.");
+        await expect(target).toBeFocused();
+      } finally {
+        await wire.release().catch(() => {});
+        await desk.remove();
+        await proxy?.close();
+      }
+    });
 
-test("#3881 review: with the account picker gone after Disconnect, as on a reconnect, focus is on the App access heading", async ({
+test("#3881 review: with the bot picker gone after Remove, as on a reconnect, focus is on the App access heading", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
   const proxy = await between(desk.port);
   try {
-    const { opener, confirm, picker } = disconnecting(desk.access);
-    await opener.click();
-    await confirm.click();
-    await expect(picker).toBeFocused();
-    await expect(desk.access.getByTestId("access-notice")).toContainText("Account disconnected");
-    // A reconnect: the account, and its picker, go until this connection's first shell.
+    const { gmail, remove, ask, botPicker } = writing(desk.access);
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await remove.click();
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(botPicker).toBeFocused();
+    await expect(gmail).toHaveAttribute("aria-checked", "false");
+    // A reconnect: the account, and its pickers, go until this connection's first shell.
     await desk.runtime.reattach({
       port: proxy.port,
       engineId: desk.engineId,
       ownerSecret: desk.ownerSecret,
     });
     await expect.poll(proxy.held).toBeGreaterThan(0);
-    await expect(picker).toHaveCount(0);
+    await expect(botPicker).toHaveCount(0);
     await expect.poll(() => focused(page)).toMatchObject({ tag: "H3", id: "b-section-title" });
     proxy.release();
-    await expect(picker).toBeVisible();
+    await expect(botPicker).toBeVisible();
     await expect.poll(() => focused(page)).toMatchObject({ tag: "H3", id: "b-section-title" });
   } finally {
     await desk.remove();
     await proxy.close();
   }
 });
+
+for (const action of ["Off", "Remove"] as const)
+  test(`#3881 review: a refused ${action} that answers after its account left the list says nothing, even once the account is back`, async ({
+    page,
+  }) => {
+    const wire = await heldBridge(page);
+    const desk = await crowdedDesk(page, 1);
+    let omitDesk = false;
+    // The stand-in refuses the write; the engine's list of accounts changes apart from it.
+    const proxy = await between(
+      desk.port,
+      (frame) => {
+        if (omitDesk && frame.t === "shell")
+          frame.connections = (frame.connections as { id: string }[]).filter(
+            (row) => row.id !== desk.desk,
+          );
+      },
+      { refuse: [action === "Off" ? "grant.set" : "grant.remove"] },
+    );
+    try {
+      await desk.signIn(CLUB);
+      await desk.set(desk.made[0]!, "read", "allow");
+      await desk.runtime.reattach({
+        port: proxy.port,
+        engineId: desk.engineId,
+        ownerSecret: desk.ownerSecret,
+      });
+      await expect.poll(proxy.held).toBeGreaterThan(0);
+      proxy.release();
+      const picker = desk.access.getByRole("combobox", { name: "Account" });
+      const { gmail, remove, ask, answer } = writing(desk.access);
+      await expect(picker.locator("option")).toHaveCount(2);
+      await picker.selectOption(desk.desk);
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      if (action === "Off") await gmail.click();
+      else await remove.click();
+      await wire.results();
+      await ask
+        .getByRole("button", { name: action === "Off" ? "Turn off" : "Remove access" })
+        .press("Enter");
+      await expect.poll(() => proxy.refused.length).toBe(1);
+      await expect.poll(wire.waiting).toBeGreaterThan(0);
+      // The account leaves the list before its refusal reaches the page.
+      omitDesk = true;
+      await desk.set(desk.made[0]!, "draft", "allow");
+      await expect(picker.locator("option")).toHaveCount(1);
+      await wire.release();
+      await expect.poll(wire.waiting).toBe(0);
+      await expect(answer).toHaveCount(0);
+      // It comes back: still nothing from that write.
+      omitDesk = false;
+      await desk.set(desk.made[0]!, "draft", "off");
+      await expect(picker.locator("option")).toHaveCount(2);
+      await picker.selectOption(desk.desk);
+      await expect(gmail).toBeVisible();
+      await expect(answer).toHaveCount(0);
+    } finally {
+      await wire.release().catch(() => {});
+      await desk.remove();
+      await proxy.close();
+    }
+  });

@@ -1348,8 +1348,6 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
-  /** The owner disconnects a Google account: every bot loses access to it. */
-  | { type: "disconnectGoogle"; connectionId: string; stamp: HelloStamp }
   /** An account's attempts since `since`, newest first. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
@@ -1803,7 +1801,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
   removeGoogleAccess: void;
-  disconnectGoogle: void;
   readGoogleActivity: GoogleActivity[];
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
@@ -4741,12 +4738,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         connectionId: id(command.connectionId, "account"),
         botId: botId(command.botId),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
-        stamp: phoneStampOf(command.stamp),
-      };
-    case "disconnectGoogle":
-      return {
-        type: command.type,
-        connectionId: id(command.connectionId, "account"),
         stamp: phoneStampOf(command.stamp),
       };
     case "readGoogleActivity":

@@ -1,6 +1,6 @@
 // The owner's Google accounts as the client keeps them, and the owner's choices on them: Allow or
-// Off for a bot's abilities, and a disconnect held to the bots the owner was told lose access. On
-// an engine of the test's own with a stand-in Google; no account is real.
+// Off for a bot's abilities, or all of a bot's access removed. On an engine of the test's own with
+// a stand-in Google; no account is real.
 import { initialState, MAX_BOTS, type Bot, type ClawtrateState } from "@clawtrate/core";
 import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -8,7 +8,6 @@ import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { ScriptedAgent } from "@clawtrate/agents";
 import { bot, engine, peer, until } from "./engine.ts";
 
 const account = (more: Partial<ShellConnection> = {}): ShellConnection => ({
@@ -136,7 +135,7 @@ describe("the owner's Google accounts in the state", () => {
 });
 
 describe("the owner's choices on an account", () => {
-  it("allows one ability, turns several off in a row, and disconnects only as told", async () => {
+  it("allows one ability, and turns several off in a row", async () => {
     const remote = await googleServer();
     onTestFinished(remote.close);
     const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
@@ -216,26 +215,6 @@ describe("the owner's choices on an account", () => {
     });
     await until(me.client, () => allowed().every((each) => each.botId === bea) && allowed());
     expect(allowed()).toEqual([{ botId: bea, ability: "read" }]);
-
-    // A disconnect names no bot: every bot loses access at once.
-    await me.apply({ type: "disconnectGoogle", connectionId: desk.id, stamp });
-    const gone = await until(me.client, (state) =>
-      state.connections?.accounts.find((each) => each.state === "disconnected"),
-    );
-    expect(gone).toMatchObject({ offered: [], bots: [] });
-    expect(remote.fake.revocations).toBe(1);
-    // Nothing is offered on a disconnected account.
-    await expect(
-      me.apply({
-        type: "setGoogleAccess",
-        connectionId: desk.id,
-        botId: ada,
-        abilities: ["read"],
-        mode: "allow",
-        reviewed: reviewed(),
-        stamp,
-      }),
-    ).rejects.toBeInstanceOf(NotAvailable);
   });
 
   it("#3881 review: Remove takes every grant the bot holds in one command, also from an engine without it", async () => {
@@ -351,70 +330,169 @@ describe("the owner's choices on an account", () => {
     for (const held of me.hold.frames.splice(0)) held.deliver();
     await until(me.client, (state) => state.connections?.accounts[0]?.id === desk.id);
   });
+});
 
-  it("#3881 review: Disconnect from a view that can't list a bot still takes that bot's access", async () => {
+describe("#3881 review: a grant write goes on one connection, once", () => {
+  /**
+   * The owner's viewer with one account signed in and one bot, and a reconnect after which the
+   * engine says what one from before receipts of grants says: no `confirmed`, or no accounts at
+   * all. `withhold` keeps frames the viewer sends from the engine.
+   */
+  async function desk({
+    withhold,
+  }: { withhold?: (frame: Record<string, unknown>) => boolean } = {}) {
     const remote = await googleServer();
     onTestFinished(remote.close);
-    const e = await engine([], {
-      google: { ...remote.google, groups: ["mail", "calendar"] },
-      agents: new Map([
-        ["codex", new ScriptedAgent({ turns: [] })],
-        ["opencode", new ScriptedAgent({ turns: [] })],
-      ]),
-    });
-    const full = await peer(e.address);
-    // This view's app doesn't know opencode bots: the engine leaves them out of its list.
-    const limited = await peer(e.address, {
-      rewrite(frame) {
-        if (frame.kind === "connection.understands")
-          (frame.payload as { agents: string[] }).agents = ["codex"];
+    const host = await engine([], { google: { ...remote.google, groups: ["mail"] } });
+    let older = false;
+    let omitAccounts = false;
+    const viewer = await peer(host.address, {
+      ...(withhold && { withhold }),
+      reshape: (frame) => {
+        if (older && frame.t === "welcome") frame.version = "0.2.151";
+        if (older && frame.t === "shell") {
+          if (omitAccounts) delete frame.connections;
+          for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+            delete row.confirmed;
+        }
       },
     });
-    await until(full.client, (state) => state.connection.status === "connected");
-    await until(limited.client, (state) => state.connection.status === "connected");
-    remote.fake.address = "desk@example.com";
+    const botId = await bot(viewer, "Ledger");
+    await until(viewer.client, () => viewer.client.bot(botId)?.status === "ready");
     await signInGoogle(
-      full.client,
-      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      viewer.client,
+      { kind: "connection.connect", groups: ["mail"] },
       { remote: false },
       new AbortController().signal,
       remote.browser,
     );
-    const { id: connectionId } = await until(
-      full.client,
-      (state) => state.connections?.accounts[0],
-    );
-    const {
-      made: [hidden],
-    } = await full.client.command("bot.create", {
-      name: "Hidden",
-      job: "Checks the calendar.",
-      agent: "opencode",
-      model: "stand-in/model",
+    const account = await until(viewer.client, (state) => state.connections?.accounts[0]);
+    const stamp = () => {
+      const { gatewayId, target, hello } = viewer.client.state.connection;
+      return { gatewayId, target, hello };
+    };
+    const payload = () => ({
+      botId,
+      connectionId: account.id,
+      reviewed: viewer.client.state.connections!.reviewed,
+      stamp: stamp(),
     });
-    await until(full.client, () => full.client.bot(hidden!)?.status === "ready");
-    await full.client.command("grant.set", {
-      connectionId,
-      botId: hidden,
-      capability: "calendar-read",
-      mode: "allow",
-      reviewed: full.client.state.connections!.reviewed,
+    async function reconnect({ holdShell = true, omit = false } = {}) {
+      older = true;
+      omitAccounts = omit;
+      if (holdShell) viewer.hold.when = (frame) => frame.t === "shell";
+      viewer.sockets.at(-1)!.socket.terminate();
+      await until(viewer.client, (state) => state.connection.status === "reconnecting");
+      const accountsWhileDialing = viewer.client.state.connections?.accounts.length ?? 0;
+      viewer.clock.advance(RETRY_FIRST_MS);
+      await until(viewer.client, (state) => state.connection.status === "connected");
+      return { accountsWhileDialing };
+    }
+    return { viewer, payload, reconnect, stamp };
+  }
+
+  for (const kind of ["grant.set", "grant.remove"] as const)
+    it(`a ${kind} in flight when the socket is cut is never sent again on the next one`, async () => {
+      const first = Promise.withResolvers<Record<string, unknown>>();
+      let seen = false;
+      const { viewer, payload, reconnect } = await desk({
+        withhold: (frame) => {
+          if (frame.kind !== kind || seen) return false;
+          seen = true;
+          first.resolve(frame);
+          return true;
+        },
+      });
+      const press = payload();
+      const pending =
+        kind === "grant.set"
+          ? viewer.apply({ type: "setGoogleAccess", ...press, mode: "allow", abilities: ["read"] })
+          : viewer.apply({ type: "removeGoogleAccess", ...press });
+      void pending.catch(() => {});
+      await first.promise;
+      await reconnect();
+      expect(viewer.client.state.connections).toBeUndefined();
+      await expect(pending).rejects.toThrow();
+      expect(viewer.sockets[1]!.sent.filter((frame) => frame.kind === kind)).toEqual([]);
     });
-    await until(full.client, (state) => state.connections!.accounts[0]!.bots.length === 1);
-    const seen = await until(limited.client, (state) => state.connections?.accounts[0]);
-    expect(limited.client.state.bots.some((each) => each.id === hidden)).toBe(false);
-    expect(seen.bots).toEqual([]);
-    // The disconnect names no bot, so a bot this view can't list loses its access too.
-    const { gatewayId, target, hello } = limited.client.state.connection;
-    await limited.apply({
-      type: "disconnectGoogle",
-      connectionId,
-      stamp: { gatewayId, target, hello },
-    });
-    const gone = await until(full.client, (state) =>
-      state.connections?.accounts.find((each) => each.state === "disconnected"),
-    );
-    expect(gone.bots).toEqual([]);
-    expect(remote.fake.revocations).toBe(1);
+
+  it("an Off goes only where grants are known, on an older engine's shell none", async () => {
+    const { viewer, payload, reconnect } = await desk();
+    await reconnect({ holdShell: false });
+    await until(viewer.client, (state) => state.connections?.accounts[0]);
+    expect(viewer.client.state.connections!.accounts[0]!.grantsKnown).toBe(false);
+    await expect(
+      viewer.apply({ type: "setGoogleAccess", ...payload(), mode: "off", abilities: ["read"] }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    expect(viewer.sockets[1]!.sent.filter((frame) => frame.kind === "grant.set")).toEqual([]);
   });
+
+  it("a dropped connection lets its accounts go while it redials", async () => {
+    const { reconnect } = await desk();
+    expect((await reconnect()).accountsWhileDialing).toBe(0);
+  });
+
+  it("a two-ability Off cut in the middle stops there: the second never goes", async () => {
+    const first = Promise.withResolvers<void>();
+    let seen = false;
+    const { viewer, payload, reconnect } = await desk({
+      withhold: (frame) => {
+        if (frame.kind !== "grant.set" || seen) return false;
+        seen = true;
+        first.resolve();
+        return true;
+      },
+    });
+    const pending = viewer.apply({
+      type: "setGoogleAccess",
+      ...payload(),
+      mode: "off",
+      abilities: ["read", "draft"],
+    });
+    void pending.catch(() => {});
+    await first.promise;
+    await reconnect({ holdShell: false });
+    await expect(pending).rejects.toThrow();
+    const sent = viewer.sockets.flatMap((each) => each.sent) as {
+      kind: string;
+      payload: { capability?: string };
+    }[];
+    expect(
+      sent.filter(({ kind }) => kind === "grant.set").map(({ payload }) => payload.capability),
+    ).toEqual(["read"]);
+  });
+
+  for (const replacement of ["without a connections field", "on a different engine"] as const)
+    it(`a write pressed before the next connection's first shell, ${replacement}, sends nothing`, async () => {
+      const { viewer, payload, reconnect, stamp } = await desk();
+      const original = payload();
+      if (replacement === "on a different engine") viewer.routeTo(await engine([]));
+      await reconnect({ omit: replacement === "without a connections field" });
+      const attempt = async (reason: string | typeof NotAvailable = NotAvailable) => {
+        const common = { ...original, stamp: stamp() };
+        const refused = (promise: Promise<unknown>) =>
+          typeof reason === "string"
+            ? expect(promise).rejects.toThrow(reason)
+            : expect(promise).rejects.toBeInstanceOf(reason);
+        await refused(viewer.apply({ type: "removeGoogleAccess", ...common }));
+        await refused(
+          viewer.apply({ type: "setGoogleAccess", ...common, mode: "allow", abilities: ["read"] }),
+        );
+        await refused(
+          viewer.apply({ type: "setGoogleAccess", ...common, mode: "off", abilities: ["read"] }),
+        );
+      };
+      await attempt();
+      await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+      viewer.hold.when = null;
+      for (const frame of viewer.hold.frames.splice(0)) frame.deliver();
+      await attempt(
+        replacement === "on a different engine"
+          ? "That account isn't shown here anymore."
+          : NotAvailable,
+      );
+      expect(
+        viewer.sockets[1]!.sent.filter((frame) => String(frame.kind).startsWith("grant.")),
+      ).toEqual([]);
+    });
 });

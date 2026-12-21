@@ -1,9 +1,9 @@
 // Settings › App access on the engine's owner (#3635), in the fixture's stand-in accounts
 // (apps/desktop/src/fixture/connections.ts): an account with its bots, all off; a bot allowed one
-// ability; today's attempts; the ask before an ability is turned off and before the account is
-// disconnected, each naming who loses access; the account disconnected; an account waiting to be
-// confirmed, which offers nothing; and an engine from before, which can't say whether each grant
-// still works. Wide and at phone width, dark and light.
+// ability; today's attempts; the ask before an ability is turned off, naming who loses access; an
+// account disconnected elsewhere; an account waiting to be confirmed, which offers nothing; and an
+// engine from before, which can't say whether each grant still works. Wide and at phone width,
+// dark and light.
 
 import { test, type Page } from "@playwright/test";
 import {
@@ -99,25 +99,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
       });
 
-      test("#3635: the ask before disconnecting says no bot can use the account, and the account after", async ({
+      test("#3635: an account disconnected elsewhere offers nothing, and App access can't disconnect one", async ({
         page,
       }) => {
-        const access = await appAccess(page, "granted", theme);
-        await access.getByRole("button", { name: "Disconnect account" }).click();
-        const ask = access.getByTestId("access-confirm");
-        await expect(ask.getByRole("heading")).toHaveText("Disconnect desk@example.com?");
-        await expect(ask).toContainText(
-          "No bot can use desk@example.com until it's signed in again.",
-        );
-        await expect(ask).not.toContainText("Otto");
-        await picture(page, name("disconnect"));
-        await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+        const access = await appAccess(page, "disconnected", theme);
         await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
         await expect(access.getByRole("switch")).toHaveCount(0);
+        await expect(access.getByRole("button", { name: /Disconnect/ })).toHaveCount(0);
         await picture(page, name("disconnected"));
       });
 
-      test("#3881 review: from an engine from before, the account and Disconnect, with no switch, count or Remove", async ({
+      test("#3881 review: from an engine from before, the account alone, with no switch, count, Remove or Disconnect", async ({
         page,
       }) => {
         const access = await appAccess(page, "older", theme, false);
@@ -131,7 +123,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(access.getByTestId("access-bot-line")).toHaveCount(0);
         await expect(access.getByRole("switch")).toHaveCount(0);
         await expect(access.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
-        await expect(access.getByRole("button", { name: "Disconnect account" })).toBeVisible();
+        await expect(access.getByRole("button", { name: /Disconnect/ })).toHaveCount(0);
         await picture(page, name("older"));
       });
     });

@@ -39,7 +39,6 @@
   - tabpanel "Access":
     - heading "Waiting to confirm this account" [level=4]
     - paragraph: No bot gets access to club@example.com until Google confirms whose account it is.
-    - button "Disconnect account"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
   - status
 - status
