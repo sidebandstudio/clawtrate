@@ -2,7 +2,7 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
+import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -260,6 +260,28 @@ test("opens dark, with no theme chosen yet", async () => {
     ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
   }));
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
+});
+
+test("#4067: the packaged window reads its preloaded interface font once", async () => {
+  const preload = page.locator('link[rel="preload"][as="font"]:not([crossorigin])');
+  await expect(preload).toHaveCount(1);
+  const href = await preload.evaluate((link: HTMLLinkElement) => link.href);
+  expect(href).toMatch(/\/figtree-latin-wght-normal-[^/]+\.woff2$/);
+
+  // The launch check attaches after navigation. Reload to count from the first request.
+  const fonts: string[] = [];
+  const read = (request: Request) => {
+    if (request.url() === href) fonts.push(request.url());
+  };
+  page.on("request", read);
+  try {
+    await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(fonts).toEqual([href]);
+  } finally {
+    page.off("request", read);
+  }
 });
 
 const send = (command: object) =>

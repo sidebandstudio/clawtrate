@@ -2,6 +2,7 @@
 // visual tests. A separate entry and output folder, so neither the Electron app
 // nor the web preview can include it.
 import react from "@vitejs/plugin-react";
+import { interfaceFont } from "./src/renderer/interface-font.ts";
 import { pageDefines } from "../../packages/engine/pages/build.ts";
 import { defineConfig, type PreviewServer } from "vite";
 
@@ -14,6 +15,7 @@ export default defineConfig(async () => ({
   define: await pageDefines(true),
   plugins: [
     react(),
+    interfaceFont("http"),
     {
       name: "fixture-loopback",
       configurePreviewServer({ middlewares }: PreviewServer) {
