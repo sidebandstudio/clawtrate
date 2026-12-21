@@ -172,13 +172,14 @@ async function capture(
     pipe.destroy();
     read.destroy();
     if (child.exitCode === null && !child.signalCode && !child.killed) {
-      const killed = child.kill("SIGKILL");
-      if (killed && privateGroup && child.pid) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          // The browser may have been the last process in the group.
-        }
+      child.kill("SIGKILL");
+    }
+    // A helper can outlive the browser, even when its exit triggered this stop.
+    if (privateGroup && child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The browser may have been the last process in the group.
       }
     }
     pending?.reject(ended);
