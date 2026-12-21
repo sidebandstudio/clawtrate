@@ -16,6 +16,10 @@ import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./
 
 const stopped = "Computer use stopped.";
 const noHost = "Computer use is unavailable on this Mac.";
+/** The engine on a Mac with no host for the screen: the background service, as Add a computer runs it. */
+const background =
+  "This Mac's engine runs in the background, where computer use isn't available. " +
+  "System Settings and restarting Clawtrate won't change that.";
 const unavailable = "This Mac couldn't carry out that action.";
 
 /** The session guide and the tool listing must give the same fallback rule. */
@@ -26,7 +30,10 @@ export const COMPUTER_RULES =
   "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
   "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
   "Do not retry or use a script or another tool to get around it. " +
-  "Only the person answers Mac permission dialogs. Never answer one yourself.";
+  "Only the person answers Mac permission dialogs. Never answer one yourself. " +
+  "If computer says this Mac's engine runs in the background, tell the person that plainly in " +
+  "one line, and don't send them to permissions, System Settings or a restart: none of them " +
+  "changes it.";
 
 function resultOf(result: ComputerResult) {
   switch (result.status) {
@@ -258,7 +265,7 @@ export function computerTool(host: ComputerHost | null) {
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse(noHost);
+      if (!host) return refuse(background);
       if (view.stopped(taskId, turn.id)) return refuse(stopped);
       if (!owner) {
         const stop = new AbortController();
