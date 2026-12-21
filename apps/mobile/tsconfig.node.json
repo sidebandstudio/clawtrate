@@ -77,6 +77,7 @@
     "test/engine-home-arrangement.test.ts",
     "test/engine-held-bots.test.ts",
     "test/bot-copy.test.ts",
+    "test/engine-routine-help.test.ts",
     "test/engine-question-chat.test.ts",
     "test/engine-sending.test.ts",
     "test/engine-task-read.test.ts",

@@ -44,9 +44,10 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -66,6 +67,7 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
+import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -790,6 +792,7 @@ function RoutineDetail({
     const task = runTask(latest, run);
     if (task) onTask(task);
   };
+  const [helpOpen, setHelpOpen] = useState(false);
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
   const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
   const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
@@ -869,7 +872,7 @@ function RoutineDetail({
         }
       : {};
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
-  return framePage(
+  const drawnPage = framePage(
     <>
       {(ranOnce || gone || run.line || run.message) && (
         <Section>
@@ -978,7 +981,7 @@ function RoutineDetail({
               <Words color={outcome.mark === "failed" ? "danger" : "text-muted"}>{how}</Words>
             </VStack>
           );
-          return runTask(state, each) ? (
+          const row = runTask(state, each) ? (
             <UIButton
               key={key}
               testID={`routine-run-${redact(key)}`}
@@ -996,6 +999,20 @@ function RoutineDetail({
             >
               {lines}
             </VStack>
+          );
+          // Any failed run on the engine offers Get help, about the routine's bot: the subject has no turn.
+          return engine && each.status === "error" ? (
+            <Fragment key={key}>
+              {row}
+              <UIButton
+                testID={`routine-run-help-${redact(key)}`}
+                label={HELP_WORDS.title}
+                onPress={() => setHelpOpen(true)}
+                modifiers={[accessibilityLabel(`${HELP_WORDS.title}, ${spoken}`), tint(c.accent)]}
+              />
+            </Fragment>
+          ) : (
+            row
           );
         })}
         {history &&
@@ -1023,6 +1040,17 @@ function RoutineDetail({
       </Section>
     </>,
     actions,
+  );
+  return (
+    <>
+      {drawnPage}
+      {helpOpen && (
+        <HelpSheet
+          subject={{ botId: routine.botId, routine: id }}
+          onClose={() => setHelpOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
