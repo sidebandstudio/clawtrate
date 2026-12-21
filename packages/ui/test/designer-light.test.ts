@@ -6,6 +6,7 @@ import {
   blend,
   ease,
   seeded,
+  sizeCanvas,
   startingLight,
   themeLight,
 } from "../src/appearance/designer/light.ts";
@@ -20,6 +21,20 @@ const SIX = {
 };
 
 describe("the designer header's light", () => {
+  it("#4061: a still preview draws once per size and again for new colours", () => {
+    // A hidden preview can first appear at the canvas's default size.
+    const box = { width: 300, height: 150, clientWidth: 0, clientHeight: 150 };
+    const node = box as HTMLCanvasElement;
+    expect(sizeCanvas(node, false)).toBe(false);
+    box.clientWidth = 300;
+    expect(sizeCanvas(node, false)).toBe(true);
+    expect(sizeCanvas(node, true)).toBe(false);
+    box.clientWidth = 280;
+    expect(sizeCanvas(node, true)).toBe(true);
+    expect(sizeCanvas(node, true)).toBe(false);
+    expect(sizeCanvas(node, false)).toBe(true);
+  });
+
   it("moves a colour in OKLCH: unchanged with nothing asked, turned by the hue asked", () => {
     expect(shifted("#7d93c7")).toBe("#7d93c7");
     const turned = oklchOf(shifted("#7d93c7", 0, 1, 90));
