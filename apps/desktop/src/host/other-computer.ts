@@ -100,10 +100,15 @@ const listOf = (kept: Computers | null): KeptComputer[] => {
 export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
   let held: Computers | null = null;
   let writes: Promise<void> = Promise.resolve();
-  /** A load passed over the file, and nothing has read it since. */
+  /** The first load takes the list for the run; a later one, such as Try now's, only looks. */
+  let loaded = false;
+  /** That first load passed over the file, and no write has read it since. */
   let skipped = false;
-  /** The computers that file held, none of them this run's; null until it is read or written. */
-  let carried: KeptComputer[] | null = null;
+  /** The computers that file held, none of them this run's. */
+  let carried: KeptComputer[] = [];
+  /** Each pairing and engine this run saved, written or not: none of them is carried back. */
+  const devices = new Set<string>();
+  const engines = new Set<string>();
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   const unseal = async (): Promise<Computers | null> => {
     try {
@@ -117,6 +122,8 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
   };
   return {
     async load() {
+      const first = !loaded;
+      loaded = true;
       // With no secure storage there is nothing to unseal: kept only while the app runs.
       if (box === null) return held;
       // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
@@ -130,17 +137,19 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
         if (missing) return null;
       }
       if (!(await sealed())) {
-        if (carried === null) skipped = true;
+        if (first) skipped = true;
         return held;
       }
-      // What this returns is all the file holds: nothing more to carry.
-      skipped = false;
-      carried = [];
       return unseal();
     },
     // One write at a time, in the order asked: a later one is never overtaken by an earlier.
     save(kept) {
       held = kept;
+      const here = listOf(kept);
+      for (const { device, engineId } of here) {
+        devices.add(device.id);
+        if (engineId !== undefined) engines.add(engineId);
+      }
       const write = async () => {
         if (!(await sealed())) return;
         if (skipped) {
@@ -148,15 +157,12 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
           carried = listOf(await unseal()).map((each) => ({ ...each, current: false }));
           skipped = false;
         }
-        // One this run has, by its pairing or its engine, takes a carried one's place for good.
-        const here = listOf(kept);
-        carried = (carried ?? []).filter(
+        // One this run saved, by its pairing or its engine, takes a carried one's place for good,
+        // even when it was since forgotten. One with no engine id stays: its address alone doesn't
+        // say which engine it is.
+        carried = carried.filter(
           ({ device, engineId }) =>
-            !here.some(
-              (each) =>
-                each.device.id === device.id ||
-                (engineId !== undefined && each.engineId === engineId),
-            ),
+            !devices.has(device.id) && (engineId === undefined || !engines.has(engineId)),
         );
         const [first, ...others] = [...here, ...carried];
         const all = carried.length === 0 ? kept : { ...first, ...(others.length && { others }) };
@@ -257,6 +263,8 @@ export async function withOtherComputer(
     triedAt: number | null;
     retrying: boolean;
     freshTried: boolean;
+    /** Kept before engines had ids: its engine says which one it is once it is let in. */
+    older: boolean;
     quiet?: ReturnType<typeof setTimeout>;
     stop(): void;
   };
@@ -399,6 +407,28 @@ export async function withOtherComputer(
     }
     remote.triedAt = retryAt;
   };
+  /**
+   * One engine let in twice, by a computer kept before engines had ids and by the same computer
+   * paired again: the older pairing is let go there, and the newer stays, in use if the older was.
+   */
+  const letGoOlder = (remote: Remote, engineId: string) => {
+    const twin = [...remotes.values()].find(
+      (each) =>
+        each !== remote &&
+        each.older !== remote.older &&
+        !ended(each) &&
+        each.client.state.connection.status === "connected" &&
+        each.client.state.connection.gatewayId === engineId,
+    );
+    if (!twin) return false;
+    const [older, newer] = remote.older ? [remote, twin] : [twin, remote];
+    older.stop();
+    remotes.delete(older.id);
+    if (last === older) last = newer;
+    if (focused === older) focus(newer);
+    void revoke(older.client, older.kept.device.id);
+    return true;
+  };
   const startRemote = (kept: KeptComputer) => {
     const id = pairingId({ kind: "computer", device: kept.device.id });
     const client = createEngineClient({
@@ -415,6 +445,7 @@ export async function withOtherComputer(
       triedAt: null,
       retrying: false,
       freshTried: false,
+      older: kept.engineId === undefined,
       stop() {
         unsubscribe();
         clearTimeout(remote.quiet);
@@ -442,6 +473,8 @@ export async function withOtherComputer(
           remotes.delete(id);
           if (last === remote) last = remotes.values().next().value ?? null;
         }
+        void save().catch(() => {});
+      } else if (status === "connected" && gatewayId && letGoOlder(remote, gatewayId)) {
         void save().catch(() => {});
       } else if (
         status === "connected" &&

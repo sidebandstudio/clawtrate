@@ -8,6 +8,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
 import { existsSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
@@ -143,12 +144,63 @@ describe("the computers' store, after a launch that couldn't read it", () => {
     expect(onDisk(path)).toEqual({ ...computer(4, true), others: [computer(1), computer(2)] });
   });
 
-  it("#3872: once a load reads the file, a computer its reader drops is not brought back", async () => {
+  it("#3872: a later load, as Try now makes to look up its own record, keeps carrying them", async () => {
     const { path, store, state } = await skipped();
     state.available = true;
     expect(await store.load()).toEqual({ ...computer(1, true), others: [computer(2)] });
-    await store.save(computer(1, true));
+    await store.save(computer(3, true));
+    expect((await store.load())?.others).toEqual([computer(1), computer(2)]);
+    await store.save(computer(3));
+    expect(onDisk(path)).toEqual({ ...computer(3), others: [computer(1), computer(2)] });
+  });
+
+  it("#3872: a launch that could read takes the whole list, and a computer it drops isn't brought back", async () => {
+    const { path, state, box } = await skipped();
+    state.available = true;
+    const read = sealedComputerStore(path, box);
+    expect(await read.load()).toEqual({ ...computer(1, true), others: [computer(2)] });
+    await read.save(computer(1, true));
     expect(onDisk(path)).toEqual(computer(1, true));
+  });
+
+  it("#3872: a computer paired again and then forgotten while secure storage said no never comes back", async () => {
+    const again = { ...computer(1, true), device: { id: "device-1b", token: "token-1b" } };
+    {
+      const { path, store, state } = await skipped();
+      await store.save(again);
+      await store.save(null);
+      state.available = true;
+      await store.save(computer(3, true));
+      expect(onDisk(path)).toEqual({ ...computer(3, true), others: [computer(2)] });
+    }
+    // The same, with every save asked before the first one is written.
+    const { path, store, state } = await skipped();
+    const asked = [store.save(again), store.save(null)];
+    state.available = true;
+    asked.push(store.save(computer(3, true)));
+    await Promise.all(asked);
+    expect(onDisk(path)).toEqual({ ...computer(3, true), others: [computer(2)] });
+  });
+
+  it("#3872: a record kept before engines had ids is carried as it was, even beside a computer at its address", async () => {
+    const path = join(tempDir("kept-"), "other-computer");
+    const sealer = switchable();
+    // What a build before engine ids saved: one computer, no engine id and no others.
+    const older = {
+      host: "studio-1.example.net",
+      device: computer(1).device,
+      name: "Studio 1",
+      current: true,
+    };
+    await writeFile(path, await sealer.box.encrypt(JSON.stringify(older)));
+    sealer.state.available = false;
+    const store = sealedComputerStore(path, sealer.box);
+    expect(await store.load()).toBeNull();
+    sealer.state.available = true;
+    // Its address alone doesn't say it is the same engine: that is the engine's own id to say.
+    const here = { ...computer(5, true), host: older.host };
+    await store.save(here);
+    expect(onDisk(path)).toEqual({ ...here, others: [{ ...older, current: false }] });
   });
 
   it("#3872: with no file saved, secure storage is asked nothing at launch and nothing is read before the first save", async () => {
@@ -211,6 +263,7 @@ async function computerWith(name: string) {
   await seedBox(owner, name);
   return {
     id: owner.state.connection.gatewayId,
+    url: `ws://127.0.0.1:${engine.port}/ws`,
     link: async () => {
       const { code } = (await owner.call("device.code.create", {})) as { code: string };
       return engineLink(`127.0.0.1:${engine.port}`, code);
@@ -235,7 +288,11 @@ type Profile = ReturnType<typeof profile>;
  * One launch of the app's host on `kept`, over a fresh engine for this Mac. `quit` stops it once
  * every save asked of the computers' store has landed, so the next launch reads them all.
  */
-async function launch(kept: Profile, transport: ReturnType<typeof boxTransport>["transport"]) {
+async function launch(
+  kept: Profile,
+  transport: ReturnType<typeof boxTransport>["transport"],
+  open: (url: string) => EngineSocket = (url) => new WebSocket(url) as unknown as EngineSocket,
+) {
   let saving: Promise<unknown> = Promise.resolve();
   const inner = sealedComputerStore(kept.computer, kept.box);
   const store: ComputerStore = {
@@ -249,7 +306,7 @@ async function launch(kept: Profile, transport: ReturnType<typeof boxTransport>[
   const computers = await withOtherComputer({
     local: await thisMac(),
     store,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    open,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
   });
@@ -281,6 +338,39 @@ const homesOnce = (runtime: Awaited<ReturnType<typeof launch>>["runtime"], kinds
     expect(homes.map((home) => home.kind).sort()).toEqual([...kinds].sort());
     return homes;
   });
+
+/** A socket that opens and is refused at its hello, as an engine refuses a session it can't read. */
+function refusedSocket(): EngineSocket {
+  const socket = {
+    readyState: 0,
+    onopen: null as (() => void) | null,
+    onmessage: null as ((event: { data: string }) => void) | null,
+    onclose: null as (() => void) | null,
+    onerror: null,
+    send() {
+      queueMicrotask(() => {
+        socket.onmessage?.({ data: JSON.stringify({ t: "refused", reason: "malformed" }) });
+        socket.readyState = 3;
+        socket.onclose?.();
+      });
+    },
+    close() {
+      socket.readyState = 3;
+    },
+  };
+  queueMicrotask(() => {
+    socket.readyState = 1;
+    socket.onopen?.();
+  });
+  return socket as unknown as EngineSocket;
+}
+
+/** Rewrites the profile's computers as a build before engine ids kept them: its first alone. */
+async function asOlderBuild(kept: Profile) {
+  const { others: _, engineId: __, ...first } = onDisk(kept.computer)!;
+  await writeFile(kept.computer, await kept.box.encrypt(JSON.stringify(first)));
+  return first;
+}
 
 describe("the app's host, after a launch that couldn't use secure storage", () => {
   it("#3872: computers paired by setup code and the machine over SSH kept before are all back after pairing another once it answers", async () => {
@@ -367,4 +457,109 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     const homes = await homesOnce(third.runtime, ["here", "code"]);
     expect(homes.find((home) => home.kind === "code")?.gatewayId).toBe(b.id);
   });
+  it("#3872: Try now after a refused connection, and the next save, keep the computers kept before", async () => {
+    const ssh = boxTransport(await engineBox()).transport;
+    const [a, c] = await Promise.all([computerWith("Ada"), computerWith("Cy")]);
+    const kept = profile();
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+
+    kept.state.available = false;
+    let refusing = false;
+    const sockets: WebSocket[] = [];
+    const second = await launch(kept, ssh, (url) => {
+      if (refusing && url === c.url) return refusedSocket();
+      const socket = new WebSocket(url);
+      sockets.push(socket);
+      return socket as unknown as EngineSocket;
+    });
+    kept.state.available = true;
+    expect(await second.runtime.connect(await c.link())).toEqual({ kind: "connected" });
+    await homesOnce(second.runtime, ["here", "code"]);
+    // Its engine refuses it from now on: dropped, it is refused, and Try now reads its record again.
+    refusing = true;
+    for (const socket of sockets) if (socket.url === c.url) socket.close();
+    await until(
+      second.runtime.client.store,
+      (state) => state.connection.error?.code === "MALFORMED",
+    );
+    const [home] = second.runtime.pairings().keys();
+    await second.runtime.retryBotHome(home!);
+    await second.runtime.use("this");
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    expect(third.runtime.pairings().size).toBe(2);
+    const homes = await homesOnce(third.runtime, ["here", "code", "code"]);
+    const engines = homes.filter((each) => each.kind === "code").map((each) => each.gatewayId);
+    expect(engines.sort()).toEqual([a.id, c.id].sort());
+  }, 30_000);
+
+  it("#3872: a computer paired again and forgotten before secure storage answers doesn't come back", async () => {
+    const ssh = boxTransport(await engineBox()).transport;
+    const [a, b, c] = await Promise.all([
+      computerWith("Ada"),
+      computerWith("Bea"),
+      computerWith("Cy"),
+    ]);
+    const kept = profile();
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    expect(await first.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code", "code"]);
+    await first.quit();
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    const shown = await homesOnce(second.runtime, ["here", "code"]);
+    await second.runtime.forget(shown.find((home) => home.kind === "code")!.id);
+    kept.state.available = true;
+    expect(await second.runtime.connect(await c.link())).toEqual({ kind: "connected" });
+    await homesOnce(second.runtime, ["here", "code"]);
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    expect(third.runtime.pairings().size).toBe(2);
+    const homes = await homesOnce(third.runtime, ["here", "code", "code"]);
+    const engines = homes.filter((each) => each.kind === "code").map((each) => each.gatewayId);
+    expect(engines.sort()).toEqual([b.id, c.id].sort());
+  }, 30_000);
+
+  it("#3872: a computer kept before engines had ids and paired again is one computer once both are let in", async () => {
+    const ssh = boxTransport(await engineBox()).transport;
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+    const older = await asOlderBuild(kept);
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    kept.state.available = true;
+    expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await second.quit();
+    // Both are kept: nothing in that run can tell that the older record is the same engine.
+    expect(onDisk(kept.computer)?.others).toEqual([{ ...older, current: false }]);
+    expect(await a.devices()).toBe(2);
+
+    // Once both sessions are let in, the engine's own id says so: the older one is let go there.
+    const third = await launch(kept, ssh);
+    const homes = await until(third.runtime.client.store, (state) => {
+      const code = (state.botHomes ?? []).filter((home) => home.kind === "code");
+      return code.length > 0 && code.every((home) => home.connected) && code;
+    });
+    expect(homes.map((home) => home.gatewayId)).toEqual([a.id]);
+    expect(third.runtime.client.state.connection.otherComputer?.current).toBe(true);
+    for (let tries = 0; tries < 50 && (await a.devices()) !== 1; tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    expect(await a.devices()).toBe(1);
+    await third.quit();
+    expect(onDisk(kept.computer)?.others).toBeUndefined();
+    expect(onDisk(kept.computer)?.device.id).not.toBe(older.device.id);
+  }, 30_000);
 });
