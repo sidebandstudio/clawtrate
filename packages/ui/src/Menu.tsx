@@ -99,12 +99,25 @@ export function Menu({
 
   useLayoutEffect(() => {
     const menu = ref.current;
-    if (!fitWindow || !menu) return;
+    if (!menu) return;
     const margin = 8;
+    // Windows keeps its title row even in full screen. Use the whole list's height, including
+    // what scrolls, so both bounds follow a change of zoom while the menu is open.
+    if (menu.matches(':root[data-host="desktop"][data-platform="win32"] .rail-menu')) {
+      const room = Math.max(menu.scrollHeight, menu.getBoundingClientRect().height) + margin;
+      if (typeof style?.top === "number") {
+        menu.style.top = `clamp(var(--titlebar-height) + ${margin}px, ${style.top}px, 100vh - ${room}px)`;
+      } else if (typeof style?.bottom === "number") {
+        // Sort opens upwards in the rail of pictures.
+        menu.style.bottom = `clamp(${margin}px, ${style.bottom}px, 100vh - var(--titlebar-height) - ${room}px)`;
+      }
+      return;
+    }
+    if (!fitWindow) return;
     const { top, height } = menu.getBoundingClientRect();
     const fits = Math.max(margin, window.innerHeight - margin - height);
     if (top > fits) menu.style.top = `${fits}px`;
-  }, [fitWindow, entries]);
+  }, [fitWindow, entries, style?.top, style?.bottom]);
 
   // Whether the menu had focus: true when focus lands in it, false when focus lands on anything
   // else. A focused row that is removed moves focus to the page with no focus event, so this still
