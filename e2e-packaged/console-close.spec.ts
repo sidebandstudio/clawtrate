@@ -70,6 +70,9 @@ function argument(value: string): string {
 }
 const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
+// The serial suite compiles just these declarations in the first helper.
+// Later launches get new PowerShell processes and consoles but load the same DLL.
+let consoleLibrary: string;
 const NATIVE = String.raw`
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(int pid);
@@ -92,9 +95,14 @@ function helperScript(launch: string, userData: string): string {
   return String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-Add-Type -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
+$library = ${quoted(consoleLibrary)}
+if (Test-Path -LiteralPath $library) {
+  Add-Type -LiteralPath $library
+} else {
+  $null = Add-Type -OutputAssembly $library -PassThru -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
 ${NATIVE}
 '@
+}
 function Say($value) { [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
 $userData = ${quoted(userData)}
 $launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(launch)}'
@@ -371,6 +379,9 @@ let page: Page;
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
+  // Global teardown removes the run's folder after every helper has exited.
+  const dir = mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "console-"));
+  consoleLibrary = join(dir, "ClawtrateCheck.dll");
   first = await launchFromConsole({ codex: true });
   ({ browser, page } = await appPage(first));
 });
