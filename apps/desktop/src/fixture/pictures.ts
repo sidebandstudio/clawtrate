@@ -3,7 +3,6 @@
 // provider recorded them: the bot's `image_generate` call starts a background
 // task, and the gateway's own turn in the same task carries the picture as an
 // `image` block. It goes through the engine (`mapHistory`, `runsFromHistory`).
-// The picture is the stand-in's own (tools/dev-gateway/src/scripted-images.ts).
 
 import {
   mapHistory,

@@ -1,5 +1,6 @@
 import type { HelpSubject } from "@clawtrate/core";
 import { createContext, useContext, type ReactNode } from "react";
+import { HELP_WORDS } from "./help-prompt.ts";
 
 /** Opens Get help, about a bot's failure when given one; null outside the app (a page that can't). */
 type OpenHelpFn = (subject?: HelpSubject) => void;
@@ -42,7 +43,7 @@ export function GetHelpButton({
       data-testid="get-help"
       onClick={() => open(subject)}
     >
-      Get help
+      {HELP_WORDS.title}
     </button>
   );
 }
