@@ -216,7 +216,7 @@ describe("F-707: work across bots", () => {
           {
             ...hike,
             asking: {
-              requestId: "second",
+              requestId: "turn:second",
               kind: "question" as const,
               prompt: "second",
               createdAt: 30,

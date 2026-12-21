@@ -394,10 +394,7 @@ export function homeWork(
             ...request,
             ...card,
             question: card.badge === "Question" ? card.card : null,
-            // A card's id is its turn's and its request's (`cardId`).
-            ...(asking &&
-              asked?.change &&
-              card.card.endsWith(`:${asking.requestId}`) && { change: asked.change }),
+            ...(asked?.change && card.card === asking?.requestId && { change: asked.change }),
           });
       }
     }

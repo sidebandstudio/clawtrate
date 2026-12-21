@@ -10446,7 +10446,7 @@ describe("the iOS app", () => {
           text: lit(`Allowing runs ${ENGINE_TO_APPROVE}.`),
         }),
         waitFor({ id: `need-change-${question}`, text: "Your answer lets Pip go on\\." }),
-        see({ id: "home-needs-count", text: "2" }),
+        see({ id: "home-needs-count", text: "2 waiting" }),
         still,
       ]);
       await shoot("home-needs-you");
@@ -10455,7 +10455,7 @@ describe("the iOS app", () => {
       await steps("needs-you-settled", [
         waitFor({ id: `settled-${question}`, text: ".*No longer waiting.*" }, 90_000),
         notSee({ id: `need-change-${question}` }),
-        see({ id: "home-needs-count", text: "1" }),
+        see({ id: "home-needs-count", text: "1 waiting" }),
         still,
       ]);
       await shoot("home-needs-you-settled");
