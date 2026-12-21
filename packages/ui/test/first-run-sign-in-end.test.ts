@@ -23,8 +23,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 vi.mock("../src/bots/Dialog.tsx", async () => {

@@ -424,6 +424,8 @@ export function MessageActions({
         ? takenIn(scroller, shown, toolbar).map((area) => block(area, reach + 2))
         : [];
     const blocked = [...controls];
+    // The messages after this one, which room left under it moves down.
+    const after: Area[] = [];
     if (role !== "user" && scroller && shown) {
       for (const each of nearMessages(scroller, shown, ".msg > .bubble, .bot-files")) {
         const bounds = each.getBoundingClientRect();
@@ -431,6 +433,11 @@ export function MessageActions({
         if (each === bubble && words.length) {
           for (const line of words) if (meets(line, shown)) blocked.push(block(line, 0));
         } else blocked.push(block(bounds, 0));
+        if (
+          !turn.contains(each) &&
+          turn.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING
+        )
+          after.push(blocked.at(-1)!);
       }
     }
     const nudged = Math.min(last, Math.max(first, top));
@@ -446,7 +453,8 @@ export function MessageActions({
         under = Math.max(under, touchArea(each).bottom);
       }
     const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
-    const below = { top: Math.max(lowest, turnBox.height), left: corner };
+    const kept = Number.parseFloat(turn.style.paddingBottom) || 0;
+    const below = { top: Math.max(lowest, turnBox.height - kept), left: corner };
     const places = [
       ...(room
         ? [
@@ -464,16 +472,33 @@ export function MessageActions({
       { top: nudged, left: corner },
     ];
     const shows = ({ top }: Placement) => top >= first && top <= last;
-    const fits = (place: Placement) =>
-      shows(place) &&
-      blocked.every(
+    const clear = (place: Placement, areas: Area[]) =>
+      areas.every(
         ({ top, right, bottom, left }) =>
           place.top <= top || place.top >= bottom || place.left <= left || place.left >= right,
       );
+    const fits = (place: Placement) => shows(place) && clear(place, blocked);
+    const free = places.find(fits);
+    // A short reply with the next message right under it, as a progress bubble on a phone: room
+    // under it for the bar, while the bar shows, moves the next message out of its way.
+    const pushed = after.filter((area) => !clear(below, [area]));
+    if (
+      !free &&
+      pushed.length &&
+      shows(below) &&
+      clear(
+        below,
+        blocked.filter((area) => !after.includes(area)),
+      )
+    ) {
+      turn.style.paddingBottom = `${kept + Math.max(...pushed.map((area) => below.top - area.top))}px`;
+      setPlace(below);
+      return;
+    }
     // On a narrow screen the gap beside a wrapped line can include the column's padding.
     const right = role === "user" ? rightmost : screenRight;
     setPlace(
-      places.find(fits) ??
+      free ??
         nearestFree(places[0]!, leftmost, right, first, last, blocked) ??
         // Even when words fill the view, a control must still take the pointer.
         (role === "user"
@@ -514,7 +539,10 @@ export function MessageActions({
     });
     observer.observe(toolbar);
     if (turn) observer.observe(turn);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      turn?.style.removeProperty("padding-bottom");
+    };
   }, [showing, turnRef, placeSoon]);
 
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
@@ -1291,6 +1319,7 @@ export function ThreadView({
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
+                steers={run?.steerable !== false}
                 act={act}
                 onTakenBack={(back) =>
                   setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))

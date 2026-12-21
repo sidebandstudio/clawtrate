@@ -269,7 +269,7 @@ export function runOf(
     anchorItemId: turn.messageId,
     anchorKeyed: true,
     phase: null,
-    model: null,
+    model: turn.model ?? null,
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
@@ -304,8 +304,7 @@ export function runOf(
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
               : {}),
-            // A refused model's own words from its program, beside the engine's line.
-            ...(turn.failureKind === "model-refused" &&
+            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""
               ? { detail: turn.failureDetail }

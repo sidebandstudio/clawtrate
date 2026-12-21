@@ -8,12 +8,35 @@ import { BOT_SETTINGS_SECTIONS } from "../packages/ui/src/bots/settings-sections
 import { onEngine, openInstructions } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
-const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
+const WORK = `scene=main&${OTTO_DISK}&access=admin&panel=open&notify=on`;
+const PANE = `${WORK}&tab=settings`;
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   for (const theme of THEMES)
     test.describe(`bot settings sections ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
+
+      test("#3970: Library waits for the first visit to bot settings and keeps the editor after Back", async ({
+        page,
+      }) => {
+        await openFixture(page, `${WORK}&tab=files`, theme);
+        await onEngine(page);
+        const pane = page.getByTestId("work-panel");
+        const gear = pane.getByRole("button", { name: /^Bot settings/ });
+        await expect(gear).toBeVisible();
+        await expect(pane.getByTestId("bot-settings")).toHaveCount(0);
+        await gear.click();
+        const title = pane.getByRole("heading", { name: "Settings", exact: true });
+        await expect(title).toBeFocused();
+        const settings = await openInstructions(page);
+        const editor = settings.getByRole("textbox", { name: "Edit AGENTS.md" });
+        await editor.fill("Use short names.");
+        await pane.getByRole("button", { name: "Back", exact: true }).click();
+        await expect(gear).toBeFocused();
+        await gear.click();
+        await expect(title).toBeFocused();
+        await expect(editor).toHaveValue("Use short names.");
+      });
 
       test("#3599: the bot's Settings open on Instructions, the six sections in order, and the Work pane has no Instructions tab", async ({
         page,

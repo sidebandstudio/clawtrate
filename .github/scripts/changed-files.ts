@@ -15,16 +15,21 @@ export function diffNames(cwd: string, ...revisions: string[]): string[] {
     .filter(Boolean);
 }
 
-/** The plan's sparse checkout has the Git tree but no visual records on disk. */
-export function visualRecords(cwd: string): string[] {
-  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "visual/baselines")
+/** The plan's sparse checkout has neither the browser tests nor their records on disk. */
+export function browserFiles(cwd: string): string[] {
+  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "visual", "e2e-engine")
     .split("\0")
     .filter(Boolean);
 }
 
-export function changes(cwd: string, ref: string) {
+export function branchDiff(cwd: string, ref: string) {
   const base = git(cwd, "merge-base", "--", ref, "HEAD").trim();
-  const paths = new Set(diffNames(cwd, base, "HEAD"));
+  return { base, files: diffNames(cwd, base, "HEAD") };
+}
+
+export function changes(cwd: string, ref: string) {
+  const { base, files: committed } = branchDiff(cwd, ref);
+  const paths = new Set(committed);
   // Keep index membership in the cache key. Some checks enumerate tracked files.
   const staged: string[] = [];
   const untracked: string[] = [];

@@ -59,12 +59,10 @@ import {
   linkOffered,
   NOTICE_MS,
   SETTLE_BUSY,
-  SETTLE_FAILED,
-  SETTLE_MENU_WORDS,
-  SETTLE_SAID,
   SETTLED_WORDS,
   stopAndSettleQuestion,
   TASK_FAILED,
+  TASK_MENU_WORDS,
   TASK_SAID,
   UNDO_SETTLE,
   type ArchivedMenuItem,
@@ -293,17 +291,18 @@ export function useTaskActions({
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
   useEffect(() => {
+    const list = owner.current;
     const lists = listsByClient.get(client) ?? new Map<string, object[]>();
     listsByClient.set(client, lists);
-    lists.set(bot.id, [...(lists.get(bot.id) ?? []), owner.current]);
+    lists.set(bot.id, [...(lists.get(bot.id) ?? []), list]);
     const waiting = sheets.get().get(bot.id);
     if (waiting && !waiting.owner && Date.now() - waiting.left < RENAME_HANDOFF_MS)
-      putRename(sheets, bot.id, { ...waiting, owner: owner.current });
+      putRename(sheets, bot.id, { ...waiting, owner: list });
     return () => {
-      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== owner.current);
+      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== list);
       lists.set(bot.id, rest);
       const held = sheets.get().get(bot.id);
-      if (held?.owner === owner.current)
+      if (held?.owner === list)
         putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
     };
   }, [client, bot.id, sheets]);
@@ -608,11 +607,11 @@ export function useTaskActions({
     }
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      if (stoppedRun) say(SETTLE_SAID.archived(task.title));
+      if (stoppedRun) say(TASK_SAID.archived(task.title));
       // The line offers the way back. The engine's archive ends anything running in the task: a
       // run that had just started is said there.
       const line: Notice = {
-        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         tone: "info",
         restore: {
           task: { key: task.key, title: task.title },
@@ -640,7 +639,7 @@ export function useTaskActions({
         at,
         held,
         null,
-        () => void run(SETTLE_FAILED.archive(task.title), () => act(true, held)),
+        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
       );
     };
     // Nothing failed: the ordinary line says why, and goes by itself.
@@ -655,7 +654,7 @@ export function useTaskActions({
     // was already working, unless a newer sheet or question came meanwhile, or the list went: then
     // the line says it.
     const ticket = asked.current;
-    void run(SETTLE_FAILED.archive(task.title), async () => {
+    void run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false, heldListed(task));
       } catch (failure) {
@@ -723,12 +722,12 @@ export function useTaskActions({
     const why =
       notHere(at) ?? (sameTask(held, listedNow(), unread ? null : read) ? null : W.taskChanged);
     if (why) return tell({ text: why, tone: "danger" });
-    void run(SETTLE_FAILED.restore(task.title), async () => {
+    void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
-      say(SETTLE_SAID.restored(task.title));
+      say(TASK_SAID.restored(task.title));
       if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
@@ -896,7 +895,7 @@ export function useTaskActions({
       ? [
           {
             testID: `swipe-settle-${redact(task.key)}`,
-            label: SETTLE_MENU_WORDS.archive,
+            label: TASK_MENU_WORDS.archive,
             tone: "accent",
             onPress: () => {
               done();
@@ -1317,6 +1316,8 @@ function ArchivedGroup({
   const shown = open ? rows : null;
   const count = shown ? shown.length : (bot.archivedTasks ?? 0);
   const counted = count > 0 ? `${count}${shown && list?.more ? "+" : ""}` : null;
+  // Nothing settled: no group, until a settled task makes the engine count one.
+  if (!open && count === 0) return null;
   return (
     <View testID="archived-group" style={{ marginTop: S["space-2"] }}>
       <Pressable
@@ -1444,7 +1445,7 @@ function ArchivedGroup({
                   actions={[
                     {
                       testID: `swipe-reopen-${redact(task.key)}`,
-                      label: SETTLE_MENU_WORDS.restore,
+                      label: TASK_MENU_WORDS.restore,
                       tone: "accent",
                       onPress: reopen,
                     },

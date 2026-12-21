@@ -62,7 +62,6 @@ const task = {
 const info: HostInfo = {
   kind: "desktop",
   version: "0.1.0",
-  devGateway: null,
 };
 
 const liveOptions = {
@@ -141,7 +140,6 @@ function renderConversation(transcript: Transcript): string {
           refreshNote: false,
           interactive: true,
           connection: state.connection,
-          info,
           online: true,
           current: true,
           granted: false,

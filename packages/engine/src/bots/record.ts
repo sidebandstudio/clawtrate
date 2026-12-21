@@ -73,7 +73,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { nameInLine } from "./make.ts";
+import { madeLine, nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -603,11 +603,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
-    return settled(
-      ok
-        ? { botId, status: "ready", bot, ...pictured(row, bot) }
-        : { botId, status: "failed", failure: failed },
-    );
+    const payload = ok
+      ? { botId, status: "ready", bot, ...pictured(row, bot) }
+      : { botId, status: "failed", failure: failed };
+    return {
+      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
+      effects: [],
+    };
   }
   if (work === "purge" && ok) {
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
@@ -1131,6 +1133,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, done: row.pending, ...patch },
         });
       }
+      // A failed make whose folder is found whole is made after all: its line says so now.
+      if (row.status === "creating" || patch.status === "ready") {
+        events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));
+      }
     }
     for (const bot of unknown.values()) {
       events.push({ kind: "bot.adopted", payload: { bot } }, mainTaskCreated(bot.id, newId()));
@@ -1254,10 +1260,11 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * a copy's or a made bot's: its source's or its maker's.
+   * a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a made bot's
+   * whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules } = event.payload;
+    const { subscription, modelSubscription, rules, usesProfile } = event.payload;
     const bot = botOf(event);
     insertBot(
       db,
@@ -1268,6 +1275,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
+    if (usesProfile === false) {
+      db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
     }
     if (modelSubscription === undefined) return keepChoice(db, bot.id);
     db.prepare(

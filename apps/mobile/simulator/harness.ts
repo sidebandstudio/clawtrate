@@ -209,10 +209,17 @@ export const chatAction = (action: Selector | string): Step[] => [tap(chatMore),
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
-/** Open the bot's task list through its conversation. */
+/**
+ * Open the bot's task list through its conversation. Home's rows move as each bot's latest activity
+ * comes in, after a connect most of all, and Maestro taps where it found a row: a row that moved in
+ * between gives the tap to another bot (#2236). So Home is still before the tap, and the list that
+ * opens must be this bot's.
+ */
 export const openBotTasks = (botId: string): Step[] => [
+  still,
   tap({ id: `bot-${botId}` }),
   ...chatTasks(),
+  waitFor({ id: `bot-tasks-${botId}` }, 20_000),
 ];
 
 /** The system navigation bar's Back on a pushed page, titled with the page beneath. */
@@ -2227,8 +2234,8 @@ export function sharedFolders(): string[] {
   }
 }
 
-/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
-export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+/** Start before launching the app. Only the token check needs JavaScript warnings persisted. */
+export function watchForLogTokens(run: SimctlRunner = xcrunSimctl) {
   simctlOnce(
     [
       "spawn",
@@ -2244,6 +2251,14 @@ export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
     ],
     run,
   );
+  const since = Date.now();
+  return (...tokens: [string, ...string[]]) => {
+    const seconds = Math.ceil((Date.now() - since) / 1000) + 30;
+    const log = appLog(seconds, APP_LOG_TOTAL_MS, run);
+    // Never put the log or a token in a failing test report.
+    if (tokens.some((token) => log.includes(token)))
+      throw new Error("The app logged an engine token.");
+  };
 }
 
 /**
@@ -2295,12 +2310,6 @@ export function appLog(
  * reads spending a quarter of an hour of the job's time.
  */
 export const APP_LOG_TOTAL_MS = 5 * 60_000;
-
-/** Check the whole log without putting its contents or the token in a failing test report. */
-export function expectNoLogTokens(log: string, ...tokens: string[]): void {
-  if (tokens.some((token) => log.includes(token)))
-    throw new Error("The app logged an engine token.");
-}
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {

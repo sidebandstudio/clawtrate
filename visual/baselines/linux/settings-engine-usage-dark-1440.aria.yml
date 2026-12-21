@@ -20,9 +20,12 @@
 - separator "Sidebar width"
 - region "Your plan":
   - heading "Your plan" [level=3]
-  - heading "Limits as of 5:38 PM" [level=4]
-  - text: Your ChatGPT plan 64% used Resets Nov 20
-  - 'meter "Your ChatGPT plan: 64% used, resets Nov 20."'
+  - heading "Limits" [level=4]
+  - text: Your ChatGPT plan 64% used Resets Nov 20 · Read 5:38 PM
+  - 'meter "Your ChatGPT plan: 64% used, resets Nov 20. Read 5:38 PM."'
   - paragraph: Routines run on these plans too, and use the same limits.
+  - region "Recorded runs":
+    - heading "Recorded runs" [level=4]:
+      - button "Recorded runs"
   - status
 - status

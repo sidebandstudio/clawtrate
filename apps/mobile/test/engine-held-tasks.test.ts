@@ -14,8 +14,9 @@ import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
-import { createElement, Fragment } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, Fragment } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
@@ -155,8 +156,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the runtime's answer echoes back: it is never shown. */
 const CREDENTIAL = "device-token-7f3a9c2e";
 
@@ -238,13 +237,6 @@ const one = (renderer: ReactTestRenderer, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-}
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const titleOf = (renderer: ReactTestRenderer, key: string) =>
@@ -268,13 +260,15 @@ async function regenerate(renderer: ReactTestRenderer, key: string) {
 }
 /** A person's message in the chat, and the bot's reply to it. */
 async function talk(chat: EngineChat) {
-  await chat.session.apply({
-    type: "sendMessage",
-    key: chat.key,
-    text: "How much space is left on the disk?",
-    mode: "auto",
-    attachmentIds: [],
-  });
+  await act(() =>
+    chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "How much space is left on the disk?",
+      mode: "auto",
+      attachmentIds: [],
+    }),
+  );
   await settle(() => chat.me.client.state.transcripts[chat.key]?.runs[0]?.state === "completed");
 }
 /** The engine refuses the next rename this phone sends: it names no task it has. */
@@ -480,6 +474,12 @@ async function working(chat: EngineChat, other?: Peer) {
 }
 
 describe("Archive and Restore on the engine (F-277)", () => {
+  it("F-277: a bot with nothing settled shows no Settled group", async () => {
+    const { chat, renderer } = await listed();
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+    expect(all(renderer, "archived-group")).toHaveLength(0);
+  });
+
   it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
     const { chat, renderer } = await listed();
     const key = chat.key;
@@ -521,7 +521,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
   it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it as it archives", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     const sheet = await hold(renderer, chat.key);
     expect(sheet.titles).toContain("Stop and settle…");
@@ -696,7 +696,7 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
   it("a Stop and archive answered as the run ends sends nothing and says the task changed", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     await choose(await hold(renderer, chat.key), "Stop and settle…");
     await act(async () => {
@@ -724,7 +724,7 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
   it("an unchanged working task's Stop and archive sends one archive that stops it", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     await choose(await hold(renderer, chat.key), "Stop and settle…");
     await answer("Stop and settle");

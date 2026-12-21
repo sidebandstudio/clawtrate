@@ -42,7 +42,13 @@ function resolvePackage(specifier: string): string | undefined {
  * says why its job need not run for a change to shared code. With `packages`, it goes on into
  * them, and through `@clawtrate/...` imports too, each by its package's exports.
  */
-export function reached(entries: string[], { packages = false } = {}): Set<string> {
+export function reached(
+  entries: string[],
+  {
+    packages = false,
+    onImport,
+  }: { packages?: boolean; onImport?: (from: string, to: string) => void } = {},
+): Set<string> {
   const seen = new Set<string>();
   const visit = (file: string) => {
     // Git's paths use forward slashes on every system.
@@ -57,7 +63,10 @@ export function reached(entries: string[], { packages = false } = {}): Set<strin
         : packages
           ? resolvePackage(fileName)
           : undefined;
-      if (target) visit(target);
+      if (target) {
+        onImport?.(path, relative(ROOT, target).split(sep).join("/"));
+        visit(target);
+      }
     }
   };
   for (const entry of entries) visit(join(ROOT, entry));

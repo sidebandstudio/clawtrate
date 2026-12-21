@@ -23,8 +23,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const GUIDE = "<!-- clawtrate:guides -->\nKeep keys out of files.\n<!-- /clawtrate:guides -->\n\n";
 const read = (name: InstructionRead["name"], text: string, guide = ""): InstructionRead => ({
   name,
@@ -131,7 +129,6 @@ async function open(file: InstructionRead["name"] = "AGENTS.md", preview = false
         name: "Pip",
         file,
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
         onBack: () => void backs++,
@@ -450,7 +447,6 @@ describe("F-772: the editor's width", () => {
         file: "AGENTS.md",
         onBack: () => {},
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
         wide,

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { checkChanged } from "../tools/check-changed.ts";
+import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -56,8 +56,9 @@ function repository() {
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
-    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options) => {
+    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, specs) => {
       calls[name] = options;
+      if (specs) (calls.spec ??= []).push(specs.join(", "));
       action?.();
     });
     return calls;
@@ -180,6 +181,49 @@ test("#2761: an unknown typecheck filter cannot pass by running zero projects", 
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
 });
 
+test("#2761: editing an iPhone test project checks both test projects and their coverage", async () => {
+  const { put, run, git } = repository();
+  put(
+    "apps/mobile/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.node.json && tsgo -p tsconfig.render.json" },
+    }),
+  );
+  put("apps/mobile/test/other.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/other.test.ts"]}');
+  git("add", "apps/mobile");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "phone");
+  put("apps/mobile/tsconfig.node.json", '{"include":["test/other.test.ts"]}');
+  const config = await run();
+  expect(config.typecheck).toEqual(["apps/mobile/"]);
+  expect(config.vitest).toEqual(["run", "./test/ci-plan.test.ts"]);
+
+  put("apps/mobile/test/composer.test.ts");
+  await expect(run()).rejects.toThrow("composer.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/composer.test.ts"]}');
+  const edit = await run();
+  expect(edit.typecheck).toEqual(config.typecheck);
+  expect(edit.vitest).toEqual([
+    "run",
+    "./apps/mobile/test/composer.test.ts",
+    "./test/ci-plan.test.ts",
+  ]);
+  put("apps/mobile/tsconfig.json", "{}");
+  expect((await run()).vitest).toEqual(["run"]);
+});
+
+test("#2761: removing an iPhone test project still checks every project and suite", async () => {
+  const { put, git, run } = repository();
+  const path = "apps/mobile/tsconfig.node.json";
+  put(path, "{}");
+  git("add", path);
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "project");
+  git("rm", path);
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest).toEqual(["run"]);
+});
+
 test("#3786: Swift edits run the iPhone checks without starting a TypeScript build", async () => {
   const { put, run } = repository();
   put("apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift");
@@ -224,12 +268,30 @@ test("#2761: removed tokens and edited styles run shared readers once, including
   expect(vitest?.filter((path) => path.includes("colour-literals"))).toHaveLength(1);
 });
 
+test("#2761: Playwright changes check the suites that load their config or timings by path", async () => {
+  const { put, run } = repository();
+  put("playwright.engine.config.ts");
+  const engine = await run();
+  expect(engine.vitest).toContain("./test/playwright-configs.test.ts");
+  expect(engine.vitest).not.toContain("./test/visual-light.test.ts");
+  put("playwright.visual.config.ts");
+  put("visual/durations.json", "{}");
+  put("e2e-engine/durations.json", "{}");
+  const both = await run();
+  expect(both.vitest).toContain("./test/visual-light.test.ts");
+  expect(both.vitest?.filter((file) => file === "./test/playwright-configs.test.ts")).toHaveLength(
+    1,
+  );
+  expect(both.vitest?.filter((file) => file === "./test/playwright-shard.test.ts")).toHaveLength(1);
+});
+
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
   const { put, run } = repository();
   put(".github/workflows/ci.yml");
   const calls = await run();
   expect(calls.vitest).toContain("./test/ci-plan.test.ts");
   expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-keychain.test.ts");
   expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
   expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
   expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");
@@ -283,6 +345,46 @@ test("#2761: deleting a standalone test still runs the repository guards", async
   expect(calls.vitest).not.toContain("./test/data.test.ts");
 });
 
+test("#2761: the local plan shows the other PR workflows and reads their rules from the same revision", () => {
+  const { cwd, put, git } = repository();
+  const ios = ".github/workflows/ios.yml";
+  const rules = (paths: string[]) => JSON.stringify({ on: { pull_request: { paths } } });
+  const path = "apps/mobile/test/fixtures/waits.ts";
+  const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+  const preview = (...args: string[]) =>
+    execFileSync(process.execPath, [ci, "HEAD~1", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: "false" },
+    });
+  const commit = () => {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "edit");
+  };
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts"]));
+  put(".github/workflows/first-run.yml", rules(["apps/desktop/**"]));
+  commit();
+  put(path);
+  commit();
+  expect(preview()).toMatch(/iOS Simulator +no match/);
+  put(ios, rules(["apps/mobile/**", "!apps/mobile/test/**/*.ts", path]));
+  put("apps/desktop/src/main/index.ts");
+  const edited = preview();
+  expect(edited).toContain("Separate pull request workflows");
+  expect(edited).toMatch(/iOS Simulator +matches +apps\/mobile\/test\/fixtures\/waits.ts/);
+  expect(edited).toMatch(/Packaged first run +matches +apps\/desktop\/src\/main\/index.ts/);
+  const committed = preview("--committed");
+  expect(committed).toMatch(/iOS Simulator +no match/);
+  expect(committed).toMatch(/Packaged first run +no match/);
+  put(ios, rules(["apps/**", "!apps/mobile/**", "apps/mobile/[a-z]/**"]));
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+  put(ios, "not a workflow");
+  expect(preview()).toMatch(/iOS Simulator +unknown/);
+});
+
+// Only the first section is the required workflow. GitHub selects the others independently.
+const requiredPlan = (text: string) => text.split("Separate pull request workflows")[0];
+
 test("#2761: a local CI plan sees the whole edit while Actions compares only committed files", () => {
   const { cwd, put, git } = repository();
   git("mv", "packages/sample/src/sample-data.ts", "moved.ts");
@@ -303,6 +405,13 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(preview).toContain("  docs/development/releases.md\n");
   expect(preview).toContain("  test/one file é.test.ts\n");
   expect(preview).toMatch(/typecheck +runs/);
+  const committed = execFileSync(process.execPath, [ci, "HEAD", "--committed"], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_ACTIONS: "false" },
+  });
+  expect(committed).toContain("0 changed files");
+  expect(committed).toMatch(/typecheck +skipped/);
   const push = execFileSync(process.execPath, [ci], {
     cwd,
     encoding: "utf8",
@@ -318,7 +427,7 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(push).toMatch(/typecheck +skipped/);
 });
 
-test("#2761: the CI plan sees an untouched light record outside the sparse checkout", () => {
+test("#2761: the committed preview and CI see an untouched light record outside the sparse checkout", () => {
   const { cwd, put, git } = repository();
   const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
   const light = "visual/baselines/linux/first-light-phone.aria.yml";
@@ -350,10 +459,66 @@ test("#2761: the CI plan sees an untouched light record outside the sparse check
       },
     },
   );
+  const committed = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "../.github/scripts/ci-plan.ts"), "--committed", base],
+    { cwd, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "false" } },
+  );
+  expect(requiredPlan(committed)).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
-  expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
+  const values = readFileSync(output, "utf8");
+  expect(values).toContain("visual-light=\n");
+  expect(values).toContain("unit-shards=[1]\n");
 });
+
+for (const [event, ...files] of [
+  ["pull_request", "e2e-engine/example.spec.ts"],
+  ["merge_group", "visual/example.visual.spec.ts"],
+  ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
+] as const) {
+  test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
+    const { cwd, put, git } = repository();
+    const base = git("rev-parse", "HEAD").toString().trim();
+    for (const file of files) put(file);
+    git("add", ...files);
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
+    git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
+    for (const file of files) expect(existsSync(join(cwd, file))).toBe(false);
+
+    const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+    const output = join(cwd, "outputs");
+    const hosted = execFileSync(process.execPath, [ci], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: event,
+        PR_BASE: event === "pull_request" ? base : undefined,
+        MERGE_GROUP_BASE: event === "merge_group" ? base : undefined,
+        MERGE_GROUP_HEAD: event === "merge_group" ? "HEAD" : undefined,
+        GITHUB_OUTPUT: output,
+      },
+    });
+    const committed = execFileSync(process.execPath, [ci, base, "--committed"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: undefined },
+    });
+    expect(requiredPlan(committed)).toBe(hosted);
+    const spec = files.length === 1 ? files[0] : "";
+    if (spec) expect(committed).toContain(`Browser checks: ${spec} only`);
+    else expect(committed).not.toContain("Browser checks:");
+    const values = readFileSync(output, "utf8");
+    expect(values).toContain(`browser-spec=${spec}\n`);
+    if (spec) expect(values).toContain("visual-light=\n");
+    expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
+    expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
+    expect(values).toContain("unit-shards=[1]");
+    expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
+  });
+}
 
 test("#2761: previewing local checks neither runs tools nor saves or revokes a pass", async () => {
   const { put, run } = repository();
@@ -402,6 +567,94 @@ test("#2761: the Simulator, nested unit tests and browser specs keep their own n
   put("e2e-engine/tasks.spec.ts");
   put("visual/message.visual.spec.ts");
   expect((await run()).oxlint).toHaveLength(5);
+});
+
+test("#2761: changing a spec or its setup checks the names used to recover an interrupted run", async () => {
+  for (const file of ["e2e-engine/tasks.spec.ts", "e2e/ports.ts"]) {
+    const { put, run } = repository();
+    put(file);
+    expect((await run()).vitest).toContain("./tools/dev-gateway/test/e2e-record.test.ts");
+  }
+});
+
+test("#3953: editing an engine spec checks its bot names against the other shards", async () => {
+  const { put, run } = repository();
+  put("e2e-engine/mid-reply.spec.ts");
+  expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
+});
+
+test("#2761: browser edits collect their specs locally and still run the checks that read them", async () => {
+  for (const [file, config] of [
+    ["visual/message.visual.spec.ts", "playwright.visual.config.ts"],
+    ["e2e-engine/tasks.spec.ts", "playwright.engine.config.ts"],
+  ] as const) {
+    const { put, run } = repository();
+    put(file);
+    const calls = await run();
+    expect(calls.spec).toEqual([file]);
+    expect(calls.playwright).toEqual([
+      "test",
+      "-c",
+      config,
+      "--list",
+      "--forbid-only",
+      "--reporter=json",
+    ]);
+    expect(calls.typecheck).toEqual(["tsconfig.json"]);
+    if (file.startsWith("visual/")) expect(calls.vitest).toBeUndefined();
+    else
+      expect(calls.vitest).toEqual([
+        "run",
+        "./tools/dev-gateway/test/e2e-record.test.ts",
+        "./test/shared-engine-bots.test.ts",
+      ]);
+    expect(await run()).toEqual({});
+    put("visual/fixture.ts");
+    const mixed = await run();
+    expect(mixed.spec).toEqual([file]);
+    expect(mixed.vitest).toContain("./visual/fixture.ts");
+    expect(mixed.vitest).not.toContain("./" + file);
+    expect(mixed.vitest?.[0]).toBe("related");
+  }
+});
+
+test("#2761: editing a browser spec after a pass leaves unchanged app tests alone", async () => {
+  const { put, run } = repository();
+  const app = "packages/sample/src/index.ts";
+  const visual = "visual/message.visual.spec.ts";
+  const engine = "e2e-engine/tasks.spec.ts";
+  put(app, "export const n = 1;");
+  put(visual);
+  put("visual/second.visual.spec.ts");
+  put(engine);
+  const full = await run();
+  expect(full.spec).toEqual([visual + ", visual/second.visual.spec.ts", engine]);
+  expect(full.vitest).toContain("./" + app);
+  put(visual, "updated");
+  const edit = await run();
+  expect(edit.spec).toEqual([visual]);
+  expect(edit.typecheck).toEqual(["tsconfig.json"]);
+  expect(edit.vitest).toBeUndefined();
+  put(engine, "updated");
+  const next = await run();
+  expect(next.spec).toEqual([engine]);
+  expect(next.vitest).toContain("./test/shared-engine-bots.test.ts");
+  expect(await run()).toEqual({});
+  expect(await run(["--fresh"])).toEqual(full);
+  put(app, "export const n = 2;");
+  expect(await run()).toEqual(full);
+});
+
+test("#2761: a populated spec cannot hide an empty spec or a collection error", () => {
+  const files = ["visual/first.spec.ts", "visual/nested/second.spec.ts"];
+  const suites = [{ file: "first.spec.ts" }, { file: "nested\\second.spec.ts" }];
+  const report = (entries = suites, errors: { message: string }[] = []) =>
+    JSON.stringify({ suites: entries, errors });
+  checkBrowserList(files, report());
+  expect(() => checkBrowserList(files, report(suites.slice(0, 1)))).toThrow(files[1]);
+  expect(() => checkBrowserList(files, report(suites, [{ message: "duplicate" }]))).toThrow(
+    "duplicate",
+  );
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

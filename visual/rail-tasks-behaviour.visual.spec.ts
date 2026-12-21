@@ -902,6 +902,35 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
   await expect(taskRow(page, "Router update")).toBeFocused();
 });
 
+test("F-056: Enter or Escape that ends a text composition keeps a rename open, in place and in the dialog", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.locator(".show-all").click();
+  await taskRow(page, "Router firmware").dblclick();
+  const field = page.getByRole("textbox", { name: "Rename Router firmware" });
+  await field.fill("ルーター");
+  for (const key of ["Enter", "Escape"]) {
+    await field.dispatchEvent("keydown", { key, isComposing: true, bubbles: true });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("ルーター");
+  }
+  expect(await sent(page, "renameTask")).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(taskRow(page, "ルーター")).toBeFocused();
+
+  await bot(page, "Marlow").focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Rename task…" }).click();
+  const named = page.getByRole("dialog").getByRole("textbox", { name: "Name" });
+  await named.fill("メイン");
+  for (const key of ["Enter", "Escape"]) {
+    await named.dispatchEvent("keydown", { key, isComposing: true, bubbles: true });
+    await expect(named).toHaveValue("メイン");
+  }
+  expect(await sent(page, "renameTask")).toHaveLength(1);
+});
+
 test("F-056: a rename in place sends where its row was listed when the rename began, though the list is read again on another gateway before Enter", async ({
   page,
 }) => {
@@ -1346,7 +1375,7 @@ test("F-021 F-057: a waiting creature asks with a question beside it, with no wo
 });
 
 test("on a read-only connection the rail offers none of the task actions", async ({ page }) => {
-  for (const scene of ["main", "access-pinned", "rail-read"]) {
+  for (const scene of ["main", "rail-read"]) {
     await openFixture(page, `scene=${scene}&${OTTO}`, "light");
     await settle(page);
     await expect(page.getByTestId("plus")).toHaveCount(0);

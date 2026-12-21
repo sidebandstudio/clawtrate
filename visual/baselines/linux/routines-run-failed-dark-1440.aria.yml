@@ -62,5 +62,6 @@
     - strong: Failed
   - paragraph: That bot is not ready.
   - button "Open chat"
+  - button "Get help"
   - status
 - status

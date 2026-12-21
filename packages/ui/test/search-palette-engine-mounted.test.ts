@@ -27,8 +27,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** The bridge the palette is given, set by each test. */
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
@@ -327,9 +325,11 @@ describe("the palette over the engine client's queue: its connection ends and co
     await at.started.close();
     await until(at.me.client, ({ connection }) => connection.status === "reconnecting");
     await at.refresh();
-    const fresh = await engine([], { port: at.started.port });
+    const fresh = await engine([]);
+    at.me.routeTo(fresh);
     at.me.clock.advance(RETRY_FIRST_MS);
     await until(at.me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(at.me.sockets.at(-1)!.requested).toBe(at.started.address);
     await at.refresh();
     await PAUSE();
     await settle();
@@ -405,13 +405,14 @@ describe("the palette over the engine client's queue: another engine takes the a
       .map((frame) => frame.kind);
 
   /**
-   * Engine A at the address closes, and engine B starts there with two bots of its own, each with
+   * Engine A closes, and engine B answers at its address with two bots of its own, each with
    * a file the old text would find; the client is welcomed by B. Nothing of the palette is drawn.
    */
-  async function replace(me: Peer, at: { port: number; close(): Promise<void> }) {
+  async function replace(me: Peer, at: { address: string; close(): Promise<void> }) {
     await at.close();
     await until(me.client, ({ connection }) => connection.status === "reconnecting");
-    const fresh = await engine([], { port: at.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     const owner = await peer(fresh.address);
     for (const name of ["Fern", "Pond"]) {
       const botId = await bot(owner, name);
@@ -426,6 +427,7 @@ describe("the palette over the engine client's queue: another engine takes the a
           me.client,
           (state) => state.connection.gatewayId === fresh.engineId && state.bots.length === 2,
         );
+        expect(me.sockets.at(-1)!.requested).toBe(at.address);
       },
     };
   }

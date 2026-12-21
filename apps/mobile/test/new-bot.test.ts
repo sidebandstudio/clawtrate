@@ -18,10 +18,13 @@ import {
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
+import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
@@ -103,8 +106,6 @@ const account: GatewayAccount = {
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // The look New bot starts from is random: each check starts from the first of every list.
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -162,7 +163,13 @@ function setupState(): ClawtrateState {
 async function sheet(
   defaultModel: string | null,
   admin = true,
-  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true; simulator?: true },
+  options?: {
+    accounts?: GatewayAccount[];
+    models?: ClawtrateState["accounts"]["models"];
+    labels?: boolean;
+    engine?: true;
+    simulator?: true;
+  },
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -187,7 +194,7 @@ async function sheet(
       ],
       labels: options?.labels ?? true,
       defaultModel,
-      models: [
+      models: options?.models ?? [
         {
           provider: "openai",
           id: "model",
@@ -707,6 +714,26 @@ describe("New bot on iPhone", () => {
       "test-bot",
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
+  });
+
+  it("#3829: New bot shows each agent's default model by name and sends its id", async () => {
+    const models = KNOWN_AGENTS.flatMap((agent) =>
+      agentModels(agent, { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+    );
+    for (const provider of KNOWN_AGENTS) {
+      const ui = await sheet(null, true, {
+        engine: true,
+        accounts: [{ ...account, id: `${provider}:work`, provider }],
+        models,
+      });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).toContain(defaultModelName(provider));
+      await ui.press("new-bot-create");
+      expect(ui.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "createBot", provider, model: "default" }),
+      );
+    }
   });
 
   it("#3747: on the engine New bot asks first unless the person lets it work without asking", async () => {

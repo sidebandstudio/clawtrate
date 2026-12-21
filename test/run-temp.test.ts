@@ -160,10 +160,10 @@ describe("the unit run's temporary folder", () => {
   );
 
   it("names each entry and the files that name its prefix", () => {
-    const text = leftMessage("/state/ctu-1-abcdef", ["clawtrate-runtime-Ab12Cd"], ROOT);
+    const text = leftMessage("/state/ctu-1-abcdef", ["clawtrate-open-picture-Ab12Cd"], ROOT);
     expect(text).toContain("left 1 entry in the run's temporary folder (/state/ctu-1-abcdef)");
     expect(text).toMatch(
-      /1 × clawtrate-runtime- \(clawtrate-runtime-Ab12Cd\): "clawtrate-runtime-" is named in apps\/desktop\/test\/runtime\.test\.ts$/m,
+      /1 × clawtrate-open-picture- \(clawtrate-open-picture-Ab12Cd\): "clawtrate-open-picture-" is named in apps\/desktop\/test\/open-picture\.test\.ts$/m,
     );
     // Made here, so that this file does not name it.
     const unnamed = ["no", "such", "prefix", "here"].join("-");

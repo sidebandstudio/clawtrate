@@ -453,9 +453,11 @@ test("F-065 inline handlers in the page's HTML run, with the names a browser giv
 // A 2 by 2 picture, every pixel 204, 68, 0.
 const png =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGM448IARAwQCgAg/gRB6hetNwAAAABJRU5ErkJggg==";
-test("F-065 a page can start with observers, animations, images and focus", async ({ page }) => {
+test("F-065 a page starts observers, animations and images and moves focus on a click", async ({
+  page,
+}) => {
   const app = await mount(page, {
-    html: `<button id="go">Go</button>
+    html: `<button id="go">Go</button><button id="next">Next</button>
     <div id="box" style="width:240px;padding:10px">Box</div>
     <canvas width="4" height="4"></canvas>
     <p id="seen"></p><p id="size"></p><p id="moved"></p><p id="image"></p><p id="focus"></p>
@@ -480,13 +482,13 @@ test("F-065 a page can start with observers, animations, images and focus", asyn
         text("image", image.complete + " " + image.naturalWidth);
       };
       image.src = "${png}";
-      document.getElementById("go").focus();
-      text("focus", document.activeElement.id);
-      document.getElementById("go").addEventListener("click", () => { box.style.width = "300px"; });
+      document.getElementById("go").addEventListener("click", () => {
+        box.style.width = "300px";
+        document.getElementById("next").focus();
+        text("focus", document.activeElement.id);
+      });
     </script>`,
   });
-  await expect(app.locator("#focus")).toHaveText("go");
-  await expect(app.locator("#go")).toBeFocused();
   await expect(app.locator("#seen")).toHaveText("far false");
   // The frame sizes boxes by their border, so 240 wide holds 220 of content.
   await expect(app.locator("#size")).toHaveText("220 in 240");
@@ -506,6 +508,10 @@ test("F-065 a page can start with observers, animations, images and focus", asyn
   await expect(app.locator("#seen")).toHaveText("far false, far true");
   await app.getByRole("button", { name: "Go" }).click();
   await expect(app.locator("#size")).toHaveText("280 in 300");
+  // The sandbox can deny focus before user interaction. Target a different
+  // button so the click alone cannot satisfy either focus assertion.
+  await expect(app.locator("#focus")).toHaveText("next");
+  await expect(app.locator("#next")).toBeFocused();
   await expect(page.locator("body")).not.toHaveAttribute("data-error");
 });
 

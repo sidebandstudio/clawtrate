@@ -46,8 +46,7 @@ export function undoneText(line: Pick<Line, "from" | "after" | "error">): string
 /** Whether this connection may change bots: Undo is offered only where it can work. */
 function useCanRename(): boolean {
   const { connection } = useClawtrateState();
-  const { info } = useBridge();
-  return canChangeBots(connection, info.readOnly);
+  return canChangeBots(connection);
 }
 
 /** What the line says, by what happened; `from` and `to` are plain text, shown isolated. */

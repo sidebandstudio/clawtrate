@@ -92,6 +92,7 @@ import {
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
 import { callsClawtrateTool, failedCallKept } from "../live.ts";
+import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
 
@@ -1402,8 +1403,13 @@ export function RunLine({
   const list = hidden?.groups.length ? (
     <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
   ) : null;
-  const alone =
-    notes.length > 0 ? <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} /> : null;
+  // A memory the run replaced keeps its receipt in the conversation, outside the fold (#3736).
+  const alone = (
+    <>
+      {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
+      <MemoryReceipts run={run} />
+    </>
+  );
   if (!line)
     return list && isTerminal(run.state) ? (
       <>
@@ -1416,23 +1422,26 @@ export function RunLine({
       alone
     );
   return (
-    <RunLineView
-      runId={run.id}
-      line={line}
-      model={run.model}
-      fold={fold}
-      single={calls.length === 1 ? calls[0] : undefined}
-      notes={
-        notes.length > 0
-          ? {
-              words: skillNotesWords(notes),
-              body: <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />,
-            }
-          : null
-      }
-    >
-      {list}
-    </RunLineView>
+    <>
+      <RunLineView
+        runId={run.id}
+        line={line}
+        model={run.model}
+        fold={fold}
+        single={calls.length === 1 ? calls[0] : undefined}
+        notes={
+          notes.length > 0
+            ? {
+                words: skillNotesWords(notes),
+                body: <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />,
+              }
+            : null
+        }
+      >
+        {list}
+      </RunLineView>
+      <MemoryReceipts run={run} />
+    </>
   );
 }
 

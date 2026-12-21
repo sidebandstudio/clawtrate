@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -63,6 +63,7 @@ import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
 import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
+import { reset } from "./resets.ts";
 import {
   duoEntries,
   duoPosture,
@@ -92,11 +93,9 @@ import {
   countAttempts,
   displays,
   env,
-  expectNoLogTokens,
   frame,
   holdUntilShown,
   homeRow,
-  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -147,10 +146,12 @@ import {
   typeInto,
   until,
   waitFor,
+  watchForLogTokens,
   waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
+  type LayoutMap,
   type ReportLine,
   type Selector,
   type Step,
@@ -274,6 +275,10 @@ import {
   ENGINE_FORGETTER,
   ENGINE_FORGOTTEN,
   ENGINE_LET_GO,
+  ENGINE_CORRECTED,
+  ENGINE_CORRECTOR,
+  ENGINE_NOW,
+  ENGINE_WAS,
   engineMemory,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
@@ -503,7 +508,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let started = 0;
+const started = Date.now();
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -562,11 +567,6 @@ const browser = createServer((req, res) => {
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
-});
-
-beforeAll(() => {
-  keepAppWarnings();
-  started = Date.now();
 });
 
 afterAll(async () => {
@@ -670,7 +670,7 @@ describe("the iOS app", () => {
         await steps("engine-versions-still", [waitFor({ id: "protocol-notice" }, 60_000)]);
         expect(new Set(frames.map((frame) => frame.t))).toEqual(new Set(["hello"]));
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -692,7 +692,7 @@ describe("the iOS app", () => {
         await shoot(`${name}-${posture}`);
       }
     } finally {
-      await duoPosture("folded");
+      await reset(() => duoPosture("folded"));
     }
   };
   // The cover display's keyboard can move the picker after Maestro reads its row.
@@ -851,7 +851,7 @@ describe("the iOS app", () => {
           await shoot(name);
         }
       } finally {
-        if (canUnfold) await duoPosture("folded");
+        await reset(() => canUnfold && duoPosture("folded"));
       }
       // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
       // list puts the keyboard away, so the end is reached first and the field tapped after.
@@ -1060,11 +1060,11 @@ describe("the iOS app", () => {
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       }
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("chat-status-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1097,7 +1097,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("task-files-offline");
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1272,7 +1272,7 @@ describe("the iOS app", () => {
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      const since = Date.now();
+      const checkLog = watchForLogTokens();
       launchThrough();
       await steps("picture-engine", [
         waitFor({ id: "home" }, 120_000),
@@ -1281,8 +1281,8 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(words), 60_000),
-        // The message's picture under it, read back from the engine and named once drawn.
-        scrollTo({ id: "sent-picture", text: lit(alt) }, "DOWN"),
+        // The message's picture above its words, read back from the engine and named once drawn.
+        scrollTo({ id: "sent-picture", text: lit(alt) }, "UP"),
       ]);
       // The exact picture sent, drawn from the bytes the engine gave. The picture is named as
       // soon as its bytes are in, before the image draws them and its frame takes their shape
@@ -1312,6 +1312,15 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
+      // #3822: one message on its side: the picture first, the words directly beneath it.
+      const drawn = await layout();
+      const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
+      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
+        bubble!.y1,
+      );
+      expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
       // names no credential and carries no cookie or Authorization. The picture was read on that
@@ -1351,10 +1360,7 @@ describe("the iOS app", () => {
       ]);
       // The credential is nowhere on screen, nor in the app's log since it launched.
       expect((await screenText()).includes(engine.credential)).toBe(false);
-      expectNoLogTokens(
-        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
-        engine.credential,
-      );
+      checkLog(engine.credential);
     },
   );
 
@@ -1491,8 +1497,7 @@ describe("the iOS app", () => {
         await waitForDuoGone(settingsClose);
         await waitForDuoLabels(bot, { ...bots, selected: true });
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -1826,7 +1831,7 @@ describe("the iOS app", () => {
           30_000,
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -1943,8 +1948,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-routine-row-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2041,8 +2048,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-live-row-next-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2665,8 +2674,10 @@ describe("the iOS app", () => {
         await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
         await shoot("engine-message-from-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2887,8 +2898,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-messaged-gone", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2925,8 +2938,10 @@ describe("the iOS app", () => {
             }
           }
         } finally {
-          if (canUnfold) await duoPosture("folded");
-          if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
+          await reset(
+            () => canUnfold && duoPosture("folded"),
+            () => both && simctlOnce(["ui", env.device, "appearance", "dark"]),
+          );
         }
       };
       try {
@@ -3056,8 +3071,10 @@ describe("the iOS app", () => {
         ]);
         expect(containerHits([sent, errandSent])).toEqual([0, 0]);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3082,7 +3099,7 @@ describe("the iOS app", () => {
             await check?.(posture);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
@@ -3143,8 +3160,10 @@ describe("the iOS app", () => {
             await pause(1200);
             await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
           } finally {
-            simctlOnce(["ui", env.device, "appearance", "dark"]);
-            if (canUnfold) await duoPosture("folded");
+            await reset(
+              () => simctlOnce(["ui", env.device, "appearance", "dark"]),
+              () => canUnfold && duoPosture("folded"),
+            );
           }
         }
         await open(
@@ -3246,7 +3265,7 @@ describe("the iOS app", () => {
           ),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3341,7 +3360,7 @@ describe("the iOS app", () => {
               await shoot(`${name}-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (duo || (!pictures && !atLargest?.check)) return;
@@ -3353,7 +3372,7 @@ describe("the iOS app", () => {
           await atLargest?.check?.();
           await shoot(`${name}-iphone-ax5`, "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       };
 
@@ -3501,8 +3520,10 @@ describe("the iOS app", () => {
         ]);
         await take("bot-profile", effort);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3558,7 +3579,7 @@ describe("the iOS app", () => {
             if (canReadInner && posture === "wide") await checkWide(row, name === "home-idle");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
 
@@ -3595,7 +3616,7 @@ describe("the iOS app", () => {
           notSee(routines),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3648,7 +3669,7 @@ describe("the iOS app", () => {
               await shoot(`chat-sent-file-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (!duo) {
@@ -3696,8 +3717,10 @@ describe("the iOS app", () => {
           await shoot("chat-sent-file-iphone-ax5", "dark");
         }
       } finally {
-        if (pictures && !duo) textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => pictures && !duo && textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3723,7 +3746,7 @@ describe("the iOS app", () => {
             await shoot(`frame-${name}-${posture}`, "dark");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[]) => {
@@ -4068,7 +4091,7 @@ describe("the iOS app", () => {
             waitFor({ id: "task-info" }),
           ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4164,7 +4187,7 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
           scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
-          see(lit("Notifications, Not asked yet")),
+          see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
           tap(answer),
@@ -4176,7 +4199,7 @@ describe("the iOS app", () => {
         waitFor({ id: "notifications-off" }, 20_000),
         see(lit("Notifications are off")),
         see({ id: "notifications-open-settings" }),
-        notSee(lit("Notifications, Not asked yet")),
+        notSee(lit("Turn on notifications")),
         still,
       ]);
       await shoot("notifications-off");
@@ -4358,7 +4381,7 @@ describe("the iOS app", () => {
         expect(sectionOrderProblems(open)).toEqual([]);
         await shoot("3599-sections-upright");
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -4492,7 +4515,7 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-home-jobs-largest-${form}`, "dark");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -4599,7 +4622,7 @@ describe("the iOS app", () => {
           });
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4677,7 +4700,7 @@ describe("the iOS app", () => {
               if (pictures) await shoot(`profile-tasks-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
           await steps("engine-profile-tasks-folded", [waitFor(profile), waitFor(row)]);
         }
@@ -4687,7 +4710,7 @@ describe("the iOS app", () => {
           notSee(profile),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4786,7 +4809,7 @@ describe("the iOS app", () => {
           await shoot("engine-task-archived", "dark", join(flow, taken));
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
@@ -4928,8 +4951,7 @@ describe("the iOS app", () => {
         }
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5108,10 +5130,12 @@ describe("the iOS app", () => {
           }
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        if (canUnfold) await duoPosture("folded");
-        if (canUnfold) stopDuoTouch();
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => canUnfold && duoPosture("folded"),
+          () => canUnfold && stopDuoTouch(),
+        );
       }
       await steps("engine-chat-menu-tasks", [
         ...chatTasks(),
@@ -5185,7 +5209,7 @@ describe("the iOS app", () => {
         await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
       } finally {
         // Whatever happened, the checks after this one see the usual size.
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -5227,8 +5251,7 @@ describe("the iOS app", () => {
           await shoot(`engine-chat-${posture}-list-shown`);
         }
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5253,8 +5276,7 @@ describe("the iOS app", () => {
         tapDuo({ id: "search-cancel" });
         await waitForDuoLabels({ id: `bot-${otto}` }, /^Pip$/);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5300,7 +5322,7 @@ describe("the iOS app", () => {
           waitFor(row),
         ]);
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -5358,8 +5380,7 @@ describe("the iOS app", () => {
             expect(barToggle!.frame.y).toBeLessThan(barMenu!.frame.y);
             await shoot("engine-duo-chat-controls-wide");
           } finally {
-            await duoPosture("folded");
-            stopDuoTouch();
+            await reset(() => duoPosture("folded"), stopDuoTouch);
           }
         }
         await steps("engine-duo-chat-controls-open-menu", [
@@ -5501,6 +5522,64 @@ describe("the iOS app", () => {
   }
 
   it(
+    "#3823: on the engine: Settings' groups keep even margins inside the safe area, on iPhone and on iPhone Duo up to the vertical bar's safe edge, opened folded, on the open Duo and folded while open, with Close in the bar",
+    { tags: ["engine"] },
+    async () => {
+      await engineGarden();
+      launch({ fresh: true, engine: true });
+      await steps("settings-width-home", [waitFor({ id: "home" }, 120_000)]);
+      type Span = { x1: number; x2: number };
+      const spans = (row: Span, close: Span) => {
+        const window = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const start = window.safe.left;
+        const end = window.width - window.safe.right;
+        const seen = JSON.stringify({ window, row, close });
+        // Before #3823 the list kept the bar's inset twice: 16 pt on the left, 100 on the right.
+        expect(Math.abs(row.x1 - start - (end - row.x2)), seen).toBeLessThanOrEqual(2);
+        expect(row.x1 - start, seen).toBeLessThanOrEqual(20);
+        const center = (close.x1 + close.x2) / 2;
+        if (window.bar === "left") expect(center, seen).toBeLessThan(start);
+        if (window.bar === "right") expect(center, seen).toBeGreaterThan(end);
+      };
+      const onPhone = async (shot: string) => {
+        await steps(shot, [waitFor({ id: "settings" }, 20_000)]);
+        const row = (await layout()).get("providers-open")?.[0];
+        const close = (await layout("settings-close")).get("settings-close")?.[0];
+        expect(row, "providers-open").toBeDefined();
+        expect(close, "settings-close").toBeDefined();
+        await shoot(shot);
+        spans(row!, close!);
+      };
+      const opened = async (shot: string) => {
+        const {
+          entries: [row, close],
+        } = await waitForDuoLabels({ id: "providers-open" }, { id: "settings-close" });
+        const span = ({ frame: { x, width } }: { frame: { x: number; width: number } }) => ({
+          x1: x,
+          x2: x + width,
+        });
+        await shoot(shot);
+        spans(span(row!), span(close!));
+      };
+      await steps("settings-width-open", openSettings);
+      await onPhone(`settings-width-${phonePosture}`);
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          await opened("settings-width-wide");
+        } finally {
+          await reset(() => duoPosture("folded"), stopDuoTouch);
+        }
+        await onPhone("settings-width-refolded");
+      }
+      await steps("settings-width-close", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent",
     { tags: ["engine"] },
     async () => {
@@ -5567,7 +5646,7 @@ describe("the iOS app", () => {
           }
           await shoot(shot);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
         await steps(`${shot}-back`, leaveChat);
       }
@@ -5589,7 +5668,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("engine-your-messages-largest-iphone");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       await steps("engine-bubbles-close", closeChooser);
@@ -5958,6 +6037,9 @@ describe("the iOS app", () => {
           tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          // The rows below the hidden bot are still moving up, and a tap aimed at Hidden bots can
+          // open the bot that moves under it (#2236).
+          still,
           tap({ id: "hidden-toggle" }),
           waitFor({ id: `unhide-${id}` }, 10_000),
           homeRow(row!),
@@ -5986,8 +6068,10 @@ describe("the iOS app", () => {
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
         ]);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -6060,7 +6144,7 @@ describe("the iOS app", () => {
           ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -6593,7 +6677,7 @@ describe("the iOS app", () => {
         expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
         await shoot("engine-transcript-strip");
       } finally {
-        await proxy.restore();
+        await reset(() => proxy.restore());
       }
       // The app reconnects on its own; nothing is tapped that reconnecting takes away.
       const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
@@ -6883,7 +6967,7 @@ describe("the iOS app", () => {
         expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${jo}`, "Jo")));
         await shoot("engine-home-long-largest");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -6896,74 +6980,76 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
-      // A stalled Simulator can fail cleanup too. Keep the original flow failure in the report.
-      onTestFinished(() => {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      });
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
-        const tag = size === "large" ? "default" : "ax5";
-        if (size !== "large") onTestFinished(() => textSize("large"));
-        textSize(size);
-        launch({ fresh: true, engine: true });
-        const composer = await beforePicture(
-          `engine-hidden-composer-${tag}`,
-          [
-            waitFor({ id: "home" }, 120_000),
-            homeRow({ id: `bot-${ada}` }),
-            tap({ id: `bot-${ada}` }),
-            waitFor({ id: "composer-field" }, 60_000),
-            typeInto("composer-field", "/"),
-            notSee({ text: ".*Your skill.*" }),
-            notSee({ id: "skill-line" }),
-            typeInto("composer-field", "Water the beds"),
-            notSee({ id: "token-chip" }),
-          ],
-          "dark",
-        );
-        // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
-        // reference. Sent once: Ada's second turn holds until it is stopped.
-        if (tag === "default")
-          composer.push(
-            tap({ id: "send" }),
-            waitFor(lit(ENGINE_REPLY), 120_000),
-            waitGone({ id: "stop" }, 60_000),
-            { longPressOn: { text: lit(ENGINE_REPLY) } },
-            waitFor("Select Text", 10_000),
-            see("Reply"),
-            see("React"),
-            see("Copy"),
-            closeMenu,
-            waitGone("Select Text", 10_000),
+      try {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          const composer = await beforePicture(
+            `engine-hidden-composer-${tag}`,
+            [
+              waitFor({ id: "home" }, 120_000),
+              homeRow({ id: `bot-${ada}` }),
+              tap({ id: `bot-${ada}` }),
+              waitFor({ id: "composer-field" }, 60_000),
+              typeInto("composer-field", "/"),
+              notSee({ text: ".*Your skill.*" }),
+              notSee({ id: "skill-line" }),
+              typeInto("composer-field", "Water the beds"),
+              notSee({ id: "token-chip" }),
+            ],
+            "dark",
           );
-        await steps(`engine-hidden-task-${tag}`, [
-          ...composer,
-          ...chatAction("Task details"),
-          waitFor({ id: "task-info" }, 20_000),
-          notSee({ id: "phone-computer-row" }),
-        ]);
-        await shoot(`engine-hidden-task-${tag}`, "dark");
-        launch({ engine: true });
-        const settings = await beforePicture(
-          `engine-hidden-settings-${tag}`,
-          [
-            waitFor({ id: "home" }, 120_000),
-            ...openSettings,
-            waitFor({ id: "usage-open" }),
-            notSee({ id: "conversation-open" }),
-            notSee({ text: "Chats" }),
-          ],
-          "dark",
+          // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
+          // reference. Sent once: Ada's second turn holds until it is stopped.
+          if (tag === "default")
+            composer.push(
+              tap({ id: "send" }),
+              waitFor(lit(ENGINE_REPLY), 120_000),
+              waitGone({ id: "stop" }, 60_000),
+              { longPressOn: { text: lit(ENGINE_REPLY) } },
+              waitFor("Select Text", 10_000),
+              see("Reply"),
+              see("React"),
+              see("Copy"),
+              closeMenu,
+              waitGone("Select Text", 10_000),
+            );
+          await steps(`engine-hidden-task-${tag}`, [
+            ...composer,
+            ...chatAction("Task details"),
+            waitFor({ id: "task-info" }, 20_000),
+            notSee({ id: "phone-computer-row" }),
+          ]);
+          await shoot(`engine-hidden-task-${tag}`, "dark");
+          launch({ engine: true });
+          const settings = await beforePicture(
+            `engine-hidden-settings-${tag}`,
+            [
+              waitFor({ id: "home" }, 120_000),
+              ...openSettings,
+              waitFor({ id: "usage-open" }),
+              notSee({ id: "conversation-open" }),
+              notSee({ text: "Chats" }),
+            ],
+            "dark",
+          );
+          await steps(`engine-hidden-usage-${tag}`, [
+            ...settings,
+            tap({ id: "usage-open" }),
+            waitFor({ id: "usage-screen" }, 20_000),
+            waitFor({ text: "Limits" }, 20_000),
+            notSee({ id: "usage-period-week" }),
+            notSee({ id: "usage-all-total" }),
+          ]);
+          await shoot(`engine-hidden-usage-${tag}`, "dark");
+        }
+      } finally {
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
         );
-        await steps(`engine-hidden-usage-${tag}`, [
-          ...settings,
-          tap({ id: "usage-open" }),
-          waitFor({ id: "usage-screen" }, 20_000),
-          waitFor({ text: "Limits" }, 20_000),
-          notSee({ id: "usage-period-week" }),
-          notSee({ id: "usage-all-total" }),
-        ]);
-        await shoot(`engine-hidden-usage-${tag}`, "dark");
       }
     },
   );
@@ -7036,7 +7122,7 @@ describe("the iOS app", () => {
             (await engineSent(engine.url, engine.credential, key)).map((sent) => sent.text),
           ).toEqual([first]);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
       },
     );
@@ -7147,8 +7233,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-sent-files-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7216,8 +7304,10 @@ describe("the iOS app", () => {
         await steps("engine-bot-picture-ax5", open(true));
         await shoot("engine-bot-picture-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7295,8 +7385,10 @@ describe("the iOS app", () => {
           await shoot(`engine-picture-reopened-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7376,7 +7468,7 @@ describe("the iOS app", () => {
           "Otto looks after the garden.",
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7511,8 +7603,10 @@ describe("the iOS app", () => {
         const [line] = composer.get("composer-field")!;
         expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7692,7 +7786,7 @@ describe("the iOS app", () => {
       try {
         await engineCommand(url, credential, "bot.update", { botId: made.id, label });
       } finally {
-        await link.restore();
+        await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
         waitFor({ text: lit(label) }, 120_000),
@@ -7788,8 +7882,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-made-asked", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7838,7 +7934,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-learned-skill-undone", "light");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7949,8 +8045,10 @@ describe("the iOS app", () => {
           await shoot("engine-skill-chip", "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8115,9 +8213,11 @@ describe("the iOS app", () => {
           notSee({ id: "setup-code-problem" }),
         ]);
       } finally {
-        rmSync(work, { recursive: true, force: true });
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => rmSync(work, { recursive: true, force: true }),
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8337,23 +8437,38 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-routines-${tag}`, "dark");
           launch({ engine: true });
+          const spareCard = { text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." };
           await steps(`engine-profile-usage-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             ...openSettings,
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            // Spare was never read, so no time is said of it (#2211).
-            scrollTo({ text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
+            // Spare was never read, so no time is said of it (#2211). At the largest size its plan
+            // card is over half a screen tall, so one swipe can pass the place where all of it
+            // shows: found in part, it is brought to the middle and seen there.
+            {
+              scrollUntilVisible: {
+                element: spareCard,
+                direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(spareCard),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);
           await shoot(`engine-profile-usage-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        rmSync(spare, { recursive: true, force: true });
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => rmSync(spare, { recursive: true, force: true }),
+        );
       }
     },
   );
@@ -8414,8 +8529,10 @@ describe("the iOS app", () => {
           await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8509,8 +8626,10 @@ describe("the iOS app", () => {
         textSize("accessibility-extra-extra-extra-large");
         await reread("ax5", false);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8585,8 +8704,7 @@ describe("the iOS app", () => {
         await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
         await shoot("engine-rules-duo-open");
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -8783,7 +8901,7 @@ describe("the iOS app", () => {
         ]);
         await until("the task gone from the engine", async () => (await place()).place === "gone");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8840,7 +8958,7 @@ describe("the iOS app", () => {
         expect(await place()).toMatchObject({ place: "listed", title: ENGINE_NEW_NAME });
         await shoot("engine-regenerate-name-renamed", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8940,7 +9058,7 @@ describe("the iOS app", () => {
         // The bot's own settings are as they were.
         expect(await engineBotSettings(url, credential, mallow)).toEqual(bot);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8999,7 +9117,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-menus-chip", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9062,7 +9180,7 @@ describe("the iOS app", () => {
         });
         expect(last.links).toEqual([linked]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9108,7 +9226,7 @@ describe("the iOS app", () => {
         expect(await engineBotName(url, credential, angelica)).toBe("Marjoram");
         await shoot("engine-rename-saved", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9142,8 +9260,10 @@ describe("the iOS app", () => {
         id: "thread-link-gone",
         text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
       };
-      // Its words are left out: on the engine the phone still says the gateway's.
-      const otherChip = { id: "thread-link-elsewhere", text: `${lit("Trip plan")}, .*` };
+      const otherChip = {
+        id: "thread-link-elsewhere",
+        text: lit(`Trip plan, ${THREAD_LINK_WORDS.computer}`),
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -9244,7 +9364,7 @@ describe("the iOS app", () => {
         await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9339,7 +9459,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("profile-tidy-memory", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9405,7 +9525,7 @@ describe("the iOS app", () => {
         await shoot("engine-earlier-top", "dark");
         await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9463,7 +9583,7 @@ describe("the iOS app", () => {
         // The conversation loads after the chat opens: the prompt stays where the reader left it.
         expect(Math.abs((await promptTop())! - before!)).toBeLessThanOrEqual(1);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9690,8 +9810,10 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -9767,7 +9889,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("join-words-reinstalled", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9972,7 +10094,7 @@ describe("the iOS app", () => {
                 still,
               ]);
               swipes += 1;
-              reading = readSheet(await screenText(), forgetTitle, forgetMessage);
+              reading = readSheet(await screenText(), forgetTitle, forgetMessage, reading.geometry);
             }
             if (!("geometry" in reading) || !endInView(reading.geometry)) {
               // The confirm as it was, then only its numbers.
@@ -10013,8 +10135,10 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -10275,7 +10399,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("home-large", "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
@@ -10337,6 +10461,58 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3783: iPhone Home says what answering each request changes, and a question answered elsewhere goes quiet until it is opened",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
+      await until("the approval", async () =>
+        (await engineRequests(url, credential, approval)).find((row) => row.status === "open"),
+      );
+      launch({ fresh: true, engine: true });
+      await steps("needs-you-changes", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        waitFor({
+          id: `need-change-${approval}`,
+          text: lit(`Allowing runs ${ENGINE_TO_APPROVE}.`),
+        }),
+        waitFor({ id: `need-change-${question}`, text: "Your answer lets Pip go on\\." }),
+        see({ id: "home-needs-count", text: "2 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you");
+      // Skipped on the engine, as another device would answer it: the row stays, quiet.
+      await engineSkipQuestions(url, credential, question);
+      await steps("needs-you-settled", [
+        waitFor({ id: `settled-${question}`, text: ".*No longer waiting.*" }, 90_000),
+        notSee({ id: `need-change-${question}` }),
+        see({ id: "home-needs-count", text: "1 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you-settled");
+      await steps("needs-you-open", [
+        tap({ id: `settled-${question}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        navBack("Home"),
+        waitFor({ id: `need-${approval}` }),
+        notSee({ id: `settled-${question}` }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
     { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
@@ -10352,11 +10528,15 @@ describe("the iOS app", () => {
         "Question check",
       );
       onTestFinished(() => engineSkipQuestions(url, credential, key));
+      // Send refocuses the composer. Drag down in the transcript to put the keyboard away.
+      const dismissQuestionKeyboard: Step = {
+        swipe: { ...dismissKeyboard.swipe, direction: "DOWN" },
+      };
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
         // The folded Duo's right edge is outside the transcript.
-        dismissKeyboard,
+        dismissQuestionKeyboard,
         still,
         scrollTo({ id: "question-title" }, "UP"),
         still,
@@ -10737,11 +10917,11 @@ describe("the iOS app", () => {
             await duoPosture("wide");
             await shoot("engine-chat-ax5-open-wide-keyboard");
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -10900,6 +11080,194 @@ describe("the iOS app", () => {
           answer,
         })),
       ).toEqual([{ status: "answered", answer: { optionId: "plan-5" } }]);
+    },
+  );
+
+  it(
+    "#3824: on the engine: on iPhone and the folded Duo, a five-choice question draws each choice the engine sent, read whole by dragging with the keyboard closed and open and at the largest text size, and a typed answer stays through unfolding",
+    // Each read is a few drags, a Maestro flow each, at up to a minute and a half a flow.
+    { tags: ["engine"], timeout: 90 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CHOOSER);
+      const key = await engineTask(url, credential, wren!, "Plan the garden's week", "Choices");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      launch({ fresh: true, engine: true });
+      await steps("choices-3824-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }),
+        waitFor({ id: "question-card" }, 180_000),
+      ]);
+      // What the phone was sent: the engine's record of the open question.
+      const [asked] = await engineRequests(url, credential, key);
+      const sent = asked!.options.map(({ label }, index) => `${"ABCDE"[index]}, ${label}`);
+      expect(sent).toHaveLength(5);
+      /** What shows of the chat: below the header's fade and above the answer bar or composer. */
+      const shown = (at: LayoutMap) => {
+        const transcript = at.get("transcript")?.[0];
+        const header = at.get("chat-header-overlay")?.[0];
+        const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
+        if (!transcript || !below) throw new Error("No chat to drag");
+        const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
+        return {
+          x: Math.round((transcript.x1 + transcript.x2) / 2),
+          top,
+          bottom: below.y1,
+        };
+      };
+      /**
+       * A drag of half of what shows, started in what shows: with the keyboard up on the
+       * folded Duo that is a strip above the composer, not the middle of the screen.
+       */
+      const drag = (name: string, at: LayoutMap, toward: "above" | "below") => {
+        const { x, top, bottom } = shown(at);
+        const middle = (top + bottom) / 2;
+        const half = ((bottom - top) / 4) * (toward === "below" ? 1 : -1);
+        return steps(name, [
+          {
+            swipe: {
+              start: `${x}, ${Math.round(middle + half)}`,
+              end: `${x}, ${Math.round(middle - half)}`,
+              duration: 600,
+            },
+          },
+          still,
+        ]);
+      };
+      /**
+       * Drags from the card's title and Dismiss down to its Own answer, as a person reads it,
+       * and gives each choice's words once every part of its row has shown; a row taller than
+       * what shows is read in parts.
+       */
+      const read = async (name: string) => {
+        for (let up = 0; ; up++) {
+          const at = await layout();
+          const title = at.get("question-title")?.[0];
+          const dismiss = at.get("question-dismiss")?.[0];
+          if (title && dismiss && title.y1 >= shown(at).top - 1) break;
+          if (up === 16) throw new Error(`${name}: the question's title out of reach`);
+          await drag(`${name}-up-${up}`, at, "above");
+        }
+        const seen = new Map<string, { text: string; height: number; from: number; to: number }>();
+        for (let down = 0; ; down++) {
+          const at = await layout();
+          const { top, bottom } = shown(at);
+          for (const letter of "ABCDE") {
+            const row = at.get(`question-option-${letter}`)?.[0];
+            const from = Math.max(row?.y1 ?? 0, top);
+            const to = Math.min(row?.y2 ?? 0, bottom);
+            if (!row || to <= from) continue;
+            const was = seen.get(letter);
+            seen.set(letter, {
+              text: row.text,
+              height: row.y2 - row.y1,
+              from: Math.min(was?.from ?? Infinity, from - row.y1),
+              to: Math.max(was?.to ?? -Infinity, to - row.y1),
+            });
+          }
+          const own = at.get("question-own")?.[0];
+          if (own && own.y1 >= top - 1 && own.y2 <= bottom + 1) break;
+          if (down === 30) throw new Error(`${name}: Own answer out of reach`);
+          await drag(`${name}-down-${down}`, at, "below");
+        }
+        return [..."ABCDE"].map((letter) => {
+          const row = seen.get(letter);
+          return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
+        });
+      };
+
+      await steps("choices-3824-closed", [dismissKeyboard, still]);
+      await shoot("choices-3824-closed");
+      expect(await read("choices-3824-closed")).toEqual(sent);
+
+      // Back at the chat's end, where it opens, before the keyboard comes.
+      for (let down = 0; ; down++) {
+        const at = await layout();
+        const line = at.get("running")?.[0];
+        if (line && line.y2 <= shown(at).bottom + 1 && !at.has("jump-to-latest")) break;
+        if (down === 8) throw new Error("The chat's end out of reach");
+        await drag(`choices-3824-end-${down}`, at, "below");
+      }
+
+      // Answering in your own words keeps the card, and its choices a drag away.
+      const draft = { id: "composer-field", text: "Only the roses" };
+      const bar = { id: "answer-bar", text: lit("Answering Wren") };
+      await steps("choices-3824-type", [typeInto("composer-field", "Only the roses"), see(bar)]);
+      // The keyboard risen at the chat's end shows the question and its first choice, not only
+      // the card's foot.
+      await waitForLayout("the question and choice A above the answer bar", (at) => {
+        const { top, bottom } = shown(at);
+        const title = at.get("question-title")?.[0];
+        const first = at.get("question-option-A")?.[0];
+        return title && first && title.y1 >= top - 1 && first.y1 < bottom ? true : null;
+      });
+      await shoot("choices-3824-keyboard");
+      expect(await read("choices-3824-keyboard")).toEqual(sent);
+      await steps("choices-3824-draft", [see(draft)]);
+
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("choices-3824-largest", [still]);
+        await shoot("choices-3824-largest");
+        // The answer bar, composer and keyboard leave a strip of the chat, and a drag from it down
+        // into the keyboard puts the keyboard away, as for a person.
+        const strip = await waitForLayout("a strip of the chat above the answer bar", (at) => {
+          const { x, top, bottom } = shown(at);
+          const composer = at.get("composer")?.[0];
+          return composer && bottom - top >= TOUCH.taskRow ? { x, top, bottom, composer } : null;
+        });
+        await steps("choices-3824-largest-keyboard-away", [
+          {
+            swipe: {
+              start: `${strip.x}, ${Math.round((strip.top + strip.bottom) / 2)}`,
+              end: `${strip.x}, ${strip.composer.y2 + 120}`,
+              duration: 800,
+            },
+          },
+          waitGone({ id: "answer-bar" }),
+          still,
+        ]);
+        expect(await read("choices-3824-largest")).toEqual(sent);
+        await steps("choices-3824-largest-draft", [see(draft)]);
+      } finally {
+        await reset(() => textSize("large"));
+      }
+
+      // Unfolded and folded again while answering, the draft and every choice stay.
+      if (canUnfold) {
+        await steps("choices-3824-refocus", [tap({ id: "composer-field" }), see(bar), still]);
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await waitForDuoLabels({ id: "composer-field" }, { id: "question-dismiss" });
+            await shoot(`choices-3824-${posture}`);
+          }
+        } finally {
+          await reset(() => duoPosture("folded"));
+        }
+        await steps("choices-3824-folded", [see(draft), still]);
+        expect(await read("choices-3824-folded")).toEqual(sent);
+      }
+
+      await steps("choices-3824-send", [
+        tap({ id: "composer-field" }),
+        waitFor(bar),
+        still,
+        tap({ id: "send" }),
+        waitFor({ id: "turn-user", text: said("Only the roses") }, 60_000),
+        notSee({ id: "question-card" }),
+      ]);
+      expect(
+        (await engineRequests(url, credential, key)).map(({ status, answer }) => ({
+          status,
+          answer,
+        })),
+      ).toEqual([{ status: "answered", answer: { text: "Only the roses" } }]);
     },
   );
 
@@ -11115,7 +11483,7 @@ describe("the iOS app", () => {
             await waitForDuoLabels(label);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       launch({ fresh: true, engine: true });
@@ -11306,6 +11674,53 @@ describe("the iOS app", () => {
       ]);
       expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
       await shoot("forgot-row-put-back", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #3736: on iPhone, a memory a bot corrected leaves a receipt with what it was and is and who gets it, and Undo puts the old one back",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CORRECTOR);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      await engineFile(url, credential, wren!, "MEMORY.md", `- ${ENGINE_WAS}\n`);
+      const key = await engineTask(url, credential, wren!, "It's at five now, not noon.", "Club");
+      const receipt = { id: "memory-receipt" };
+      const line = { id: "memory-receipt-line" };
+      const undo = { id: "memory-receipt-undo" };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("memory-receipt", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_CORRECTED) }, 120_000),
+        scrollTo(receipt, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see("Wren updated what it remembers."),
+        // Then who saved it, where the engine records that.
+        see({ text: `Before: ${lit(ENGINE_WAS)}(, .+ saved this today\\.)?` }),
+        see({ text: `Now: ${lit(ENGINE_NOW)}` }),
+        see({ ...line, text: "Only Wren gets this, from its next run." }),
+        see(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_NOW]);
+      await shootPostures("memory-receipt");
+      await steps("memory-receipt-undone", [
+        tap(undo),
+        waitFor({ ...line, text: lit("Undone. It's back to what it was.") }, 30_000),
+        notSee(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_WAS]);
+      await shoot("memory-receipt-undone", "dark");
     },
   );
 
@@ -12287,7 +12702,7 @@ describe("the iOS app", () => {
         ]);
         await expectOrder(`task-${older}`, `task-${newer}`);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );

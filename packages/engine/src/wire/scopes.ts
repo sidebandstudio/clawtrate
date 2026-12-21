@@ -74,6 +74,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file": "read",
   // A bot's memory items in every scope, the person's profile among them, with who saved each.
   "bot.memory": "read",
+  // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
+  "bot.memory.change": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
@@ -99,6 +101,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.runs": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
+  // Why a bot may not answer, from the record and the last look at each program: Get help.
+  "help.check": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
@@ -148,6 +152,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.item": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
+  // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
+  "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
   // A skill of the bot's own made, or archived, from its settings.

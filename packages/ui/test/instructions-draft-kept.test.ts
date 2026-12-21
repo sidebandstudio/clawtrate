@@ -19,8 +19,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const read = (name: InstructionRead["name"], text: string): InstructionRead => ({
   name,
   missing: false,
@@ -98,7 +96,6 @@ async function open() {
         file: "AGENTS.md",
         onBack: () => {},
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
       }),

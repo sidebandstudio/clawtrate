@@ -35,7 +35,7 @@ Never point a check or a development run at your own agent programs, their homes
 All of these must pass before work is handed over:
 
 ```bash
-pnpm lint        # ESLint and Prettier
+pnpm lint        # oxlint and oxfmt
 pnpm typecheck
 pnpm test        # unit tests
 pnpm e2e:engine  # end-to-end tests: the app on an engine of its own, with the scripted agent
@@ -58,6 +58,8 @@ CI packages macOS builds with an ad hoc signature and Windows builds without a s
 ## Pull requests
 
 One issue, one pull request. Start the body with `Closes #123`, or `Part of #123` when the issue needs more than one pull request. Smaller pull requests merge sooner. Every pull request gets a `size:` label, from XS to XXL, so you can see how big yours is.
+
+Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. You can leave your branch alone when `main` moves. If GitHub reports a conflict, resolve it on your branch before trying again.
 
 `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. Write the title for someone reading the history a year from now, who sees nothing else.
 

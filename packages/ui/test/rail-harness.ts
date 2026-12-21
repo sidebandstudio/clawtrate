@@ -24,8 +24,6 @@ export const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 export const storage = new Map<string, string>();
 
 /** A window, a document and storage for this file's tests, taken away after them. */
@@ -100,7 +98,7 @@ export function bridgeFor(me: Peer): ClawtrateBridge {
       await invoke(command);
     },
     invoke: invoke as ClawtrateBridge["invoke"],
-    info: { kind: "desktop", version: "0.0.0-test", devGateway: null },
+    info: { kind: "desktop", version: "0.0.0-test" },
   } as unknown as ClawtrateBridge;
 }
 

@@ -31,7 +31,7 @@ import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
@@ -176,7 +176,7 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
+ * cut off keeps its text. A failure's is captioned "Couldn't finish", as its card says; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   const botName = useMessageEnv()?.botName;
@@ -257,7 +257,7 @@ function WholeReply({ id, children }: { id: string; children: ReactNode }) {
 export function IncompleteCaption() {
   return (
     <div className="msg-caption" data-testid="incomplete">
-      <span>Incomplete</span>
+      <span>Couldn't finish</span>
     </div>
   );
 }
@@ -762,10 +762,8 @@ function RunEndingCard({
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin =
-    connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
-  const canAsk =
-    connection?.status === "connected" && !connection.fullPairing && !bridge.info?.readOnly;
+  const canAdmin = connection?.status === "connected" && connection.canAdmin;
+  const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
     !computerUseResult || computerUseResult === "unconfirmed"
@@ -1126,12 +1124,12 @@ function RunEndingCard({
               {showDetails && (
                 <button
                   type="button"
-                  className="button"
-                  data-size="sm"
+                  className="unfold"
                   aria-expanded={rawOpen}
                   onClick={() => showRaw(!rawOpen)}
                 >
                   {details ? "Details" : "Raw"}
+                  <ChevronIcon className="unfold-chevron" />
                 </button>
               )}
             </span>

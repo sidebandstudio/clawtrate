@@ -240,6 +240,131 @@ describe("check-ins", () => {
     expect(sent(e.record, missed)).toHaveLength(0);
   });
 
+  function firstMiss(path: string, name = "Morning") {
+    const e = engine(path);
+    const timeZone = "America/New_York";
+    const id = create(e, { kind: "cron", expression: "30 7 * * *", timeZone }, { name });
+    e.clock.set(Date.UTC(2026, 11, 7, 13, 30));
+    e.scheduler.tick();
+    const [row] = messagesOf(e.record, id);
+    return { e, id, row: row! };
+  }
+
+  it("#3612: a reader that only knows line_json still reads a saved miss as plain text", () => {
+    const path = recordPath();
+    const { e, id, row } = firstMiss(path);
+    expect(e.command("checkin.remove", { checkInId: id }).receipt.error).toBeNull();
+    expect(e.command("checkin.purge", { checkInId: id }).events[0]?.kind).toBe("checkin.purged");
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    expect(db.prepare("SELECT line_json, text FROM messages WHERE id = ?").get(row.id)).toEqual({
+      line_json: null,
+      text: row.text,
+    });
+    const { taskId, text } = row;
+    expect(e.record.givenMessage(taskId, row.id)).toMatchObject({ role: "system", text });
+    const sent = e.command("message.send", { taskId, text: "Try again" });
+    expect(sent.receipt.error).toBeNull();
+    const before = sent.events.find((event) => event.kind === "message.sent")?.payload.messageId;
+    expect(read(e.record, "task.history", { taskId, before })).toMatchObject({
+      value: {
+        messages: [
+          {
+            line: null,
+            text,
+            missedRun: { name: "Morning", wallAt: Date.UTC(2026, 11, 7, 7, 30) },
+          },
+        ],
+      },
+    });
+  });
+
+  it("#3612: a missed routine's preview keeps its entire literal name, date and zone", () => {
+    const name = "A_B  " + "x".repeat(75);
+    const { e, row, id } = firstMiss(recordPath(), name);
+    expect(e.record.shell().tasks.find((task) => task.id === row.taskId)?.missedRun).toEqual({
+      ...row.missedRun,
+      routineId: id,
+    });
+    expect(e.record.shell().tasks.find((task) => task.id === row.taskId)?.preview).toBe(
+      `The routine "${name}" was missed at 2026-12-07 07:30 (America/New_York).`,
+    );
+  });
+
+  it("#3612: a reply cannot quote the fallback text of a missed routine", () => {
+    const { e, row } = firstMiss(recordPath());
+    const result = e.command("message.send", {
+      taskId: row.taskId,
+      text: "Try again",
+      replyTo: row.id,
+    });
+    expect(result.receipt.error).toBe("That message is not in this task.");
+    expect(result.events).toHaveLength(0);
+  });
+
+  it("#3612: consecutive misses keep the first due time and name, and an older line replays as text", () => {
+    const e = engine();
+    const timeZone = "America/New_York";
+    const id = create(e, { kind: "cron", expression: "30 7 * * *", timeZone });
+    const dueAt = Date.UTC(2026, 11, 7, 12, 30);
+    e.clock.set(dueAt + HOUR);
+    e.scheduler.tick();
+    expect(
+      e.command("checkin.update", { checkInId: id, name: "Renamed" }).receipt.error,
+    ).toBeNull();
+    expect(checkIn(e.record, id)?.name).toBe("Renamed");
+    e.clock.set(dueAt + 25 * HOUR);
+    e.scheduler.tick();
+    expect(runs(e.record, id)).toHaveLength(2);
+    const text = 'The routine "Morning" was missed at 2026-12-07 07:30 (America/New_York).';
+    const missedRun = {
+      kind: "routine-missed",
+      name: "Morning",
+      dueAt,
+      timeZone,
+      wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    };
+    const events = e.record.eventsAfter(0).filter((event) => event.kind === "message.sent");
+    expect(events.map(({ payload }) => payload)).toMatchObject([
+      { checkInId: id, text, missedRun },
+    ]);
+    expect(events[0]!.payload.line).toBeUndefined();
+    expect(messagesOf(e.record, id)).toMatchObject([
+      { role: "system", line: null, text, missedRun },
+    ]);
+
+    // Replay the original task and message as written before the extra fields.
+    const old = testRecord(recordPath(), {
+      deciders: {
+        replay: () => ({
+          events: e.record
+            .eventsAfter(0)
+            .filter(({ kind }) => kind === "task.created" || kind === "message.sent")
+            .map(({ kind, taskId, payload }) => {
+              const { missedRun: _, ...original } = payload;
+              return { kind, taskId: taskId!, payload: original };
+            }),
+          effects: [],
+        }),
+      },
+    });
+    old.commit({ id: "older", kind: "replay", at: T0, payload: {} });
+    const [line] = messagesOf(old, id);
+    expect(line).toMatchObject({ role: "system", line: null, text });
+    expect(line).not.toHaveProperty("missedRun");
+    const reply = old.commit({
+      id: "reply",
+      kind: "message.send",
+      at: T0 + 1,
+      payload: { taskId: line!.taskId, replyTo: line!.id, text: "Try again" },
+    });
+    expect(reply.receipt.error).toBeNull();
+    expect(old.snapshot(line!.taskId).messages.at(-1)?.replyTo).toMatchObject({
+      messageId: line!.id,
+      text,
+    });
+  });
+
   it("many missed every runs fire once", () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
@@ -620,6 +745,27 @@ describe("check-ins", () => {
     e.clock.set(T0 + 2 * HOUR);
     expect(e.scheduler.tick()).toBe(1);
     expect(e.record.snapshot(taskId).task).toMatchObject({ title: "Morning", unread: true });
+  });
+
+  it("F-033: a search finds a check-in's message as the check-in's, not a person's", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    e.command("message.send", { taskId: checkIn(e.record, id)?.taskId, text: "Plan the week." });
+    const found = read(e.record, "messages.search", { text: "plan the" }) as {
+      value: { hits: { excerpt: string; role: string; checkInId?: string }[] };
+    };
+    expect(
+      // Both at one instant: their order is their ids'.
+      found.value.hits
+        .map(({ excerpt, role, checkInId }) => [excerpt, role, checkInId])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual([
+      ["Plan the day.", "person", id],
+      ["Plan the week.", "person", undefined],
+    ]);
   });
 
   it("a one-task check-in whose task was deleted or archived makes a new one", async () => {

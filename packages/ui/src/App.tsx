@@ -21,7 +21,7 @@ import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
-import { screenFor, setupHolds } from "./screen.ts";
+import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
@@ -214,7 +214,7 @@ export function App({
       : view;
   const screen = state.botHomes?.length
     ? "shell"
-    : mismatch || setupHolds(info, state.setup)
+    : mismatch
       ? "connect"
       : onOther === "bots"
         ? "shell"
@@ -300,8 +300,7 @@ export function App({
     >
       <WaitPressProvider>
         <TailscaleCheckProvider connection={state.connection}>
-          {/* Get help has no checks on the engine yet: it isn't offered there. */}
-          <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
+          <HelpProvider open={openHelp}>
             <div className="app" data-connection={lost ? "lost" : undefined}>
               {drawn === "shell" && (
                 <TitleBar
@@ -361,14 +360,7 @@ export function App({
                   />
                 </ShellContexts>
               ) : (
-                <ConnectScreen
-                  connection={state.connection}
-                  discovery={state.discovery}
-                  info={info}
-                  setup={state.setup}
-                  mismatch={mismatch}
-                  inert={covered}
-                />
+                <ConnectScreen connection={state.connection} mismatch={mismatch} inert={covered} />
               )}
             </div>
           </HelpProvider>

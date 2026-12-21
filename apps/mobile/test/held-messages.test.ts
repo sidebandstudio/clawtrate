@@ -17,11 +17,18 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import {
+  act,
+  createElement,
+  useLayoutEffect,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import type { ChatMenuRow } from "../src/presentation/chat-menu.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
 import {
@@ -48,6 +55,8 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -153,8 +162,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the gateway echoes back: it is never shown, nor copied. */
 const SECRET = "held-token-7f3a9c2e";
 const EXCERPT_TOKEN = "synthetic-fixture-token-for-excerpt-tests-only";
@@ -218,7 +225,7 @@ async function opened(options: { reactions?: boolean; rows?: unknown[]; readOnly
     gateway,
     ...(options.readOnly ? { held: READ_SCOPES } : {}),
   });
-  live.clients.push(task.client);
+  onTestFinished(() => task.client.stop());
   if (options.reactions !== false) await until(() => task.transcript().reactions !== undefined);
   return task;
 }
@@ -235,20 +242,7 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.reading = null;
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-});
-/** What each test drew and opened: put away after it, also when an assertion failed. */
-const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
-afterEach(async () => {
-  for (const renderer of live.renderers.splice(0)) {
-    try {
-      await act(async () => renderer.unmount());
-    } catch {
-      // A test that unmounted it already.
-    }
-  }
-  for (const client of live.clients.splice(0)) client.stop();
-  vi.unstubAllGlobals();
+  stubAnimationFrames();
 });
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
@@ -335,11 +329,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
         each.during ? createElement(During, { during: each.during }) : null,
       ),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), { createNodeMock });
-  });
-  live.renderers.push(renderer);
+  const renderer = await mount(tree(screen), { createNodeMock });
   return {
     renderer,
     commands,
@@ -564,7 +554,7 @@ describe("a shortened parent's thread, on a gateway", () => {
       (params as { sessionKey: string }).sessionKey === OTHER.key
         ? { messages: secondRows }
         : firstTaskHistory(params);
-    client.openSession(OTHER.key);
+    await act(async () => client.openSession(OTHER.key));
     await settle(() => client.state.transcripts[OTHER.key]?.status === "ready");
     await press(one(drawn, "reply-quote"));
     await press(one(drawn, "thread-show-all"));
@@ -965,11 +955,7 @@ async function drawEngine(
         each.during ? createElement(During, { during: each.during }) : null,
       ),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), { createNodeMock });
-  });
-  live.renderers.push(renderer);
+  const renderer = await mount(tree(screen), { createNodeMock });
   return {
     renderer,
     commands,
@@ -1141,13 +1127,15 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, theirs(drawn));
     await choose("React");
     // While the sheet is open, the same person reacts with 👍 on another device.
-    await other.apply({
-      type: "setReaction",
-      key: chat.key,
-      messageId: reply,
-      emoji: "👍",
-      remove: false,
-    });
+    await act(() =>
+      other.apply({
+        type: "setReaction",
+        key: chat.key,
+        messageId: reply,
+        emoji: "👍",
+        remove: false,
+      }),
+    );
     await settle(
       () => chat.me.client.state.transcripts[chat.key]?.reactions?.[reply]?.[0]?.mine === true,
     );
@@ -1218,13 +1206,15 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const other = await another(chat);
     const drawn = await drawEngine(chat);
     expect(badges(drawn)).toEqual([]);
-    await other.apply({
-      type: "setReaction",
-      key: chat.key,
-      messageId: itemOf(chat, "user").id,
-      emoji: "👀",
-      remove: false,
-    });
+    await act(() =>
+      other.apply({
+        type: "setReaction",
+        key: chat.key,
+        messageId: itemOf(chat, "user").id,
+        emoji: "👀",
+        remove: false,
+      }),
+    );
     await settle(() => badges(drawn).length === 1);
     expect(badges(drawn)).toEqual([
       { label: "👀 1 reaction, yours among them. Remove yours", role: "button", text: "👀1" },
@@ -1238,13 +1228,15 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const other = await another(chat);
     const drawn = await drawEngine(chat);
     const mine = itemOf(chat, "user").id;
-    await other.apply({
-      type: "setReaction",
-      key: chat.key,
-      messageId: mine,
-      emoji: "👀",
-      remove: false,
-    });
+    await act(() =>
+      other.apply({
+        type: "setReaction",
+        key: chat.key,
+        messageId: mine,
+        emoji: "👀",
+        remove: false,
+      }),
+    );
     await settle(() => badges(drawn).length === 1);
     const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
     // A connection that hasn't said which it is yet: the badge stays, and writes nothing.
@@ -1564,33 +1556,39 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(all(drawn, "draft-card")).toHaveLength(1);
 
     // Another reaction on the same message, then removed: `transcript.reactions` changes twice.
-    await other.apply({
-      type: "setReaction",
-      key: chat.key,
-      messageId: replyId,
-      emoji: "👍",
-      remove: false,
-    });
+    await act(() =>
+      other.apply({
+        type: "setReaction",
+        key: chat.key,
+        messageId: replyId,
+        emoji: "👍",
+        remove: false,
+      }),
+    );
     await settle(() => badges(drawn).length === 1);
     expect(all(drawn, "draft-card")).toHaveLength(1);
-    await other.apply({
-      type: "setReaction",
-      key: chat.key,
-      messageId: replyId,
-      emoji: "👍",
-      remove: true,
-    });
+    await act(() =>
+      other.apply({
+        type: "setReaction",
+        key: chat.key,
+        messageId: replyId,
+        emoji: "👍",
+        remove: true,
+      }),
+    );
     await settle(() => badges(drawn).length === 0);
     expect(all(drawn, "draft-card")).toHaveLength(1);
 
     // A new message and reply arrive in the same chat.
-    await other.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: "One more thing",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      other.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "One more thing",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => items().length >= 4 && chat.task().status === "done");
     expect(all(drawn, "draft-card")).toHaveLength(1);
 
@@ -1613,5 +1611,37 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await press(one(drawn, "draft-bring-back"));
     await settle(() => all(drawn, "draft-discard").length === 1);
     expect(all(drawn, "draft-folded")).toHaveLength(0);
+  });
+});
+
+describe("the answer bar above the composer (#3824)", () => {
+  it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
+    const shape = {
+      width: 459,
+      height: 667,
+      hasHinge: true,
+      sizeClass: "compact" as const,
+      verticalBarEdge: "right" as const,
+      nativeBar: true,
+      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+      regions: [],
+    };
+    const title = async (folded: boolean) => {
+      const bar = createElement(ReplyBar, {
+        answer: { title: "Answering Wren" },
+        onClear: () => {},
+      });
+      const renderer = await mount(
+        folded
+          ? createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, bar)
+          : bar,
+      );
+      const words = renderer.root.find(
+        (node) => typeof node.type === "string" && node.children.includes("Answering Wren"),
+      );
+      return words.props.numberOfLines as number | undefined;
+    };
+    expect(await title(true)).toBe(1);
+    expect(await title(false)).toBeUndefined();
   });
 });

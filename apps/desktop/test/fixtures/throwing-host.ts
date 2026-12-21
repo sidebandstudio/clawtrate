@@ -2,18 +2,22 @@
 // process so a test can see that the failure does not take the host down.
 // Prints its port once listening.
 
-import { createStore, initialState, type ClawtrateClient } from "@clawtrate/core";
+import {
+  createBridgeSession,
+  createStore,
+  initialState,
+  type ClawtrateClient,
+} from "@clawtrate/core";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { HostRuntime } from "../../src/host/runtime.ts";
-import { startWebHost } from "../../src/web-host/server.ts";
+import { startWebHost, type WebHostOptions } from "../../src/web-host/server.ts";
 
 // The test makes the folder and removes it: a host it stops leaves nothing behind.
 const staticDir = process.env.STUB_STATIC_DIR!;
 writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate</title>");
 const store = createStore(initialState);
-const runtime: HostRuntime = {
+const runtime: WebHostOptions["runtime"] = {
   client: {
     store,
     get state() {
@@ -24,9 +28,10 @@ const runtime: HostRuntime = {
     withdraw: () => {
       throw new Error("injected release failure");
     },
-  } as unknown as ClawtrateClient,
-  info: { kind: "web", version: "test", devGateway: null },
+  } as unknown as WebHostOptions["runtime"]["client"],
+  info: { kind: "web", version: "test" },
   policy: {},
+  session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
 };
 const host = startWebHost({
   runtime,

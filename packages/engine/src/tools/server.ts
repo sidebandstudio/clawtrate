@@ -28,10 +28,12 @@ import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
+import type { GoogleUse } from "../connections/accounts.ts";
+import { googleTools } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
-import { forgetTool, rememberTool } from "./memory.ts";
+import { forgetTool, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
@@ -73,11 +75,14 @@ export const TOOLS: readonly Tool[] = [
   publishBrief,
   rememberTool,
   forgetTool,
+  replaceMemoryTool,
 ];
 
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
+  /** Present only while Google sign-in is configured: the tools that use a granted account. */
+  google?: GoogleUse;
   record: EngineRecord;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
@@ -113,12 +118,30 @@ interface Grant {
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
   readonly receipts:
-    | Map<string, { turnId: string; tool: string; title?: string; existed?: true }>
+    | Map<
+        string,
+        {
+          turnId: string;
+          tool: string;
+          title?: string;
+          existed?: true;
+          placed?: (itemId: string) => void;
+        }
+      >
     | undefined;
   /** Told of each call of the engine's tool its handler took with its ticket. */
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
   heard: boolean;
+}
+
+/** Tells a tool its call's work item; what it keeps by that is no part of the call's answer. */
+function tell(placed: ((itemId: string) => void) | undefined, itemId: string): void {
+  try {
+    placed?.(itemId);
+  } catch {
+    // Kept without it: found by its words while they tell it apart.
+  }
 }
 
 /** Random words the engine makes for one call, kept until taken; the oldest go past the limit. */
@@ -167,6 +190,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
   const computer =
     options.computerHost === undefined ? undefined : computerTool(options.computerHost);
+  const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
@@ -309,6 +333,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let png: string | undefined;
         let title: string | undefined;
         let existed: true | undefined;
+        let placed: ((itemId: string) => void) | undefined;
         let isError = false;
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -318,7 +343,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
           const result: ToolResult = await tool.run(input as never, call);
-          ({ text, startedTaskId, png, title, existed } =
+          ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
@@ -353,10 +378,19 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
+        // The call's work item, to a tool that keeps what it did by it: now with a ticket, else as
+        // its receipt is taken.
+        const told = isError ? undefined : placed;
+        if (claim !== undefined) tell(told, claim.itemId);
         const receipt =
           answering === undefined
             ? undefined
-            : hold(grant.receipts!, { turnId: answering, tool: tool.name, ...titled });
+            : hold(grant.receipts!, {
+                turnId: answering,
+                tool: tool.name,
+                ...titled,
+                ...(told === undefined ? {} : { placed: told }),
+              });
         return {
           content: [
             { type: "text" as const, text },
@@ -384,6 +418,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call.signal);
     for (const tool of TOOLS) register(server, tool, context, grant);
     if (computer) register(server, computer.tool, context, grant);
+    for (const tool of google) register(server, tool, context, grant);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
@@ -433,9 +468,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
         heard: () => grant.heard,
-        redeem(turnId, receipt) {
-          const call = take(grant.receipts, receipt);
-          return call?.turnId === turnId ? call : undefined;
+        redeem(turnId, receipt, itemId) {
+          const taken = take(grant.receipts, receipt);
+          if (taken?.turnId !== turnId) return undefined;
+          const { placed, ...call } = taken;
+          tell(placed, itemId);
+          return call;
         },
         // A message's card names the bot it will go to as it is called now; else the adapter's own.
         card(tool, input) {

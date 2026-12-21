@@ -3,7 +3,7 @@
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
 // its buttons (Resend and Delete, and the like) under it, aligned to the right as
 // visual-language.md, section 8 has it, and why the last press on one did nothing (`note`). Its
-// files are under its words. VoiceOver reads the
+// pictures are above its words and its other files under them (`SentFiles`). VoiceOver reads the
 // message with its state; a message that is files alone has its state read from the line, which
 // says Sent too once the gateway takes it. Its
 // ">" lines read as block quotes, as they will once sent (`SentText`).
@@ -23,8 +23,8 @@ export function Outgoing<C extends string>({
 }: {
   row: OutgoingRow<C>;
   onAction: (command: C) => void;
-  /** Its files, drawn under its words. */
-  files?: ReactNode;
+  /** Its files, drawn around its words, or alone when it has none. */
+  files?: ((words: ReactNode) => ReactNode) | null;
   /** Why the last press on one of its buttons did nothing. */
   note?: string | null;
 }) {
@@ -40,25 +40,25 @@ export function Outgoing<C extends string>({
       : adds
         ? `${row.status}. ${row.caption}`
         : row.caption;
+  const bubble = words ? (
+    <View
+      testID={row.accepted ? "outgoing-accepted" : "outgoing-waiting"}
+      accessible
+      accessibilityLabel={outgoingLabel(row)}
+      style={{
+        maxWidth: "78%",
+        backgroundColor: row.accepted ? c["bubble-user"] : c["bg-bubble"],
+        borderRadius: S["radius-lg"],
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+      }}
+    >
+      <SentText text={row.text} color={row.accepted ? "bubble-user-text" : "text"} selectable />
+    </View>
+  ) : null;
   return (
     <View testID="outgoing" style={{ alignItems: "flex-end", gap: S["space-1"] }}>
-      {words && (
-        <View
-          testID={row.accepted ? "outgoing-accepted" : "outgoing-waiting"}
-          accessible
-          accessibilityLabel={outgoingLabel(row)}
-          style={{
-            maxWidth: "78%",
-            backgroundColor: row.accepted ? c["bubble-user"] : c["bg-bubble"],
-            borderRadius: S["radius-lg"],
-            paddingVertical: 9,
-            paddingHorizontal: 14,
-          }}
-        >
-          <SentText text={row.text} color={row.accepted ? "bubble-user-text" : "text"} selectable />
-        </View>
-      )}
-      {files}
+      {files ? files(bubble) : bubble}
       {caption && (
         <Txt
           testID="outgoing-caption"

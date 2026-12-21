@@ -11,8 +11,6 @@ import type { WindowShape } from "../src/presentation/panes.ts";
 
 vi.mock("react-native", () => ({}));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const duo: WindowShape = {
   width: 466,
   height: 678,

@@ -17,6 +17,7 @@ import {
   type RoutineWrite,
 } from "@clawtrate/core";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -33,7 +34,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
 import { CloseIcon, RepeatIcon } from "../icons.tsx";
-import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
+import { RailNoticeLine, useActionRunner, type RailNotice } from "../RailActions.tsx";
 import {
   draftOf,
   newDraft,
@@ -43,12 +44,16 @@ import {
   zoneOf,
   type Draft,
 } from "../routines/draft.ts";
+import { useKeyedRead } from "../routines/read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
+import { itemIdentity } from "../hold-place.ts";
+import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
+export const FollowingContext = createContext<(() => boolean) | null>(null);
 const DAY = 86_400_000;
 const WEEKDAYS = [1, 2, 3, 4, 5];
 /** The days as the card shows them, Monday first; 0 is Sunday. */
@@ -73,7 +78,9 @@ type OpenCard = { creating: true } | Editor | null;
 
 type CreateAnswer =
   | { made: Routine; change: string | null; back?: BriefRoutineEdit }
-  | { error: string; close?: boolean; retry?: boolean }
+  // `under`: what is said under the line once the card is gone, unless the record shows it on as
+  // the press `asked`, on the routine `id` its write addressed when it named one.
+  | { error: string; under?: string; asked?: Choice; id?: string; close?: boolean; retry?: boolean }
   | { listed: true; retry?: boolean };
 
 type Creation = {
@@ -159,20 +166,6 @@ function choiceOf(routine: Routine, now: number): Choice | null {
   };
 }
 
-/** "today", "tomorrow", else "Tuesday, Nov 17", of `ms` in `tz`. */
-function dayWords(ms: number, now: number, tz: string): string {
-  const key = (at: number) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(at);
-  if (key(ms) === key(now)) return "today";
-  if (key(ms) === key(now + DAY)) return "tomorrow";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "long",
-    month: "short",
-    day: "numeric",
-  }).format(ms);
-}
-
 /** "today", "yesterday", else the weekday's name ("Saturday"), of a past `ms` in `tz`. */
 function pastDayWords(ms: number, now: number, tz: string): string {
   const key = (at: number) =>
@@ -238,6 +231,29 @@ function writeNote(word: string, result: RoutineWrite): string | null {
   }
 }
 
+/**
+ * What a Turn on that wasn't saved says under the line, in the app's own words: never the engine's,
+ * since Edit and Routines are right there. Said only while the record doesn't show it on.
+ */
+function turnOnNote(result: RoutineWrite): string | null {
+  if (result.status === "refused") return "Couldn't turn it on.";
+  if (result.status === "unknown") return "Couldn't confirm it's on.";
+  return writeNote("turn it on", result);
+}
+
+/** Said under the line when the routine is on, but not with what the card chose: named. */
+const NOT_SAVED = {
+  schedule: "It's on, but the new schedule wasn't saved.",
+  phone: "It's on, but the phone notification wasn't saved.",
+  both: "It's on, but the new schedule and phone notification weren't saved.",
+};
+
+/**
+ * What a press that turns a routine on asked for: its bot, the card's choice when it made one, and
+ * the routine it addressed when it named one. Another routine on here is not that one.
+ */
+type Asked = { botId: string; choice?: Choice | undefined; id?: string | undefined };
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The input a Turn on writes: this brief's choice, its reads all the engine records. */
@@ -280,7 +296,30 @@ function changesFrom(routine: Routine, choice: Choice, now: number): BriefRoutin
   };
 }
 
-/** Resolve a single press independently of the message the person pressed it under. */
+/**
+ * What a Turn on's reads and answers showed of this chat's routine: a read names its bot and where
+ * it started among what was remembered (`mark`).
+ */
+type Seen = (routines: Routine[], omitted?: number, read?: { botId: string; from: number }) => void;
+
+/**
+ * After a complete read of a bot's routines with nothing for this chat, what is still known of it:
+ * nothing, when what was known is that bot's and was remembered before the read started. A partial
+ * read, another bot's read and anything remembered since the read started leave it as it is.
+ */
+export function afterAbsence<T extends { botId: string | null; at: number }>(
+  known: T | null,
+  read: { botId: string; from: number; omitted: number },
+): T | null {
+  if (!known || read.omitted > 0 || known.botId !== read.botId || known.at > read.from)
+    return known;
+  return null;
+}
+
+/**
+ * Resolve a single press independently of the message the person pressed it under. `seen` hears of
+ * each routine list a read gives and each routine an answer proves, as the chat may not list them.
+ */
 async function createBrief(
   env: CardEnv,
   entry: Creation,
@@ -289,12 +328,18 @@ async function createBrief(
   choice: Choice,
   input: NewBriefRoutine,
   name: string,
+  seen: Seen,
+  mark: () => number,
 ): Promise<CreateAnswer> {
   // The desktop host can reattach to the same engine on another port.
   // Keep the command id, but take the stamp from this press.
   const stamp = gatewayStamp(env.connection);
-  const read = async () =>
-    (await env.invoke({ type: "readBotRoutines", botId: choice.botId })).routines;
+  const read = async () => {
+    const from = mark();
+    const answer = await env.invoke({ type: "readBotRoutines", botId: choice.botId });
+    seen(answer.routines, answer.omitted, { botId: choice.botId, from });
+    return answer.routines;
+  };
   const refresh = () => env.invoke({ type: "refreshRoutines" });
   const receipt = (commandId: string) =>
     env.invoke({ type: "readRoutineCreate", commandId, stamp }).catch(() => null);
@@ -304,10 +349,7 @@ async function createBrief(
       ? { listed: true, retry }
       : {
           retry,
-          error: writeNote("turn it on", {
-            status: "refused",
-            error: "That chat already has a brief routine.",
-          })!,
+          error: "Couldn't turn it on. That chat already has a brief routine.",
           close: true,
         };
   };
@@ -315,6 +357,7 @@ async function createBrief(
   // A receipt or replay proves the original create. Only a further press can
   // apply new choices, and only while that exact change is still current.
   const settle = async (made: Routine, readOnly = false): Promise<CreateAnswer> => {
+    seen([made]);
     if (made.botId !== choice.botId) {
       await refresh();
       return { listed: true, retry: true };
@@ -355,7 +398,17 @@ async function createBrief(
     } catch (error) {
       result = { status: "unknown", error: errorText(error) };
     }
-    if (result.status !== "saved") return { error: writeNote("turn it on", result)!, retry: true };
+    if (result.status !== "saved")
+      return {
+        error: writeNote("turn it on", result)!,
+        under: turnOnNote(result)!,
+        asked: choice,
+        id: made.id,
+        retry: true,
+        // The original create can be drawn here now. Its line takes the card's place, so the
+        // error goes where it stays in view, even when only the phone choice was to change.
+        ...(briefHere(made, brief, env.taskKey) ? { close: true } : {}),
+      };
     await refresh();
     return { made: result.routine, change: result.change ?? null, back };
   };
@@ -368,7 +421,9 @@ async function createBrief(
       const made = before.find((each) => each.id === id);
       if (made) return settle(made);
     } else {
-      const existing = goesThere(before, input);
+      // A brief routine here, even one the chat's list leaves out, is the chat's already.
+      const existing =
+        goesThere(before, input) ?? before.find((each) => briefHere(each, brief, env.taskKey));
       if (existing) return occupied(existing);
     }
   }
@@ -413,7 +468,12 @@ async function createBrief(
     (unknown && after?.find((each) => briefHere(each, brief, env.taskKey)));
   if (existing) return occupied(existing, keep);
   if (unknown && after) await refresh();
-  return { error: writeNote("turn it on", result)!, retry: keep };
+  return {
+    error: writeNote("turn it on", result)!,
+    under: turnOnNote(result)!,
+    asked: choice,
+    retry: keep,
+  };
 }
 
 /**
@@ -456,17 +516,17 @@ function rowOf(element: HTMLElement, scroller: HTMLElement): HTMLElement | null 
  * view, when the person sends a message, or when the chat follows a new message to its end, never
  * on a message the chat doesn't follow.
  */
-function useKeptRoom(items: { length: number; lastRole: string | null }) {
+function useKeptRoom({ items, outbox }: CardEnv["transcript"]) {
+  const following = useContext(FollowingContext);
+  const marker = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null);
   // The mark holding the chat's old end, while the room is kept: drawn in the transcript itself,
   // since a message's section clips what reaches past it.
   const [hold, setHold] = useState<{ scroller: HTMLElement; top: number } | null>(null);
-  const kept = useRef<{ stop: () => void } | null>(null);
+  const kept = useRef<{ stop: () => void; align: () => void } | null>(null);
   // Set while a card closes: its height, and the rows under it to raise once it is drawn.
   const rising = useRef<{ from: number; rows: HTMLElement[] } | null>(null);
   const rises = useRef<Animation[]>([]);
-  // Whether the chat was at its end when last seen: a new message there is one it follows.
-  const atEnd = useRef(false);
   const release = useCallback(() => {
     kept.current?.stop();
     kept.current = null;
@@ -486,7 +546,7 @@ function useKeptRoom(items: { length: number; lastRole: string | null }) {
         if (drawnRow(next)) rows.push(next);
       return rows;
     };
-    let top = scroller.scrollHeight - 1;
+    const top = scroller.scrollHeight - 1;
     setHold({ scroller, top });
     rising.current = { from: at.height, rows: rowsNow() };
     const view = () => scroller.getBoundingClientRect();
@@ -495,17 +555,15 @@ function useKeptRoom(items: { length: number; lastRole: string | null }) {
     const boxTop = () => element.getBoundingClientRect().top - view().top + scroller.scrollTop;
     const below = top - boxTop();
     const width = scroller.clientWidth;
-    const resized = new ResizeObserver(() => {
+    const align = () => {
       if (scroller.clientWidth !== width) return release();
-      const next = Math.round(boxTop() + below);
-      if (next >= top) return;
-      top = next;
-      setHold({ scroller, top });
-    });
+      // Move the mark with the brief before the conversation restores its reading position.
+      if (marker.current) marker.current.style.top = `${Math.round(boxTop() + below)}px`;
+    };
+    const resized = new ResizeObserver(align);
     if (scroller.firstElementChild) resized.observe(scroller.firstElementChild);
     resized.observe(scroller);
     const check = () => {
-      atEnd.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 1;
       // A rise still under way on a row still on the page is let finish first.
       const running = rises.current.filter(
         (each) =>
@@ -527,10 +585,10 @@ function useKeptRoom(items: { length: number; lastRole: string | null }) {
       const above = rows.length === 0 && element.getBoundingClientRect().bottom <= view().top;
       if (filled >= view().bottom || above) release();
     };
-    atEnd.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 1;
     const frame = requestAnimationFrame(check);
     scroller.addEventListener("scroll", check, { passive: true });
     kept.current = {
+      align,
       stop: () => {
         cancelAnimationFrame(frame);
         scroller.removeEventListener("scroll", check);
@@ -555,17 +613,39 @@ function useKeptRoom(items: { length: number; lastRole: string | null }) {
   });
   // A message the person sends, or one the chat follows to its end, takes the room's place: before
   // it is drawn, so no frame shows the room under it.
-  const seen = useRef(items.length);
+  const last = items.at(-1);
+  const tail = last?.messageId ?? itemIdentity(last?.id);
+  const seen = useRef({ tail, outbox });
   useLayoutEffect(() => {
-    if (items.length <= seen.current) {
-      seen.current = items.length;
-      return;
+    const previous = seen.current;
+    seen.current = { tail, outbox };
+    if (!kept.current) return;
+    // A queued send can reach the outbox well before it appears in history.
+    if (
+      outbox !== previous.outbox &&
+      outbox.some(
+        (row) =>
+          row.status !== "not-sent" &&
+          !previous.outbox.some((was) => was.id === row.id && was.status !== "not-sent"),
+      )
+    )
+      return release();
+    // Earlier pages can renumber rows. Look after the old tail, even when the
+    // window is full. A routine or another bot also writes a user row.
+    if (tail !== previous.tail) {
+      const at = items.findLastIndex(
+        (item) => (item.messageId ?? itemIdentity(item.id)) === previous.tail,
+      );
+      if (
+        at >= 0 &&
+        (following?.() || items.slice(at + 1).some((item) => item.role === "user" && !item.sender))
+      )
+        return release();
     }
-    seen.current = items.length;
-    if (items.lastRole === "user" || atEnd.current) release();
-  }, [items.length, items.lastRole, release]);
+    kept.current.align();
+  }, [items, tail, outbox, following, release]);
   useEffect(() => () => kept.current?.stop(), []);
-  return [box, keep, hold] as const;
+  return [box, keep, hold, marker] as const;
 }
 
 /** The card, filled from this brief, for the brief's own bot. */
@@ -578,6 +658,7 @@ function RepeatCard({
   ownChat,
   now,
   busy,
+  checking,
   held,
   note,
   onClose,
@@ -595,6 +676,8 @@ function RepeatCard({
   ownChat: boolean;
   now: number;
   busy: boolean;
+  /** The routine Edit opened on is being checked by id: Save and Turn off wait for it. */
+  checking: boolean;
   held: boolean;
   note: string | null;
   onClose: () => void;
@@ -764,9 +847,11 @@ function RepeatCard({
         <p className="rrepeat-first" role={note ? "alert" : undefined} data-testid="repeat-first">
           {note ? (
             <span className="rrepeat-note">{note}</span>
-          ) : first === null ? null : first === undefined ? (
+          ) : first === undefined ? (
             "Choose at least one day."
-          ) : (
+          ) : checking ? (
+            "Checking this brief…"
+          ) : first === null ? null : (
             <>
               {editing ? "Next brief " : "First brief "}
               <b>
@@ -836,6 +921,19 @@ export function RepeatBrief({
   return <RepeatHere env={env} brief={brief} bot={bot} sentAt={sentAt} />;
 }
 
+// A new brief replaces the row that made the routine. Keep only an id to look
+// up across openings of the same chat. It proves neither a schedule nor a write.
+const RECENT_CHATS = 256;
+const recentIds = new WeakMap<ClawtrateBridge, Map<string, string>>();
+
+function rememberId(bridge: ClawtrateBridge, chat: string, id: string) {
+  const ids = recentIds.get(bridge) ?? new Map<string, string>();
+  recentIds.set(bridge, ids);
+  ids.delete(chat);
+  ids.set(chat, id);
+  if (ids.size > RECENT_CHATS) ids.delete(ids.keys().next().value!);
+}
+
 function RepeatHere({
   env,
   brief,
@@ -855,30 +953,137 @@ function RepeatHere({
   const runner = useActionRunner(() => {});
   const offer = useRef<HTMLButtonElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<DOMRect | null>(null);
+  const [press, setPress] = useState<"down" | "released" | null>(null);
   // Each opening has its own identity. A late answer belongs to the opening that asked.
   const shown = useRef(open);
   const bridge = useBridge();
-  const items = env.transcript.items;
-  const [box, keepRoom, hold] = useKeptRoom({
-    length: items.length,
-    lastRole: items.at(-1)?.role ?? null,
-  });
+  const [box, keepRoom, hold, marker] = useKeptRoom(env.transcript);
   const setOpen = (next: OpenCard) => {
     shown.current = next;
     setOpenState(next);
   };
 
   const now = useHourClock();
-  const { routines } = state.routines;
+  const { routines, omitted, revision, status } = state.routines;
+  const stamp = () => gatewayStamp(env.connection);
+  // A read or write can name a routine past the shared list's end. Keep just this
+  // chat's routine, and check it by id when a newer partial list can't account for it.
+  // `botId` is whose routines it was read among, and `at` its place in the order remembered.
+  const [known, setKnown] = useState<{
+    routine: Routine | null;
+    stamp: GatewayStamp;
+    revision: number;
+    omitted: number;
+    listed: boolean;
+    botId: string | null;
+    at: number;
+  } | null>(null);
+  const remembered = useRef(0);
+  const current = known && sameStamp(known.stamp, stamp()) ? known : null;
+  const missing = current?.revision === revision ? current.omitted : 0;
+  // The id is only a hint: kept for this engine and chat across a reattach on another port, and
+  // read again there with the new stamp. Another engine keeps its own.
+  const recentKey = JSON.stringify([env.connection.gatewayId, env.taskKey]);
+  const remember = (
+    routine: Routine | null,
+    missed?: number,
+    botId: string | null = routine?.botId ?? null,
+  ) => {
+    // A write can finish after the chat closed, or before a separate read
+    // confirms its schedule. Save the id even if this row never draws it.
+    if (routine && env.connection.gatewayId !== null && briefHere(routine, brief, env.taskKey))
+      rememberId(bridge, recentKey, routine.id);
+    const at = ++remembered.current;
+    setKnown((previous) => ({
+      routine,
+      stamp: stamp(),
+      revision,
+      listed: false,
+      botId,
+      at,
+      omitted:
+        missed ??
+        (previous?.revision === revision && sameStamp(previous.stamp, stamp())
+          ? previous.omitted
+          : 0),
+    }));
+  };
+  /** What a Turn on's reads and answers showed of this chat's routine. */
+  const seen: Seen = (found, missed, read) => {
+    const match = found.find((each) => briefHere(each, brief, env.taskKey));
+    if (match || missed) remember(match ?? null, missed, match?.botId ?? read?.botId ?? null);
+    // A complete read with nothing here: what that bot's earlier reads showed no longer stands.
+    else if (read) setKnown((previous) => afterAbsence(previous, { ...read, omitted: 0 }));
+  };
+  const mark = () => remembered.current;
+  const complete = status === "loaded" && omitted === 0 && missing === 0;
   // On or paused, a brief routine here is the chat's: it is shown, and no other is offered.
   const here = routines.filter((each) => briefHere(each, brief, env.taskKey));
-  const routine = here.find((each) => each.enabled) ?? here[0] ?? null;
+  const listedHere = here.find((each) => each.enabled) ?? here[0];
+  // A create refreshes the list before its receipt returns. Its id can
+  // arrive after that new revision has already omitted the routine.
+  const saved =
+    current?.routine && briefHere(current.routine, brief, env.taskKey) ? current.routine : null;
+  const extra =
+    !listedHere &&
+    saved &&
+    current?.revision === revision &&
+    (!complete || !current.listed) &&
+    !routines.some((each) => each.id === saved.id)
+      ? saved
+      : null;
+  const hint = saved?.id ?? recentIds.get(bridge)?.get(recentKey) ?? brief.routineId;
+  const checkId =
+    status === "loaded" &&
+    !listedHere &&
+    !complete &&
+    hint &&
+    !extra &&
+    !routines.some((each) => each.id === hint)
+      ? hint
+      : null;
+  const [checked] = useKeyedRead(
+    checkId && env.connected
+      ? JSON.stringify([stamp(), env.taskKey, checkId, revision, env.connection.hello])
+      : null,
+    () => env.invoke({ type: "readRoutine", id: checkId!, stamp: stamp() }),
+  );
+  // A failed list keeps the previous revision and its rows. Neither a row
+  // nor its absence establishes anything until the next successful read.
+  const unverified = status !== "loaded" || (checkId !== null && checked.status !== "ready");
+  const found = checked.status === "ready" ? checked.value : extra;
+  const routine = unverified
+    ? null
+    : (listedHere ?? (found && briefHere(found, brief, env.taskKey) ? found : null));
+  useLayoutEffect(() => {
+    if (env.connection.gatewayId === null) return;
+    if (routine) rememberId(bridge, recentKey, routine.id);
+    else if (!unverified) recentIds.get(bridge)?.delete(recentKey);
+  }, [bridge, recentKey, env.connection.gatewayId, routine, unverified]);
+  useLayoutEffect(() => {
+    if (!known) return;
+    if (!current || (current.routine && !routine && !unverified)) setKnown(null);
+    else if (
+      routine &&
+      (routine !== current.routine ||
+        (listedHere && (!current.listed || current.revision !== revision)))
+    )
+      setKnown({
+        ...current,
+        routine,
+        botId: routine.botId,
+        revision,
+        omitted: missing,
+        listed: current.listed || !!listedHere,
+      });
+  }, [known, current, routine, listedHere, revision, missing, unverified]);
+
   const admin = env.connection.canAdmin;
   const away = !env.connected;
   // Only an engine whose brief routines name their chat and honour the phone is offered the card.
   const offered = env.connection.briefRoutines === true;
   const owner = (routine && env.bots.find((each) => each.id === routine.botId)) ?? bot;
-  const stamp = () => gatewayStamp(env.connection);
   const canGuard = offered && env.connection.routineGuards === true && !!routine?.change;
   const chatKey = JSON.stringify([env.connection.gatewayId, env.taskKey]);
   const [, notify] = useReducer((revision: number) => revision + 1, 0);
@@ -894,16 +1099,23 @@ function RepeatHere({
   useLayoutEffect(() => {
     // The receipt can arrive on a new connection to the same engine.
     listedOn.current = state.routines.listedOn;
+    if (status !== "loaded" && runner.notice?.tone === "info") return runner.dismiss();
     const last = undoing.current;
     if (!last || !runner.notice?.action?.undo) return;
     if (!sameStamp(last.stamp, stamp()) || env.connection.routineGuards !== true)
       return runner.dismiss();
-    const current = routines.find((each) => each.id === last.id);
-    if (current?.change === last.change) {
+    if (checkId === last.id && checked.status !== "ready") {
+      if (checked.status === "error") runner.dismiss();
+      return;
+    }
+    const confirmed =
+      routines.find((each) => each.id === last.id) ??
+      (!complete && routine?.id === last.id ? routine : null);
+    if (confirmed?.change === last.change) {
       last.listed = true;
       return;
     }
-    if (last.listed) return runner.dismiss();
+    if (last.listed || checkId === last.id) return runner.dismiss();
     // The answer can overtake its list, even after another list changed during the press.
     // Until this write appears, check the routine itself once per list before retiring Undo.
     if (last.checkedRevision === state.routines.revision) return;
@@ -934,10 +1146,20 @@ function RepeatHere({
   // A Turn on under way closes it itself, with its notice in the same frame.
   const editor = open && "routine" in open ? open : null;
   const creating = open !== null && "creating" in open;
+  // The routine Edit opened on, left out by a newer partial list, is being checked by id: the draft
+  // stays, and nothing is written until the check finds it. Gone, unread or unguarded, Edit closes.
+  const checking =
+    editor !== null &&
+    offered &&
+    env.connection.routineGuards === true &&
+    sameStamp(editor.stamp, stamp()) &&
+    checkId === editor.routine.id &&
+    checked.status === "loading";
   useLayoutEffect(() => {
     if (creating && routine && !busy) close();
     if (
       editor &&
+      !checking &&
       (!canGuard || editor.routine.id !== routine?.id || !sameStamp(editor.stamp, stamp()))
     )
       close();
@@ -947,6 +1169,54 @@ function RepeatHere({
     undoing.current = null;
     runner.tell({ tone, text });
   };
+
+  // A shown state wins over a stale error: a line that shows the brief on as the press asked
+  // already says what is set, so a Turn on's error isn't said under it, and goes once the record
+  // shows it so. On without the schedule or phone the press chose, it names only what is missing.
+  const turnOnError = useRef<{ notice: RailNotice; said: string; asked: Asked } | null>(null);
+  const lacking = (said: string, { botId, choice, id }: Asked): string | null => {
+    if (
+      routine === null ||
+      !routine.enabled ||
+      !repeats(routine) ||
+      routine.botId !== botId ||
+      (id !== undefined && routine.id !== id)
+    )
+      return said;
+    if (!choice) return null;
+    const schedule = changesFrom(routine, choice, now).schedule !== undefined;
+    const phone = (routine.deliver?.phone ?? false) !== choice.phone;
+    return schedule && phone
+      ? NOT_SAVED.both
+      : schedule
+        ? NOT_SAVED.schedule
+        : phone
+          ? NOT_SAVED.phone
+          : null;
+  };
+  // A write's answer can come to a press made in an earlier drawing: it reads the record as it is.
+  const lackingNow = useRef(lacking);
+  useLayoutEffect(() => {
+    lackingNow.current = lacking;
+  });
+  const failedTurnOn = (said: string, asked: Asked) => {
+    const text = lackingNow.current(said, asked);
+    if (text === null) return false;
+    undoing.current = null;
+    turnOnError.current = { notice: { tone: "danger", text }, said, asked };
+    runner.tell(turnOnError.current.notice);
+    return true;
+  };
+  useLayoutEffect(() => {
+    const last = turnOnError.current;
+    if (!last || runner.notice === null || runner.notice !== last.notice) return;
+    const text = lacking(last.said, last.asked);
+    if (text === null) runner.dismiss();
+    else if (text !== last.notice.text) {
+      last.notice = { tone: "danger", text };
+      runner.tell(last.notice);
+    }
+  });
 
   /** Only offer to undo a change this engine can still identify and guard. */
   const savedNotice = (
@@ -992,8 +1262,10 @@ function RepeatHere({
         listedOn: listedOn.current,
         stamp: stamp(),
       });
-      if (result.status === "removed")
+      if (result.status === "removed") {
+        setKnown(null);
         return requestAnimationFrame(() => offer.current?.focus({ preventScroll: true }));
+      }
       reason =
         result.status === "not-sent"
           ? notSentNote(result.reason)
@@ -1015,12 +1287,14 @@ function RepeatHere({
     } catch (error) {
       result = { status: "unknown", error: errorText(error) };
     }
+    if (result.status === "saved") remember(result.routine);
     const why = writeNote("undo", result);
     if (why) tell("danger", why);
   };
 
   /** On: the card gives way, and the notice says when, and where when it isn't this chat. */
   const turnedOn = ({ made, change, back }: Extract<CreateAnswer, { made: Routine }>) => {
+    remember(made);
     // A receipt proves who made it. Only the routine as it stands can say it still repeats.
     if (!repeats(made))
       return tell("danger", writeNote("turn it on", { status: "conflict", current: made })!);
@@ -1074,14 +1348,19 @@ function RepeatHere({
         if (mine && !answer.close) say(answer.error);
         else {
           if (mine) close();
-          tell("danger", answer.error);
+          if (answer.under === undefined) tell("danger", answer.error);
+          else if (!failedTurnOn(answer.under, { botId, choice: answer.asked, id: answer.id }))
+            continue;
           break;
         }
       }
     }
   });
 
-  const turnOn = async (choice: Choice) => {
+  const turnOn = async (pressed: Choice) => {
+    // The device's zone as the press found it: the write, and what the record is held to after,
+    // both use this one, so a zone that moves meanwhile never reads as a schedule not saved.
+    const choice = pressed.tz === "auto" ? { ...pressed, tz: viewerZone() } : pressed;
     const chat = chatCreates(bridge, chatKey);
     const pending = chat.bots.get(choice.botId);
     setWaiting(open);
@@ -1101,7 +1380,7 @@ function RepeatHere({
       const name = env.bots.find((each) => each.id === choice.botId)?.name ?? bot.name;
       const task = choice.botId === bot.id && ownChat ? env.taskKey : null;
       const input = newRoutine(choice, name, task, Date.now());
-      entry.running = createBrief(env, entry, owns, brief, choice, input, name)
+      entry.running = createBrief(env, entry, owns, brief, choice, input, name, seen, mark)
         .catch((error): CreateAnswer => ({
           error: `Couldn't turn it on: ${errorText(error)}`,
           retry: true,
@@ -1155,6 +1434,7 @@ function RepeatHere({
       }),
     );
     if (!saved) return;
+    remember(saved.routine);
     close();
     savedNotice(
       saved.routine,
@@ -1211,17 +1491,22 @@ function RepeatHere({
     } finally {
       if (undo === undefined) letGo();
     }
-    if (
+    if (result.status === "saved") remember(result.routine);
+    const why =
       undo !== undefined &&
       (result.status === "deleted" ||
         (result.status === "refused" && result.error === "That routine does not exist."))
-    )
-      return tell("danger", `Couldn't undo: ${CHANGED_SINCE}`);
-    const why = writeNote(
-      undo !== undefined ? "undo" : enabled ? "turn it on" : "turn it off",
-      result,
-    );
-    if (why) return undo !== undefined ? tell("danger", why) : say(why);
+        ? `Couldn't undo: ${CHANGED_SINCE}`
+        : writeNote(undo !== undefined ? "undo" : enabled ? "turn it on" : "turn it off", result);
+    // Turn on pressed on the paused line, or Undo of Turn off: what didn't happen is said under the
+    // line, only while the record doesn't show it on.
+    if (why && enabled)
+      return void failedTurnOn(undo === undefined ? turnOnNote(result)! : why, {
+        botId: target.botId,
+        id: target.id,
+      });
+    if (why && undo !== undefined) return tell("danger", why);
+    if (why) return say(why);
     if (undo !== undefined || result.status !== "saved") return;
     close();
     const text = enabled ? ROUTINE_SAID.resumed(target.name) : ROUTINE_SAID.paused(target.name);
@@ -1247,11 +1532,12 @@ function RepeatHere({
     setWaiting(false);
   };
 
+  const zone = usualZone(routines, bot.id, complete);
   const start: Choice = {
     botId: bot.id,
     days: WEEKDAYS,
-    time: wallTime(sentAt ?? now, usualZone(routines, bot.id) ?? viewerZone()),
-    tz: usualZone(routines, bot.id) ?? "auto",
+    time: wallTime(sentAt ?? now, zone ?? viewerZone()),
+    tz: zone ?? "auto",
     phone: true,
   };
   const tz = routine?.schedule.tz ?? viewerZone();
@@ -1274,6 +1560,14 @@ function RepeatHere({
   const editing = editor && choiceOf(editor.routine, now);
   // Still drawn as the record lists a routine here, so the guard above measures it as it goes.
   const card = offered && (creating || editing !== null);
+  // Keep the captured button mounted through pointer up. A click made
+  // during a refresh opens the card only once the chat still needs one.
+  useLayoutEffect(() => {
+    if (press !== "released") return;
+    if (unverified && status !== "error" && checked.status !== "error" && !away) return;
+    setPress(null);
+    if (admin && offered && !away && !unverified && !routine) setOpen({ creating: true });
+  });
 
   return (
     <div className="rrepeat" data-testid="repeat" ref={box} tabIndex={-1}>
@@ -1302,7 +1596,8 @@ function RepeatHere({
           routines={routines}
           ownChat={ownChat}
           now={now}
-          busy={busy}
+          busy={busy || checking}
+          checking={checking}
           held={editor !== null && editor === waiting}
           note={note}
           onClose={close}
@@ -1310,7 +1605,7 @@ function RepeatHere({
           onSave={(choice) => editor && void save(editor, choice)}
           onTurnOff={() => editor && void setEnabled(editor.routine, false, editor.stamp)}
         />
-      ) : routine?.enabled ? (
+      ) : routine?.enabled && press !== "down" ? (
         repeats(routine) && (
           <div className="rrepeat-on" data-testid="repeat-on">
             <RepeatIcon className="rrepeat-on-icon" />
@@ -1328,7 +1623,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : routine ? (
+      ) : routine && press !== "down" ? (
         repeats(routine) && (
           <div className="rrepeat-offer" data-testid="repeat-paused">
             <p>{pausedLine(owner.name)}</p>
@@ -1346,7 +1641,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered ? (
+      ) : admin && offered && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12
@@ -1358,7 +1653,34 @@ function RepeatHere({
             type="button"
             className="button"
             disabled={away}
-            onClick={() => setOpen({ creating: true })}
+            onPointerDown={(event) => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              // The end can move as a run finishes. Keep a stationary press
+              // on its button, but let a drag outside cancel the click.
+              setPress("down");
+              pressed.current = event.currentTarget.getBoundingClientRect();
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const rect = pressed.current;
+              if (!rect || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              if (
+                event.clientX < rect.left ||
+                event.clientX > rect.right ||
+                event.clientY < rect.top ||
+                event.clientY > rect.bottom
+              )
+                event.currentTarget.releasePointerCapture(event.pointerId);
+            }}
+            onLostPointerCapture={() => {
+              pressed.current = null;
+              // Capture ends before click. Clean up a cancelled press after
+              // the browser has had a chance to deliver that click.
+              requestAnimationFrame(() => {
+                if (!pressed.current) setPress((state) => (state === "down" ? null : state));
+              });
+            }}
+            onClick={() => setPress("released")}
           >
             <RepeatIcon />
             Repeat this brief
@@ -1370,7 +1692,7 @@ function RepeatHere({
       )}
       {hold &&
         createPortal(
-          <span className="rrepeat-room" style={{ top: hold.top }} aria-hidden />,
+          <span ref={marker} className="rrepeat-room" style={{ top: hold.top }} aria-hidden />,
           hold.scroller,
         )}
     </div>

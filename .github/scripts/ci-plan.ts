@@ -1,8 +1,8 @@
 // Which of ci.yml's jobs a run needs, and whether the run as a whole passed.
 //
 //   node .github/scripts/ci-plan.ts            in ci.yml's changes job: the plan, to $GITHUB_OUTPUT
-//   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch and edits as
-//                                              a pull request to `base`, origin/main unless named
+//   pnpm ci:plan [base] [--committed]         this branch against the base (origin/main by default)
+//                                              with local edits unless --committed is set
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
@@ -10,8 +10,10 @@
 // not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
-import { appendFileSync, existsSync } from "node:fs";
-import { changes, diffNames, visualRecords } from "./changed-files.ts";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -331,6 +333,8 @@ const NO_BROWSER_PATHS = [
   "vitest.older-clients.config.ts",
   // The browser suites import fixtures from these folders, never test entries.
   PACKAGE_TEST,
+  // The engine client's test peers run only under Vitest.
+  "packages/engine-client/test/**/*.ts",
 ];
 
 /**
@@ -422,6 +426,17 @@ export interface Run {
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
 }
 
+const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
+const BROWSER_RECORD = /^visual\/baselines\/(?:linux|darwin)\/[a-z0-9][a-z0-9._-]*\.aria\.yml$/;
+
+// A single changed spec can run by itself. Renames, deletions, shared inputs
+// and runs on main keep the full suite. Only simple paths reach job outputs.
+export function browserSpec({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
+  if ((event !== "pull_request" && event !== "merge_group") || files?.length !== 1) return "";
+  const file = files[0]!;
+  return BROWSER_SOURCE.test(file) && file.endsWith(".spec.ts") && exists(file) ? file : "";
+}
+
 // A PR can leave out a light scene with a dark twin only if the recorded
 // pair was updated together. An unchanged light record can otherwise go stale.
 export function visualLight({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
@@ -439,9 +454,60 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
 
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
+// Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
+export const PHONE_TEST_PROJECTS = new Set([
+  "apps/mobile/tsconfig.node.json",
+  "apps/mobile/tsconfig.render.json",
+]);
+const phoneInput = (file: string) =>
+  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
+  PHONE_TEST_PROJECTS.has(file) ||
+  file === "test/ios-jobs.test.ts";
+const clientSource = (file: string) =>
+  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
+  /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
+const clientInput = (file: string) =>
+  clientSource(file) ||
+  phoneInput(file) ||
+  /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
+  /^visual\/baselines\/.+\.aria\.yml$/.test(file);
+
 // Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
-export function unitJobs({ event, files }: Run) {
+export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
+  const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  // Shared helpers and records need the full browser suite. The unit tests
+  // that can read them are the same ones that read a single spec.
+  if (
+    files.every((file) => (BROWSER_SOURCE.test(file) || BROWSER_RECORD.test(file)) && exists(file))
+  )
+    return {
+      shards: [1],
+      paths: [
+        "test/**/*.test.ts",
+        "apps/desktop/test/no-home-paths.test.ts",
+        "tools/dev-gateway/test/e2e-record.test.ts",
+      ],
+    };
+
+  if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
+    return {
+      shards: [1, 2, 3, 4, 5],
+      paths: [
+        "test/**/*.test.ts",
+        "apps/*/test/**/*.test.ts",
+        "packages/ui/test/**/*.test.ts",
+        "packages/engine-client/test/**/*.test.ts",
+        "packages/core/test/gateway-stamp.test.ts",
+        "packages/engine/test/google.test.ts",
+        "packages/engine/test/google-tools.test.ts",
+        "packages/engine/test/restart-review.test.ts",
+        "tools/dev-gateway/test/e2e-record.test.ts",
+        "tools/credits/test/**/*.test.ts",
+        "tools/brand/test/**/*.test.ts",
+      ],
+    };
 
   const paths = new Set<string>();
   let phone = false;
@@ -449,8 +515,7 @@ export function unitJobs({ event, files }: Run) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!/^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file))
-      return FULL_UNITS;
+    if (!phoneInput(file)) return FULL_UNITS;
     phone = true;
   }
 
@@ -463,6 +528,10 @@ export function unitJobs({ event, files }: Run) {
   for (const path of [
     "apps/mobile/test/**/*.test.ts",
     "test/**/*.test.ts",
+    // These launch Playwright to inspect the desktop fixture and its scenes.
+    // The import checks in ci-plan.test.ts also cover the files they load.
+    "!test/visual-light.test.ts",
+    "!test/visual-pictures.test.ts",
     "apps/desktop/test/auth-status-callers.test.ts",
     "apps/desktop/test/device-pair-list-callers.test.ts",
     "packages/ui/test/appearance-paint.test.ts",
@@ -601,10 +670,12 @@ function changed(read: () => string[]): string[] | null {
   }
 }
 
-function print(run: Run, records?: ReadonlySet<string>) {
+function print(run: Run, inventory?: ReadonlySet<string>) {
   const decided = plan(run);
   const { files } = run;
-  const units = unitJobs(run);
+  const exists = inventory && ((path: string) => inventory.has(path));
+  const spec = browserSpec(run, exists);
+  const units = unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
@@ -614,13 +685,56 @@ function print(run: Run, records?: ReadonlySet<string>) {
   if (decided.plan.test)
     console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
   const site = siteOnly(files);
-  const light = site ? "" : visualLight(run, records && ((path) => records.has(path)));
-  if (site) console.log("Visual checks: website only");
+  const light = site || spec ? "" : visualLight(run, exists);
+  if (spec) console.log(`Browser checks: ${spec} only`);
+  else if (site) console.log("Visual checks: website only");
   else if (decided.plan.visual)
     console.log(
       light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
     );
-  return { decided, units, site, light };
+  return { decided, units, site, spec, light };
+}
+
+/** Read the spec and record paths from Git, even in the planner's sparse checkout. */
+function committedPlan(run: Run) {
+  const inventory =
+    run.files?.some((file) => file.startsWith("visual/baselines/")) ||
+    (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
+      ? changed(() => browserFiles(process.cwd()))
+      : [];
+  return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
+}
+
+// These workflows decide for themselves. Only the local preview reads their
+// path filters. The required check runs without installed dependencies.
+export const PR_WORKFLOWS = {
+  "ios.yml": "iOS Simulator",
+  "first-run.yml": "Packaged first run",
+  "engine-proofs.yml": "Engine proofs",
+  "engine-real-update.yml": "Engine real update",
+};
+
+function workflowMatch(name: string, files: string[] | null, committed: boolean): string {
+  if (!files) return "unknown";
+  try {
+    const path = `.github/workflows/${name}`;
+    const text = committed
+      ? execFileSync("git", ["show", `HEAD:${path}`], { encoding: "utf8", stdio: "pipe" })
+      : readFileSync(path, "utf8");
+    const require = createRequire(new URL("../../apps/desktop/package.json", import.meta.url));
+    const paths: unknown = require("js-yaml").load(text)?.on?.pull_request?.paths;
+    if (!Array.isArray(paths) || !paths.length) return "unknown";
+    // The last matching pattern wins, including a positive rule after an exclusion.
+    const rules = paths.reverse().map((pattern) => {
+      if (typeof pattern !== "string" || !/^!?[a-zA-Z0-9_./*-]+$/.test(pattern))
+        throw new Error("Unsupported path filter");
+      return { matches: globMatcher(pattern.replace(/^!/, "")), include: !pattern.startsWith("!") };
+    });
+    const first = files.find((file) => rules.find((rule) => rule.matches(file))?.include);
+    return first ? `matches   ${first}` : "no match";
+  } catch {
+    return "unknown";
+  }
 }
 
 function main(args: string[]): void {
@@ -632,11 +746,22 @@ function main(args: string[]): void {
     return;
   }
   if (env.GITHUB_ACTIONS !== "true") {
+    const refs = args.filter((arg) => arg !== "--committed");
+    if (refs.length > 1 || refs[0]?.startsWith("-"))
+      throw new Error("Usage: pnpm ci:plan [base] [--committed]");
+    const base = refs[0] ?? "origin/main";
+    const committed = args.includes("--committed");
     const files = changed(() => {
-      const { files, deleted } = changes(process.cwd(), args[0] ?? "origin/main");
+      if (committed) return branchDiff(process.cwd(), base).files;
+      const { files, deleted } = changes(process.cwd(), base);
       return [...files, ...deleted].sort();
     });
-    print({ event: "pull_request", files });
+    const run = { event: "pull_request", files };
+    if (committed) committedPlan(run);
+    else print(run);
+    console.log("Separate pull request workflows (path filters for main)");
+    for (const [name, label] of Object.entries(PR_WORKFLOWS))
+      console.log(`${label.padEnd(20)} ${workflowMatch(name, files, committed)}`);
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
@@ -650,24 +775,18 @@ function main(args: string[]): void {
         : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
-  const records = files?.some((file) => file.startsWith("visual/baselines/"))
-    ? changed(() => visualRecords(process.cwd()))
-    : [];
-  const { decided, units, site, light } = print(
-    {
-      event,
-      files: records === null ? null : files,
-      inputs: {
-        keychain: env.KEYCHAIN_ONLY === "true",
-        macos: env.MACOS_INPUT === "true",
-        visual: env.VISUAL_INPUT !== "false",
-      },
+  const { decided, units, site, spec, light } = committedPlan({
+    event,
+    files,
+    inputs: {
+      keychain: env.KEYCHAIN_ONLY === "true",
+      macos: env.MACOS_INPUT === "true",
+      visual: env.VISUAL_INPUT !== "false",
     },
-    new Set(records),
-  );
+  });
   appendFileSync(
     env.GITHUB_OUTPUT!,
-    `site-only=${site}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
   );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  browserSpec,
   E2E_ENGINE_TEST_PATHS,
   ENGINE_PACKAGE_PATHS,
   globMatcher,
@@ -17,8 +18,10 @@ import {
   NO_VISUAL_PATHS,
   OLDER_CLIENT_PATHS,
   plan,
+  PR_WORKFLOWS,
   siteOnly,
   SWITCHES,
+  TESTED_DOCS,
   unitJobs,
   verdict,
   visualLight,
@@ -27,6 +30,7 @@ import {
   type Run,
 } from "../.github/scripts/ci-plan.ts";
 import { testProjects } from "../tools/typecheck.ts";
+import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -155,6 +159,33 @@ describe("the plan", () => {
     });
   });
 
+  it("#2761: only a single existing browser spec can narrow its suite on a pull request", () => {
+    const file = "visual/credits.visual.spec.ts";
+    const engine = "e2e-engine/tasks.spec.ts";
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const path of [file, engine]) {
+        const run = { event, files: [path] };
+        expect(browserSpec(run, () => true)).toBe(path);
+        expect(browserSpec(run, () => false)).toBe("");
+        expect(unitJobs(run, () => true).shards).toEqual([1]);
+        expect(unitJobs(run, () => false).shards).toHaveLength(8);
+      }
+      for (const files of [
+        null,
+        [],
+        [file, engine],
+        [file, "visual/fixture.ts"],
+        [file, "visual/old.spec.ts"],
+        ["test/example.spec.ts"],
+        ["visual/../other.spec.ts"],
+        ["visual/a\nkey=value.spec.ts"],
+      ])
+        expect(browserSpec({ event, files }, () => true)).toBe("");
+    }
+    for (const event of ["push", "workflow_dispatch", "schedule"])
+      expect(browserSpec({ event, files: [file] }, () => true)).toBe("");
+  });
+
   it("#2761: a website change runs its browser checks without starting the app suite", () => {
     for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
       expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
@@ -167,11 +198,6 @@ describe("the plan", () => {
     expect(siteOnly(undefined)).toBe(false);
     expect(siteOnly([])).toBe(false);
     expect(workflow.jobs["visual-linux"]).toMatchObject({
-      strategy: {
-        matrix: {
-          shard: expect.stringContaining("needs.changes.outputs.site-only == 'true' && '[1]'"),
-        },
-      },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm visual --reporter=list,github",
@@ -276,6 +302,29 @@ describe("the plan", () => {
     expect(pr([...tests, source])).toEqual(pr([source]));
   });
 
+  it("#2761: the engine client's test helpers stay in unit checks and its source keeps both browser suites", () => {
+    const helper = "packages/engine-client/test/engine.ts";
+    const test = "packages/ui/test/search-palette-engine-mounted.test.ts";
+    const source = "packages/engine-client/src/client.ts";
+    const client = unitJobs({ event: "pull_request", files: [test] });
+    for (const event of ["pull_request", "merge_group"]) {
+      const run = { event, files: [helper, test] };
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      expect(unitJobs(run)).toEqual(client);
+      expect(unitJobs({ event, files: [source] })).toEqual(client);
+      expect(
+        unitJobs({
+          event,
+          files: [source, "apps/mobile/tsconfig.node.json", "test/ios-jobs.test.ts"],
+        }),
+      ).toEqual(client);
+      expect(plan({ event, files: [helper, source] }).plan).toMatchObject({
+        visual: true,
+        "e2e-engine": true,
+      });
+    }
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
@@ -341,14 +390,61 @@ describe("the plan", () => {
 });
 
 describe("what the skipped jobs run", () => {
+  const tests = repoFiles.filter(unitTestFile);
+
+  it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
+    const paths = [
+      "test/**/*.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
+    ];
+    const visual = "visual/credits.visual.spec.ts";
+    const engine = "e2e-engine/tasks.spec.ts";
+    const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const files of [
+        [visual],
+        [engine],
+        [record],
+        [visual, "visual/fixture.ts", record],
+        [engine, "e2e-engine/seed.ts"],
+        [visual, engine],
+      ]) {
+        const run = { event, files };
+        expect(unitJobs(run)).toEqual({ shards: [1], paths });
+        expect(unitJobs(run, (file) => file !== files[0]).shards).toHaveLength(8);
+        if (files.length > 1) expect(browserSpec(run, () => true)).toBe("");
+      }
+      expect(plan({ event, files: [engine, visual] }).plan).toMatchObject({
+        "e2e-engine": true,
+        visual: true,
+      });
+    }
+    const selected = paths.map(globMatcher);
+    const omitted = tests.filter((file) => !selected.some((match) => match(file)));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const imports = reached(omitted, { packages: true });
+    expect([...imports].filter((file) => file.endsWith(".spec.ts"))).toEqual([]);
+    expect(inside(["visual/**", "e2e-engine/**"], imports)).toEqual([]);
+  });
+
   it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
     const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     expect(phone.shards).toEqual([1, 2, 3]);
-    const matches = phone.paths.map(globMatcher);
-    const selected = (file: string) => matches.some((match) => match(file));
+    const matches = phone.paths.filter((path) => !path.startsWith("!")).map(globMatcher);
+    const excluded = phone.paths
+      .filter((path) => path.startsWith("!"))
+      .map((path) => path.slice(1));
+    expect(excluded).toEqual(["test/visual-light.test.ts", "test/visual-pictures.test.ts"]);
+    for (const path of excluded) expect(tests).toContain(path);
+    const selected = (file: string) =>
+      !excluded.includes(file) && matches.some((match) => match(file));
     for (const file of [
       "apps/mobile/test/new.test.ts",
       "test/parity.test.ts",
+      "test/ci-ios-gate.test.ts",
+      "test/ios-jobs.test.ts",
+      "test/ci-plan.test.ts",
       "apps/desktop/test/auth-status-callers.test.ts",
       "apps/desktop/test/device-pair-list-callers.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
@@ -356,14 +452,73 @@ describe("what the skipped jobs run", () => {
     ])
       expect(selected(file), file).toBe(true);
 
-    const tests = repoFiles.filter((file) =>
-      /^(?:(?:apps|packages|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file),
-    );
     for (const match of matches) expect(tests.some(match)).toBe(true);
     const omitted = tests.filter((file) => !selected(file));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
-    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
+  });
+
+  it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
+    const source = "apps/mobile/test/composer.test.ts";
+    const phone = unitJobs({ event: "pull_request", files: [source] });
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const file of [
+        "apps/mobile/tsconfig.node.json",
+        "apps/mobile/tsconfig.render.json",
+        "test/ios-jobs.test.ts",
+      ]) {
+        expect(repoFiles).toContain(file);
+        const run = { event, files: [source, file] };
+        expect(unitJobs(run)).toEqual(phone);
+        expect(plan(run).plan).toMatchObject({ lint: true, typecheck: true, test: true });
+      }
+    }
+  });
+
+  it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
+    const files = [
+      "packages/ui/src/Composer.tsx",
+      "packages/ui/src/styles/app.css",
+      "packages/ui/test/chat-blocks.test.ts",
+      "e2e-engine/tasks.spec.ts",
+      "visual/messages.visual.spec.ts",
+      "visual/baselines/linux/messages-thread-dark-1440.aria.yml",
+      "docs/development/releases.md",
+    ];
+    const run = { event: "pull_request" as const, files };
+    const units = unitJobs(run);
+    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    const host = "apps/desktop/src/host/google.ts";
+    expect(unitJobs({ ...run, files: [host] })).toEqual(units);
+    expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
+    expect(unitJobs({ event: "merge_group", files })).toEqual(units);
+    expect(plan(run).plan).toMatchObject({ typecheck: true, visual: true, "e2e-engine": true });
+    const matches = units.paths.map(globMatcher);
+    const selected = (file: string) => matches.some((match) => match(file));
+    for (const match of matches) expect(tests.some(match)).toBe(true);
+    // Some checks read styles, docs or the source tree from disk without an import.
+    for (const file of [
+      "apps/mobile/test/design.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "packages/ui/test/colour-literals.test.ts",
+      "packages/engine/test/google.test.ts",
+      "packages/engine/test/google-tools.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
+      "test/parity.test.ts",
+      ...TESTED_DOCS.values(),
+    ])
+      expect(selected(file), file).toBe(true);
+    const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const inputs = reached(omitted, { packages: true });
+    expect(
+      [...inputs].filter((file) =>
+        /^(?:apps\/(?:desktop|mobile)|packages\/(?:ui|engine-client)|visual|e2e-engine)\//.test(
+          file,
+        ),
+      ),
+    ).toEqual([]);
   });
 
   it("#2761: guide changes share a single job and keep their readers in a phone change", () => {
@@ -389,14 +544,38 @@ describe("what the skipped jobs run", () => {
     for (const files of [
       null,
       [phone, "packages/core/src/state.ts"],
+      [phone, "test/visual-light.test.ts"],
+      [phone, "apps/mobile/tsconfig.json"],
+      [phone, "apps/mobile/tsconfig.other.json"],
+      ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
+      ["packages/ui/src/Composer.tsx", "visual/fixture.ts"],
+      ["visual/fixture.ts", "visual/assets/moving/loop.gif"],
+      ["visual/baselines/linux/home.aria.yml", "visual/durations.json"],
+      ["visual/../outside.ts"],
+      ["e2e-engine/scripts/config.ts"],
+      ["packages/ui/tsconfig.test.json"],
+      ["packages/ui/src/app.css", "apps/desktop/package.json"],
+      ["apps/desktop/src/main/index.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/src/client.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/package.json"],
+      ["apps/desktop/test/main.test.ts", "apps/mobile/package.json"],
       ["apps/mobile/package.json"],
       ["apps/mobile/src/config.json"],
       ["apps/mobile/new.ts"],
       ["new/package.ts"],
     ])
-      expect(unitJobs({ event: "pull_request", files })).toEqual(all);
+      expect(unitJobs({ event: "pull_request", files }, () => true)).toEqual(all);
     for (const event of ["push", "schedule", "workflow_dispatch"])
-      expect(unitJobs({ event, files: [phone] })).toEqual(all);
+      for (const file of [
+        phone,
+        "packages/ui/src/Composer.tsx",
+        "packages/engine-client/test/engine.ts",
+        "packages/engine-client/src/client.ts",
+        "visual/fixture.ts",
+        "visual/baselines/linux/credits-open-dark-1440.aria.yml",
+        "e2e-engine/seed.ts",
+      ])
+        expect(unitJobs({ event, files: [file] })).toEqual(all);
   });
 
   it("#2761: every input of the released-client checks schedules the compatibility job", () => {
@@ -427,6 +606,15 @@ describe("what the skipped jobs run", () => {
   };
   const engineOrMobile = [...ENGINE_PACKAGE_PATHS, ...MOBILE_PATHS];
 
+  // An edit to a spec that another file imports would affect both files.
+  const browserWalk = {
+    packages: true,
+    onImport(from: string, to: string) {
+      if (to.endsWith(".spec.ts"))
+        throw new Error(`${from} imports ${to}. Move the shared code into a helper.`);
+    },
+  };
+
   it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS", () => {
     const visual = reached(
       [
@@ -434,7 +622,7 @@ describe("what the skipped jobs run", () => {
         "apps/desktop/src/fixture/main.tsx",
         ...tracked("visual/*.ts", "visual/**/*.ts"),
       ],
-      { packages: true },
+      browserWalk,
     );
     const listed = VISUAL_ENGINE_PATHS.map(globMatcher);
     expect(
@@ -452,7 +640,7 @@ describe("what the skipped jobs run", () => {
         "apps/desktop/src/web-host/main.ts",
         ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
       ],
-      { packages: true },
+      browserWalk,
     );
     const allowed = E2E_ENGINE_TEST_PATHS.map(globMatcher);
     expect(
@@ -512,6 +700,22 @@ describe("what the skipped jobs run", () => {
 describe("ci.yml", () => {
   const jobs = Object.keys(workflow.jobs).filter((job) => job !== "changes" && job !== "check");
 
+  it("#2761: the local preview lists every pull request workflow with a path filter", () => {
+    const filtered = tracked(".github/workflows/*.yml", ".github/workflows/*.yaml").filter(
+      (file) => {
+        const workflow = yaml.load(readFileSync(join(ROOT, file), "utf8")) as {
+          on?: { pull_request?: { paths?: string[] } };
+        };
+        return workflow.on?.pull_request?.paths;
+      },
+    );
+    expect(filtered).toEqual(
+      Object.keys(PR_WORKFLOWS)
+        .sort()
+        .map((name) => `.github/workflows/${name}`),
+    );
+  });
+
   it("switches each job but the plan and the check by the plan's output", () => {
     expect(jobs.sort()).toEqual(Object.keys(SWITCHES).sort());
     for (const job of jobs) {
@@ -519,6 +723,52 @@ describe("ci.yml", () => {
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
+  });
+
+  it("#2761: lint checks the whole tree on both a cache hit and a clean install", () => {
+    const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+    const steps = workflow.jobs.lint!.steps;
+    const lint = steps.findIndex((step) => step.run === scripts.lint);
+    expect(steps[lint]).toEqual({ run: "node tools/lint.ts" });
+    const miss = "steps.tools.outputs.cache-hit != 'true'";
+    expect(steps[lint - 1]).toEqual({
+      if: miss,
+      run: "pnpm install --filter . --frozen-lockfile --ignore-scripts",
+    });
+    expect(steps[lint - 2]).toMatchObject({ if: miss, uses: expect.stringMatching(/^pnpm\//) });
+    expect(steps[lint - 3]).toMatchObject({
+      id: "tools",
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      with: { path: "node_modules", key: expect.stringContaining("pnpm-lock.yaml") },
+    });
+    expect(steps[lint + 1]).toMatchObject({
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && " + miss,
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      with: { path: "node_modules", key: "${{ steps.tools.outputs.cache-primary-key }}" },
+    });
+  });
+
+  it("#2761: pull requests and queued changes reuse compiler work and still check every project", () => {
+    const steps = workflow.jobs.typecheck!.steps;
+    const check = steps.findIndex((step) => step.run === "pnpm typecheck");
+    expect(steps[check]).toEqual({ run: "pnpm typecheck" });
+    const path = "node_modules/.cache/tsgo";
+    const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
+    expect(steps[check - 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      if: "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
+      with: {
+        path,
+        key:
+          prefix + "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
+        "restore-keys": prefix,
+      },
+    });
+    expect(steps[check + 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+      with: { path, key: prefix + "${{ github.sha }}" },
+    });
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
@@ -529,7 +779,13 @@ describe("ci.yml", () => {
         "sparse-checkout-cone-mode": false,
       },
     });
-    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+    expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
+      env: {
+        PR_BASE: "${{ github.event.pull_request.base.sha }}",
+        MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
+        MERGE_GROUP_HEAD: "${{ github.event.merge_group.head_sha }}",
+      },
+    });
   });
 
   it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
@@ -592,14 +848,28 @@ describe("ci.yml", () => {
   });
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
-    for (const [job, command] of [
-      ["e2e-engine", "pnpm e2e:engine"],
-      ["visual-linux", "pnpm visual --reporter=list,github"],
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { "browser-spec": "${{ steps.plan.outputs.browser-spec }}" },
+    });
+    for (const [job, command, total] of [
+      ["e2e-engine", "pnpm e2e:engine", 6],
+      ["visual-linux", "pnpm visual --reporter=list,github", 16],
     ] as const) {
+      const all = Array.from({ length: total }, (_, i) => i + 1);
+      const single =
+        job === "visual-linux"
+          ? "(needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true')"
+          : "needs.changes.outputs.browser-spec";
+      expect(workflow.jobs[job]).toMatchObject({
+        strategy: {
+          matrix: { shard: `\${{ fromJSON(${single} && '[1]' || '${JSON.stringify(all)}') }}` },
+        },
+      });
       expect(workflow.jobs[job]!.steps).toContainEqual(
         expect.objectContaining({
           run: command,
           env: expect.objectContaining({
+            CLAWTRATE_PLAYWRIGHT_SPEC: "${{ needs.changes.outputs.browser-spec }}",
             CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/${{ strategy.job-total }}",
           }),
         }),

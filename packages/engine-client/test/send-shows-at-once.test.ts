@@ -493,10 +493,11 @@ describe("a message on its way", () => {
     const { sending } = await sentOnce(me, key, "Next");
     await server.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    await engine([], { port: server.port });
+    me.routeTo(await engine([]));
     me.hold.when = null;
     me.clock.advance(RETRY_FIRST_MS);
     await givenBack(sending);
+    expect(me.sockets.at(-1)!.requested).toBe(server.address);
     expect(going(me.client.state.transcripts[key])).toEqual([]);
   });
 

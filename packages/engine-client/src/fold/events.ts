@@ -257,6 +257,9 @@ export const PROJECT: Record<string, Projector> = {
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
+      ...(payload.missedRun != null && {
+        missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -425,6 +428,7 @@ export const PROJECT: Record<string, Projector> = {
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
       ...ranOn(event.payload, turn),
+      ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
     })),
   // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies

@@ -90,6 +90,8 @@ describe("the iOS job lists", () => {
       const lists = expect.stringMatching(/^on the engine: F-686:/);
       const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
       const frame = expect.stringMatching(/^on the engine: F-678:/);
+      const settingsWidth = expect.stringMatching(/^#3823:/);
+      const choices = expect.stringMatching(/^#3824: on the engine:/);
       expect(selected(duoPattern(), titles)).toEqual([
         expect.stringMatching(/^on the engine: F-622 F-693:/),
         expect.stringMatching(/^on the engine: F-622 F-665:/),
@@ -103,6 +105,8 @@ describe("the iOS job lists", () => {
         ...open,
         expect.stringMatching(/^on the engine: F-622 F-668:/),
         expect.stringMatching(/^on the engine: F-622:/),
+        settingsWidth,
+        choices,
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
       expect(selected(duoPattern(), phoneTitles)).toEqual([
@@ -114,9 +118,11 @@ describe("the iOS job lists", () => {
         sentFiles,
         frame,
         ...open,
+        settingsWidth,
+        choices,
       ]);
       const engineRuns = ENGINE_JOBS.flatMap((_, i) => selected(enginePattern(i + 1), phoneTitles));
-      expect(engineRuns).toEqual(expect.arrayContaining(open));
+      expect(engineRuns).toEqual(expect.arrayContaining([...open, settingsWidth]));
       expect(engineRuns.filter((title) => title.startsWith("on the engine: F-665:"))).toHaveLength(
         1,
       );
