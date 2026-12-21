@@ -60,7 +60,6 @@ import {
   attemptHeld,
   attemptOn,
   attemptStands,
-  createsLeftFor,
   choicesUsable,
   choiceGoneWords,
   type CreateAttempt,
@@ -162,23 +161,6 @@ function firstDraftFor(connection: ConnectionState): FirstDraft | null {
     : null;
 }
 
-/**
- * The window is on the engine `on` (#3734): a Create sent to another engine ends here
- * (`createsLeftFor`), and nothing is sent for it later. New bot's choices and words are in its
- * draft already. First setup's go into New bot's draft, where there is none, since first setup
- * doesn't open again once its bot exists.
- */
-export function leftForEngine(on: string, homeId: string | undefined): void {
-  const ended = createsLeftFor(on);
-  if (ended === null || recall<Kept>(KEPT) !== null) return;
-  const { name, account, model, effort, job = "", permissions } = ended.choices;
-  const request = recall<FirstDraft>(FIRST_KEPT)?.request ?? ended.request;
-  remember(KEPT, {
-    draft: { ...freshDraft(homeId), name, job, account, model, effort, permissions, request },
-    step: jobGiven(job) ? "account" : "look",
-  });
-}
-
 export function NewBot({
   state,
   first = false,
@@ -242,9 +224,14 @@ export function NewBot({
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // The Create from its first press until its answer is known (#3734), New bot's or first
   // setup's. One kept for the engine the dialog opens on may have made its bot while the dialog
-  // was closed: it is loaded below, with what its press chose, and tried again as it was sent,
-  // whatever New bot did on another engine since. Another engine's is never tried here.
+  // was closed: it is loaded below, with what its press chose, and tried again as it was sent.
+  // A switch to another engine ends it there (`createsLeftFor`), and nothing of it is tried again.
   const [attempt, setAttempt] = useState<CreateAttempt | null>(null);
+  // What an answer for `tried` leaves standing: `next`, only while `tried` is still the Create the
+  // dialog holds. A late answer for an older Create changes nothing.
+  const settle = (tried: CreateAttempt, next: CreateAttempt | null) => {
+    if (open.current) setAttempt((was) => (was?.id === tried.id ? next : was));
+  };
   // This opening of the dialog: whether it still stands, the connection it was opened on, the
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -737,8 +724,8 @@ export function NewBot({
   const endedBySwitch = (tried: CreateAttempt) => {
     const on = bridge.getState().connection.gatewayId;
     if (attemptStands(tried, first) && (on === null || on === tried.on)) return false;
-    attemptDone(tried.on, first);
-    if (open.current) setAttempt(null);
+    attemptDone(tried, first);
+    settle(tried, null);
     return true;
   };
   /** The bot once it is made; `opens` false leaves its conversation to the starters. */
@@ -800,13 +787,12 @@ export function NewBot({
         // Answered on its engine on a connection the dialog can't finish it on, as across a
         // reconnect: held, and sent again there under the same id, to finish as the press would.
         if (!matchesOpening(bridge.getState().connection)) {
-          const kept = attemptHeld(tried, first);
-          if (open.current) setAttempt(kept);
+          settle(tried, attemptHeld(tried, first));
           return null;
         }
         // The Create is answered: the next press is a new one, whatever the dialog shows by then.
-        attemptDone(tried.on, first);
-        if (open.current) setAttempt(null);
+        attemptDone(tried, first);
+        settle(tried, null);
       }
       if (!sameDraft(bridge.getState())) return null;
       remember(first ? FIRST_KEPT : KEPT, null);
@@ -831,7 +817,7 @@ export function NewBot({
       // setup shows it all on its one step. One a switch ended stays ended.
       if (tried && endedBySwitch(tried)) return null;
       const next = tried && attemptAfter(tried, error, first);
-      if (tried && open.current) setAttempt(next);
+      if (tried) settle(tried, next);
       if (next?.unconfirmed) {
         if (open.current && matchesOpening(bridge.getState().connection)) {
           if (!first) {

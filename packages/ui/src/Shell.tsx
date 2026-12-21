@@ -89,7 +89,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
-import { leftForEngine, NewBot } from "./bots/NewBot.tsx";
+import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
@@ -115,6 +115,7 @@ import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.t
 import {
   askBecame,
   askTaken,
+  createsLeftFor,
   heldAskFor,
   madeBotNow,
   madeBotOf,
@@ -572,12 +573,11 @@ export function Shell({
     });
   };
   // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
-  // one (#3734): nothing is tried, offered or sent for it later, and its words stay in a draft.
+  // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
+  // and nothing of first setup's goes into it.
   const engineNow = state.connection.gatewayId;
   useEffect(() => {
-    if (engineNow !== null) leftForEngine(engineNow, state.botHomeId ?? undefined);
-    // Each time the window is on another engine; the home is read as it is then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (engineNow !== null) createsLeftFor(engineNow);
   }, [engineNow]);
   // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
   // on this engine. One for a bot removed, or made again under its id, is never offered.

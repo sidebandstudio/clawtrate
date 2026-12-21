@@ -19,13 +19,24 @@
 // run at 1440 wide and at phone width, each from the Runs on step on. With
 // CLAWTRATE_FIRST_REQUEST_PICTURES set to a folder, each state is saved there too, dark and light.
 
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { AgentModel } from "../packages/agents/src/index.ts";
 import type {
   BridgeClientMessage,
   BridgeCommand,
   BridgeServerMessage,
+  BridgeSession,
 } from "../packages/core/src/index.ts";
+import { engineLink, type EngineSocket } from "../packages/engine-client/src/index.ts";
+import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import {
+  answerOtherComputerCommand,
+  isOtherComputerCommand,
+} from "../apps/desktop/src/main/other-computer-commands.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
   choiceGoneWords,
   FIRST_REQUEST_EXAMPLE,
@@ -34,6 +45,7 @@ import {
 } from "../packages/ui/src/bots/first-request.ts";
 import { REPLY, startAccountsEngine } from "./accounts-engine.ts";
 import { command } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 type AccountsEngine = Awaited<ReturnType<typeof startAccountsEngine>>;
 
@@ -1185,7 +1197,7 @@ async function holdFirstAnswer(page: Page) {
 
 /**
  * Create and ask on `one` for `name`, its answer held until the window is on `two`, then New bot
- * closed there: the Create is held for `one`. Returns the bot `one` made.
+ * closed there: the switch ended the Create. Returns the bot `one` made.
  */
 async function answeredOnTheOther(
   page: Page,
@@ -1314,43 +1326,322 @@ test("#3734: a Create answered after a switch to another engine ends there: back
   }
 });
 
-test("#3734: first setup answered after a switch to another engine ends there: back on its engine nothing is sent, and New bot holds its words and choices", async ({
+/**
+ * New bot closed after the host moved the window to another engine, once that engine's bots are
+ * listed. Until they are, the window may show the connection screen in the shell's place, and New
+ * bot goes with it: then there is nothing to close.
+ */
+async function closeAfterSwitch(dialog: Locator) {
+  if (await dialog.isVisible())
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+// First setup hands nothing to New bot: a switch while its Create waits ends that Create, and
+// New bot opens with its own draft, empty or as the person left it.
+for (const drafted of [false, true])
+  test(`#3734: first setup answered after a switch to another engine ends there: back on its engine nothing is sent, and New bot opens with its own draft${drafted ? ", as it was left" : ", empty"}`, async ({
+    page,
+  }) => {
+    const one = await startAccountsEngine({ claude: true, codex: true });
+    const two = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const answers = await holdFirstAnswer(page);
+      await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+      await one.openAsOwner(page);
+      if (drafted) {
+        // A New bot draft of the person's own, on the other engine, before first setup.
+        await one.reconnect(two.address);
+        await expect(listed(page, "Wexford")).toBeVisible();
+        const theirs = await toRunsOn(page, "Wrenna");
+        await request(page).fill(EDITED);
+        await theirs.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(theirs).toHaveCount(0);
+        // Back on the engine with no bot yet, the first run opens by itself again.
+        await one.reconnect();
+      }
+      const dialog = await toFirstSetup(page, "Sunniva");
+      await request(page).fill(ASKED);
+      await dialog.getByTestId("create").click();
+      const botId = await madeOnClaude(one, "Sunniva");
+      await expect.poll(answers.held).toBe(true);
+      await one.reconnect(two.address);
+      await expect(listed(page, "Wexford")).toBeVisible();
+      answers.release();
+      await closeAfterSwitch(dialog);
+
+      // Back on its engine, first setup is over: its bot is listed, and New bot is its own.
+      await one.reconnect();
+      await expect(listed(page, "Sunniva")).toBeVisible();
+      await expect(page.getByTestId("composer-input")).toBeEditable();
+      await page.keyboard.press("ControlOrMeta+n");
+      const name = dialog.getByRole("textbox", { name: "Name" });
+      if (drafted) {
+        await expect(dialog.getByRole("heading", { name: "Runs on" })).toBeVisible();
+        await expect(request(page)).toHaveValue(EDITED);
+        await dialog.getByRole("button", { name: "Back to the picture" }).click();
+        await expect(name).toHaveValue("Wrenna");
+      } else {
+        await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
+        await expect(name).toHaveValue("");
+        await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue("");
+        await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+        await dialog.getByRole("button", { name: "Next" }).click();
+        await expect(request(page)).toHaveValue("");
+      }
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(answers.ids.map((each) => each.name)).toEqual(["Sunniva"]);
+      await listed(page, "Sunniva").click();
+      await inItsChat(page, "Sunniva");
+      await expect(
+        page.getByTestId("transcript").getByRole("heading", { name: "Nothing here yet" }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Ask Sunniva", exact: true })).toHaveCount(0);
+      expect(one.turns).toHaveLength(0);
+      expect(two.turns).toHaveLength(0);
+      await one.close();
+      recordHolds(one, "Sunniva", botId, null);
+    } finally {
+      await two.remove();
+      await one.remove();
+    }
+  });
+
+/**
+ * The window's bridge with the answer to the first Create for each name in `held` kept back until
+ * `release(name)` gives it, or, with `failure`, says in its place that the engine didn't confirm
+ * it. `names`: the bot each Create was for; `ids`: the id each went under.
+ */
+async function holdAnswers(page: Page, held: readonly string[]) {
+  const names: string[] = [];
+  const ids: (string | undefined)[] = [];
+  const releases = new Map<string, (failure: boolean) => void>();
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
+    const server = ws.connectToServer();
+    const holding = new Map<string, string>();
+    ws.onMessage((message) => {
+      const sent = JSON.parse(String(message)) as BridgeClientMessage;
+      if (sent.command.type === "createBot") {
+        const { name, commandId } = sent.command;
+        if (held.includes(name) && !names.includes(name)) holding.set(sent.id, name);
+        names.push(name);
+        ids.push(commandId);
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const answered = JSON.parse(String(message)) as BridgeServerMessage;
+      const name = answered.type === "result" ? holding.get(answered.id) : undefined;
+      if (answered.type !== "result" || name === undefined) return ws.send(message);
+      holding.delete(answered.id);
+      const failed: BridgeServerMessage = {
+        type: "result",
+        id: answered.id,
+        ok: false,
+        error: NOT_CONFIRMED,
+      };
+      releases.set(name, (failure) => ws.send(failure ? JSON.stringify(failed) : message));
+    });
+  });
+  return {
+    names,
+    ids,
+    held: (name: string) => releases.has(name),
+    release: (name: string, failure = false) => releases.get(name)!(failure),
+  };
+}
+
+for (const failure of [false, true])
+  test(`#3734: an older Create's late ${failure ? "failure" : "answer"}, after a switch away and back, leaves a newer Create on that engine standing: its bot opens and is sent its request once`, async ({
+    page,
+  }) => {
+    const one = await startAccountsEngine({ claude: true, codex: true });
+    const two = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const answers = await holdAnswers(page, ["Wrenna", "Loxley"]);
+      await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+      await makeBot(await one.openAsOwner(page), "Ostrel");
+      const dialog = await toRunsOn(page, "Wrenna");
+      await request(page).fill(EDITED);
+      await dialog.getByTestId("create").click();
+      await expect.poll(() => answers.held("Wrenna")).toBe(true);
+      await one.reconnect(two.address);
+      await expect(listed(page, "Wexford")).toBeVisible();
+      await closeAfterSwitch(dialog);
+      await one.reconnect();
+      await expect(listed(page, "Wrenna")).toBeVisible();
+
+      // New bot again on the same engine: a new Create, for another bot, under an id of its own.
+      await expect(page.getByTestId("composer-input")).toBeEditable();
+      await page.keyboard.press("ControlOrMeta+n");
+      await expect(request(page)).toHaveValue(EDITED);
+      await dialog.getByRole("button", { name: "Back to the picture" }).click();
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Loxley");
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await request(page).fill(ASKED);
+      await dialog.getByTestId("create").click();
+      await expect.poll(() => answers.held("Loxley")).toBe(true);
+      expect(answers.names).toEqual(["Wrenna", "Loxley"]);
+      expect(answers.ids[1]).not.toBe(answers.ids[0]);
+      expect(one.turns).toEqual([]);
+
+      // The older Create's answer lands first, then the newer one's.
+      answers.release("Wrenna", failure);
+      answers.release("Loxley");
+      await expect(dialog).toHaveCount(0);
+      await inItsChat(page, "Loxley");
+      await expect(page.getByTestId("transcript").locator('.msg[data-role="user"]')).toHaveText([
+        ASKED,
+      ]);
+      await expect.poll(() => one.turns.map((each) => each.text)).toEqual([ASKED]);
+      expect(one.owner.state.bots.filter((each) => each.name === "Loxley")).toHaveLength(1);
+      expect(answers.names).toEqual(["Wrenna", "Loxley"]);
+      expect(two.turns).toEqual([]);
+    } finally {
+      await two.remove();
+      await one.remove();
+    }
+  });
+
+/**
+ * The window's host with two machines, as the desktop app has them: this computer's, on
+ * `localEngine`, and another one paired with it, on `remote`, the one the window is on. Each lists
+ * a bot of its own: Wexford here, Ostrel there.
+ */
+async function twoMachines(page: Page, localEngine: AccountsEngine, remote: AccountsEngine) {
+  await localEngine.owner.command("bot.create", {
+    name: "Wexford",
+    agent: "codex",
+    model: "default",
+    job: JOB,
+  });
+  await remote.owner.command("bot.create", {
+    name: "Ostrel",
+    agent: "codex",
+    model: "default",
+    job: JOB,
+  });
+  const local = (await startHostRuntime({
+    kind: "web",
+    displayName: "Clawtrate Web",
+    version: "0.2.0",
+    engine: { ...localEngine.address, dropped: () => {} },
+  })) as EngineHostRuntime;
+  const computers = await withOtherComputer({
+    local,
+    store: sealedComputerStore(join(localEngine.home, "paired"), null),
+    open: (address) => new WebSocket(address) as unknown as EngineSocket,
+    deviceName: "Clawtrate e2e",
+  });
+  const { code } = (await remote.owner.call("device.code.create", {})) as { code: string };
+  expect(
+    await computers.connect(engineLink(`127.0.0.1:${remote.address.port}`, code)),
+  ).toMatchObject({ kind: "connected" });
+  const token = createAccessToken();
+  const host = startWebHost({
+    runtime: {
+      ...computers,
+      session(policy) {
+        const session = computers.session(policy);
+        return {
+          ...session,
+          apply: ((asked: Parameters<BridgeSession["apply"]>[0]) =>
+            isOtherComputerCommand(asked)
+              ? answerOtherComputerCommand(asked, computers, () => true)
+              : session.apply(asked)) as BridgeSession["apply"],
+        };
+      },
+    },
+    staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+    host: "127.0.0.1",
+    port: 0,
+    accessToken: token,
+  });
+  await new Promise<void>((resolve) => host.server.once("listening", resolve));
+  const { port } = host.server.address() as AddressInfo;
+  await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+  await expect(listed(page, "Ostrel")).toBeVisible();
+  return {
+    computers,
+    close: async () => {
+      await host.close();
+      await computers.stop();
+      await local.stop();
+    },
+  };
+}
+
+// Each machine has its own subscriptions, so choosing one in New bot, Use included, starts the
+// subscription, model and effort fresh there. The words stay.
+test("#3734: Use for the machine a New bot draft was made on keeps its words, and its subscription and model start fresh", async ({
   page,
 }) => {
-  const one = await startAccountsEngine({ claude: true, codex: true });
-  const two = await startAccountsEngine({ claude: true, codex: true });
+  const local = await startAccountsEngine({ claude: true, codex: true });
+  const remote = await startAccountsEngine(
+    { claude: true, codex: true },
+    { models: { claude: [STEADY, DEEP] } },
+  );
+  let machines: Awaited<ReturnType<typeof twoMachines>> | undefined;
   try {
-    const answers = await holdFirstAnswer(page);
-    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
-    await one.openAsOwner(page);
-    const dialog = await toFirstSetup(page, "Sunniva");
+    const answers = await holdAnswers(page, ["Wrenna"]);
+    machines = await twoMachines(page, local, remote);
+    const { computers } = machines;
+    const there = computers.client.state.botHomes!.find(({ current }) => current)!;
+    const dialog = await toRunsOn(page, "Wrenna");
+    const model = dialog.getByTestId("model-select");
+    // Chosen fresh, the subscription starts on the model its agent picks.
+    const fresh = /Claude Code picks/;
+    await expect(model).toHaveAccessibleName(fresh);
+    await model.click();
+    await page
+      .getByRole("menu", { name: "Model" })
+      .getByRole("menuitemradio", { name: /^Deep\b/ })
+      .click();
+    await expect(model).toHaveAccessibleName(/Deep/);
     await request(page).fill(ASKED);
     await dialog.getByTestId("create").click();
-    const botId = await madeOnClaude(one, "Sunniva");
-    await expect.poll(answers.held).toBe(true);
-    await one.reconnect(two.address);
-    await expect(listed(page, "Wexford")).toBeVisible();
-    answers.release();
+    await expect.poll(() => answers.held("Wrenna")).toBe(true);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
 
-    // Back on its engine, first setup is over: its bot is listed, and New bot holds its words.
-    await one.reconnect();
-    await expect(listed(page, "Sunniva")).toBeVisible();
-    await draftKept(page, "Sunniva");
-    expect(answers.ids.map((each) => each.name)).toEqual(["Sunniva"]);
-    await listed(page, "Sunniva").click();
-    await inItsChat(page, "Sunniva");
-    await expect(
-      page.getByTestId("transcript").getByRole("heading", { name: "Nothing here yet" }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Ask Sunniva", exact: true })).toHaveCount(0);
-    expect(one.turns).toHaveLength(0);
-    expect(two.turns).toHaveLength(0);
-    await one.close();
-    recordHolds(one, "Sunniva", botId, null);
+    // Settings › Computers moves the window to this computer; the Create's answer comes after.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
+    await settings
+      .locator('[data-machine="here"]')
+      .getByRole("button", { name: /^Switch/ })
+      .click();
+    await expect
+      .poll(() => computers.client.state.connection.gatewayId)
+      .toBe(local.address.engineId);
+    answers.release("Wrenna");
+    await page.keyboard.press("Escape");
+    await expect(settings.getByRole("heading", { name: "Computers" })).toHaveCount(0);
+    await expect(listed(page, "Wexford")).toBeVisible();
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+
+    // New bot, and Use for the machine its draft was made on: the words stay, the choices don't.
+    await page.keyboard.press("ControlOrMeta+n");
+    await dialog.getByRole("button", { name: `Use ${there.name}`, exact: true }).click();
+    await expect
+      .poll(() => computers.client.state.connection.gatewayId)
+      .toBe(remote.address.engineId);
+    await expect(listed(page, "Ostrel")).toBeVisible();
+    await expect(request(page)).toHaveValue(ASKED);
+    await expect(subscription(page)).toHaveAttribute("aria-checked", "false");
+    await subscription(page).click();
+    await expect(subscription(page)).toHaveAttribute("aria-checked", "true");
+    await expect(model).toHaveAccessibleName(fresh);
+    await dialog.getByRole("button", { name: "Back to the picture" }).click();
+    await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Wrenna");
+    await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(JOB);
+    expect(answers.names).toEqual(["Wrenna"]);
+    expect(local.turns).toEqual([]);
+    expect(remote.turns).toEqual([]);
   } finally {
-    await two.remove();
-    await one.remove();
+    await machines?.close();
+    await remote.remove();
+    await local.remove();
   }
 });

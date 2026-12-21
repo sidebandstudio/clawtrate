@@ -150,17 +150,13 @@ export const attemptStands = (attempt: CreateAttempt, first = false) =>
 /**
  * The window is on the engine `on`: a Create sent to another engine, New bot's or first setup's,
  * ends here, whatever its answer (#3734). Nothing is tried, offered or sent for it later, on any
- * engine; what its press chose stays in the draft. Returns first setup's, if it ended one.
+ * engine. New bot's words and choices stay in its own draft; first setup's go nowhere else.
  */
-export function createsLeftFor(on: string): CreateAttempt | null {
-  let first: CreateAttempt | null = null;
+export function createsLeftFor(on: string): void {
   for (const which of [false, true]) {
     const kept = recall<CreateAttempt>(keptAt(which));
-    if (kept === null || kept.on === on) continue;
-    remember(keptAt(which), null);
-    if (which) first = kept;
+    if (kept !== null && kept.on !== on) remember(keptAt(which), null);
   }
-  return first;
 }
 
 /** The attempt that stands on the engine `on`: none when it was sent to another. */
@@ -241,9 +237,12 @@ export function attemptAfter(
   return next;
 }
 
-/** The bot was made, or the Create ended: the next New bot, or first setup, is a new Create. */
-export function attemptDone(on: string, first = false): void {
-  if (recall<CreateAttempt>(keptAt(first))?.on === on) remember(keptAt(first), null);
+/**
+ * The bot was made, or the Create ended: the next New bot, or first setup, is a new Create. Only
+ * the Create with this id ends: a late answer for an older one leaves a newer one standing.
+ */
+export function attemptDone(attempt: Pick<CreateAttempt, "id">, first = false): void {
+  if (recall<CreateAttempt>(keptAt(first))?.id === attempt.id) remember(keptAt(first), null);
 }
 
 /**
