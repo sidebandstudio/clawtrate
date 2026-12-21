@@ -1,6 +1,9 @@
-// Bytes for file content: base64 both ways, strict UTF-8, and SHA-256, in plain
-// TypeScript so core needs no platform global for them (Hermes, Node and the
-// browser alike).
+// Bytes for file content. Use the runtime's base64 methods when present.
+// A runtime without them, such as Hermes, still needs no platform globals.
+
+const nativeEncode = (Uint8Array.prototype as Uint8Array & { toBase64?(): string }).toBase64;
+const nativeDecode = (Uint8Array as typeof Uint8Array & { fromBase64?(text: string): Uint8Array })
+  .fromBase64;
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const LOOKUP = new Int16Array(128).fill(-1);
@@ -8,6 +11,7 @@ for (let i = 0; i < ALPHABET.length; i += 1) LOOKUP[ALPHABET.charCodeAt(i)] = i;
 
 /** Standard base64 with padding. */
 export function toBase64(bytes: Uint8Array): string {
+  if (nativeEncode) return nativeEncode.call(bytes);
   let out = "";
   let i = 0;
   for (; i + 2 < bytes.length; i += 3) {
@@ -30,6 +34,17 @@ export function toBase64(bytes: Uint8Array): string {
 export function fromBase64(text: string): Uint8Array | null {
   const clean = text.replace(/[\r\n]/g, "");
   if (clean.length % 4 !== 0) return null;
+  if (nativeDecode) {
+    // The native decoder also ignores spaces, tabs and form feeds. File
+    // transfers allow only the line breaks removed above.
+    if (/[ \t\f]/.test(clean)) return null;
+    try {
+      return nativeDecode(clean);
+    } catch (error) {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    }
+  }
   const pad = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
   const out = new Uint8Array((clean.length / 4) * 3 - pad);
   let o = 0;

@@ -11,7 +11,6 @@ import {
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
-  toBase64,
   type ChatFileRead,
   type ChatPictureRead,
   type HandedFileList,
@@ -135,7 +134,7 @@ export const HANDED_COMMANDS = {
     }
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };
-    const read = ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
+    const read = ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       viewer.transfers.start(viewer, whole, viewer.policy.maxResultChars),
     );
     return read.status === "content" || read.status === "failed"

@@ -324,12 +324,13 @@ export const FILE_COMMANDS = {
         return pieceAnswer(await picturePiece(picture, taskFileFrom(client, key, from.fileId)));
       }
       if (info.sizeBytes > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
-      const bytes =
-        "content" in from ? null : await readWhole(client, key, from.fileId, info.sizeBytes);
-      if (!("content" in from) && bytes === null) {
+      const content =
+        "content" in from
+          ? from.content
+          : await readWhole(client, key, from.fileId, info.sizeBytes);
+      if (content === null) {
         return { status: "failed", message: "The picture didn't load." };
       }
-      const content = "content" in from ? from.content : toBase64(bytes!);
       return ownPictureRead({ mimeType: info.mimeType, content }, (whole) =>
         transfers.start(viewer, whole, policy.maxResultChars),
       );
@@ -362,7 +363,7 @@ export const FILE_COMMANDS = {
     if (file.size > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
     const bytes = await readWhole(client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: "The picture didn't load." };
-    return ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
+    return ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       transfers.start(viewer, whole, policy.maxResultChars),
     );
   },
