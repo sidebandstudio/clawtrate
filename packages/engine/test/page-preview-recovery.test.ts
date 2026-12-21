@@ -8,7 +8,7 @@ import type { ToolResult } from "../src/tools/tool.ts";
 
 // Each temporary browser can be given one fault, injected when the preview asks the page for
 // its report, the moment the logged CI failures happened:
-// - exit: the browser's main process ends by SIGTRAP, as on freshly booted runners;
+// - exit: the browser's main process ends with a command still pending;
 // - crash: the tab's renderer is killed, and the pending command never gets an answer. The
 //   browser names its processes but not which tab each draws, so every renderer of this
 //   temporary browser is ended, by the id it gives;
@@ -178,7 +178,9 @@ vi.mock("node:child_process", async (importOriginal) => {
         note(`fault ${fault}`);
         if (fault === "exit") {
           browser.endedBy = "test";
-          kill("SIGTRAP");
+          // SIGTRAP can spend the entire page deadline in crash reporting before
+          // the process exits. This fault needs the exit itself during capture.
+          kill("SIGKILL");
         }
         if (fault === "crash")
           write(JSON.stringify({ id: PROCESSES, method: "SystemInfo.getProcessInfo" }) + "\0");
