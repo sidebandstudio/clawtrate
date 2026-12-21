@@ -782,6 +782,8 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
+const LINT_TOOL_FILES = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"];
+
 /** Only complete suites can replace a main job. For fixed filters,
  * main runs the other half. Assume even deleted test entries still exist. */
 export function queueCandidates(
@@ -797,6 +799,7 @@ export function queueCandidates(
     if (job === "client") return selected.test && units === CLIENT_UNITS;
     if (job === "phone") return selected.test && units === PHONE_UNITS;
     if (!selected[job]) return false;
+    if (job === "lint") return !files.some((file) => LINT_TOOL_FILES.includes(file));
     if (job === "test") return units.paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
     if (job === "visual")
@@ -844,12 +847,13 @@ async function committedPlan(run: Run) {
   const present = new Set(inventory);
   const wanted = queueCandidates(run, decided.plan, (file) => present.has(file));
   if (wanted.length) {
-    const url = await passedQueueRun(process.env, wanted);
-    if (url) {
-      useQueueChecks(decided, wanted, url);
+    const checked = await passedQueueRun(process.env, wanted);
+    if (checked) {
+      const { url, jobs: verified } = checked;
+      useQueueChecks(decided, verified, url);
       const summary = process.env.GITHUB_STEP_SUMMARY;
       if (summary) {
-        const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
+        const jobs = verified.flatMap((job) => [...QUEUE_JOBS[job]]);
         appendFileSync(
           summary,
           `These jobs passed on this commit in [the merge queue](${url}).\n\n${jobs.map((name) => "- " + name).join("\n")}\n`,
