@@ -172,13 +172,25 @@ describe("where a steer went (F-096, F-097, F-468)", () => {
     await until(() => run(task)?.state === "stopped");
     expect((task.gateway.calls("chat.abort") as Array<{ runId: string }>).at(-1)!.runId).toBe(RUN);
     expect(task.transcript().outbox[1]!.status).toBe("sending");
-    // Its record arrives: the bare final under its key, then the send's answer.
-    task.gateway.emit("chat", { runId: task.id, sessionKey: KEY, state: "final" });
-    task.answer({ runId: task.id, status: "started" });
-    await until(() => task.transcript().outbox[1]?.status === "sent");
-    expect(task.transcript().outbox[1]!.steer).toBe("joined");
-    expect(run(task, task.id)).toBeUndefined();
-    task.client.stop();
+    // Empty history can make the accepted send unconfirmed before the next
+    // poll. Record the answer as it arrives and check both states (#4008).
+    let accepted: ReturnType<typeof task.transcript> | undefined;
+    const unsubscribe = task.client.store.subscribe(() => {
+      const transcript = task.transcript();
+      if (transcript.outbox[1]?.status === "sent") accepted ??= transcript;
+    });
+    try {
+      task.gateway.emit("chat", { runId: task.id, sessionKey: KEY, state: "final" });
+      task.answer({ runId: task.id, status: "started" });
+      await until(() => task.transcript().outbox[1]?.status === "unconfirmed");
+      expect(accepted?.outbox[1]?.steer).toBe("joined");
+      expect(accepted?.runs.some((entry) => entry.id === task.id)).toBe(false);
+      expect(task.transcript().outbox[1]!.steer).toBe("joined");
+      expect(run(task, task.id)).toBeUndefined();
+    } finally {
+      unsubscribe();
+      task.client.stop();
+    }
   });
 
   it("F-097: a withdrawal the gateway does not answer, of a steer whose send is unanswered too, holds the run's Stop only briefly", async () => {
