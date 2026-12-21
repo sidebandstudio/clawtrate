@@ -16,7 +16,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
-import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
 import {
   AGENTS,
   CALL_DROP_MS,
@@ -755,10 +755,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const sent = events.map((event) => viewEvent(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
-    const { sequence, task, ...rest } = result.snapshot;
+    sendSnapshot(connection, taskId, result.snapshot);
+  };
+
+  /** The task as it is now. One that is gone is followed no more, as after its deletion. */
+  const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
+    const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
+    if (task === undefined) unfollowTask(connection, taskId);
+  };
+
+  /**
+   * A bot's purge took its tasks with it, and no event names each one: whoever follows one is sent
+   * it as a follow of it is answered now, the task gone.
+   */
+  const tasksGone = (): void => {
+    for (const connection of connections) {
+      for (const taskId of [...connection.tasks.keys()]) {
+        if (record.view((state) => state.task(taskId)) !== undefined) continue;
+        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
+      }
+    }
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -1343,7 +1362,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
-    if (event.kind === "bot.purged") purged(event.payload);
+    if (event.kind === "bot.purged") {
+      purged(event.payload);
+      tasksGone();
+    }
     queueShell();
     markUnread(event);
     notify(event);
