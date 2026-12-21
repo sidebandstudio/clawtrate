@@ -6,7 +6,6 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
 import {
-  browserSpec,
   IPHONE_SWIFT_INPUTS,
   PHONE_TEST_PROJECTS,
   TESTED_DOCS,
@@ -29,6 +28,8 @@ function defaultBase(cwd: string): string {
 
 const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
+const browserTestFile = (file: string) => /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file);
+const testEntry = (file: string) => unitTestFile(file) || browserTestFile(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
@@ -198,7 +199,7 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
       const path = join(cwd, file);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return;
-      const hash = unitTestFile(file) ? createHash("sha256") : common;
+      const hash = testEntry(file) ? createHash("sha256") : common;
       const data = readFileSync(path);
       hash.update(`\0${stat.mode}:${data.length}\0`).update(data);
       if (hash !== common) tests.push(hash.digest("hex"));
@@ -215,7 +216,7 @@ function changedTests(cache: string, key: string, files: string[]): string[] | u
     const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
     const [after, ...current] = key.split("\n");
     if (before !== after || prior.length !== current.length) return;
-    return files.filter(unitTestFile).filter((_, i) => prior[i] !== current[i]);
+    return files.filter(testEntry).filter((_, i) => prior[i] !== current[i]);
   } catch {
     return;
   }
@@ -237,7 +238,20 @@ function remember(cache: string, key: string): void {
   }
 }
 
-function step(cwd: string, label: string, script: string, args: string[], spec?: string): void {
+// Playwright accepts a batch as long as one file contains a test. Its JSON
+// reporter names each collected file relative to the suite's test directory.
+export function checkBrowserList(files: string[], output: string) {
+  const { suites, errors } = JSON.parse(output) as {
+    suites: { file: string }[];
+    errors: { message: string }[];
+  };
+  if (errors.length) throw new Error(errors.map((error) => error.message).join("\n"));
+  const listed = new Set(suites.map((suite) => suite.file.replaceAll("\\", "/")));
+  const empty = files.filter((file) => !listed.has(file.slice(file.indexOf("/") + 1)));
+  if (empty.length) throw new Error("Playwright found no tests in " + empty.join(", "));
+}
+
+function step(cwd: string, label: string, script: string, args: string[], specs?: string[]): void {
   if (label === "vitest") {
     const scope =
       args.length === 1
@@ -248,26 +262,32 @@ function step(cwd: string, label: string, script: string, args: string[], spec?:
     console.log(`[check:changed] Running ${scope}…`);
   }
   const started = performance.now();
-  const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
+  // Positional filters are regular expressions against absolute paths.
+  const filters = specs?.map(
+    (file) => ("/" + file).replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replaceAll("/", "[/\\\\]") + "$",
+  );
+  const result = spawnSync(process.execPath, [join(cwd, script), ...args, ...(filters ?? [])], {
     cwd,
     encoding: "utf8",
-    stdio: spec ? ["inherit", "pipe", "inherit"] : "inherit",
-    // Use CI's exact file match, even in a shell set up to replay another shard.
-    env: spec
+    stdio: specs ? ["inherit", "pipe", "inherit"] : "inherit",
+    maxBuffer: 64 * 1024 * 1024,
+    env: specs
       ? {
           ...process.env,
           CLAWTRATE_PLAYWRIGHT_SHARD: "1/1",
-          CLAWTRATE_PLAYWRIGHT_SPEC: spec,
+          CLAWTRATE_PLAYWRIGHT_SPEC: undefined,
           CLAWTRATE_VISUAL_LIGHT: undefined,
           CLAWTRATE_VISUAL_SITE_ONLY: undefined,
           CLAWTRATE_VISUAL_PICTURES: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+          PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
         }
       : process.env,
   });
-  if (spec && result.stdout) {
-    // A single spec can list hundreds of cases. Keep the count on success.
-    const output = result.stdout.trimEnd();
-    console.log(result.status === 0 ? `${spec} — ${output.split("\n").at(-1)}` : output);
+  if (specs && !result.error && (result.status === 0 || result.stdout)) {
+    checkBrowserList(specs, result.stdout);
+    const scope = specs.length === 1 ? specs[0] : `${specs.length} browser specs`;
+    console.log(`[check:changed] Collected ${scope}`);
   }
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
@@ -280,7 +300,7 @@ function step(cwd: string, label: string, script: string, args: string[], spec?:
   console.log(`[check:changed] ${label} passed (${seconds}s)`);
 }
 
-type Runner = (name: string, script: string, args: string[], spec?: string) => void;
+type Runner = (name: string, script: string, args: string[], specs?: string[]) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
@@ -341,26 +361,27 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     run("typecheck", "tools/typecheck.ts", projects);
   }
 
-  // Playwright collects browser entries. Vitest still runs their file readers.
-  const spec = browserSpec(
-    { event: "pull_request", files: [...files, ...deleted] },
-    (file) => files.includes(file) && lstatSync(join(cwd, file)).isFile(),
+  // Collect the edited specs once per suite. Vitest still runs their file readers.
+  const specs = scripts.filter(
+    (file) => browserTestFile(file) && lstatSync(join(cwd, file)).isFile(),
   );
-  if (spec) {
-    const config = spec.startsWith("visual/")
-      ? "playwright.visual.config.ts"
-      : "playwright.engine.config.ts";
+  for (const [dir, config] of [
+    ["visual/", "playwright.visual.config.ts"],
+    ["e2e-engine/", "playwright.engine.config.ts"],
+  ] as const) {
+    const selected = specs.filter((file) => file.startsWith(dir));
+    if (!selected.length) continue;
     run(
       "playwright",
       "node_modules/@playwright/test/cli.js",
-      ["test", "-c", config, "--list", "--forbid-only"],
-      spec,
+      ["test", "-c", config, "--list", "--forbid-only", "--reporter=json"],
+      selected,
     );
   }
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
     ...new Set([
-      ...(spec ? [] : scripts),
+      ...scripts.filter((file) => !specs.includes(file)),
       ...files.flatMap(readers),
       ...deleted.flatMap(readers),
       ...guards,
@@ -388,9 +409,10 @@ export async function checkChanged(
     throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
   if (preview) {
     console.log("[check:changed] Preview only. No checks will run.");
-    run = (name, _script, options, spec) => {
-      const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
-      if (spec) args.push(spec);
+    run = (name, _script, options, specs = []) => {
+      const args = [...options, ...specs].map((arg) =>
+        /\s/.test(arg) ? JSON.stringify(arg) : arg,
+      );
       console.log([name, ...args].join(" "));
     };
   }
@@ -412,9 +434,8 @@ export async function checkChanged(
     return;
   }
   if (!fresh && tests) {
-    console.log(
-      `[check:changed] Rechecking ${tests.length} edited test files since the last pass.`,
-    );
+    const edited = tests.length === 1 ? tests[0] : `${tests.length} edited test files`;
+    console.log(`[check:changed] Rechecking ${edited} since the last pass.`);
     await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
