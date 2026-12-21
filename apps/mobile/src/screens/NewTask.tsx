@@ -23,12 +23,13 @@ import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
 import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt } from "../components/ui.tsx";
+import { secondaryLine, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
 import { creationRow } from "../presentation/outbox.ts";
@@ -56,7 +57,11 @@ export function NewTask({
   onSwitch?: (botId: string) => void;
 }) {
   const { c } = useTheme();
-  const vertical = useVerticalBar();
+  const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const { send, redact, drafts } = useRuntime();
   const [choosing, setChoosing] = useState(false);
   const [draft, setDraft] = useState(`new:${bot.id}`);
@@ -79,9 +84,10 @@ export function NewTask({
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
-    <ScreenFrame rail={vertical} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame top={!navBar} rail={rail} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {vertical && <VerticalBar actions={[barBack(back, onBack, "back", backMenu)]} />}
+        {navBar && <NavBar title={COMPOSER_WORDS.newTask} />}
         {choices ? (
           <>
             <View
@@ -92,8 +98,9 @@ export function NewTask({
                 paddingHorizontal: 56,
               }}
             >
-              {!vertical && backMenu && (
+              {!vertical && !navBar && backMenu && (
                 <ChatMenuButton
+                  round
                   back
                   buttonLabel={back}
                   tint={c.text}
@@ -108,14 +115,14 @@ export function NewTask({
                     top: S["space-2"],
                     width: 44,
                     height: 44,
-                    borderRadius: 22,
-                    backgroundColor: c["button-fill"],
                   }}
                 />
               )}
-              <Txt weight="strong" accessibilityRole="header">
-                New task
-              </Txt>
+              {!navBar && (
+                <Txt weight="strong" accessibilityRole="header">
+                  {COMPOSER_WORDS.newTask}
+                </Txt>
+              )}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={redact(`Choose bot, ${bot.name}`)}
@@ -130,6 +137,7 @@ export function NewTask({
                   paddingHorizontal: S["space-2"],
                   paddingVertical: S["space-1"],
                   backgroundColor: c["button-fill"],
+                  ...secondaryLine(c),
                   borderRadius: 999,
                 }}
               >
@@ -146,10 +154,10 @@ export function NewTask({
           </>
         ) : (
           <Top
-            vertical={vertical}
+            vertical={vertical || navBar}
             state={state}
             bot={bot}
-            left={!vertical && <BackButton label={back} onPress={onBack} />}
+            left={!vertical && !navBar && <BackButton label={back} onPress={onBack} />}
           />
         )}
         <ScrollView
@@ -226,7 +234,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardPadding>
+      <KeyboardPadding automaticOffset={navBar}>
         {writes ? (
           <Composer
             bot={bot}

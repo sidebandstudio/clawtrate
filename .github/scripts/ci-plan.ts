@@ -1,9 +1,8 @@
 // Which of ci.yml's jobs a run needs, and whether the run as a whole passed.
 //
 //   node .github/scripts/ci-plan.ts            in ci.yml's changes job: the plan, to $GITHUB_OUTPUT
-//   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch's plan as
-//                                              a pull request to `base`, origin/clawtrate-engine-v2
-//                                              unless named
+//   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch and edits as
+//                                              a pull request to `base`, origin/main unless named
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
@@ -11,19 +10,22 @@
 // not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
-import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
+import { changes, diffNames, visualRecords } from "./changed-files.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
   lint: "lint",
   typecheck: "typecheck",
   test: "test",
+  "older-clients": "older",
   "e2e-engine": "e2e-engine",
   macos: "macos",
+  "macos-package": "macos",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-package": "windows",
   keychain: "keychain",
 } as const;
 
@@ -31,9 +33,19 @@ export type Switch = (typeof SWITCHES)[keyof typeof SWITCHES];
 /** Each switch, and `code`: whether anything but documentation changed. */
 export type Plan = Record<Switch | "code", boolean>;
 
-/** Files that change no test's outcome but the unit tests' (they read docs/parity.md). */
+/** Documentation and template files: only formatting checks them, unless a unit test reads them. */
 const DOCS =
   /^(docs\/|[^/]+\.md$|LICENSE$|\.github\/ISSUE_TEMPLATE\/|\.github\/pull_request_template\.md$)/;
+
+/** Documentation files read directly by unit tests (bounds, release runbook, credits). */
+export const TESTED_DOCS = new Map([
+  ["docs/decisions.md", "apps/desktop/test/documented-bounds.test.ts"],
+  ["docs/development/packaging.md", "apps/desktop/test/candidate-runbook.test.ts"],
+  ["docs/development/releases.md", "apps/desktop/test/candidate-runbook.test.ts"],
+  ["README.md", "tools/credits/test/credits.test.ts"],
+  ["CREDITS.md", "tools/credits/test/credits.test.ts"],
+  ["THIRD_PARTY_NOTICES.md", "tools/credits/test/credits.test.ts"],
+]);
 
 /**
  * Everything at the top of the repository, as the plan knows it. A change anywhere else runs
@@ -45,8 +57,8 @@ export const KNOWN = [
   ".github",
   ".gitignore",
   ".npmrc",
-  ".prettierignore",
-  ".prettierrc.json",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "CREDITS.md",
@@ -61,15 +73,12 @@ export const KNOWN = [
   "e2e-engine",
   "e2e-packaged",
   "e2e-updates",
-  "eslint.config.js",
   "package.json",
   "packages",
-  "playwright.config.ts",
   "playwright.engine.config.ts",
   "playwright.packaged.config.ts",
   "playwright.updates.config.ts",
   "playwright.visual.config.ts",
-  "plugins",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "site",
@@ -84,88 +93,27 @@ export const KNOWN = [
 
 // The lists below are git pathspecs, read with :(glob).
 
-// The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
-// job's steps use, or a Linux baseline that has a macOS twin (#392). A change that redraws a
-// picture in the macOS set redraws its Linux twin too, and the Linux job fails until that is
-// recorded, so the twin brings in the macos job. test/ci-macos-gate.test.ts checks the list
-// against the job's steps. Workspace packages under packages/ are left out, as they hold no macOS
-// code and the Linux and Windows jobs test them on every change, except the engine and the
-// packages it runs: `pnpm package:mac` bundles them into the app.
-export const MACOS_PATHS = [
-  ".github/workflows/ci.yml",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "vitest.config.ts",
-  "playwright.updates.config.ts",
-  "playwright.visual.config.ts",
-  "apps/desktop/package.json",
-  "apps/desktop/electron.vite.config.ts",
-  "apps/desktop/src/main/**",
-  "apps/desktop/src/preload/**",
-  "apps/desktop/src/setup/**",
-  "apps/desktop/src/host/runtime.ts",
-  "apps/desktop/src/host/engine-runtime.ts",
-  "apps/desktop/src/host/other-computer.ts",
-  "apps/desktop/src/host/machines.ts",
-  "apps/desktop/src/host/saved-view.ts",
-  "apps/desktop/src/host/machine-socket.ts",
-  "apps/desktop/src/host/phone-wifi.ts",
-  "apps/desktop/src/host/paired-devices.ts",
-  "apps/desktop/src/host/gateway-before.ts",
-  "apps/desktop/src/engine/**",
-  "apps/desktop/src/web-host/setup-look.ts",
-  "apps/desktop/packaging/**",
-  "apps/desktop/resources/**",
-  "apps/desktop/test/update/**",
-  "apps/desktop/test/fixtures/local-gateway.ts",
-  "apps/desktop/test/fixtures/openclaw-outputs.ts",
-  "apps/desktop/test/settings-reader.test.ts",
-  "apps/desktop/test/local-prove.test.ts",
-  "apps/desktop/test/local-connect.test.ts",
-  "apps/desktop/test/setup-connect-boundaries.test.ts",
-  "apps/desktop/test/local-setup.test.ts",
-  "tools/dev-gateway/src/instance.ts",
-  "tools/dev-gateway/src/state-guard.ts",
-  "tools/dev-gateway/src/endpoint.ts",
-  "tools/brand/src/make-icons.ts",
-  "tools/brand/src/png.ts",
-  "assets/brand/logo.png",
-  "assets/brand/generated.json",
-  "e2e/ports.ts",
-  "e2e-updates/**",
-  "e2e-packaged/**",
-  "visual/fixture.ts",
-  "visual/shortcuts.visual.spec.ts",
-  "visual/search.visual.spec.ts",
-  "visual/messages.visual.spec.ts",
-  "visual/shell.visual.spec.ts",
-  "visual/baselines/darwin/**",
-  "packages/ui/package.json",
-  "packages/ui/src/styles/tokens.css",
+/** The engine and the packages only it uses. The screenshot fixture also loads their visual dependencies below. */
+export const ENGINE_PACKAGE_PATHS = [
   "packages/engine/**",
   "packages/agents/**",
   "packages/import/**",
   "packages/machines/**",
 ];
 
-// The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
-// steps use, the desktop app's main/preload/setup/engine/packaging layers, the engine packages
-// bundled into the Windows installer, and shared files with Windows-specific branches.
-// test/ci-windows-gate.test.ts checks this list against the job's steps. Every push to main still
-// runs the windows job unconditionally.
-export const WINDOWS_PATHS = [
+// Both desktop builds package the engine and run the updater checks.
+const DESKTOP_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "vitest.config.ts",
   "playwright.updates.config.ts",
-  "playwright.packaged.config.ts",
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
+  "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
   "apps/desktop/src/host/engine-runtime.ts",
@@ -174,48 +122,78 @@ export const WINDOWS_PATHS = [
   "apps/desktop/src/host/saved-view.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
+  "apps/desktop/src/host/google.ts",
   "apps/desktop/src/host/paired-devices.ts",
   "apps/desktop/src/host/gateway-before.ts",
+  "apps/desktop/src/host/window-recovery.ts",
   "apps/desktop/src/engine/**",
-  "apps/desktop/src/web-host/setup-look.ts",
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
-  "apps/desktop/test/engine-utility.test.ts",
-  "apps/desktop/test/engine-process.test.ts",
-  "apps/desktop/test/fixtures/local-gateway.ts",
-  "apps/desktop/test/local-connect.test.ts",
-  "apps/desktop/test/settings-reader.test.ts",
-  "apps/desktop/test/windows-secure-storage.test.ts",
-  "tools/dev-gateway/src/**",
-  "tools/dev-gateway/test/fixtures.ts",
-  "tools/dev-gateway/test/windows-native-identity.test.ts",
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
   "tools/brand/src/make-icons.ts",
   "tools/brand/src/png.ts",
+  "tools/credits/manual.json",
   "assets/brand/logo.png",
   "assets/brand/generated.json",
-  "e2e/global-setup.ts",
   "e2e/ports.ts",
+  "e2e-updates/**",
+  "e2e-packaged/**",
+  "packages/ui/package.json",
+  "packages/ui/src/styles/tokens.css",
+  ...ENGINE_PACKAGE_PATHS,
+];
+
+// The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
+export const IPHONE_SWIFT_INPUTS = [
+  "apps/mobile/config/briefs/Brief.swift",
+  "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+  "apps/mobile/test/fixtures/brief-open.swift",
+  "apps/mobile/test/fixtures/brief-vector.json",
+  "apps/mobile/test/fixtures/pdf-form.swift",
+  "apps/mobile/test/fixtures/picture-budget.swift",
+  "apps/mobile/test/fixtures/vertical-bar.swift",
+];
+
+// The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
+// job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
+export const MACOS_PATHS = [
+  ...DESKTOP_PATHS,
+  "apps/desktop/test/computer-link.test.ts",
+  "apps/desktop/test/mac/**",
+  "apps/mobile/test/swift.test.ts",
+  ...IPHONE_SWIFT_INPUTS,
+  "tools/dev-gateway/src/instance.ts",
+  "tools/dev-gateway/src/state-guard.ts",
+  "tools/dev-gateway/src/endpoint.ts",
+];
+
+// The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
+// steps use, the desktop app's main/preload/renderer/setup/engine/packaging layers, the engine packages
+// bundled into the Windows installer, and shared files with Windows-specific branches.
+// test/ci-windows-gate.test.ts checks this list against the job's steps.
+export const WINDOWS_PATHS = [
+  ...DESKTOP_PATHS,
+  "playwright.packaged.config.ts",
+  "apps/desktop/test/engine-utility.test.ts",
+  "apps/desktop/test/engine-process.test.ts",
+  "apps/desktop/test/windows-secure-storage.test.ts",
+  "tools/dev-gateway/src/**",
+  "tools/scripted-files.ts",
+  "e2e/global-setup.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
   "e2e-engine/bot-folder.ts",
   "e2e-engine/handed.ts",
-  "e2e-updates/**",
-  "e2e-packaged/**",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
-  "test/run-temp.ts",
-  "test/temp-dir.ts",
-  "packages/ui/package.json",
-  "packages/ui/src/styles/tokens.css",
   "packages/ui/src/notify.ts",
   "packages/core/src/host.ts",
   "packages/core/src/node/secure.ts",
   "packages/core/src/notifications.ts",
-  "packages/engine/**",
-  "packages/agents/**",
-  "packages/import/**",
-  "packages/machines/**",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -231,25 +209,36 @@ export const ENGINE_PATHS = [
   "pnpm-workspace.yaml",
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
+  "apps/desktop/src/main/haptics.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",
-  "packages/engine/**",
-  "packages/agents/**",
-  "packages/import/**",
-  "packages/machines/**",
+  "tools/credits/manual.json",
+  ...ENGINE_PACKAGE_PATHS,
+];
+
+// A released client brings its own source. It uses the current install for
+// dependencies and talks to the current engine through the connected tests.
+export const OLDER_CLIENT_PATHS = [
+  ...ENGINE_PACKAGE_PATHS,
+  ".github/workflows/ci.yml",
+  ".github/scripts/ci-plan.ts",
+  ".github/scripts/changed-files.ts",
+  ".npmrc",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "packages/core/package.json",
+  "packages/engine-client/package.json",
+  "tsconfig.json",
+  "tsconfig.base.json",
+  "vitest.older-clients.config.ts",
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
 ];
 
 /** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
 export const MOBILE_PATHS = ["apps/mobile/**"];
-
-/** The engine and the packages only it uses. The screenshot fixture also loads their visual dependencies below. */
-export const ENGINE_PACKAGE_PATHS = [
-  "packages/engine/**",
-  "packages/agents/**",
-  "packages/import/**",
-  "packages/machines/**",
-];
 
 /**
  * The files of ENGINE_PACKAGE_PATHS that the screenshot tests' fixture loads (its engine wire, for
@@ -259,6 +248,12 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The memory page reads items with the engine's parser.
+  "packages/engine/src/memory/items.ts",
+  // The skill page splits and joins a skill's front matter with the engine's own code.
+  "packages/engine/src/bots/skill-file.ts",
+  // The brief fixture works out a routine's next run as the engine does.
+  "packages/engine/src/checkins/schedule.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
@@ -267,10 +262,109 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
+  // The wire frames name a bot's rules with these types.
+  "packages/agents/src/rules.ts",
   // Where your bots live's pictures list machines with the real grouping (found.ts).
   "packages/machines/src/found.ts",
   "packages/machines/src/checks.ts",
   "packages/machines/src/transport.ts",
+];
+
+/**
+ * Other GitHub workflow files and repo metadata that neither `e2e-engine` nor `visual` runs or
+ * loads. Changes to `ci.yml` itself still run every job.
+ */
+const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/codeql.yml",
+  ".github/workflows/engine-proofs.yml",
+  ".github/workflows/first-run.yml",
+  ".github/workflows/ios.yml",
+  ".github/workflows/pictures.yml",
+  ".github/workflows/pr-size.yml",
+  ".github/workflows/real-update.yml",
+  ".github/workflows/release-candidate.yml",
+  ".github/workflows/site.yml",
+  ".github/workflows/stale-drafts.yml",
+  ".coderabbit.yaml",
+  ".gitattributes",
+  ".gitignore",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
+];
+
+/** Non-TypeScript files that no tsconfig includes: typecheck skips them. */
+export const NO_TYPECHECK_PATHS = [
+  ...OTHER_WORKFLOW_PATHS,
+  "site/**",
+  "visual/baselines/**",
+  "assets/**",
+  ".npmrc",
+];
+
+// The Windows job runs these unit tests directly as well as packaging the app.
+const WINDOWS_PACKAGE_TESTS = [
+  "packages/agents/test/windows-attachments.test.ts",
+  "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/files.test.ts",
+];
+const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
+
+// Neither browser suite loads the native builds or unit tests. The engine
+// suite shares two temp helpers with the unit tests, listed below.
+const NO_BROWSER_PATHS = [
+  ...OTHER_WORKFLOW_PATHS,
+  "e2e-packaged/**",
+  "e2e-updates/**",
+  "test/**",
+  "tools/brand/**",
+  "tools/credits/**",
+  "tools/lint.ts",
+  "tools/typecheck.ts",
+  "tools/check-changed.ts",
+  "tools/dev-gateway/test/**",
+  "packages/push-sender/**",
+  "apps/desktop/packaging/**",
+  "apps/desktop/test/**",
+  "playwright.packaged.config.ts",
+  "playwright.updates.config.ts",
+  "vitest.config.ts",
+  "vitest.older-clients.config.ts",
+  // The browser suites import fixtures from these folders, never test entries.
+  PACKAGE_TEST,
+];
+
+/**
+ * Paths the screenshot tests and their fixture never reach: `test/ci-plan.test.ts` walks the
+ * fixture's and specs' imports to prove none of these is loaded.
+ */
+export const NO_VISUAL_PATHS = [
+  ...NO_BROWSER_PATHS,
+  "site/install.sh",
+  "e2e/**",
+  "e2e-engine/**",
+  "apps/desktop/src/main/**",
+  "apps/desktop/src/preload/**",
+  "apps/desktop/src/setup/**",
+  "apps/desktop/src/engine/**",
+  "apps/desktop/src/host/**",
+  "apps/desktop/src/web-host/**",
+  "playwright.engine.config.ts",
+];
+
+/** Files under `test/` that `e2e-engine` imports (temp folder helpers). */
+export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
+
+/**
+ * Paths the engine end-to-end suite and web preview host never reach: `test/ci-plan.test.ts`
+ * walks their imports to prove none of these (outside `E2E_ENGINE_TEST_PATHS`) is loaded.
+ */
+export const NO_E2E_ENGINE_PATHS = [
+  ...NO_BROWSER_PATHS,
+  "site/**",
+  "visual/**",
+  "playwright.visual.config.ts",
+  "apps/desktop/src/fixture/**",
+  "apps/desktop/vite.fixture.config.ts",
 ];
 
 /** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */
@@ -288,7 +382,7 @@ export function globMatcher(glob: string): (path: string) => boolean {
     else if (char === "?") source += "[^/]";
     else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   }
-  const pattern = new RegExp(`^${source}$`);
+  const pattern = new RegExp(`^${source}$`, "s");
   return (path) => pattern.test(path);
 }
 
@@ -298,21 +392,113 @@ const anyOf = (globs: readonly string[]) => {
 };
 
 const inMacos = anyOf(MACOS_PATHS);
+const isPackageTest = globMatcher(PACKAGE_TEST);
 const inWindows = anyOf(WINDOWS_PATHS);
 const inEngine = anyOf(ENGINE_PATHS);
+const inOlderClients = anyOf(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
 const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
 const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
+const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
+const inNoVisual = anyOf(NO_VISUAL_PATHS);
+const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
+const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
+
+const needsVisual = (file: string) =>
+  !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
+
+/** The website specs open the files on disk. An app or fixture edit keeps all shards. */
+export function siteOnly(files: readonly string[] | null | undefined) {
+  const visual = files?.filter((file) => !DOCS.test(file) && needsVisual(file));
+  return !!visual?.length && visual.every((file) => file.startsWith("site/"));
+}
 
 export interface Run {
   /** GITHUB_EVENT_NAME. */
   event: string;
-  /** A pull request's or merge group's changed files; null when they could not be listed. */
+  /** Changed files on a pull request, merge group or push; null when the diff failed. */
   files?: readonly string[] | null | undefined;
   /** A run by hand's inputs. */
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
-  /** Whether a picture under visual/baselines/linux/, by its path from there, has a macOS twin. */
-  hasMacTwin?: (name: string) => boolean;
+}
+
+// A PR can leave out a light scene with a dark twin only if the recorded
+// pair was updated together. An unchanged light record can otherwise go stale.
+export function visualLight({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
+  if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return "";
+  const changed = new Set(files);
+  for (const file of files) {
+    if (!file.startsWith("visual/baselines/") || !file.endsWith(".aria.yml")) continue;
+    const dark = file.replace(/\blight\b/g, "dark");
+    if (dark !== file && (!changed.has(dark) || !exists(file))) return "";
+    const light = file.replace(/\bdark\b/g, "light");
+    if (light !== file && !changed.has(light) && exists(light)) return "";
+  }
+  return "twinless";
+}
+
+const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
+
+// Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
+const phoneSource = (file: string) =>
+  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
+const desktopSource = (file: string) =>
+  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
+const clientInput = (file: string) =>
+  desktopSource(file) ||
+  phoneSource(file) ||
+  /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
+  /^visual\/baselines\/.+\.aria\.yml$/.test(file);
+
+// Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
+export function unitJobs({ event, files }: Run) {
+  if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  if (files.some(desktopSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
+    return {
+      shards: [1, 2, 3, 4, 5],
+      paths: [
+        "test/**/*.test.ts",
+        "apps/*/test/**/*.test.ts",
+        "packages/ui/test/**/*.test.ts",
+        "packages/engine-client/test/**/*.test.ts",
+        "packages/core/test/gateway-stamp.test.ts",
+        "packages/engine/test/google.test.ts",
+        "packages/engine/test/google-tools.test.ts",
+        "packages/engine/test/restart-review.test.ts",
+        "tools/dev-gateway/test/e2e-record.test.ts",
+        "tools/credits/test/**/*.test.ts",
+        "tools/brand/test/**/*.test.ts",
+      ],
+    };
+
+  const paths = new Set<string>();
+  let phone = false;
+  for (const file of files) {
+    const reader = TESTED_DOCS.get(file);
+    if (reader) paths.add(reader);
+    if (DOCS.test(file)) continue;
+    if (!phoneSource(file)) return FULL_UNITS;
+    phone = true;
+  }
+
+  // The home directory guard reads every tracked file, including documentation.
+  paths.add("apps/desktop/test/no-home-paths.test.ts");
+  if (!phone) return { shards: [1], paths: [...paths] };
+
+  // Keep the repository rules, checks that walk app sources and the UI tests
+  // that import phone code. ci-plan.test.ts follows imports from every omitted test.
+  for (const path of [
+    "apps/mobile/test/**/*.test.ts",
+    "test/**/*.test.ts",
+    "apps/desktop/test/auth-status-callers.test.ts",
+    "apps/desktop/test/device-pair-list-callers.test.ts",
+    "packages/ui/test/appearance-paint.test.ts",
+    "packages/ui/test/turn-error-row.test.ts",
+    "tools/credits/test/credits.test.ts",
+  ])
+    paths.add(path);
+  return { shards: [1, 2, 3], paths: [...paths] };
 }
 
 export interface Decision {
@@ -321,7 +507,7 @@ export interface Decision {
   why: Record<keyof Plan, string>;
 }
 
-const OUTPUTS = ["code", ...Object.values(SWITCHES)] as (keyof Plan)[];
+const OUTPUTS: (keyof Plan)[] = ["code", ...new Set(Object.values(SWITCHES))];
 
 function every(on: boolean, why: string): Decision {
   const plan = {} as Plan;
@@ -355,8 +541,8 @@ export function plan(run: Run): Decision {
     decided.why.keychain = "the run's keychain input";
     return decided;
   }
-  if (run.event !== "pull_request" && run.event !== "merge_group")
-    return every(true, run.event === "push" ? "a push" : `a ${run.event} run`);
+  if (!["pull_request", "merge_group", "push"].includes(run.event))
+    return every(true, `a ${run.event} run`);
 
   const files = run.files;
   if (files === null || files === undefined) return every(true, "the changed files are not known");
@@ -369,34 +555,29 @@ export function plan(run: Run): Decision {
     decided.plan[output] = file !== undefined;
     if (file !== undefined) decided.why[output] = why!;
   };
-  // The unit tests read docs/parity.md, so these run for every change.
-  for (const output of ["lint", "typecheck", "test"] as const) set(output, "", "every change");
+  set("lint", "", "every change");
   set("code", code[0]);
-  // Jobs that test code run only when code changed.
   set(
-    "macos",
-    code.find((file) => inMacos(file)) ??
-      code.find((file) => {
-        const name = /^visual\/baselines\/linux\/(.+)$/.exec(file)?.[1];
-        return name !== undefined && (run.hasMacTwin?.(name) ?? true);
-      }),
+    "typecheck",
+    code.find((file) => !inNoTypecheck(file)),
   );
+  set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
+  // Keep shared fixtures and the connected suite. Only unit test entries
+  // are absent from the shipped packages and released-client checks.
+  const inputs = code.filter((file) => !isPackageTest(file));
+  set("older", inputs.find(inOlderClients));
+  set("macos", inputs.find(inMacos));
+  set("engine", inputs.find(inEngine));
+  // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
-    "engine",
-    code.find((file) => inEngine(file)),
+    "e2e-engine",
+    code.find((file) => !inMobile(file) && (!inNoE2eEngine(file) || inE2eEngineTest(file))),
   );
-  // The desktop app, its engine's suite and the Windows job import nothing of the iPhone app.
-  const desktop = code.find((file) => !inMobile(file));
-  set("e2e-engine", desktop);
   set(
     "windows",
-    code.find((file) => inWindows(file)),
+    inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
   );
-  // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages.
-  set(
-    "visual",
-    code.find((file) => !inMobile(file) && (!inEnginePackages(file) || inVisualEngine(file))),
-  );
+  set("visual", code.find(needsVisual));
   return decided;
 }
 
@@ -426,36 +607,48 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
       fail(`${job}: ${result}, a job the plan does not know`);
       continue;
     }
-    const wanted = changes?.outputs?.[output] === "true";
+    const decision = changes?.outputs?.[output];
+    if (decision !== "true" && decision !== "false") {
+      fail(`${job}: missing or invalid ${output} decision`);
+      continue;
+    }
     if (result === "success") lines.push(`ok   ${job}: success`);
-    else if (result === "skipped" && changes?.result === "success" && !wanted)
+    else if (result === "skipped" && changes?.result === "success" && decision === "false")
       lines.push(`ok   ${job}: skipped, not needed`);
     else fail(`${job}: ${result}${result === "skipped" ? ", though the plan needed it" : ""}`);
   }
   return { passed, lines };
 }
 
-/** The changed files from `base` to `head`, as a pull request's; null when git cannot say. */
-function changed(base: string, head: string): string[] | null {
+/** A missing base or unreadable checkout always plans every job. */
+function changed(read: () => string[]): string[] | null {
   try {
-    // Without rename detection a file moved into docs/ also lists the path it left.
-    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    return out.split("\n").filter(Boolean);
+    return read();
   } catch {
     return null;
   }
 }
 
-function print(decided: Decision, files: readonly string[] | null | undefined): void {
+function print(run: Run, records?: ReadonlySet<string>) {
+  const decided = plan(run);
+  const { files } = run;
+  const units = unitJobs(run);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
     console.log(
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
+  if (decided.plan.test)
+    console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
+  const site = siteOnly(files);
+  const light = site ? "" : visualLight(run, records && ((path) => records.has(path)));
+  if (site) console.log("Visual checks: website only");
+  else if (decided.plan.visual)
+    console.log(
+      light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
+    );
+  return { decided, units, site, light };
 }
 
 function main(args: string[]): void {
@@ -467,32 +660,45 @@ function main(args: string[]): void {
     return;
   }
   if (env.GITHUB_ACTIONS !== "true") {
-    const files = changed(args[0] ?? "origin/clawtrate-engine-v2", "HEAD");
-    print(plan({ event: "pull_request", files, hasMacTwin: macTwin }), files);
+    const files = changed(() => {
+      const { files, deleted } = changes(process.cwd(), args[0] ?? "origin/main");
+      return [...files, ...deleted].sort();
+    });
+    print({ event: "pull_request", files });
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
+  const committed = (base: string | undefined, head: string | undefined) =>
+    base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =
     event === "pull_request"
-      ? changed(`origin/${env.BASE}`, "HEAD")
+      ? committed(env.PR_BASE, "HEAD")
       : event === "merge_group"
-        ? changed(env.MERGE_GROUP_BASE ?? "", env.MERGE_GROUP_HEAD ?? "")
-        : undefined;
-  const decided = plan({
-    event,
-    files,
-    inputs: {
-      keychain: env.KEYCHAIN_ONLY === "true",
-      macos: env.MACOS_INPUT === "true",
-      visual: env.VISUAL_INPUT !== "false",
+        ? committed(env.MERGE_GROUP_BASE, env.MERGE_GROUP_HEAD)
+        : event === "push"
+          ? committed(env.PUSH_BASE, "HEAD")
+          : undefined;
+  const records = files?.some((file) => file.startsWith("visual/baselines/"))
+    ? changed(() => visualRecords(process.cwd()))
+    : [];
+  const { decided, units, site, light } = print(
+    {
+      event,
+      files: records === null ? null : files,
+      inputs: {
+        keychain: env.KEYCHAIN_ONLY === "true",
+        macos: env.MACOS_INPUT === "true",
+        visual: env.VISUAL_INPUT !== "false",
+      },
     },
-    hasMacTwin: macTwin,
-  });
-  print(decided, files);
+    new Set(records),
+  );
+  appendFileSync(
+    env.GITHUB_OUTPUT!,
+    `site-only=${site}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+  );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }
-
-const macTwin = (name: string) => existsSync(`visual/baselines/darwin/${name}`);
 
 if (import.meta.main) main(process.argv.slice(2));

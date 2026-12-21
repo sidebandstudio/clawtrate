@@ -22,7 +22,7 @@ import {
 import { linkOffered, TASK_MENU_WORDS } from "../../../../packages/ui/src/task-menu.ts";
 import type { Arrangement } from "../../../../packages/ui/src/arrangement.ts";
 import { COMPOSER_WORDS } from "./composer.ts";
-import type { TaskSheet } from "./task-actions.ts";
+import type { ChatMenuRow } from "./chat-menu.ts";
 
 export type ArrangementPlace = {
   /** The gateway's arrangement, shared by the person's devices; else this phone's own. */
@@ -115,7 +115,14 @@ export function placeOf(
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
 export type MoveAction = "move-up" | "move-down";
 export type BotAction =
-  "new" | "profile" | "copy" | "duplicate" | "share" | ArrangementAction | MoveAction | "section";
+  | "new"
+  | "profile"
+  | "copy"
+  | "duplicate"
+  | "share"
+  | ArrangementAction
+  | MoveAction
+  | "section";
 
 /** Whether a choice changes where the bot is shown on Home, which may be this phone's alone. */
 export const arranges = (action: BotAction) =>
@@ -273,17 +280,38 @@ export function spokenBotWords(action: BotAction, place: ArrangementPlace): stri
   return !arranges(action) || place.synced ? words : `${words}, ${W.deviceOnly.toLowerCase()}`;
 }
 
+const BOT_SYMBOLS: Record<BotAction, string> = {
+  new: "square.and.pencil",
+  profile: "person.crop.circle",
+  copy: "link",
+  duplicate: "plus.square.on.square",
+  share: "square.and.arrow.up",
+  pin: "pin",
+  unpin: "pin.slash",
+  section: "folder",
+  "move-up": "arrow.up",
+  "move-down": "arrow.down",
+  hide: "eye.slash",
+  unhide: "eye",
+};
+
 /**
- * The system's sheet for a held bot: its name, the choices and Cancel. Where the arrangement is
- * this phone's own, the line under the name says so.
+ * The system's context menu for a held bot: its name, then the choices with their symbols; a
+ * change kept on this phone alone says "This device only" under it.
  */
-export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
-  const local = !place.synced && actions.some(arranges);
+export function botMenu(
+  name: string,
+  actions: BotAction[],
+  place: ArrangementPlace,
+): { title: string; rows: ChatMenuRow[] } {
   return {
     title: name,
-    ...(local ? { message: W.deviceOnly } : {}),
-    options: [...actions.map(botActionWords), W.cancel],
-    cancelButtonIndex: actions.length,
+    rows: actions.map((action) => ({
+      id: `bot:${action}`,
+      title: botActionWords(action),
+      symbol: BOT_SYMBOLS[action],
+      ...(!place.synced && arranges(action) && { subtitle: W.deviceOnly }),
+    })),
   };
 }
 

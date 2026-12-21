@@ -235,6 +235,7 @@ async function computerWith(name: string) {
   await seedBox(owner, name);
   return {
     owner,
+    engine,
     link: async () => {
       const { code } = (await owner.call("device.code.create", {})) as { code: string };
       return engineLink(`127.0.0.1:${engine.port}`, code);
@@ -412,6 +413,39 @@ describe("the app started again on a machine it was using", () => {
     console.log(
       `relaunch over a setup code: first usable chat ${codeUsable} ms; live answer ${ms(started)} ms`,
     );
+  });
+
+  it("#3721: an offline background home reopens with only its sealed sidebar and no live actions", async () => {
+    const local = await thisMac();
+    const kept = profile();
+    const other = await computerWith("Alder");
+    const first = await host(local, kept, nowhere);
+    await first.connect(await other.link());
+    const key = await chatIn(first, "Alder");
+    const remote = first.client.state.botHomeId!;
+    await first.use("this");
+    await first.close();
+    other.owner.stop();
+    await other.engine.close();
+    const again = await host(local, kept, nowhere);
+    const home = await until(again.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === remote && home.bots.length > 0),
+    );
+    expect(home).toMatchObject({ current: false, connected: false, bots: [{ name: "Alder" }] });
+    expect(
+      Object.values(home.tasksByBot)
+        .flat()
+        .find((task) => task.key === key),
+    ).toMatchObject({
+      sessionId: null,
+      preview: null,
+      status: "idle",
+      unread: false,
+    });
+    expect(again.client.state.transcripts).toEqual({});
+    expect(again.useBotHome(remote)).toBe(false);
+    await again.forget(remote);
+    expect(again.client.state.botHomes).toBeUndefined();
   });
 
   it("F-104 with many large kept chats, reads only the one it opens", async () => {
@@ -596,6 +630,40 @@ describe("the app started again on a machine it was using", () => {
     await expect.poll(() => fake.calls.includes("close")).toBe(true);
     slow.resolve();
     await closed;
+  });
+
+  it("#3461: a preview reads a remote chat without saving it until a window opens it", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const other = await chatIn(first);
+    const key = await chatIn(first);
+    await first.close();
+    const folder = join(kept.views, pairingId({ kind: "machine", device: await deviceOf(kept) }));
+    const chats = () => readdirSync(folder).filter((name) => name !== "sidebar");
+    // Start again with only the sidebar. Both chats will have to come over the wire.
+    for (const name of chats()) rmSync(join(folder, name));
+    const views = savedViews(kept.views, kept.box);
+    const again = await host(local, kept, fake.transport, undefined, kept.box, views);
+    const window = again.session({});
+    await window.apply({ type: "openSession", key });
+    await until(again.client.store, (state) => state.transcripts[key]?.status === "ready");
+    await views.flush();
+    const before = chats();
+    expect(before).toHaveLength(1);
+    await window.apply({ type: "openSession", key: other, preview: true });
+    await until(again.client.store, (state) => state.transcripts[other]?.status === "ready");
+    expect(words(again.client.state, other)).toEqual([QUESTION, "Hi"]);
+    await views.flush();
+    expect(chats()).toEqual(before);
+    await window.apply({ type: "openSession", key: other });
+    await views.flush();
+    expect(chats()).toHaveLength(2);
   });
 
   it("F-287 keeps a result Search previews from taking the held chat's place, and keeps one accepted", async () => {

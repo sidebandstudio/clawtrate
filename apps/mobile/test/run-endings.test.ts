@@ -1,5 +1,5 @@
 // How a run ended, on iPhone (#55, #56; conversation.md, sections 7.7, 16 and 17): the failed
-// turn's card, "Incomplete", the run line and Stop's note. The rows are the chat's own (`chatRows`,
+// turn's card, "Couldn't finish", the run line and Stop's note. The rows are the chat's own (`chatRows`,
 // `withOutgoing`) over a real engine in this process (fixtures/engine-chat.ts) whose agent plays the
 // test's script, or over plain runs; the presses are the real chat's, drawn over the engine's
 // client and session. The streaming reply stays on core's in-memory gateway: the engine's scripted
@@ -121,7 +121,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -139,8 +148,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A credential this device holds, and core doesn't know. */
 const SECRET = "host-secret-4b8e1d07a9c3";
@@ -305,6 +312,10 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(noteOf(ended("stopped", { ...here, stopRequestedAt: null }))).toBe(
       "Stopped after 12s, with no local Stop confirmed. Completed actions are not undone.",
     );
+    // F-755: on the engine, one the engine stopped as it restarted, once, in plain words.
+    expect(noteOf(ended("stopped", { ...here, stopRequestedAt: null, restarted: true }))).toBe(
+      "Otto stopped when Clawtrate restarted.",
+    );
     expect(noteOf(ended("completed", { finishedBeforeStop: true }))).toBe(
       "Finished before Stop took effect. The turn completed normally.",
     );
@@ -333,6 +344,12 @@ describe("#55: how a run ended, in the chat's rows", () => {
     );
     // A completed run has no note.
     expect(noteOf(ended("completed"))).toBeNull();
+  });
+
+  it("#3774: a run stopped on timeouts says how many steps in a row got no answer", () => {
+    expect(noteOf(ended("stopped", { stoppedForTimeouts: 3 }))).toBe(
+      "Stopped: 3 steps in a row got no answer. The computer Otto works on may not be responding. Completed actions are not undone.",
+    );
   });
 
   // On the engine the ended run is folded anew at each update, so its rows are made again as
@@ -489,7 +506,8 @@ describe("the iPhone streaming reply", () => {
         expect(bubble.findByProps({ testID: "streaming-reply" }).props.accessibilityState).toEqual({
           busy: true,
         });
-        expect(bubble.findByProps({ testID: "streaming-caret" }).props.style).toMatchObject({
+        const caret = bubble.findByProps({ testID: "streaming-caret" }).props.style;
+        expect(Object.assign({}, ...caret)).toMatchObject({
           width: 2,
           backgroundColor: themeFor("light").c["accent-line"],
         });
@@ -503,20 +521,23 @@ describe("the iPhone streaming reply", () => {
           expect(marker()).toHaveLength(1);
         }
         const text = ending === "final" ? PARTIAL + " has 12 GB." : PARTIAL;
-        await emit(4, ending, ending === "final" ? text : undefined);
-        expect(bubbles().map(textOf)).toEqual([old, text]);
-        expect(marker()).toHaveLength(0);
-        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
-        expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Incomplete"] : [],
-        );
-        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
+        // Once the run ends, the reply is history's: the client reads it 150 ms after the end, and
+        // on a busy machine that read can come before the checks below (#3309). So history holds
+        // the reply's row from the end on; one without it would take the bubble away.
         gateway.handlers["chat.history"] = () => ({
           messages: [
             ...history,
             reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
           ],
         });
+        await emit(4, ending, ending === "final" ? text : undefined);
+        expect(bubbles().map(textOf)).toEqual([old, text]);
+        expect(marker()).toHaveLength(0);
+        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
+        expect(all(drawn, "incomplete").map(textOf)).toEqual(
+          ending === "error" ? ["Couldn't finish"] : [],
+        );
+        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
         await act(async () => {
           gateway.emit("session.message", { sessionKey: KEY });
           await until(() => transcript().items.some((item) => item.id.startsWith("a-4:")));
@@ -525,7 +546,7 @@ describe("the iPhone streaming reply", () => {
         expect(marker()).toHaveLength(0);
         // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
         expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Incomplete"] : [],
+          ending === "error" ? ["Couldn't finish"] : [],
         );
         expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
       } finally {
@@ -549,7 +570,7 @@ describe("the iPhone run line", () => {
     model: null,
   };
   type SheetChoice = Parameters<MessageEnv["sheet"]>[1][number];
-  async function drawLine(hasDetails: boolean) {
+  async function drawLine(hasDetails: boolean, row = finished) {
     const toggled: boolean[] = [];
     const sheets: { title: string; choices: SheetChoice[] }[] = [];
     const held = {
@@ -566,8 +587,8 @@ describe("the iPhone run line", () => {
             id: RUN,
             taskKey: KEY,
             line: null,
-            finished,
-            text: finished.text,
+            finished: row,
+            text: row.text,
             hasDetails,
             bot: BOT,
             open: false,
@@ -605,6 +626,23 @@ describe("the iPhone run line", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([RUN, RUN]);
+  });
+
+  it("F-090: a failed count is drawn in the line's own colour, as its other counts are", async () => {
+    const { renderer } = await drawLine(false, {
+      ...finished,
+      head: "Worked · 6 actions",
+      failed: "1 failed",
+      text: "Worked · 6 actions · 1 failed",
+    });
+    const words = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "run-line-text",
+    );
+    expect(words.findAll((node) => typeof node.type === "string").length).toBe(1);
+    expect(words.props.children).toContain(" · 1 failed");
+    expect(Object.assign({}, ...[words.props.style].flat(4)).color).toBe(
+      themeFor("dark").c["text-muted"],
+    );
   });
 
   it("F-090: with something to unfold it keeps its chevron and opens", async () => {
@@ -762,7 +800,7 @@ async function drawEngine(
 }
 
 describe("how a run ended on the engine, in the chat's rows (#55)", () => {
-  it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Incomplete, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
+  it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Couldn't finish, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
     const { t } = await failedOnEngine();
     expect(kinds(t()).filter((kind) => kind !== "stamp")).toEqual([
       "user",
@@ -771,7 +809,9 @@ describe("how a run ended on the engine, in the chat's rows (#55)", () => {
       "turn-error",
       "run-line",
     ]);
-    expect(shown(t()).find((row) => row.kind === "note")).toMatchObject({ text: "Incomplete" });
+    expect(shown(t()).find((row) => row.kind === "note")).toMatchObject({
+      text: "Couldn't finish",
+    });
     expect(rowOf(t(), "turn-error")).toMatchObject({
       runId: t().runs[0]!.id,
       title: "Otto couldn't finish this turn",
@@ -779,13 +819,13 @@ describe("how a run ended on the engine, in the chat's rows (#55)", () => {
       tryAgain: "offered",
     });
     expect(rowOf(t(), "run-line")).toMatchObject({
-      head: "Failed · 1 action",
+      head: "Couldn't finish · 1 action",
       failed: "1 failed",
-      text: "Failed · 1 action · 1 failed",
+      text: "Couldn't finish · 1 action · 1 failed",
     });
   });
 
-  it("F-433: a reply a stop cut off ends in its stop's note alone, with no Incomplete over it (#2430); a complete one has no note", async () => {
+  it("F-433: a reply a stop cut off ends in its stop's note alone, with no Couldn't finish over it (#2430); a complete one has no note", async () => {
     const pace = paced();
     const made = await onEngine([[{ type: "say", pieces: [PARTIAL] }, PAUSE]], pace);
     await made.send();
@@ -872,6 +912,40 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     ]);
   });
 
+  it("#3828: iPhone names the busy agent and offers Try again before Details", async () => {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "busy", message: "Overloaded" } }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made);
+    expect(textOf(one(drawn, "turn-error-title"))).toBe("Codex is busy right now");
+    const buttons = one(drawn, "turn-error").findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
+    );
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
+    await press(one(drawn, "turn-error-raw-toggle"));
+    expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
+  });
+
+  it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it; a card that asks for another model first keeps it grey", async () => {
+    const { c } = themeFor("light");
+    const fill = (drawn: Drawn) =>
+      [one(drawn, "turn-error-retry").props.style({ pressed: false })]
+        .flat()
+        .find((style: { backgroundColor?: string }) => style?.backgroundColor)?.backgroundColor;
+    const drawn = await drawEngine(await failedOnEngine());
+    expect(fill(drawn)).toBe(c["bg-inverse"]);
+    expect(one(drawn, "turn-error-raw-toggle")).toBeDefined();
+    const refused = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+    ]);
+    await refused.send();
+    await until(() => refused.t().runs[0]?.state === "failed");
+    expect(refused.t().runs[0]!.error?.kind).toBe("model-refused");
+    expect(fill(await drawEngine(refused))).toBe(c["button-fill"]);
+  });
+
   it("F-301: a failed turn on the engine offers no Copy request ID and no Raw payload: the engine reports neither", async () => {
     const made = await failedOnEngine(`${REASON} Key ${SECRET}.`);
     expect(made.t().runs[0]!.requestId ?? null).toBeNull();
@@ -883,13 +957,19 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
   });
 
   it("F-102: Dismiss folds the card to its line, which opens it again, VoiceOver going to each", async () => {
-    const drawn = await drawEngine(await failedOnEngine());
-    await press(one(drawn, "turn-error-dismiss"));
+    const made = await failedOnEngine();
+    const first = await drawEngine(made);
+    await press(one(first, "turn-error-raw-toggle"));
+    await press(one(first, "turn-error-dismiss"));
+    await act(async () => first.renderer.unmount());
+    const drawn = await drawEngine(made);
+    await act(() => until(() => made.t()?.status === "ready"));
     expect(all(drawn, "turn-error")).toHaveLength(0);
     expect(textOf(one(drawn, "turn-error-line"))).toBe("Otto couldn't finish this turn");
     await press(one(drawn, "turn-error-line"));
     expect(all(drawn, "turn-error")).toHaveLength(1);
     expect(all(drawn, "turn-error-line")).toHaveLength(0);
+    expect(all(drawn, "turn-error-raw")).toHaveLength(1);
     expect(native.focused).toEqual([1, 2]);
   });
 

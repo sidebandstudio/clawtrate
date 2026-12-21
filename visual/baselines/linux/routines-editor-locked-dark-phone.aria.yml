@@ -14,7 +14,7 @@
     - code: 0 9 1 * *
     - text: in cron format
   - term: Time zone
-  - definition: New York America/New_York
+  - definition: New York
   - term: Next run
   - definition: Tue Dec 1, 3:00 AM New York time
   - region "Runs":
@@ -31,18 +31,20 @@
     - heading "Edit routine" [level=2]
     - button "Close"
     - group:
+      - text: Routine name
+      - textbox "Routine name":
+        - /placeholder: Morning briefing
+        - text: Certificate renewal
       - text: Bot
-      - paragraph: Otto. To run it on another bot, make a new routine.
-      - text: Name
-      - textbox "Name": Certificate renewal
-      - text: Instruction
-      - textbox "Instruction":
-        - /placeholder: "What should Otto do each time? For example: Summarise yesterday's notes and list anything I need to answer."
+      - paragraph: Otto
+      - text: Instructions
+      - textbox "Instructions":
+        - /placeholder: What should Otto do each time?
         - text: Renew the home server's certificate if it expires within 30 days.
-      - text: When
+      - text: Repeats
       - code: 0 9 1 * *
       - text: ", New York This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
       - group: More
     - button "Cancel"
-    - button "Save"
+    - button "Save changes"
 - status

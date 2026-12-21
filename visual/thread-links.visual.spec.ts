@@ -224,6 +224,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     page,
   }) => {
     await openChat(page);
+    await page.locator(".show-all").click();
     await field(page).fill("Back to this later.");
     await row(page, "Weekly backup check").dragTo(box(page));
     await row(page, "Certificate renewal warning").click();
@@ -280,10 +281,11 @@ test.describe("what the composer keeps of a task: its key", () => {
     // While the "/" list is read: one task added, and the first one leaves the list.
     await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
     await expect(page.getByTestId("thread-chip")).toHaveCount(2);
+    await page.locator(".show-all").click();
     const cert = row(page, "Certificate renewal warning");
     await cert.focus();
     await page.keyboard.press("Shift+F10");
-    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(cert).toHaveCount(0);
     await release("lookup");
     // Once the message has gone, another is added.
@@ -305,6 +307,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     page,
   }) => {
     await openChat(page);
+    await page.locator(".show-all").click();
     const rename = async (from: string, to: string) => {
       await row(page, from).focus();
       await page.keyboard.press("Shift+F10");
@@ -385,7 +388,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     const task = row(page, "Weekly backup check");
     await task.focus();
     await page.keyboard.press("Shift+F10");
-    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(task).toHaveCount(0);
     const gone = page.locator('[data-testid="thread-chip"][data-state="gone"]');
     await expect(gone).toHaveText("TaskNo longer available");

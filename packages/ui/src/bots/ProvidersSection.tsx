@@ -1,5 +1,5 @@
-// Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
-// many bots are on it, amber when it is signed out, and the one new bots start on; and one
+// Settings › Subscriptions on the engine: every subscription the bots can run on, with its plan and
+// how many bots are on it, a dot when it is signed in, amber when it is signed out, and the one new bots start on; and one
 // subscription's page, where new bots are started on it and a named one is renamed and removed, its
 // bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
 // top of its page, and the owner confirms it there. An agent's own that is signed out has Sign in,
@@ -24,6 +24,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
+import { StateDot } from "./parts.tsx";
 import {
   botNames,
   botsOn,
@@ -34,6 +35,7 @@ import {
   planWord,
   providerRowState,
   RUNS_ON_WORDS as W,
+  signedInDot,
   signedOut,
   subscriptionGroups,
   subscriptionName,
@@ -314,6 +316,8 @@ export function useProvidersSection({
   function subscriptionPage(account: GatewayAccount): SectionView {
     const named = !isAgentsOwn(account);
     const plan = planWord(account);
+    // The list's own used-up line, judged on its clock: a run's View in Providers lands here.
+    const usedUp = usedUpLine(account, now);
     const on = botsOn(account, accounts.bindings).map(
       (id) => bots.find((bot) => bot.id === id)?.name ?? id,
     );
@@ -462,6 +466,15 @@ export function useProvidersSection({
             </div>
           </div>
         )}
+        {usedUp !== null && (
+          <div className="facts settings-card" data-testid="used-up-line">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small data-tone="warn">{usedUp}</small>
+              </span>
+            </div>
+          </div>
+        )}
         {(nameRow || plan) && (
           <dl className="facts settings-card">
             {nameRow}
@@ -480,22 +493,27 @@ export function useProvidersSection({
           </p>
         )}
         <dl className="facts settings-card">
-          {/* On, it stays on: new bots start elsewhere once another is chosen. */}
-          <div className="b-row">
-            <dt id="b-starts-here-label">{W.startsHere}</dt>
-            <dd>
-              <button
-                type="button"
-                className="b-switch"
-                role="switch"
-                aria-checked={account.startsHere === true}
-                aria-labelledby="b-starts-here-label"
-                data-bs="starts-here"
-                disabled={!admin || busy || account.startsHere === true}
-                onClick={() => void startHere()}
-              />
-            </dd>
-          </div>
+          {/* On, it stays on: new bots start elsewhere once another is chosen. Its agent's only
+              subscription is where they start anyway. */}
+          {accounts.accounts.some(
+            (each) => each.provider === account.provider && each.id !== account.id,
+          ) && (
+            <div className="b-row">
+              <dt id="b-starts-here-label">{W.startsHere}</dt>
+              <dd>
+                <button
+                  type="button"
+                  className="b-switch"
+                  role="switch"
+                  aria-checked={account.startsHere === true}
+                  aria-labelledby="b-starts-here-label"
+                  data-bs="starts-here"
+                  disabled={!admin || busy || account.startsHere === true}
+                  onClick={() => void startHere()}
+                />
+              </dd>
+            </div>
+          )}
           <div>
             <dt>{W.botsOn}</dt>
             <dd className="b-wrap-value">{botNames(on)}</dd>
@@ -653,19 +671,22 @@ export function ProviderRow({
               ? "for-now"
               : "until"
         }
-        aria-label={openLabel([name, line])}
+        aria-label={openLabel([name, line, signedInDot(signIn) ? W.signedIn : null])}
         onClick={onOpen}
       >
         {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
-        <span className="b-choice-text">
-          <span className="b-choice-title">
-            <span className="b-choice-name">{name}</span>
-          </span>
-          {line && (
-            <span className="b-choice-sub">
-              {out ? <span data-tone="warn">{line}</span> : line}
+        <span className="settings-account-main">
+          <span className="b-choice-text">
+            <span className="b-choice-title">
+              <span className="b-choice-name">{name}</span>
             </span>
-          )}
+            {line && (
+              <span className="b-choice-sub">
+                {out ? <span data-tone="warn">{line}</span> : line}
+              </span>
+            )}
+          </span>
+          {signedInDot(signIn) && <StateDot tone="ok" word={W.signedIn} />}
         </span>
         <ChevronIcon />
       </button>

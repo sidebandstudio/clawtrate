@@ -1,0 +1,429 @@
+import { linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { Asks } from "../src/claude/asks.ts";
+import { Translator } from "../src/claude/events.ts";
+import { queryOptions } from "../src/claude/launch.ts";
+import { Secrets } from "../src/codex/scrub.ts";
+import { codexRuleArgs } from "../src/codex/launch.ts";
+import { CodexAdapter } from "../src/codex/adapter.ts";
+import { ruleRefusal, WRITE_TOOLS } from "../src/rule-check.ts";
+import {
+  type AllowedAction,
+  allowedOf,
+  ALLOWED_MAX_CHARS,
+  type BotRules,
+  checkAllowed,
+  checkRules,
+  ruledOut,
+  denyingRule,
+  FILE_TOOLS,
+  RULES_ENFORCED,
+  ruleStatuses,
+  unenforced,
+} from "../src/rules.ts";
+import type { AgentEvent, WorkItemEvent } from "../src/index.ts";
+
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: () => {
+    throw new Error("a test reached the Agent SDK's real query");
+  },
+}));
+
+/** A bot's folder with a habit log, a notes folder, and links and a second name leading out. */
+function botFolder() {
+  const root = tempDir("bot-rules-");
+  const folder = join(root, "planner");
+  const outside = join(root, "elsewhere");
+  mkdirSync(join(folder, "notes"), { recursive: true });
+  mkdirSync(join(folder, ".claude"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(join(folder, "habits.md"), "");
+  writeFileSync(join(folder, "bot.json"), "{}");
+  writeFileSync(join(outside, "secret.txt"), "");
+  symlinkSync(outside, join(folder, "notes", "out"));
+  symlinkSync(outside, join(folder, "linked"));
+  linkSync(join(outside, "secret.txt"), join(folder, "notes", "second.txt"));
+  return { folder, outside };
+}
+
+describe("#3548: a bot's rules as a person sets them", () => {
+  it("#3548: takes tool patterns and paths in the bot's folder, and refuses anything else", () => {
+    expect(checkRules(null)).toBeNull();
+    expect(checkRules({ deny: [] })).toBeNull();
+    expect(
+      checkRules({ deny: ["shell", "mcp__mail__send", "shell"], writeOnly: ["habits.md"] }),
+    ).toEqual({ deny: ["shell", "mcp__mail__send"], writeOnly: ["habits.md"] });
+    // An empty list of files is kept: it may change none.
+    expect(checkRules({ deny: [], writeOnly: [] })).toEqual({ deny: [], writeOnly: [] });
+    for (const bad of [
+      { deny: ["mcp__"] },
+      { deny: ["mcp__mail__"] },
+      { deny: ["mcp___mail"] },
+      { deny: ["rm -rf"] },
+      { deny: "shell" },
+      { deny: [], other: 1 },
+      { deny: [], writeOnly: ["/etc/passwd"] },
+      { deny: [], writeOnly: ["C:\\Windows"] },
+      { deny: [], writeOnly: ["notes/../../x"] },
+      { deny: Array.from({ length: 65 }, (_, n) => `Tool${n}`) },
+      ["shell"],
+    ]) {
+      expect(checkRules(bad), JSON.stringify(bad)).toHaveProperty("refused");
+    }
+  });
+
+  it("#3548: matches the shell, the web, a whole tool server, one of its tools and a built-in tool", () => {
+    const deny = ["shell", "web", "mcp__mail", "mcp__school__submit", "NotebookEdit"];
+    expect(denyingRule(deny, "Bash")).toBe("shell");
+    expect(denyingRule(deny, "PowerShell")).toBe("shell");
+    expect(denyingRule(deny, "WebFetch")).toBe("web");
+    expect(denyingRule(deny, "mcp__mail__send")).toBe("mcp__mail");
+    expect(denyingRule(deny, "mcp__school__submit")).toBe("mcp__school__submit");
+    expect(denyingRule(deny, "NotebookEdit")).toBe("NotebookEdit");
+    for (const allowed of ["mcp__school__read", "mcp__mailbox__send", "Read", "notebookedit"]) {
+      expect(denyingRule(deny, allowed), allowed).toBeUndefined();
+    }
+  });
+
+  it("#3548: says per agent program whether each rule is enforced, bypassable or not enforced", () => {
+    const rules: BotRules = { deny: ["mcp__mail__send", "web"], writeOnly: ["habits.md"] };
+    const claude = RULES_ENFORCED.claude!;
+    const codex = RULES_ENFORCED.codex!;
+    expect(ruleStatuses(rules, claude)).toEqual({
+      deny: { mcp__mail__send: "bypassable", web: "bypassable" },
+      writeOnly: "bypassable",
+    });
+    const noShell = { ...rules, deny: [...rules.deny, "shell"] };
+    expect(ruleStatuses(noShell, claude)).toEqual({
+      deny: { mcp__mail__send: "enforced", web: "enforced", shell: "enforced" },
+      writeOnly: "enforced",
+    });
+    // Codex holds no file rule, so its bot may always write any file.
+    expect(ruleStatuses({ deny: [...noShell.deny, "mcp__mail"] }, codex)).toEqual({
+      deny: {
+        mcp__mail__send: "not-enforced",
+        web: "bypassable",
+        shell: "bypassable",
+        mcp__mail: "bypassable",
+      },
+    });
+    expect(unenforced(noShell, codex)).toEqual(["using mail's send", "changing only some files"]);
+    expect(unenforced(noShell, [])).toHaveLength(4);
+  });
+
+  it("#3548: calls every rule bypassable while the bot may write any file", () => {
+    const claude = RULES_ENFORCED.claude!;
+    // The shell is denied, but any file can be written: its program's settings among them.
+    expect(ruleStatuses({ deny: ["shell", "mcp__mail"] }, claude)).toEqual({
+      deny: { shell: "bypassable", mcp__mail: "bypassable" },
+    });
+    // Every file tool denied holds its writes as `writeOnly` does; some of them do not.
+    expect(
+      ruleStatuses({ deny: ["shell", "mcp__mail", ...FILE_TOOLS] }, claude).deny.mcp__mail,
+    ).toBe("enforced");
+    expect(ruleStatuses({ deny: ["shell", "mcp__mail", "Write"] }, claude).deny.shell).toBe(
+      "bypassable",
+    );
+    expect(ruleStatuses({ deny: ["shell"], writeOnly: [] }, claude).deny.shell).toBe("enforced");
+    // The file tools named are the ones whose writes the hook checks.
+    expect(FILE_TOOLS).toEqual([...WRITE_TOOLS.keys()]);
+  });
+});
+
+describe("#3548: a call checked against a bot's rules", () => {
+  it("#3548: lets a write to a listed file or below a listed folder through, and nothing else", () => {
+    const { folder, outside } = botFolder();
+    const rules: BotRules = { deny: [], writeOnly: ["habits.md", "notes", "linked"] };
+    const write = (path: string, cwd?: string) =>
+      ruleRefusal(rules, folder, "Write", { file_path: path, content: "x" }, cwd)?.what;
+    expect(write(join(folder, "habits.md"))).toBeUndefined();
+    expect(write("habits.md")).toBeUndefined();
+    expect(write(join(folder, "notes", "new", "today.md"))).toBeUndefined();
+    expect(ruleRefusal(rules, folder, "Write", { file_path: "bot.json" })).toEqual({
+      what: "changing bot.json",
+      rule: "only habits.md, notes, linked",
+    });
+    expect(write(join(folder, ".claude", "settings.json"))).toBe(
+      `changing ${join(".claude", "settings.json")}`,
+    );
+    expect(write(join(outside, "secret.txt"))).toBe("changing a file outside its folder");
+    // `..` in the text, a link inside a listed folder, a listed link out, and a second name.
+    expect(write(join(folder, "notes", "..", "bot.json"))).toBe("changing bot.json");
+    expect(write(join(folder, "notes", "..", "..", "elsewhere", "secret.txt"))).toBe(
+      "changing a file outside its folder",
+    );
+    expect(write(join(folder, "notes", "out", "secret.txt"))).toBe(
+      "changing a file outside its folder",
+    );
+    expect(write(join(folder, "linked", "secret.txt"))).toBe("changing a file outside its folder");
+    expect(write(join(folder, "notes", "second.txt"))).toBe(
+      `changing ${join("notes", "second.txt")}`,
+    );
+    // A relative path is read from where the program says it is.
+    expect(write("today.md", join(folder, "notes"))).toBeUndefined();
+    expect(ruleRefusal(rules, folder, "Edit", {})?.what).toBe("changing files");
+    expect(ruleRefusal(rules, folder, "NotebookEdit", { notebook_path: "x.ipynb" })?.what).toBe(
+      "changing x.ipynb",
+    );
+    // An empty list changes nothing at all.
+    expect(
+      ruleRefusal({ deny: [], writeOnly: [] }, folder, "Write", { file_path: "habits.md" }),
+    ).toEqual({ what: "changing habits.md", rule: "no file changes" });
+    // A tool that writes no file is not a file rule's to refuse.
+    expect(
+      ruleRefusal(rules, folder, "Read", { file_path: join(outside, "secret.txt") }),
+    ).toBeUndefined();
+  });
+
+  it("#3548: names the denied tool in plain words and the rule that denied it, before any file rule", () => {
+    const { folder } = botFolder();
+    const rules: BotRules = { deny: ["mcp__mail__send", "shell"], writeOnly: [] };
+    expect(ruleRefusal(rules, folder, "mcp__mail__send", { to: "x" })).toEqual({
+      what: "using mail's send",
+      rule: "no mcp__mail__send",
+    });
+    expect(ruleRefusal(rules, folder, "mcp__mail__read", {})).toBeUndefined();
+    expect(ruleRefusal(rules, folder, "Bash", { command: "ls" })).toEqual({
+      what: "running commands",
+      rule: "no shell",
+    });
+  });
+});
+
+describe("#3548: Claude Code's hook holds a bot's rules", () => {
+  const hook = (
+    cwd: string,
+    tool_name: string,
+    tool_input: Record<string, unknown>,
+    more: Record<string, unknown> = {},
+  ) =>
+    ({
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd,
+      tool_name,
+      tool_input,
+      tool_use_id: "toolu_1",
+      ...more,
+    }) as HookInput;
+  const denied = (reason: string, event = "PreToolUse") => ({
+    hookSpecificOutput: {
+      hookEventName: event,
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  });
+
+  it("#3548: denies what the rules deny without asking, in the mode that never asks", async () => {
+    const { folder } = botFolder();
+    const events: AgentEvent[] = [];
+    const rules: BotRules = { deny: ["mcp__mail__send", "shell"], writeOnly: ["habits.md"] };
+    const asks = new Asks(
+      (event) => events.push(event),
+      false,
+      undefined,
+      folder,
+      undefined,
+      rules,
+    );
+    expect(await asks.beforeTool("turn-1", hook(folder, "mcp__mail__send", { to: "x" }))).toEqual(
+      denied("Not allowed for this bot: using mail's send."),
+    );
+    expect(asks.blocked("toolu_1")).toEqual({
+      what: "using mail's send",
+      rule: "no mcp__mail__send",
+    });
+    expect(asks.blocked("toolu_1")).toBeUndefined();
+    expect(await asks.beforeTool("turn-1", hook(folder, "mcp__mail__read", {}))).toEqual({});
+    expect(
+      await asks.beforeTool("turn-1", hook(folder, "Write", { file_path: join(folder, "x.md") })),
+    ).toEqual(denied("Not allowed for this bot: changing x.md."));
+    expect(
+      await asks.beforeTool(
+        "turn-1",
+        hook(folder, "Edit", { file_path: join(folder, "habits.md") }),
+      ),
+    ).toEqual({});
+    // A sub-agent's call, and a skill's own command, meet the same rules.
+    const sub = hook(folder, "Bash", { command: "curl example.invalid" }, { agent_id: "a1" });
+    expect(await asks.beforeTool("turn-1", sub)).toEqual(
+      denied("Not allowed for this bot: running commands."),
+    );
+    const skill = {
+      ...hook(folder, "Bash", { command: "ls" }),
+      hook_event_name: "PreSkillShellCommand",
+    };
+    expect(await asks.beforeTool("turn-1", skill as HookInput)).toEqual(
+      denied("Not allowed for this bot: running commands.", "PreSkillShellCommand"),
+    );
+    // Nothing was put to the person.
+    expect(events).toEqual([]);
+  });
+
+  it("#3548: refuses a write to the bot's own settings files once it has rules, whatever they allow", async () => {
+    const { folder } = botFolder();
+    const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
+    expect(
+      await asks.beforeTool(
+        "turn-1",
+        hook(folder, "Write", { file_path: join(folder, ".mcp.json") }),
+      ),
+    ).toEqual(denied("Not allowed for this bot: changing this bot's settings files."));
+    // Without rules, the mode that never asks leaves them alone, as before.
+    const open = new Asks(() => {}, false, undefined, folder);
+    expect(
+      await open.beforeTool(
+        "turn-1",
+        hook(folder, "Write", { file_path: join(folder, ".mcp.json") }),
+      ),
+    ).toEqual({});
+  });
+
+  it("#3548: installs the hook in every mode for a bot with rules, and only then outside asking", () => {
+    const input = { cwd: "/tmp/bot", instructions: "", env: {} };
+    const callbacks = {
+      canUseTool: async () => ({ behavior: "allow" as const }),
+      beforeTool: async () => ({}),
+      stderr: () => {},
+    };
+    const ruled = queryOptions({ ...input, rules: { deny: ["web"] } }, "/bin/claude", callbacks);
+    expect(ruled.permissionMode).toBe("bypassPermissions");
+    expect(ruled.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    expect(ruled.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    expect(queryOptions(input, "/bin/claude", callbacks).hooks).toBeUndefined();
+  });
+
+  it("#3548: marks a call the rules blocked with what it would have done and the rule", () => {
+    const blocked = { what: "using mail's send", rule: "no mcp__mail__send" };
+    const translator = new Translator(new Secrets([]), undefined, (id) =>
+      id === "toolu_1" ? blocked : undefined,
+    );
+    const messages = [
+      {
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          id: "msg_1",
+          content: [
+            { type: "tool_use", id: "toolu_1", name: "mcp__mail__send", input: { to: "x" } },
+            { type: "tool_use", id: "toolu_2", name: "mcp__mail__read", input: {} },
+          ],
+        },
+      },
+      {
+        type: "user",
+        parent_tool_use_id: null,
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content: "Not allowed.",
+              is_error: true,
+            },
+            { type: "tool_result", tool_use_id: "toolu_2", content: "Failed.", is_error: true },
+          ],
+        },
+      },
+    ] as unknown as SDKMessage[];
+    const done = messages
+      .flatMap((message) => translator.events(message, "turn-1"))
+      .filter((event): event is WorkItemEvent => event.type === "work_item")
+      .filter((item) => item.status !== "running");
+    expect(done.map(({ id, status, title, blocked }) => ({ id, status, title, blocked }))).toEqual([
+      { id: "toolu_1", status: "failed", title: "mcp__mail__send", blocked },
+      { id: "toolu_2", status: "failed", title: "mcp__mail__read", blocked: undefined },
+    ]);
+  });
+});
+
+describe("#3548: Codex holds what its settings can", () => {
+  it("#3548: turns off its shell, its web search and a denied tool server it has, by name", () => {
+    const rules: BotRules = { deny: ["shell", "web", "mcp__mail", "mcp__gone", "mcp__clawtrate"] };
+    expect(codexRuleArgs(rules, ["mail", "school"], true)).toEqual(
+      [
+        "features.shell_tool=false",
+        "features.unified_exec=false",
+        "features.js_repl=false",
+        'web_search="disabled"',
+        "tools.web_search=false",
+        "features.web_search_request=false",
+        "mcp_servers.mail.enabled=false",
+        "mcp_servers.clawtrate.enabled=false",
+      ].flatMap((setting) => ["-c", setting]),
+    );
+    expect(codexRuleArgs(undefined, ["mail"], true)).toEqual([]);
+  });
+
+  it("#3548: never starts a session with a rule it can't hold", async () => {
+    const start = vi.fn(() => {
+      throw new Error("started");
+    });
+    const adapter = new CodexAdapter({ version: "0.0.0", start });
+    const input = { cwd: "/tmp/bot", instructions: "", env: {} };
+    for (const rules of [{ deny: ["mcp__mail__send"] }, { deny: [], writeOnly: ["habits.md"] }]) {
+      await expect(adapter.openSession({ ...input, rules })).rejects.toThrow(
+        "This bot's rules are not enforced on Codex",
+      );
+    }
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("#3705: an action allowed for good", () => {
+  it("is only an exact action: a command, one file or a tool", () => {
+    expect(allowedOf({ kind: "command", command: "git status", exact: true })).toEqual({
+      kind: "command",
+      command: "git status",
+    });
+    expect(allowedOf({ kind: "file_change", paths: ["/bot/notes.md"], exact: true })).toEqual({
+      kind: "file_change",
+      path: "/bot/notes.md",
+    });
+    expect(allowedOf({ kind: "tool", tool: "Read", exact: true })).toEqual({
+      kind: "tool",
+      tool: "Read",
+    });
+    // Not marked exact, two files, more access, or too long to keep: never allowed for good.
+    expect(allowedOf({ kind: "command", command: "git status" })).toBeUndefined();
+    expect(allowedOf({ kind: "file_change", paths: ["/a", "/b"], exact: true })).toBeUndefined();
+    expect(allowedOf({ kind: "access", exact: true })).toBeUndefined();
+    const long = "x".repeat(ALLOWED_MAX_CHARS + 1);
+    expect(allowedOf({ kind: "command", command: long, exact: true })).toBeUndefined();
+  });
+
+  it("#3705: a connector tool is never allowed for good, even when marked exact", () => {
+    for (const tool of ["mcp__mail__send", "mcp__calendar__create_event", "mcp__mail"]) {
+      expect(allowedOf({ kind: "tool", tool, exact: true })).toBeUndefined();
+    }
+  });
+
+  it("is held back by a rule that denies it", () => {
+    const command: AllowedAction = { kind: "command", command: "ls" };
+    const file: AllowedAction = { kind: "file_change", path: "/bot/notes.md" };
+    const tool: AllowedAction = { kind: "tool", tool: "mcp__mail__send" };
+    expect(ruledOut(null, command)).toBe(false);
+    expect(ruledOut({ deny: ["shell"] }, command)).toBe(true);
+    expect(ruledOut({ deny: ["shell"] }, tool)).toBe(false);
+    expect(ruledOut({ deny: ["mcp__mail"] }, tool)).toBe(true);
+    expect(ruledOut({ deny: [], writeOnly: ["notes.md"] }, file)).toBe(true);
+    expect(ruledOut({ deny: ["Edit"] }, file)).toBe(true);
+    expect(ruledOut({ deny: ["web"] }, file)).toBe(false);
+  });
+
+  it("is removed by a person, never added: a list takes only what it holds", () => {
+    const one: AllowedAction = { kind: "command", command: "ls" };
+    const two: AllowedAction = { kind: "tool", tool: "Read" };
+    expect(checkAllowed([two], [one, two])).toEqual([two]);
+    expect(checkAllowed([], [one])).toEqual([]);
+    expect(checkAllowed([{ kind: "command", command: "rm -rf /" }], [one])).toHaveProperty(
+      "refused",
+    );
+    expect(checkAllowed({ kind: "command" }, [one])).toHaveProperty("refused");
+  });
+});

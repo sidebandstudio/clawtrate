@@ -58,6 +58,19 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...renamed, undone: true })).toBe("Back to Ada.");
   });
 
+  it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
+    expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
+      "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
+        "Rename or remove that server in Claude Code's settings.",
+    );
+    expect(said({ kind: "tools-shadowed", agent: "codex" })).toBe(
+      "Ada can't use Clawtrate's tools: Codex has another tool server named “clawtrate”. " +
+        "Rename or remove that server in Codex's settings.",
+    );
+    // A program it can't name gives no line.
+    expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
@@ -65,7 +78,12 @@ describe("the words of the engine's lines", () => {
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
-    expect(imports).toEqual(['import type { EngineLine } from "@clawtrate/core";']);
+    expect(imports).toEqual([
+      'import type { EngineLine } from "@clawtrate/core";',
+      'import { blockedWords } from "./bots/rule-words.ts";',
+    ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
+    const rules = readFileSync(new URL("../src/bots/rule-words.ts", import.meta.url), "utf8");
+    expect(rules).not.toMatch(/\b(document|window|declare|react)\b/);
   });
 });

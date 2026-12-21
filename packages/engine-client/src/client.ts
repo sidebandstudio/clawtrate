@@ -6,7 +6,6 @@ import {
   createStore,
   initialState,
   MAX_HISTORY_ITEMS,
-  questionPending,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -21,6 +20,10 @@ import {
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
+  isOffered,
+  offeredBy,
+  KNOWN_AGENTS,
+  type BotAgent,
   type BotPurged,
   type ClientFrame,
   type DevicePaired,
@@ -32,6 +35,7 @@ import {
 import {
   monotonic,
   PING_AFTER_MS,
+  RESTART_RETRY_MS,
   RESUME_MS,
   retryWait,
   SILENT_MS,
@@ -46,6 +50,7 @@ import {
   fromSnapshot,
   excerptWithoutOwn,
   runningTurn,
+  shownQuotes,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -59,6 +64,7 @@ import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
+import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
@@ -74,6 +80,9 @@ export type Shown = {
   files: readonly ({ content: string } | { fileId: string })[];
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
+  quotes?: OutgoingMessage["quotes"];
+  /** The call it is said in, so its row shows in that call while it goes. */
+  callId?: string;
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -184,6 +193,14 @@ export interface EngineClient extends HostClient {
    * drop, the end of the connection or another engine, it fails with `ReadCutOff`.
    */
   readNow(kind: string, payload: Payload): Promise<unknown> | null;
+  /**
+   * A command that goes now, once, under its own `id`, or not at all: refused, not connected, when
+   * no socket takes it now or a command under that id still waits. It is never sent again: when
+   * its connection ends before the answer, on a drop, a silence, another engine or the end of the
+   * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
+   * lost. Used for import starts and settles, and to avoid starting a call again on reconnect.
+   */
+  commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
   follow(taskId: string): void;
@@ -206,6 +223,11 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * Whether the engine offers the agent `value` names, as its latest shell says: only an agent it
+   * offers is listed, made a bot or set up here. Before its first shell, the released ones.
+   */
+  offers(value: unknown): value is BotAgent;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -220,9 +242,14 @@ export interface EngineClient extends HostClient {
    * that holds `manage`, while it is connected; what it returns stops that.
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
+  /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
+  readonly engineUpdate: EngineUpdates;
 }
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
+/** The id of the call that names the agent kinds this app reads; its answer is not waited for. */
+const KINDS_CALL_ID = "kinds-read";
+
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
 /**
@@ -251,17 +278,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
-  const hideOwn = (text: string) => withoutOwn(text, credential);
+  const makeHide = (secret: string | null) =>
+    secret ? (text: string) => withoutOwn(text, secret) : (text: string) => text;
+  let hideOwn = makeHide(credential);
   const hideOwnExcerpt = (text: string) => excerptWithoutOwn(text, credential);
   const shownPreview = (task: ShellTask) => {
     const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
-  const requests = createRequests(randomId());
+  const clientId = randomId();
+  const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
+  let offered: (value: unknown) => value is BotAgent = isOffered;
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
@@ -305,7 +336,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
   };
-  let sent = 0;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -341,6 +371,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return { ...state, bots };
       }),
   );
+
+  const updates = createEngineUpdates({
+    store,
+    call: (kind, payload) => client.call(kind, payload),
+    clock,
+  });
 
   const setTranscript = (taskId: string, transcript: Transcript | undefined) =>
     update((state) => {
@@ -438,6 +474,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
           pair = null;
           credential = frame.device.token;
+          hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
         }
         ready = true;
@@ -448,11 +485,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        // The agent kinds this app reads, before the shell: an engine sends nothing of another.
+        // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
+        // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
+        // And that it reads a message's quotes: an app that doesn't is sent them as text.
+        // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        send({
+          t: "call",
+          id: KINDS_CALL_ID,
+          kind: "connection.understands",
+          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true },
+        });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
-        requests.resend(send);
+        requests.resend(send, frame);
+        updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -481,7 +530,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return requests.settle(frame);
       case "shell": {
         bots = frame.bots;
+        const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
+        offered = offeredBy(frame);
         shellSequence = frame.sequence;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
@@ -504,8 +555,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 frame,
                 read,
                 clock.now(),
+                previousSubscriptions,
               ),
               frame.subscriptions,
+              offered,
             ),
           );
         if (shellRead) {
@@ -598,8 +651,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (how === "silent" && wasWelcomed) requests.silenced();
     else requests.dropped();
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
-    const wait = retryWait(attempt);
-    attempt += 1;
+    // The engine's own update restarts it: tried again on an even, short wait until its welcome or
+    // the restart's wait ends. The count starts again there, so the backoff after starts afresh.
+    const restarting = store.get().engineUpdate?.phase === "restarting";
+    const wait = restarting ? RESTART_RETRY_MS : retryWait(attempt);
+    attempt = restarting ? 0 : attempt + 1;
     connection({ status: "reconnecting", retryAt: clock.now() + wait });
     cancelRetry = clock.after(wait, () => {
       cancelRetry = null;
@@ -735,6 +791,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
   const forgetEngine = () => {
+    updates.forget();
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
@@ -790,7 +847,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     async connect({ url, token, engineId: expected }: ConnectOptions) {
       if (reconnect) close();
       else drop();
-      if (token) credential = token;
+      if (token) {
+        credential = token;
+        hideOwn = makeHide(credential);
+      }
       const target = store.get().connection.target + 1;
       // A new address is another engine unless the host says it is the same one this client last
       // let in (its port changed): then what is held stays, until a welcome says otherwise.
@@ -814,6 +874,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         connection: {
           ...(fresh ? initialState : state).connection,
           status: "connecting",
+          clientId,
           gatewayUrl: url,
           target,
           error: null,
@@ -847,6 +908,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       openSocket();
     },
     disconnect() {
+      updates.forget();
       close();
       verified = false;
       address = null;
@@ -870,6 +932,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command(kind, payload, outgoing) {
+      if (kind === "message.send" && Array.isArray(payload.quotes)) {
+        if (!payload.quotes.length) {
+          payload = { ...payload };
+          delete payload.quotes;
+        } else if (!store.get().connection.replyQuotes)
+          return Promise.reject(new Error("Update the engine to send quotes from replies."));
+      }
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       const went = going?.went;
       const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
@@ -887,16 +956,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return tracked(asked.then(reached));
     },
     sending(taskId, shown, send) {
-      const id = `sending:${++sent}`;
+      // The quote button keeps this key when the recorded message replaces the outgoing row.
+      const id = randomId();
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
-      // A question waiting for its answer holds it, in the place held messages wait.
+      // Questions can stay open after their turn ends. Only this turn can hold a send.
       const drawn = store.get().transcripts[taskId];
-      const held = drawn !== undefined && questionPending(drawn, activeRun(drawn));
+      const held = drawn && activeRun(drawn)?.pendingCards.some((card) => card.kind === "question");
       const row: OutgoingMessage = {
         id,
         text: shown.text,
@@ -908,9 +978,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
+        ...(shown.callId && { callId: shown.callId }),
+        onItsWay: true,
       };
-      const went: Went = { id: null, sends: 0 };
+      const went: Went = { id, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);
@@ -971,6 +1044,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (!client.sendsNow()) return null;
       return tracked(requests.add("read", kind, payload, sender(), undefined, true));
     },
+    commandOnce(kind, payload, id) {
+      if (!client.sendsNow()) return Promise.reject(new Error(NOT_CONNECTED));
+      const asked = requests.addOnce(kind, payload, id, sender()) as Promise<Committed>;
+      return tracked(asked.then(reached));
+    },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
@@ -1015,10 +1093,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
     },
     record: (taskId) => records.get(taskId),
-    hideOwn,
+    get hideOwn() {
+      return hideOwn;
+    },
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    offers: (value): value is BotAgent => offered(value),
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);
@@ -1031,6 +1112,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
     },
+    engineUpdate: updates,
   };
 
   /** Each followed task starts again as loading, as on another engine. */

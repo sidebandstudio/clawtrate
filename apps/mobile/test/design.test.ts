@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ICON_PATHS } from "../src/components/icon-paths.ts";
 import { SHARED_COLOR_TOKENS, DARK, LIGHT, SIZE_TOKENS } from "../src/theme/tokens.ts";
 import { stacked, themeFor } from "../src/theme/index.ts";
 
@@ -45,15 +44,35 @@ describe("the iOS app's design tokens", () => {
       expect(`${value}px`, `--${token}`).toBe(sizes[token]);
   });
 
+  it("keeps ordinary buttons visible on every dark surface by their grey", () => {
+    const fill = DARK["button-fill"];
+    const surfaces = ["bg", "bg-rail", "bg-raised", "bg-bubble", "bg-inset"] as const;
+    for (const surface of surfaces) {
+      expect(contrast(fill, DARK[surface]), surface).toBeGreaterThanOrEqual(1.35);
+    }
+  });
+
+  it("keeps ordinary buttons visible on light by their line, since grey there reads as disabled", () => {
+    expect(LIGHT["button-fill"]).toBe(LIGHT["bg-raised"]);
+    const [r, g, b, a] = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/
+      .exec(LIGHT["button-line"])!
+      .slice(1)
+      .map(Number) as [number, number, number, number];
+    const line = `#${[r, g, b]
+      .map((v) =>
+        Math.round(v * a + 255 * (1 - a))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+    expect(contrast(line, LIGHT["button-fill"])).toBeGreaterThanOrEqual(1.35);
+  });
+
   it.each([
     ["light", LIGHT],
     ["dark", DARK],
-  ] as const)("keeps ordinary buttons visible on every %s surface", (_scheme, palette) => {
+  ] as const)("keeps an ordinary button's words readable on %s", (_scheme, palette) => {
     const fill = palette["button-fill"];
-    const surfaces = ["bg", "bg-rail", "bg-raised", "bg-bubble", "bg-inset"] as const;
-    for (const surface of surfaces) {
-      expect(contrast(fill, palette[surface]), surface).toBeGreaterThanOrEqual(1.35);
-    }
     expect(contrast(fill, palette.text), "button label").toBeGreaterThanOrEqual(4.5);
     expect(contrast(fill, palette["text-muted"]), "reaction count").toBeGreaterThanOrEqual(4.5);
   });
@@ -61,11 +80,6 @@ describe("the iOS app's design tokens", () => {
   it("defaults to dark and follows the device's appearance when it is known", () => {
     expect(themeFor(null)).toEqual({ scheme: "dark", c: DARK });
     expect(themeFor("light")).toEqual({ scheme: "light", c: LIGHT });
-  });
-
-  it("draw the desktop's own icons", () => {
-    const icons = readFileSync(join(UI, "icons.tsx"), "utf8");
-    for (const [name, d] of Object.entries(ICON_PATHS)) expect(icons, name).toContain(`d="${d}"`);
   });
 
   it("stacks a row's name and time from the first accessibility text size, and not before", () => {

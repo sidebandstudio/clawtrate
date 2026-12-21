@@ -5,6 +5,7 @@
 import { expect, test } from "@playwright/test";
 import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
 import { PNG, seedFullBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const AGENTS = "# Umber\n\nKeep the garden notes short.\n";
@@ -17,18 +18,18 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Umber\b/ })
+    .getByRole("button", { name: /^Umber(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await openBotSettings(page);
   await pane.getByRole("button", { name: "Duplicate…", exact: true }).click();
   const dialog = page.getByTestId("duplicate-bot");
   await expect(dialog.getByTestId("copy-name")).toHaveValue("Umber copy");
   await dialog.getByTestId("copy-send").click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Umber copy\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Umber copy(,|$)/ }),
   ).toHaveAttribute("aria-current", "true");
 
   const copyId = botNamed("Umber copy");

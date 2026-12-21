@@ -10,7 +10,8 @@ import { said } from "./fixtures/run-model.ts";
 
 const native = vi.hoisted(() => ({
   listeners: new Set<(reduce: boolean) => void>(),
-  timing: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })),
+  timing: vi.fn((to: number) => to),
+  cancel: vi.fn(),
   accessibility: vi.fn(),
 }));
 
@@ -21,7 +22,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     Pressable: "Pressable",
-    Animated: { ...motion.Animated, timing: native.timing },
+    useWindowDimensions: () => ({ fontScale: 1 }),
     AccessibilityInfo: {
       sendAccessibilityEvent: native.accessibility,
       isReduceMotionEnabled: async () => false,
@@ -32,6 +33,11 @@ vi.mock("react-native", async () => {
     },
   };
 });
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load()),
+  withTiming: native.timing,
+  cancelAnimation: native.cancel,
+}));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ redact: (text: string) => text }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "CreatureAvatar" }));
@@ -39,8 +45,6 @@ vi.mock("../src/components/Top.tsx", () => ({
   BackButton: "BackButton",
   HEADER_FONT_SCALE_LIMIT: 2,
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "pip",
   name: "Pip",
@@ -67,6 +71,7 @@ afterEach(async () => {
   await act(async () => renderer?.unmount());
   renderer = undefined;
   native.timing.mockClear();
+  native.cancel.mockClear();
 });
 
 it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it", async () => {
@@ -76,19 +81,33 @@ it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it"
   const replied = { ...props, reply: "live:run-1" };
   await act(async () => renderer!.update(createElement(ChatHeader, replied)));
   expect(native.timing).toHaveBeenCalledExactlyOnceWith(
-    expect.anything(),
-    expect.objectContaining({ duration: AVATAR_MOTIONS.bob.duration, useNativeDriver: true }),
+    1,
+    expect.objectContaining({ duration: AVATAR_MOTIONS.bob.duration }),
+    expect.any(Function),
   );
-  const move = native.timing.mock.results[0]!.value;
-  expect(move.start).toHaveBeenCalledOnce();
+  expect(native.cancel).not.toHaveBeenCalled();
   const face = () => renderer!.root.find((node) => String(node.type) === "CreatureAvatar").props;
   expect(face()).toMatchObject({ state: "working", animate: true });
   await act(async () => native.listeners.forEach((listen) => listen(true)));
-  expect(move.stop).toHaveBeenCalledOnce();
+  expect(native.cancel).toHaveBeenCalledOnce();
   expect(face()).toMatchObject({ state: "working", animate: false });
   await act(async () => native.listeners.forEach((listen) => listen(false)));
   expect(native.timing).toHaveBeenCalledOnce();
   expect(face().animate).toBe(true);
+});
+
+it("a stopped reply reaction leaves the face an empty transform list", async () => {
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  await act(async () =>
+    renderer!.update(createElement(ChatHeader, { ...props, reply: "live:run-1" })),
+  );
+  const transform = () =>
+    renderer!.root.find((node) => String(node.type) === "AnimatedView").props.style.transform;
+  expect(transform()).toHaveLength(5);
+  await act(async () => native.listeners.forEach((listen) => listen(true)));
+  expect(transform()).toEqual([]);
 });
 
 it("the header tile draws its creature large on the centre line", async () => {
@@ -194,4 +213,39 @@ it("F-668: the vertical split chat puts Hide list and More in the rail without B
   items[0].press();
   expect(toggle).toHaveBeenCalledOnce();
   expect(back).not.toHaveBeenCalled();
+});
+
+it("F-728: the chat's Back and More are round buttons, as Back is on every other screen", async () => {
+  const onBack = vi.fn();
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, { ...props, onBack }));
+  });
+  const button = renderer!.root.findByType("BackButton" as never);
+  expect(button.props.label).toBe("Back to bots");
+  button.props.onPress({ nativeEvent: {} });
+  expect(onBack).toHaveBeenCalledOnce();
+
+  const menu = { offer: 1, rows: [] };
+  const choose = vi.fn();
+  await act(async () =>
+    renderer!.update(
+      createElement(ChatHeader, {
+        ...props,
+        backMenu: { menu, choose },
+        more: { menu, focus: false, buttonLabel: "More", onChoose: vi.fn() },
+      }),
+    ),
+  );
+  expect(renderer!.root.findAllByType("BackButton" as never)).toHaveLength(0);
+  // A native menu draws its own press: the round circle sits behind it, inside its touch area.
+  for (const id of ["back", "chat-more"]) {
+    const control = renderer!.root.find(
+      (node) => node.props.testID === id && (node.type as unknown) === "View",
+    );
+    const fills = control.parent!.children.filter(
+      (node) => typeof node !== "string" && node.props.testID === "round-fill",
+    );
+    expect(fills).toHaveLength(1);
+    expect(control.props.style).toMatchObject({ position: "absolute", top: 0, left: 0 });
+  }
 });

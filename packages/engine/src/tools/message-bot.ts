@@ -44,9 +44,13 @@ export const messageBot = defineTool({
   name: "message_bot",
   description:
     "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
-    "which that bot works on by itself. With wait, holds until that bot's first turn ends and " +
-    "returns its reply; without, returns the new task's id at once (read_task reads it). When " +
-    "too many calls already wait, it returns the id at once and says it did not wait. Counts " +
+    "which that bot works on by itself. Your message is all it is given of this task, so say " +
+    "what it needs. With wait, holds until that bot's first turn ends and returns its reply; " +
+    "without, returns the new task's id at once (read_task reads it), and the reply comes back " +
+    "to this task as a message from that bot. When too many calls already wait, it returns the " +
+    "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
+    "after a wait ended comes back to this task too, and you see it on your next turn. A reply does not " +
+    "come back to a turn that is itself answering a reply: wait for it there. Counts " +
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
   input: {
@@ -55,17 +59,28 @@ export const messageBot = defineTool({
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
   async run({ bot, message, wait = false }, context) {
-    const target = botNamed(context.record.shell().bots, bot);
+    const target = botNamed(
+      context.record.view((state) => state.bots()),
+      bot,
+    );
     if (target === undefined) return refuse(`No bot is named ${bot}.`);
     if (target.id === context.botId) return refuse("You cannot message yourself.");
     if (target.status !== "ready")
       return refuse(`${target.name} is not ready: it is ${target.status}.`);
-    const events = startCounted(context, { botId: target.id, text: message }, "message_bot");
+    // Held before the start, so a call that does not wait has its reply come back to this task.
+    const release = wait ? context.holdWait() : undefined;
+    let events;
+    try {
+      const payload = { botId: target.id, text: message, replyBack: release === undefined };
+      events = startCounted(context, payload, "message_bot");
+    } catch (error) {
+      release?.();
+      throw error;
+    }
     const taskId = String(events[0]?.taskId);
     const started = `Started task ${taskId} of ${target.name}.`;
     const naming = (text: string) => ({ text, startedTaskId: taskId });
     if (!wait) return naming(started);
-    const release = context.holdWait();
     if (release === undefined) {
       return naming(
         `${started} It did not wait for the reply: too many calls are waiting already.`,
@@ -83,7 +98,13 @@ export const messageBot = defineTool({
     } finally {
       release();
     }
-    if (ended === undefined) return naming(`${started} Its reply did not come in time.`);
+    if (ended === undefined) {
+      // The reply still comes back here when it comes, with no turn of its own.
+      context.commit("handoff.late", { taskId });
+      return naming(
+        `${started} Its reply did not come in time. It comes back to this task when it does.`,
+      );
+    }
     if (ended.kind === "turn.cancelled") {
       return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
     }

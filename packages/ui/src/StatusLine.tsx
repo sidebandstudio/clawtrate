@@ -1,5 +1,8 @@
 import type { Bot, Run } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { ClawtrateMark } from "./actions/ClawtrateMark.tsx";
+import { useView, viewKeys } from "./actions/view-state.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { Presence } from "./Avatar.tsx";
 import { elapsed, statusLineName, type StatusLineView } from "./live.ts";
 
@@ -24,24 +27,80 @@ export function useNow(active: boolean): number {
  * state and the phrase. Under it, without commands shown, is what the bot is
  * thinking. A new phrase rises in; under reduced motion it is replaced at once. After the phrase,
  * the run's actions so far.
+ *
+ * While a recognized Clawtrate tool with no row of its own runs (`StatusLineView.tool`), the line is
+ * that tool's row: the Clawtrate mark in the bot's place, its baton moving above a ripple, a narrow
+ * light crossing the words every three seconds, and a pill with the run's actions, from the second,
+ * and its time. The motion is the running call's, so it ends with it; under reduced motion it is
+ * still. The bot stays named in the line's name, in the bot list and in the chat's header.
+ *
+ * In a run that called a Clawtrate tool (`folded`), the run's actions are folded under the line:
+ * it opens in place to them, by its chevron, through every action of the run, and its open state
+ * is the conversation's, so "Show in chat" can open it.
  */
 export function StatusLine({
   bot,
   view,
   onShow,
   actions = 0,
+  folded,
 }: {
   bot: Bot;
   view: StatusLineView;
   onShow: (() => void) | null;
   /** The run's actions so far, said after the phrase as its run line will count them. */
   actions?: number;
+  /** The run's actions folded under the line, which opens to them (`LiveActions`). */
+  folded?: { taskKey: string; runId: string; body: ReactNode };
 }) {
+  const panelId = `status-panel-${useId().replace(/[^\w-]/g, "")}`;
+  const [open, setOpen] = useView<boolean>(
+    folded?.taskKey ?? "",
+    viewKeys.run(`live:${folded?.runId ?? ""}`),
+    false,
+  );
+  const chevron = folded && <ChevronIcon className="status-chevron" />;
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
   // A run that has sent nothing for a while says how long, after its phrase (F-642).
   const said = view.nothingNew ? { ...view, phrase: `${view.phrase} · ${view.nothingNew}` } : view;
-  const parts = (
+  const parts = view.tool ? (
+    <>
+      <ClawtrateMark live hidden />
+      <span className="status-words" key={view.phrase}>
+        <span className="status-phrase" data-testid="status-phrase">
+          {view.phrase}
+        </span>
+        {/* The light that crosses the words: a copy of them, seen only through a moving band. */}
+        <span className="status-sweep" aria-hidden="true">
+          <span>{view.phrase}</span>
+        </span>
+      </span>
+      {view.nothingNew && (
+        <span className="status-nothing-new" data-testid="status-nothing-new">
+          · {view.nothingNew}
+        </span>
+      )}
+      {(actions > 1 || shown || chevron) && (
+        <span className="status-meter">
+          {actions > 1 && (
+            <>
+              <span className="status-actions" data-testid="status-actions">
+                {actions} actions
+              </span>
+              {shown && <i aria-hidden="true" />}
+            </>
+          )}
+          {shown && (
+            <span className="status-elapsed" aria-hidden="true">
+              {shown}
+            </span>
+          )}
+          {chevron}
+        </span>
+      )}
+    </>
+  ) : (
     <>
       <Presence bot={bot} state={view.state} badge={view.badge} hidden />
       <span className="status-phrase" key={view.phrase} data-testid="status-phrase">
@@ -59,19 +118,33 @@ export function StatusLine({
       )}
       {shown && (
         <span className="status-elapsed" aria-hidden="true">
-          {shown}
+          {view.ownTool ? `· ${shown}` : shown}
         </span>
       )}
+      {chevron}
     </>
   );
   const common = {
     className: "status-line",
     "data-state": view.state,
     "data-tone": view.tone,
+    ...(view.tool ? { "data-tool": view.tool } : {}),
     "data-testid": "status-line",
     title: said.phrase,
   };
-  const line = onShow ? (
+  const line = folded ? (
+    // The run's actions are folded under it: the line opens to them in place.
+    <button
+      type="button"
+      {...common}
+      aria-label={statusLineName(bot, said, false)}
+      aria-expanded={open}
+      aria-controls={panelId}
+      onClick={() => setOpen(!open)}
+    >
+      {parts}
+    </button>
+  ) : onShow ? (
     <button type="button" {...common} aria-label={statusLineName(bot, said, true)} onClick={onShow}>
       {parts}
     </button>
@@ -83,13 +156,27 @@ export function StatusLine({
   );
   // Without commands shown, what the bot is thinking, as it thinks (7.11). Its latest words
   // are at the bottom, so the line keeps its last three lines.
-  if (!view.thought) return line;
+  const thought = view.thought ? (
+    <p className="status-thought" data-testid="status-thought">
+      <span>{view.thought}</span>
+    </p>
+  ) : null;
+  if (!folded && !thought) return line;
   return (
     <>
       {line}
-      <p className="status-thought" data-testid="status-thought">
-        <span>{view.thought}</span>
-      </p>
+      {thought}
+      {folded && (
+        <div
+          id={panelId}
+          className="status-panel"
+          data-live-run={folded.runId}
+          data-testid="status-panel"
+          hidden={!open}
+        >
+          {folded.body}
+        </div>
+      )}
     </>
   );
 }

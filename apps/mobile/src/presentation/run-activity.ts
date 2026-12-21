@@ -5,7 +5,6 @@ import {
   askUserQuestionId,
   foldLineOf,
   groupFeed,
-  lineOf,
   mergeThoughts,
   readingContextOf,
   replyRow,
@@ -17,11 +16,12 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
+import { shownLineOf } from "./memory.ts";
 import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
 import { isMessagedStep } from "./messaged.ts";
 import type { ChatShownRow } from "./questions.ts";
 
-type Detail = Extract<ChatShownRow, { kind: "action" | "thought" | "messaged" }>;
+type Detail = Extract<ChatShownRow, { kind: "action" | "thought" | "messaged" | "progress" }>;
 type ActivityDetail = Detail & { activityId: string };
 type ReadStep = (step: Step, run: Run) => ActionCall;
 type Running = Extract<ChatShownRow, { kind: "running" }>;
@@ -37,7 +37,9 @@ export type ActivityRow = {
 };
 export type ApprovalNotice = { kind: "approval"; id: string };
 export type ConversationRow =
-  (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
+  | (ChatShownRow & { activityId?: string })
+  | ActivityRow
+  | ApprovalNotice;
 
 /**
  * A run's line unfolds to its actions, or to the record of what the gateway reported (`RunRecord`),
@@ -57,7 +59,7 @@ const callsOf = (row: Detail) =>
 
 function actionDetail(calls: readonly ActionCall[], ctx: ReadingContext): Detail {
   const first = calls[0]!;
-  const line = calls.length === 1 ? lineOf(first, ctx) : foldLineOf([...calls], ctx);
+  const line = calls.length === 1 ? shownLineOf(first, ctx) : foldLineOf([...calls], ctx);
   return { kind: "action", id: first.id, text: line.title, spoken: line.spoken, calls };
 }
 
@@ -144,6 +146,7 @@ export function withRunActivity(
 ): ConversationRow[] {
   const active = activeRun(transcript);
   const ctx = readingContextOf(transcript);
+  const runs = new Map(transcript.runs.map((run) => [run.id, run]));
   const owner = new Map<string, Run>();
   const prompts = new Map<string, Run>();
   const positions = new Map<string, number>();
@@ -181,6 +184,8 @@ export function withRunActivity(
       .map((message) => [message.id, message.leftAt ?? message.createdAt]),
   );
   const interrupts: Array<{ at: number; time: number }> = [];
+  // Each run's progress notes, by where they are and the call each came after.
+  const notes = new Map<string, Array<{ at: number; after: string | undefined }>>();
   const block = (id: string, at: number) => {
     const existing = blocks.get(id);
     if (existing) return existing;
@@ -258,15 +263,23 @@ export function withRunActivity(
       block(active.id, at).row.running = row;
       return;
     }
-    if (row.kind === "action" || row.kind === "thought" || row.kind === "messaged") {
+    if (
+      row.kind === "action" ||
+      row.kind === "thought" ||
+      row.kind === "messaged" ||
+      row.kind === "progress"
+    ) {
       const ids = callsOf(row);
       ids.forEach((id) => drawnCalls.add(id));
       const segments = row.kind === "thought" ? row.thought.segments : [];
       segments.forEach(({ id }) => drawnThoughts.add(id));
       const run =
+        (row.kind === "progress" ? runs.get(row.runId ?? "") : undefined) ??
         [...ids, ...segments.map(({ id }) => id)].map((id) => owner.get(id)).find(Boolean) ??
         prompts.get(turn);
       const target = block(run?.id ?? `history:${turn}`, at);
+      if (row.kind === "progress" && run)
+        notes.set(run.id, [...(notes.get(run.id) ?? []), { at, after: row.followsCall }]);
       // A fold from history may straddle a step that is still held only in the stream.
       const first = run?.steps.findIndex((step) => step.toolCallId === ids[0]) ?? -1;
       const last = run?.steps.findIndex((step) => step.toolCallId === ids.at(-1)) ?? -1;
@@ -332,6 +345,11 @@ export function withRunActivity(
         (run === active ? positions.get("running") : undefined) ??
         (target.row.finished ? target.finishedAt : target.at);
       const insertion = new Map<string, number>();
+      // On the engine no row holds a call, so its notes are the anchors: each after its call.
+      const marks = (notes.get(run.id) ?? []).map(({ at, after }) => ({
+        at,
+        after: run.steps.findIndex((step) => (step.toolCallId ?? step.id) === after),
+      }));
       run.steps.forEach((step, i) => {
         if (known[i] !== undefined) return;
         const time = step.startedAt;
@@ -351,8 +369,15 @@ export function withRunActivity(
           dated >= 0 && dated < i
             ? known[dated]
             : known.slice(i + 1).find((at) => at !== undefined);
-        const low = previous ?? start - 1;
-        const high = next ?? Math.max(low + 1, tail);
+        const low = Math.max(
+          previous ?? start - 1,
+          ...marks.filter((mark) => mark.after < i).map((mark) => mark.at),
+        );
+        const ahead = marks.filter((mark) => mark.after >= i).map((mark) => mark.at);
+        // Past the last note, before what follows it: the answer.
+        if (marks.length > 0 && ahead.length === 0)
+          ahead.push(Math.max(...marks.map((mark) => mark.at)) + 1);
+        const high = Math.min(next ?? Math.max(low + 1, tail), ...ahead);
         const after =
           time === null
             ? undefined

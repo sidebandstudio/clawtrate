@@ -61,6 +61,44 @@ describe("the connection to the engine", () => {
     expect(thirds.map((item) => item.id)).toEqual([messageId]);
   });
 
+  it("F-287: an approval answered while disconnected stays pending after reconnect", async () => {
+    const { address } = await engine([
+      [
+        {
+          type: "ask",
+          id: "a",
+          kind: "approval",
+          prompt: "Water it?",
+          options: [
+            { id: "approved", label: "Allow" },
+            { id: "denied", label: "Deny" },
+          ],
+        },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await expect(
+      me.apply({
+        type: "resolveApproval",
+        key,
+        approvalId: approval.id,
+        decision: "allow-once",
+        expiresInDays: null,
+      }),
+    ).rejects.toThrow(NOT_CONNECTED);
+
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    await until(me.client, (state) => !state.transcripts[key]?.behind);
+    expect(me.client.state.transcripts[key]?.approvals[0]?.status).toBe("pending");
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "request.answer")).toBe(false);
+  });
+
   it("starts again from nothing on another engine at the same address, and sends it nothing meant for the old one", async () => {
     const old = await engine([[{ type: "say", pieces: ["Hi."] }]]);
     const me = await peer(old.address);
@@ -77,6 +115,9 @@ describe("the connection to the engine", () => {
       mode: "auto",
       attachmentIds: [],
     });
+    // Seen at once: the next engine's start awaits file work, and a rejection left unseen that
+    // long is reported as unhandled. Both checks below still read it.
+    sending.catch(() => {});
     const fresh = await engine([], { port: old.port });
     me.clock.advance(RETRY_FIRST_MS);
     // It never went: not sent, so the composer gives it back.

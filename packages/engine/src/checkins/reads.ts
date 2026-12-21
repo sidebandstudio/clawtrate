@@ -2,10 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
+import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
 import {
+  REMOVED_KEEP_MS,
   toCheckIn,
   toRun,
   type CheckIn,
+  type CheckInRun,
+  type HistoryRun,
   type ListedCheckIn,
   type ListedRun,
   type RunTurn,
@@ -44,30 +48,77 @@ const STATES: Record<string, RunTurn["state"]> = {
   stopped: "stopped",
 };
 
-/** The turns of `ids` that are still kept, read in one statement, by id. */
+/** How much of a reply a run keeps for its preview, read before it is cut at a word. */
+const REPLY_READ_CHARS = 4 * PREVIEW_MAX_CHARS;
+
+/**
+ * The turns of `ids` that are still kept, read in one statement, by id. Each has the opening of
+ * its bot's last reply, cut as a task's preview is, when it has one with words.
+ */
 function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
-      `SELECT id, status, started_at, ended_at, failure_kind, failure_message FROM turns
+      `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+         status = 'running' AND stop_requested = 0 AND EXISTS (
+           SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
+         ) AS waiting,
+         (SELECT substr(text, 1, ${REPLY_READ_CHARS}) FROM messages
+           WHERE task_id = turns.task_id AND turn_id = turns.id AND role = 'bot'
+           ORDER BY ordinal DESC LIMIT 1) AS reply
+       FROM turns
        WHERE id IN (SELECT value FROM json_each(?))`,
     )
     .all(JSON.stringify(ids));
   const number = (value: unknown) => (value === null ? null : Number(value));
+  const replyOf = (value: unknown) =>
+    typeof value === "string" ? cutAtWord(oneLine(value), PREVIEW_MAX_CHARS) : "";
   return new Map(
     rows.map((row) => [
       String(row.id),
       {
         state: STATES[String(row.status)] as RunTurn["state"],
+        ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
         startedAt: number(row.started_at),
         endedAt: number(row.ended_at),
+        ...(replyOf(row.reply) === "" ? {} : { reply: replyOf(row.reply) }),
       },
     ]),
   );
 }
 
+/** Each run of `page` with its turn as its row says now, or null when it started none still kept. */
+function withTurns<T extends CheckInRun>(
+  db: DatabaseSync,
+  page: T[],
+): (T & { turn: RunTurn | null })[] {
+  const turns = turnsOf(
+    db,
+    page.flatMap((run) => (run.turnId === null ? [] : [run.turnId])),
+  );
+  return page.map((run) => ({
+    ...run,
+    turn: run.turnId === null ? null : (turns.get(run.turnId) ?? null),
+  }));
+}
+
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /** The routine made by this create alone. Missing or refused commands prove nothing. */
+  "checkin.created"(db, payload) {
+    const commandId = text(payload, "commandId");
+    if (!commandId || commandId.length > MAX_MESSAGE_COMMAND_ID_CHARS)
+      return { refused: "Bad read." };
+    const row = db
+      .prepare(
+        "SELECT made_json FROM receipts WHERE command_id = ? AND kind = 'checkin.create' AND status = 'accepted'",
+      )
+      .get(commandId);
+    if (!row) return { value: null };
+    const [id] = JSON.parse(String(row.made_json)) as string[];
+    return { value: id ?? null };
+  },
+
   /**
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.
@@ -78,7 +129,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -98,7 +149,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const row =
       checkInId === undefined
         ? undefined
-        : db.prepare("SELECT * FROM check_ins WHERE id = ?").get(checkInId);
+        : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
     return { value: listed(toCheckIn(row)) };
   },
@@ -113,31 +164,92 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const pages = paging(payload);
     if (checkInId === undefined || pages === undefined) return { refused: "Bad read." };
     const { after } = pages;
+    // A deleted routine's runs are kept for Undo, and read as none until it is put back.
+    const removed =
+      db
+        .prepare("SELECT 1 FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
+        .get(checkInId) !== undefined;
     if (after !== null) {
-      const known = db
-        .prepare("SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?")
-        .get(after.id, checkInId, after.at);
+      const known = removed
+        ? undefined
+        : db
+            .prepare(
+              "SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
+            )
+            .get(after.id, checkInId, after.at);
       if (known === undefined) return { refused: "That run is not in the routine." };
     }
+    if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
         `SELECT * FROM check_in_runs WHERE check_in_id = ?
+           AND (? = 0 OR status = 'sent')
            AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
          ORDER BY fired_at DESC, id DESC LIMIT ?`,
       )
-      .all(checkInId, ...afterValues(after), pages.limit + 1);
-    const page = rows.slice(0, pages.limit).map(toRun);
-    const turns = turnsOf(
-      db,
-      page.flatMap((run) => (run.turnId === null ? [] : [run.turnId])),
-    );
-    const runs = page.map((run): ListedRun => ({
-      ...run,
-      turn: run.turnId === null ? null : (turns.get(run.turnId) ?? null),
-    }));
+      .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
+    const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(toRun));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+  },
+
+  /**
+   * A page of every check-in's runs, or one bot's, newest first, each with its check-in's name and
+   * bot and its turn as `checkin.runs` gives it; `next` is the cursor of the page after, or null.
+   * A check-in whose bot was removed is not listed, and neither are its runs.
+   */
+  "checkins.runs"(db, payload) {
+    const botId = payload.botId === undefined ? null : text(payload, "botId");
+    const pages = paging(payload);
+    if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const rows = db
+      .prepare(
+        `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name FROM check_in_runs
+           JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
+         WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
+           AND (? IS NULL OR check_ins.bot_id = ?)
+           AND (? IS NULL OR check_in_runs.fired_at < ?
+             OR (check_in_runs.fired_at = ? AND check_in_runs.id < ?))
+         ORDER BY check_in_runs.fired_at DESC, check_in_runs.id DESC LIMIT ?`,
+      )
+      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
+    const page = rows.slice(0, pages.limit).map((row) => ({
+      ...toRun(row),
+      botId: String(row.bot_id),
+      name: String(row.name),
+    }));
+    const runs: HistoryRun[] = withTurns(db, page);
+    const last = runs.at(-1);
+    const more = rows.length > pages.limit && last !== undefined;
+    return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+  },
+
+  /**
+   * Whether a routine the person deleted is still kept to be put back: its time of deletion and the
+   * time it is purged at. Refused once it is gone, and by an engine that deletes at once.
+   */
+  "checkin.removed"(db, payload) {
+    const checkInId = text(payload, "checkInId");
+    const row =
+      checkInId === undefined
+        ? undefined
+        : db
+            .prepare("SELECT removed_at FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
+            .get(checkInId);
+    if (row === undefined) return { refused: "That routine can't be put back." };
+    const removedAt = Number(row.removed_at);
+    return { value: { removedAt, purgedAt: removedAt + REMOVED_KEEP_MS } };
+  },
+
+  /** The scheduler's, never in the scope table: the deleted check-ins to purge at `now`. */
+  "checkins.purgeable"(db, payload) {
+    const { now } = payload;
+    if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
+    const rows = db
+      .prepare("SELECT id FROM check_ins WHERE removed_at IS NOT NULL AND removed_at <= ?")
+      .all((now as number) - REMOVED_KEEP_MS);
+    return { value: rows.map((row) => String(row.id)) };
   },
 
   /** The scheduler's, never in the scope table: the check-ins on whose next run is at or before `now`. */
@@ -146,13 +258,17 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT id, next_run_at FROM check_ins
-         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+        `SELECT id, bot_id, next_run_at FROM check_ins
+         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? AND removed_at IS NULL
          ORDER BY next_run_at, id`,
       )
       .all(now as number);
     return {
-      value: rows.map((row) => ({ id: String(row.id), nextRunAt: Number(row.next_run_at) })),
+      value: rows.map((row) => ({
+        id: String(row.id),
+        botId: String(row.bot_id),
+        nextRunAt: Number(row.next_run_at),
+      })),
     };
   },
 };

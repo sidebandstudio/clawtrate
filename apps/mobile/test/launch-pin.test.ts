@@ -12,8 +12,6 @@ import { activate, backInFront, launch } from "../simulator/harness.ts";
 
 const DEVICE = "3D7F5A20-0945-4000-8000-0000000000C3";
 const BUNDLE = "dev.clawtrate.mobile";
-const GATEWAY = "ws://127.0.0.1:47001";
-const INSTANCE = "ios-454545454545";
 
 // Made by the suite, so where it is skipped there is none to remove.
 let log: string;
@@ -53,7 +51,6 @@ describe.skipIf(process.platform === "win32")("each launch of the app", () => {
     vi.stubEnv("PATH", `${dir}${delimiter}${process.env.PATH}`);
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
     vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
-    vi.stubEnv("CLAWTRATE_IOS_INSTANCE", INSTANCE);
     // What `pnpm mobile:check` gives the checks.
     for (const [name, value] of Object.entries({ ...SIMULATOR_ENV, ...CHECKS_ENV }))
       vi.stubEnv(name, value);
@@ -62,7 +59,7 @@ describe.skipIf(process.platform === "win32")("each launch of the app", () => {
   afterAll(() => vi.unstubAllEnvs());
 
   it("passes the checks' time zone to the app: the first launch, activate() and the launch once more", async () => {
-    launch({ devGateway: GATEWAY });
+    launch({ engine: "joined" });
     activate();
     let waits = 0;
     const notices: string[] = [];
@@ -80,15 +77,7 @@ describe.skipIf(process.platform === "win32")("each launch of the app", () => {
     );
     const started = {
       zone: "UTC",
-      args: [
-        "launch",
-        DEVICE,
-        BUNDLE,
-        "-ClawtrateDevGatewayURL",
-        GATEWAY,
-        "-ClawtrateDevGatewayInstance",
-        INSTANCE,
-      ],
+      args: ["launch", DEVICE, BUNDLE, "-clawtrate.homeRecent", "on"],
     };
     expect(runs().filter((run) => run.args[0] === "launch")).toEqual([started, started, started]);
     // So does every other simctl run the checks make.

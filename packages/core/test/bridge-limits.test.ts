@@ -229,6 +229,31 @@ describe("bridge frames", () => {
       encodeBridgeFrame(frame("a".repeat(MAX_BRIDGE_FRAME_BYTES - overhead + 1))),
     ).toThrow(BridgeFrameTooLargeError);
   });
+
+  it("F-040: refuses an oversized writeBotInstruction frame in words about instructions with no byte count", () => {
+    let thrown: unknown;
+    try {
+      encodeBridgeFrame({
+        type: "command",
+        id: "1",
+        command: {
+          type: "writeBotInstruction",
+          botId: "otto",
+          name: "AGENTS.md",
+          content: "a".repeat(360_000),
+          expectedHash: null,
+          stamp: { gatewayId: "engine-a", target: 1 },
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(BridgeFrameTooLargeError);
+    expect((thrown as Error).message).toBe(
+      "These instructions are too long to save. Shorten them by more than half.",
+    );
+    expect((thrown as Error).message).not.toMatch(/\d|bytes|Shorten the message/i);
+  });
 });
 
 describe("files arriving at the same time", () => {
@@ -256,4 +281,22 @@ describe("files arriving at the same time", () => {
       /waiting/,
     );
   });
+});
+
+it("allows only the preview bytes above the ordinary web command limit", () => {
+  const command = {
+    type: "askAgent",
+    subscription: "work",
+    model: "amber",
+    prompt: "Colors",
+    images: ["a".repeat(300_000)],
+  } as const;
+  const frame = (prompt: string) =>
+    encodeBridgeFrame({
+      type: "command",
+      id: "1",
+      command: { ...command, prompt, images: [...command.images] },
+    });
+  expect(frame("Colors").length).toBeGreaterThan(300_000);
+  expect(() => frame("x".repeat(MAX_BRIDGE_FRAME_BYTES))).toThrow(BridgeFrameTooLargeError);
 });

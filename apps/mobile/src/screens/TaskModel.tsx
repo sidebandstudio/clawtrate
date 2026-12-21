@@ -1,6 +1,7 @@
 import {
   activeRun,
   FAST_MODE_COST,
+  FAST_MODE_LABEL,
   fastModeFailure,
   isFast,
   offersFastMode,
@@ -14,9 +15,41 @@ import {
   type TaskModelPatch,
   type TaskModels,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import {
+  Button as UIButton,
+  HStack,
+  Host,
+  Image,
+  List,
+  Section,
+  Spacer,
+  Text as UIText,
+  Toggle,
+  VStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityAddTraits,
+  accessibilityLabel,
+  background,
+  contentShape,
+  disabled,
+  font,
+  foregroundStyle,
+  listStyle,
+  scrollContentBackground,
+  shapes,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
-import { levelWord, providerName, todayNote } from "../../../../packages/ui/src/bots/words.ts";
+import {
+  EFFORT_LABEL,
+  EFFORT_SAVED,
+  levelWord,
+  providerName,
+  todayNote,
+} from "../../../../packages/ui/src/bots/words.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
   liveRead,
@@ -24,8 +57,6 @@ import {
   rowAfter,
   unconfirmed,
 } from "../../../../packages/ui/src/task-model.ts";
-import { FastModeRow } from "../components/FastModeRow.tsx";
-import { Button, Choice, Txt } from "../components/ui.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import {
   chosenModelPatch,
@@ -175,7 +206,7 @@ export function TaskModel({
         rememberModelChange(runtime, target, opened, receipt, text);
         if (!shown.current || !here()) return;
         AccessibilityInfo.announceForAccessibilityWithOptions(
-          patch.model !== undefined ? "Model saved" : "Effort saved",
+          patch.model !== undefined ? "Model saved" : EFFORT_SAVED,
           { queue: true },
         );
         onSaved();
@@ -191,25 +222,31 @@ export function TaskModel({
     }
   };
 
-  if (catalog === null) return <Txt color="text-muted">Loading models…</Txt>;
+  const notice = (text: string) => (
+    <Section>
+      <Words color="text-muted">{text}</Words>
+    </Section>
+  );
+  if (catalog === null) return <Page>{notice("Loading models…")}</Page>;
   if (
     catalog.status === "unsupported" ||
     (failure?.patch.fastMode === undefined && failure?.reason === TOO_OLD)
   )
-    return <Txt color="text-muted">{TOO_OLD}</Txt>;
+    return <Page>{notice(TOO_OLD)}</Page>;
   if (catalog.status === "error")
     return (
-      <>
-        <Txt accessibilityRole="alert">Couldn't load models. {catalog.reason}</Txt>
-        <Button
-          style={{ minHeight: TOUCH.taskRow }}
-          label="Try again"
-          onPress={() => {
-            setCatalog(null);
-            setAttempt(attempt + 1);
-          }}
-        />
-      </>
+      <Page>
+        <Section>
+          <Words>{`Couldn't load models. ${catalog.reason}`}</Words>
+          <UIButton
+            label="Try again"
+            onPress={() => {
+              setCatalog(null);
+              setAttempt(attempt + 1);
+            }}
+          />
+        </Section>
+      </Page>
     );
 
   const selected = parseModelRef(task.modelOverride ?? task.inheritedModel ?? bot.model);
@@ -217,79 +254,83 @@ export function TaskModel({
     (model) => selected?.provider === model.provider && selected.model === model.id,
   );
   const groups = modelGroups(catalog.models, query, redact);
-  const disabled = saving !== null;
+  const busy = saving !== null;
   const liveFastRow = liveRead(client.store.get().discovery.tasksRead, connection);
   const fastFailure =
     failure?.patch.fastMode !== undefined ? fastModeFailure(failure.reason) : undefined;
+  const levels = current?.available ? [...new Set(current.levels)] : [];
   return (
     <>
-      {saving && saving.patch.fastMode === undefined && (
-        <Txt testID="task-model-saving" color="text-muted">
-          {saving.status}
-        </Txt>
-      )}
-      {failure && !fastFailure && (
-        <>
-          <Txt accessibilityRole="alert">{failure.reason}</Txt>
-          <Button
-            style={{ minHeight: TOUCH.taskRow }}
-            label="Try again"
-            onPress={() => void choose(failure.patch)}
-          />
-        </>
-      )}
       {catalog.models.length >= FILTER_AT && (
-        <TextInput
-          testID="task-model-filter"
-          accessibilityLabel="Filter models"
-          placeholder="Filter models"
-          placeholderTextColor={c["text-muted"]}
-          autoCorrect={false}
-          autoCapitalize="none"
-          value={query}
-          onChangeText={setQuery}
-          style={{
-            backgroundColor: c["bg-bubble"],
-            borderRadius: S["radius-md"],
-            color: c.text,
-            fontFamily: FONTS.regular,
-            fontSize: S["text-md"],
-            minHeight: TOUCH.taskRow,
-            padding: S["space-3"],
-          }}
-        />
-      )}
-      <View accessibilityRole="radiogroup" accessibilityLabel="Model" style={{ gap: S["space-2"] }}>
-        {selected && !current && (
-          <Choice
-            label={redactExcerpt(
-              engine ? nameOf(`${selected.provider}/${selected.model}`) : selected.model,
-            )}
-            selected
-            disabled
-            onPress={() => {}}
-            testID="task-model-current"
+        <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"] }}>
+          <TextInput
+            testID="task-model-filter"
+            accessibilityLabel="Filter models"
+            placeholder="Filter models"
+            placeholderTextColor={c["text-muted"]}
+            autoCorrect={false}
+            autoCapitalize="none"
+            value={query}
+            onChangeText={setQuery}
+            style={{
+              backgroundColor: c["bg-bubble"],
+              borderRadius: S["radius-md"],
+              color: c.text,
+              fontFamily: FONTS.regular,
+              fontSize: S["text-md"],
+              minHeight: TOUCH.taskRow,
+              padding: S["space-3"],
+            }}
           />
+        </View>
+      )}
+      <Page>
+        {((saving && saving.patch.fastMode === undefined) || (failure && !fastFailure)) && (
+          <Section>
+            {saving && saving.patch.fastMode === undefined && (
+              <Words testID="task-model-saving" color="text-muted">
+                {saving.status}
+              </Words>
+            )}
+            {failure && !fastFailure && (
+              <>
+                <Words>{failure.reason}</Words>
+                <UIButton label="Try again" onPress={() => void choose(failure.patch)} />
+              </>
+            )}
+          </Section>
         )}
-        {groups.size === 0 && (
-          <Txt color="text-muted">{query.trim() ? "No matching models" : "No models listed"}</Txt>
+        {((selected && !current) || groups.size === 0) && (
+          <Section>
+            {selected && !current && (
+              <ChoiceRow
+                label={redactExcerpt(
+                  engine ? nameOf(`${selected.provider}/${selected.model}`) : selected.model,
+                )}
+                selected
+                disabled
+                onPress={() => {}}
+                testID="task-model-current"
+              />
+            )}
+            {groups.size === 0 && (
+              <Words color="text-muted">
+                {query.trim() ? "No matching models" : "No models listed"}
+              </Words>
+            )}
+          </Section>
         )}
         {[...groups].map(([provider, models]) => (
-          <View key={provider} style={{ gap: S["space-2"] }}>
-            {/* On the engine every model is the bot's agent's: its default row names it. */}
-            {!engine && (
-              <Txt accessibilityRole="header" weight="medium">
-                {providerName(redact(provider))}
-              </Txt>
-            )}
+          // On the engine every model is the bot's agent's: its default row names it.
+          <Section key={provider} {...(!engine && { title: providerName(redact(provider)) })}>
             {models.map((model) => (
-              <Choice
+              <ChoiceRow
                 key={model.id}
                 label={redact(engine ? (model.name ?? model.id) : model.id)}
                 // The agent's default says what it runs today.
                 detail={engine && model.today ? todayNote(redact(model.today)) : undefined}
                 selected={model === current}
-                disabled={disabled || !model.available}
+                disabled={busy || !model.available}
                 unavailable={!model.available}
                 testID="task-model-choice"
                 onPress={() =>
@@ -304,58 +345,175 @@ export function TaskModel({
                 }
               />
             ))}
-          </View>
+          </Section>
         ))}
-      </View>
-      {/* On the engine a model that reports no effort shows none. */}
-      {(!engine || (current?.available && current.levels.length > 0)) && (
-        <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
-          Effort
-        </Txt>
-      )}
-      {current?.available && current.levels.length > 0 ? (
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel="Effort"
-          style={{ gap: S["space-2"] }}
-        >
-          {[...new Set(current.levels)].map((level) => (
-            <Choice
-              key={level}
-              label={levelWord(redact(level))}
-              selected={task.effort === level}
-              disabled={disabled}
-              testID="task-effort-choice"
-              onPress={() => void choose({ thinkingLevel: level })}
-            />
-          ))}
-        </View>
-      ) : (
-        !engine && <Txt color="text-muted">{levelWord(null)}</Txt>
-      )}
-      {task.fast && offersFastMode(current) && (
-        <FastModeRow
-          id="task-fast-mode"
-          on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
-          line={withCost(
-            taskFastLine(
-              task.fast,
-              redact(bot.name),
-              binding.status === "ready" ? binding.value : null,
-            ),
-          )}
-          disabled={disabled || sessionId === null || liveFastRow === null}
-          failure={fastFailure}
-          onSwitch={(on) => void choose({ fastMode: on })}
-        />
-      )}
-      <Button
-        testID="task-model-inherit"
-        label={ownModelWords(redact(bot.name))}
-        style={{ minHeight: TOUCH.taskRow }}
-        disabled={disabled || (!task.modelOverride && !task.effort)}
-        onPress={() => void choose({ model: null, thinkingLevel: null })}
-      />
+        {/* On the engine a model that reports no effort shows none. */}
+        {(!engine || levels.length > 0) && (
+          <Section title={EFFORT_LABEL}>
+            {levels.length > 0 ? (
+              levels.map((level) => (
+                <ChoiceRow
+                  key={level}
+                  label={levelWord(redact(level))}
+                  selected={task.effort === level}
+                  disabled={busy}
+                  testID="task-effort-choice"
+                  onPress={() => void choose({ thinkingLevel: level })}
+                />
+              ))
+            ) : (
+              <Words color="text-muted">{levelWord(null)}</Words>
+            )}
+          </Section>
+        )}
+        {task.fast && offersFastMode(current) && (
+          <FastMode
+            on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
+            line={
+              fastFailure ??
+              withCost(
+                taskFastLine(
+                  task.fast,
+                  redact(bot.name),
+                  binding.status === "ready" ? binding.value : null,
+                ),
+              )
+            }
+            off={busy || sessionId === null || liveFastRow === null}
+            onSwitch={(on) => void choose({ fastMode: on })}
+          />
+        )}
+        <Section>
+          <UIButton
+            testID="task-model-inherit"
+            label={ownModelWords(redact(bot.name))}
+            modifiers={[disabled(busy || (!task.modelOverride && !task.effort))]}
+            onPress={() => void choose({ model: null, thinkingLevel: null })}
+          />
+        </Section>
+      </Page>
     </>
+  );
+}
+
+/** The system's switch, its line under it as the section's footer. */
+function FastMode({
+  on,
+  line,
+  off,
+  onSwitch,
+}: {
+  on: boolean;
+  line: string;
+  off: boolean;
+  onSwitch: (on: boolean) => void;
+}) {
+  return (
+    <Section
+      footer={
+        <Words testID="task-fast-mode-line" color="text-muted">
+          {line}
+        </Words>
+      }
+    >
+      <Toggle
+        testID="task-fast-mode"
+        label={FAST_MODE_LABEL}
+        isOn={on}
+        onIsOnChange={(next) => {
+          if (next !== on) void Haptics.selectionAsync().catch(() => {});
+          onSwitch(next);
+        }}
+        modifiers={[disabled(off)]}
+      />
+    </Section>
+  );
+}
+
+/** The page's grouped list, in the app's colours. */
+function Page({ children }: { children: ReactNode }) {
+  const { c, scheme } = useTheme();
+  return (
+    <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <List
+        modifiers={[
+          listStyle("insetGrouped"),
+          scrollContentBackground("hidden"),
+          background(c.bg),
+          tint(c.accent),
+        ]}
+      >
+        {children}
+      </List>
+    </Host>
+  );
+}
+
+function Words({
+  children,
+  color = "text",
+  testID,
+}: {
+  children: string;
+  color?: "text" | "text-muted";
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <UIText {...(testID && { testID })} modifiers={[foregroundStyle(c[color])]}>
+      {children}
+    </UIText>
+  );
+}
+
+/** One choice of a list, as iOS's own: the row is the button, the system checkmark marks the one set. */
+function ChoiceRow({
+  label,
+  detail,
+  selected,
+  disabled: off = false,
+  unavailable = false,
+  onPress,
+  testID,
+}: {
+  label: string;
+  /** One grey line under the label, saying what the choice is. */
+  detail?: string | undefined;
+  selected: boolean;
+  disabled?: boolean;
+  unavailable?: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const { c } = useTheme();
+  const note = unavailable ? "Not available" : detail;
+  return (
+    <UIButton
+      testID={testID}
+      onPress={() => {
+        if (!selected) void Haptics.selectionAsync().catch(() => {});
+        onPress();
+      }}
+      modifiers={[
+        disabled(off),
+        accessibilityLabel(note ? `${label}, ${note}` : label),
+        ...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
+      ]}
+    >
+      <HStack modifiers={[contentShape(shapes.rectangle())]}>
+        <VStack alignment="leading" spacing={2}>
+          <Words color={unavailable ? "text-muted" : "text"}>{label}</Words>
+          {note ? (
+            <UIText
+              modifiers={[font({ textStyle: "subheadline" }), foregroundStyle(c["text-muted"])]}
+            >
+              {note}
+            </UIText>
+          ) : null}
+        </VStack>
+        <Spacer />
+        {selected ? <Image systemName="checkmark" color={c.accent} /> : null}
+      </HStack>
+    </UIButton>
   );
 }

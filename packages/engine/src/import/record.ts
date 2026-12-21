@@ -5,7 +5,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import { AGENTS, checkPicture } from "../bots/bot.ts";
+import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
@@ -93,7 +93,8 @@ const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, 
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
   if (row.role !== "system" || typeof row.source !== "string") return null;
   const product = LINE_SOURCE.exec(row.source)?.[1] as
-    Extract<TaskLine, { kind: "fresh-start" }>["product"] | undefined;
+    | Extract<TaskLine, { kind: "fresh-start" }>["product"]
+    | undefined;
   return product === undefined
     ? null
     : { kind: "fresh-start", product, at: Number(row.created_at) };
@@ -117,7 +118,15 @@ export interface ImportedBot {
   added?: Record<string, { ordinal: number; look: string }>;
   came: Counts;
   left: Counts;
+  /**
+   * What stayed behind, item by item: the code it is counted under in `left`, where it was (a path
+   * under the home, a path elsewhere, or a name) and how many it counts for when more than one.
+   * At most `LEFT_ITEMS_MAX` across a run; absent on a run recorded before this was kept.
+   */
+  items?: LeftItem[];
 }
+
+export type LeftItem = { code: string; where: string; count?: number };
 
 export interface ImportRow {
   id: string;
@@ -399,8 +408,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose the bots to bring over." };
     }
-    if (!AGENTS.includes(agent as never)) {
-      return { refused: isKnown(agent) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
+    const sources = new Set(bots);
+    const bySource = agent !== null && typeof agent === "object" && !Array.isArray(agent);
+    if (
+      bySource &&
+      (Object.keys(agent).length !== sources.size ||
+        !bots.every((bot) => Object.hasOwn(agent, bot)))
+    ) {
+      return { refused: "Choose an agent for the bots." };
+    }
+    for (const choice of bySource ? Object.values(agent) : [agent]) {
+      if (!isOffered(choice))
+        return { refused: isKnown(choice) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
     }
     if (pictures !== undefined && !isListedPictures(pictures, bots)) {
       return { refused: "A bot's picture isn't one." };
@@ -418,7 +437,7 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
             importId,
             home,
             ...(path === undefined ? {} : { path }),
-            bots: [...new Set(bots)],
+            bots: [...sources],
             agent,
             ...(pictures === undefined ? {} : { pictures }),
           },
@@ -474,7 +493,15 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
-    const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
+    // A bot brought over works as it did, without asking first.
+    const payload = {
+      name,
+      label: label ?? null,
+      job: "",
+      agent,
+      picture: picture ?? null,
+      permissions: "full",
+    };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;

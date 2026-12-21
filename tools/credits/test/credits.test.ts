@@ -9,8 +9,11 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { LIBATOMIC_VERSION } from "../../../apps/desktop/packaging/engine-pins.ts";
 import {
   buildDesktopNotices,
   buildEngineNotices,
@@ -76,7 +79,65 @@ describe("official credits and third-party notices", () => {
     const desktop = generated["apps/desktop/src/renderer/public/third-party-notices.txt"];
     expect(desktop).toContain("linkedom ");
     expect(desktop).toContain("sucrase ");
-    expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
+    const engine = generated["packages/engine/third-party-notices.txt"];
+    expect(engine).toContain("croner 10.0.1");
+    expect(engine).toContain("packages/engine/src/mac/driver.ts");
+    expect(desktop).toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("apps/desktop/packaging/");
+    expect(desktop).not.toContain("apps/desktop/packaging/mac/engine-host.m");
+  });
+
+  it("ships a notice for every package version Vite bundles into engine.mjs", async () => {
+    // Capture Vite's module ids for the embedded page bundles as well as the engine itself.
+    const vite = createRequire(join(REPO_ROOT, "packages/engine/package.json")).resolve("vite");
+    type Output = { output: { moduleIds?: string[] }[] };
+    const modules = new Set<string>();
+    vi.doMock(vite, async (importOriginal) => {
+      const { build } = await importOriginal<{
+        build(options: unknown): Promise<Output | Output[]>;
+      }>();
+      return {
+        async build(options: unknown) {
+          const result = await build(options);
+          for (const { output } of [result].flat())
+            for (const chunk of output) for (const id of chunk.moduleIds ?? []) modules.add(id);
+          return result;
+        },
+      };
+    });
+    const { buildEngine } = await import("../../../packages/engine/scripts/build.ts");
+    vi.doUnmock(vite);
+    await buildEngine(tempDir("notices-engine-"), undefined);
+    const shipped = new Set(
+      buildEngineNotices(REPO_ROOT).flatMap((notice) => notice.packages ?? []),
+    );
+    const dirs = new Set<string>();
+    for (const id of modules) {
+      const dir = id.replaceAll("\\", "/").match(/^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
+      if (dir) dirs.add(dir);
+    }
+    const bundled = new Set<string>();
+    for (const dir of dirs) {
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      bundled.add(`${pkg.name} ${pkg.version}`);
+    }
+    expect([...bundled]).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^croner /),
+        expect.stringMatching(/^scheduler /),
+      ]),
+    );
+    expect([...bundled].filter((label) => !shipped.has(label))).toEqual([]);
+  }, 120_000);
+
+  it("links libatomic to the Ubuntu source build the engine ships", () => {
+    const library = readManual(REPO_ROOT).runtimeNotes.find((note) =>
+      note.name.startsWith("libatomic,"),
+    );
+    expect(library?.sourceUrl).toBe(
+      `https://launchpad.net/ubuntu/+source/gcc-12/${LIBATOMIC_VERSION}`,
+    );
   });
 
   it("lists every existing ported-code and third-party-logo file in tools/credits/manual.json", () => {
@@ -160,11 +221,15 @@ describe("official credits and third-party notices", () => {
     ];
     for (const [pagePath, fontHref] of sitePages) {
       const html = readFileSync(join(REPO_ROOT, pagePath), "utf8");
-      expect(html, `${pagePath} links CREDITS.md`).toContain("/blob/main/CREDITS.md");
-      expect(html, `${pagePath} links THIRD_PARTY_NOTICES.md`).toContain(
+      const links = [
+        "/blob/main/CREDITS.md",
         "/blob/main/THIRD_PARTY_NOTICES.md",
-      );
-      expect(html, `${pagePath} links ${fontHref}`).toContain(`href="${fontHref}"`);
+        `href="${fontHref}"`,
+      ];
+      expect(
+        links.filter((link) => !html.includes(link)),
+        `Missing links in ${pagePath}`,
+      ).toEqual([]);
     }
   });
 });

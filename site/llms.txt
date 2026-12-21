@@ -1,0 +1,51 @@
+# Clawtrate
+
+> Your agents, orchestrated.
+
+Clawtrate is a free, open-source Mac app for running a team of bots on your computer with Claude Code, Codex, Gemini, OpenCode, Kiro or GitHub Copilot. It is MIT licensed. Your provider’s rates and limits still apply.
+
+## What you can do
+
+- Use a different provider for each bot. Use Gemini by connecting Google in OpenCode and choosing a Gemini model for the bot.
+- Give a bot its own instructions, memory, skills, tasks, model and schedule. Ask it to check its work with another bot.
+- Pick an editable job for Inbox triage, Meeting prep, Research or Daily brief. [Try the sample prompts and starter files](https://clawtrate.dev/#jobs).
+- Read a PDF, spreadsheet, document, image or source file beside the conversation. Quote a passage and ask about it.
+- Start a task in Slack or Discord and follow it in the original thread, on Mac or on a paired iPhone.
+- Grant a bot access to read your Google Calendar or prepare Gmail drafts. The account holder reviews each send on a paired device.
+- Hand a bug to T3 Code through MCP and follow the result in chat.
+- Import bots, chats, memory, skills, files and routines from OpenClaw or Hermes. Originals and credentials stay behind.
+- Keep bots and their history on this Mac or on a remote computer reached over SSH or a setup code. The chosen agent program sends task context to its provider.
+
+## Install on macOS
+
+Download the [Mac beta](https://clawtrate.dev/download/mac/) for macOS 13 or later, on Apple silicon or Intel. You can also use Homebrew.
+
+```sh
+brew install --cask sidebandstudio/tap/clawtrate
+```
+
+Or use the Terminal installer.
+
+```sh
+curl -fsSL https://clawtrate.dev/install.sh | sh
+```
+
+## Install on iPhone
+
+Open the [iPhone beta in TestFlight](https://testflight.apple.com/join/eHGeScRV) on your iPhone, then [connect to your Mac](https://clawtrate.dev/docs/#iphone-beta).
+
+## Learn more
+
+- [Website and sample task](https://clawtrate.dev/#demo)
+- [Draft CRM notes after apartment tours](https://clawtrate.dev/#leasing)
+- [Market a bakery’s last tray](https://clawtrate.dev/#bakery)
+- [Draft a reply to a request on X](https://clawtrate.dev/#outreach)
+- [Starter bots](https://clawtrate.dev/#jobs)
+- [Providers and setup](https://clawtrate.dev/integrations/#platforms)
+- [Integrations and iPhone](https://clawtrate.dev/integrations/)
+- [Use cases and prompts](https://clawtrate.dev/use-cases/)
+- [Documentation and setup](https://clawtrate.dev/docs/)
+- [Pricing and optional cloud waitlist](https://clawtrate.dev/pricing/)
+- [Privacy and data removal](https://clawtrate.dev/privacy/)
+- [Source on GitHub](https://github.com/sidebandstudio/clawtrate)
+- [Releases](https://github.com/sidebandstudio/clawtrate/releases)

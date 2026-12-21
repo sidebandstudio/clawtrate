@@ -1,0 +1,49 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Animation timing. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Animation timing" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:40 PM
+    - group "You":
+      - paragraph: How should the animation start?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: At the start, bubbles drift up. When the light fades, bubbles drift up again.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: What controls the timing?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Try these values.
+      - code: speed = 2 delay = 4
+      - button "Copy the text"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - group "Quote":
+    - textbox "Comment":
+      - /placeholder: Add an optional comment…
+    - button "Add to draft"
+  - list:
+    - listitem:
+      - text: timing.txt 1 KB
+      - button "Remove timing.txt"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send"
+  - status
+- status

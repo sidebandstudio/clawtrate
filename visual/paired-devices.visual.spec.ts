@@ -6,7 +6,16 @@
 // test's, answered as the host would. Every name is made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 type Change = Partial<ClawtrateState["connection"]>;
 
@@ -99,9 +108,9 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
     { connection: onBox(change), reads, changes },
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="ssh"] .mh-open').click();
@@ -425,7 +434,7 @@ test.describe("Settings › Machines › Paired devices: focus after a rename", 
       if (close === "Escape") await page.keyboard.press("Escape");
       else await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
       await expect(row(section, PHONE_NEW.id).getByTestId("device-rename")).toBeFocused();
-      await expect(settings).toBeVisible();
+      await expect(settings.first()).toBeVisible();
     }
     expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
   });

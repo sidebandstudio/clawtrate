@@ -1,0 +1,4 @@
+- button "Attach files"
+- textbox "Message Otto"
+- button "Dictate"
+- button "Send" [disabled]

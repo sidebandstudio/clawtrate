@@ -45,10 +45,14 @@ export {
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export { TURN_LIMIT_REFUSED } from "./settings.ts";
 export {
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
   TURN_LIMIT_DEFAULT_MINUTES,
   TURN_LIMIT_MAX_MINUTES,
   TURN_LIMIT_MIN_MINUTES,
   CLOSED_TO_MAX_BOTS,
+  RESTARTED_LINE,
   type BotClosedTo,
   type EngineSettings,
   type StopReason,
@@ -79,6 +83,14 @@ export {
 } from "./devices/push.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
+export {
+  ASK_ANSWER_MAX_CHARS,
+  ASK_DEADLINE_MS,
+  ASK_PROMPT_MAX_CHARS,
+  ASK_SCHEMA_MAX_CHARS,
+  createAsker,
+  type Asker,
+} from "./tasks/asking.ts";
 export {
   createNamer,
   NAME_CALLS_AT_ONCE,
@@ -112,7 +124,7 @@ export {
   type TurnRunner,
   type TurnRunnerOptions,
 } from "./turns/runner.ts";
-export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
+export { DECLINE } from "./turns/commands.ts";
 export { TASK_FILES_PAGE } from "./turns/changes.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";
@@ -131,6 +143,7 @@ export {
   STILL_READING,
   checkBots,
   createBotResolver,
+  recheckFolder,
   type DirectRequest,
 } from "./bots/work.ts";
 export { trashFolder, type FolderGone, type TrashPlace } from "./bots/trash.ts";
@@ -162,6 +175,7 @@ export type {
   ShellImport,
 } from "./import/record.ts";
 export * from "./tools/index.ts";
+export * from "./computer.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,
@@ -172,6 +186,14 @@ export {
   type SubscriptionOptions,
 } from "./subscriptions/record.ts";
 export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
+export {
+  ASKING_CALL_MAX_CHARS,
+  ASKING_MAX_PATHS,
+  ASKING_PROMPT_MAX_CHARS,
+  type ShellAsking,
+  type WorkCountRow,
+  type WorkCounts,
+} from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";
 export {
@@ -202,7 +224,13 @@ export {
 } from "./agents/setup.ts";
 export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
-export { PortTakenError, startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export {
+  EngineHeldError,
+  PortTakenError,
+  startEngine,
+  type Engine,
+  type StartEngineOptions,
+} from "./start.ts";
 export {
   tailscaleStarter,
   TUNNEL_ADD_WAIT_MS,

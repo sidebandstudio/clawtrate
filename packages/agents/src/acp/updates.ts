@@ -42,6 +42,9 @@ function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefi
   return paths.length === 0 ? undefined : paths.map((path) => ({ path, kind: "changed" }));
 }
 
+/** A question consumes text as it arrives, without building a transcript of the turn. */
+export type QuestionChunk = (kind: "message" | "thinking", text: string) => void;
+
 /** One turn's view of the agent's updates. */
 export class TurnUpdates {
   readonly #turnId: string;
@@ -51,7 +54,10 @@ export class TurnUpdates {
   #thoughts = 0;
   readonly #tools = new Map<string, WorkItemEvent>();
 
-  constructor(turnId: string) {
+  readonly #question: QuestionChunk | undefined;
+
+  constructor(turnId: string, question?: QuestionChunk) {
+    this.#question = question;
     this.#turnId = turnId;
   }
 
@@ -65,6 +71,10 @@ export class TurnUpdates {
             ? text(update.content.text)
             : undefined;
         if (piece === undefined || piece === "") return [];
+        if (this.#question) {
+          this.#question("message", piece);
+          return [];
+        }
         const events = this.#closeThought();
         const id = this.#message?.id ?? `${this.#turnId}:message:${++this.#messages}`;
         const so = this.#message?.text ?? "";
@@ -83,6 +93,10 @@ export class TurnUpdates {
             ? text(update.content.text)
             : undefined;
         if (piece === undefined || piece === "") return [];
+        if (this.#question) {
+          this.#question("thinking", piece);
+          return [];
+        }
         const events = this.#closeMessage();
         const id = this.#thought?.id ?? `${this.#turnId}:thinking:${++this.#thoughts}`;
         const detail = (this.#thought?.detail ?? "") + piece;

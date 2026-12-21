@@ -29,7 +29,7 @@ const options = (page: Page, id: string) =>
 /** The message's row: in its task, named by the message, from the person who sent it. */
 const sent = (page: Page) =>
   options(page, "messages").and(
-    page.getByRole("option", { name: new RegExp(`^Message in ${MESSAGE}, from a user\\b`) }),
+    page.getByRole("option", { name: new RegExp(`^Message in ${MESSAGE}, from you to Pip\\b`) }),
   );
 
 async function search(page: Page, text: string) {
@@ -49,7 +49,7 @@ async function openPip(page: Page) {
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Pip\b/ })
+    .getByRole("button", { name: /^Pip(,|$)/ })
     .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
@@ -57,8 +57,7 @@ async function openPip(page: Page) {
 test("F-033: messages and files come from the engine", async ({ page }) => {
   await openPip(page);
   // A task of its own, named by its first message, whose words the engine then finds.
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+  await page.getByRole("button", { name: "New task with Pip", exact: true }).click();
   // Typed only once the new task is open: words typed before it opens stay with the main chat.
   await expect(
     page

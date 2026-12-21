@@ -1,0 +1,245 @@
+// Light-mode fields inside cards and usage meter tracks (#2920): a field inside a settings card
+// or budget form stays distinct from its card with full-contrast text, and a usage bar's track
+// shows on its card even at 0. Dark mode stays unchanged.
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+
+const GENERAL = "scene=main&notify=quiet";
+// The gateway's Usage, a bar a window; the engine's Your plan draws the same bar, one a plan.
+const USAGE = "scene=main&plimit=words";
+const BUDGET =
+  "scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
+
+async function openGeneral(page: Page, theme: "light" | "dark") {
+  await openFixture(page, GENERAL, theme);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await expect(settings.getByTestId("turn-limit")).toBeVisible();
+  await expect(settings.getByTestId("quiet-hours-from")).toBeVisible();
+  await expect(settings.getByTestId("quiet-hours-to")).toBeVisible();
+  await settle(page);
+  return settings;
+}
+
+async function openUsage(page: Page, theme: "light" | "dark", query = USAGE) {
+  await openFixture(page, query, theme);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings.getByRole("button", { name: "Usage", exact: true }).click();
+  await expect(settings.locator(".c-meter-bar").first()).toBeVisible();
+  await settle(page);
+  return settings;
+}
+
+async function openBudget(page: Page, theme: "light" | "dark") {
+  await openFixture(page, BUDGET, theme);
+  const field = page.getByTestId("budget-tokens");
+  await expect(field).toBeVisible();
+  // Blur the auto-focused field so the check and picture inspect it at rest.
+  await field.evaluate((el) => (el as HTMLElement).blur());
+  return page;
+}
+
+type FieldCheck = {
+  testId: string;
+  fieldBg: string;
+  cardBg: string;
+  textColor: string;
+  expectedText: string;
+};
+
+/** Inspects every visible `.input` inside a card: its landed fill, its card's landed fill, and its text colour. */
+async function measureCardFields(page: Page): Promise<FieldCheck[]> {
+  return page.evaluate(() => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    const landed = (element: Element) => {
+      const chain: Element[] = [];
+      for (let each: Element | null = element; each; each = each.parentElement) chain.unshift(each);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      for (const each of chain) {
+        context.fillStyle = getComputedStyle(each).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return context.getImageData(0, 0, 1, 1).data.join(",");
+    };
+    const probe = document.createElement("span");
+    probe.style.color = "var(--text)";
+    document.body.append(probe);
+    const expectedText = getComputedStyle(probe).color;
+    probe.remove();
+
+    const results: FieldCheck[] = [];
+    for (const input of document.querySelectorAll<HTMLElement>(
+      ".facts .input, .settings-card .input, .c-form .input, .c-budget-card .input",
+    )) {
+      if (!input.checkVisibility({ visibilityProperty: true })) continue;
+      const card = input.closest(".c-form, .c-budget-card, .settings-card, .facts");
+      if (!card) continue;
+      results.push({
+        testId: input.getAttribute("data-testid") ?? input.id ?? input.tagName,
+        fieldBg: landed(input),
+        cardBg: landed(card),
+        textColor: getComputedStyle(input).color,
+        expectedText,
+      });
+    }
+    return results;
+  });
+}
+
+type TrackCheck = {
+  label: string;
+  trackBg: string;
+  cardBg: string;
+  width: number;
+  height: number;
+};
+
+/** Inspects every visible `.c-meter-bar` inside a card: its landed fill, its card's landed fill, and its box. */
+async function measureMeterTracks(page: Page): Promise<TrackCheck[]> {
+  return page.evaluate(() => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    const landed = (element: Element) => {
+      const chain: Element[] = [];
+      for (let each: Element | null = element; each; each = each.parentElement) chain.unshift(each);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      for (const each of chain) {
+        context.fillStyle = getComputedStyle(each).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return context.getImageData(0, 0, 1, 1).data.join(",");
+    };
+
+    const results: TrackCheck[] = [];
+    for (const bar of document.querySelectorAll<HTMLElement>(".c-meter-bar")) {
+      if (!bar.checkVisibility({ visibilityProperty: true })) continue;
+      const card = bar.closest(".c-bars, .c-budget-card, .settings-card, .facts");
+      if (!card) continue;
+      const box = bar.getBoundingClientRect();
+      results.push({
+        label: bar.getAttribute("aria-label") ?? bar.parentElement?.textContent?.trim() ?? "bar",
+        trackBg: landed(bar),
+        cardBg: landed(card),
+        width: box.width,
+        height: box.height,
+      });
+    }
+    return results;
+  });
+}
+
+test.describe("light mode fields and usage meter tracks (#2920)", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("General fields in light mode differ from their card and keep full-contrast text", async ({
+    page,
+  }) => {
+    await openGeneral(page, "light");
+    const fields = await measureCardFields(page);
+    expect(fields.map((f) => f.testId)).toEqual([
+      "turn-limit",
+      "quiet-hours-from",
+      "quiet-hours-to",
+    ]);
+    for (const field of fields) {
+      expect(field.fieldBg, `${field.testId} fill differs from card`).not.toBe(field.cardBg);
+      expect(field.textColor, `${field.testId} keeps full-contrast text`).toBe(field.expectedText);
+    }
+  });
+
+  test("Usage meter tracks in light mode differ from their card, including at zero", async ({
+    page,
+  }) => {
+    await openUsage(page, "light");
+    const limitTracks = await measureMeterTracks(page);
+    expect(limitTracks.length).toBeGreaterThanOrEqual(4);
+    for (const track of limitTracks) {
+      expect(track.width, `${track.label} width`).toBeGreaterThan(0);
+      expect(track.height, `${track.label} height`).toBeGreaterThan(0);
+      expect(track.trackBg, `${track.label} track fill differs from card`).not.toBe(track.cardBg);
+    }
+    // Gateway Usage also renders 0-token bars in By bot; each empty track stays visible on its card.
+    await openUsage(page, "light", "scene=main&access=write&plimit=words");
+    const allTracks = await measureMeterTracks(page);
+    const zeroBars = allTracks.filter((track) => track.label.includes("0 tokens"));
+    expect(zeroBars.length).toBeGreaterThanOrEqual(1);
+    for (const track of zeroBars) {
+      expect(track.width, `${track.label} width`).toBeGreaterThan(0);
+      expect(track.height, `${track.label} height`).toBeGreaterThan(0);
+      expect(track.trackBg, `${track.label} track fill differs from card`).not.toBe(track.cardBg);
+    }
+  });
+
+  test("Bot budget field in light mode differs from its card and keeps full-contrast text", async ({
+    page,
+  }) => {
+    await openBudget(page, "light");
+    const fields = await measureCardFields(page);
+    expect(fields.map((f) => f.testId)).toEqual(["budget-tokens"]);
+    for (const field of fields) {
+      expect(field.fieldBg, `${field.testId} fill differs from card`).not.toBe(field.cardBg);
+      expect(field.textColor, `${field.testId} keeps full-contrast text`).toBe(field.expectedText);
+    }
+  });
+});
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`light fields records ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test(`General in light at ${size.name}`, async ({ page }) => {
+      await openGeneral(page, "light");
+      await picture(page, `light-fields-general-light-${size.name}.png`);
+    });
+
+    test(`Usage in light at ${size.name}`, async ({ page }) => {
+      await openUsage(page, "light");
+      await picture(page, `light-fields-usage-light-${size.name}.png`);
+    });
+
+    test(`Bot budget in light at ${size.name}`, async ({ page }) => {
+      await openBudget(page, "light");
+      await settle(page);
+      await picture(page, `light-fields-budget-light-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("dark fields unchanged", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("General in dark stays unchanged at 1440", async ({ page }) => {
+    await openGeneral(page, "dark");
+    const fields = await measureCardFields(page);
+    expect(fields.map((f) => f.testId)).toEqual([
+      "turn-limit",
+      "quiet-hours-from",
+      "quiet-hours-to",
+    ]);
+    for (const field of fields) {
+      expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
+      expect(field.cardBg, `${field.testId} dark card stays #1f2022`).toBe("31,32,34,255");
+    }
+    await picture(page, "light-fields-general-dark-1440.png");
+  });
+});

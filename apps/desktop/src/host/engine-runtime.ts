@@ -8,17 +8,20 @@ import {
   type BridgePolicy,
   type BridgeSession,
 } from "@clawtrate/core";
-import { startEngine, type Engine } from "@clawtrate/engine";
+import type { Engine } from "@clawtrate/engine";
 import {
   createEngineClient,
   createEngineSession,
+  createStartRecovery,
   ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
   handedForSave,
   NotAvailable,
   type EngineClient,
+  type StartRecovery,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
+import { googleHost } from "./google.ts";
 import { WebSocket } from "ws";
 import type { EngineHostRuntime, EngineRuntimeOptions } from "./runtime.ts";
 
@@ -40,8 +43,10 @@ export function windowSession(
   ownRetry: boolean,
   /** Where the host brings the client back: a window's retry asks it. */
   hostRetry?: () => void | Promise<void>,
+  /** The window's starts whose answer never came, kept across the sessions it is given. */
+  recovery?: StartRecovery,
 ): BridgeSession {
-  const session = createEngineSession(client, policy);
+  const session = createEngineSession(client, policy, undefined, recovery);
   return {
     ...session,
     apply: (command) => {
@@ -55,6 +60,8 @@ export function windowSession(
     },
   };
 }
+
+const OTHER_ENGINE = { code: "ENGINE_MISMATCH", message: "Another engine answered.", hint: null };
 
 /**
  * Resolves once the client is welcomed by the engine `engineId`; rejects when that engine refuses
@@ -70,7 +77,7 @@ function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
       reject(
         new Error(
           status === "connected"
-            ? "Another engine answered."
+            ? OTHER_ENGINE.message
             : (error?.message ?? "The engine didn't let this host in."),
         ),
       );
@@ -95,6 +102,7 @@ export async function startEngineRuntime(
     // The owner's secret lives only in this process: the engine and its client are both here.
     const ownerSecret = randomBytes(32).toString("base64url");
     const { home, agents, env, importFrom } = given as Exclude<typeof given, { port: number }>;
+    const { startEngine } = await import("@clawtrate/engine");
     engine = await startEngine({
       home,
       ownerSecret,
@@ -132,6 +140,12 @@ export async function startEngineRuntime(
       // The engine on its new port is the same one: what the windows hold stays while it comes back.
       engineId: next.engineId,
     });
+    // A fresh dial resets the connection. Mark this client before its welcome reaches the window.
+    if (engine || attached?.bundledEngine)
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, bundledEngine: true },
+      }));
     try {
       await welcomedBy(client, next.engineId);
       attachedOnce = true;
@@ -139,7 +153,22 @@ export async function startEngineRuntime(
       // Bringing it back, a socket that went before any welcome (it closed, or the engine stayed
       // silent) leaves the client waiting as a drop does: the host dials again (`dropped`).
       // At start, and on a refusal or another engine, the client is let go as before.
-      if (!attachedOnce || client.state.connection.status !== "reconnecting") client.disconnect();
+      const { status, error: refusal } = client.state.connection;
+      if (!attachedOnce || status !== "reconnecting") {
+        // Disconnect clears the last engine's data. Keep only the reason this attempt failed.
+        const reason = status === "connected" ? OTHER_ENGINE : refusal;
+        client.disconnect();
+        if (reason) {
+          client.store.update((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              status: refusal ? "error" : "disconnected",
+              error: reason,
+            },
+          }));
+        }
+      }
       throw error;
     }
   };
@@ -170,6 +199,7 @@ export async function startEngineRuntime(
   }
   return {
     client,
+    ...(options.kind === "desktop" && { google: googleHost(client) }),
     info: {
       kind: options.kind,
       version: options.version,
@@ -185,7 +215,8 @@ export async function startEngineRuntime(
     },
     // The client reconnects to an engine of this process by itself; to one the host started, a
     // window's retry asks the host.
-    session: (policy) => windowSession(client, policy, attached === null, attached?.retry),
+    session: (policy, recovery = createStartRecovery()) =>
+      windowSession(client, policy, attached === null, attached?.retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,

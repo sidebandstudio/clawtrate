@@ -18,6 +18,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   followEngine,
@@ -89,7 +90,7 @@ type Timer = { run: () => void; ms: number; cleared: boolean };
 
 /** The file's text for `off` and whatever else it keeps, as the host writes it. */
 const fileOf = (off: string[], rest: Partial<NotificationSettings> = {}) =>
-  notificationFileText({ off, quiet: QUIET_HOURS_DEFAULT, tasks: [], ...rest });
+  notificationFileText({ enabled: true, off, quiet: QUIET_HOURS_DEFAULT, tasks: [], ...rest });
 
 type Shown = {
   text: { title: string; body: string };
@@ -185,6 +186,7 @@ async function host(
     platform?: string;
     /** In place of the stand-in that `shown` lists. */
     system?: SystemNotifier;
+    homes?: Parameters<typeof startNotifications>[0]["homes"];
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -216,6 +218,7 @@ async function host(
     platform: options.platform ?? "darwin",
     focused: () => options.focused ?? false,
     current: () => now,
+    ...(options.homes && { homes: options.homes }),
     now: () => clock.at,
     setTimer: (run, ms) => {
       const timer = { run, ms, cleared: false };
@@ -238,12 +241,100 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
-    engineNow: (next: NoticeState) => (now = next),
+    engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** The timers set and not cleared: none is ever set for quiet hours. */
     armed: () => timers.filter((each) => !each.cleared),
   };
 }
+
+it("#3721: a background approval opens only its own home even when the same bot and task are on screen", async () => {
+  const key = "agent:marlow:a";
+  const here = { ...state([task(key)]), botHomeId: "here" };
+  const there = { ...state([task(key)], "other"), botHomeId: "there" };
+  const clients = new Map([
+    ["here", { state: here, handlingEvent: () => true }],
+    ["there", { state: there, handlingEvent: () => true }],
+  ]);
+  const focused: string[] = [];
+  const app = await host({
+    focused: true,
+    homes: {
+      homeClients: () => clients,
+      useBotHome(id) {
+        focused.push(id);
+        app.engineNow(clients.get(id)!.state);
+        return true;
+      },
+    },
+  });
+  app.notifications.showing("marlow");
+  app.notifications.update(here, false);
+  clients.get("there")!.state = { ...state([asking(key)], "other"), botHomeId: "there" };
+  app.notifications.update(here, false);
+  expect(app.shown).toHaveLength(1);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there"]);
+  expect(app.notifications.take()).toMatchObject({ taskKey: key, gatewayId: "other" });
+  app.shown[0]!.events.chosen();
+  app.engineNow({ ...there, botHomeId: "replaced" });
+  expect(app.notifications.take()).toBeNull();
+  clients.delete("there");
+  app.notifications.update(here, false);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there", "there"]);
+  expect(app.notifications.take()).toBeNull();
+});
+
+it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
+  const key = "agent:marlow:a";
+  const a = "a".repeat(32);
+  const b = "b".repeat(32);
+  const here = { ...state([task(key)]), botHomeId: a };
+  const there = { ...state([task(key)], "other"), botHomeId: b };
+  const clients = new Map([
+    [a, { state: here, handlingEvent: () => true }],
+    [b, { state: there, handlingEvent: () => true }],
+  ]);
+  const homes = { homeClients: () => clients, useBotHome: () => false };
+  const app = await host({ homes });
+  app.notifications.update(here, false);
+  expect((await app.notifications.setBot("marlow", false, a)).off).toEqual(["marlow"]);
+  const again = await host({ homes, file: app.written[0]! });
+  again.notifications.update(there, false);
+  expect((await again.notifications.get()).off).toEqual([]);
+  await expect(again.notifications.setBot("marlow", false, a)).rejects.toThrow();
+  for (const [id, client] of clients)
+    client.state = { ...state([asking(key)], id === a ? GATEWAY : "other"), botHomeId: id };
+  again.notifications.update(there, false);
+  expect(again.shown).toHaveLength(1);
+  again.notifications.update(here, false);
+  expect(again.changes.at(-1)?.off).toEqual(["marlow"]);
+
+  const older = await host({ homes, file: JSON.stringify({ off: ["marlow"] }) });
+  older.notifications.update(here, false);
+  expect((await older.notifications.setBot("marlow", true, a)).off).toEqual([]);
+  older.notifications.update(there, false);
+  expect((await older.notifications.get()).off).toEqual(["marlow"]);
+});
+
+it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
+  const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
+  const waiting = state([asking("agent:pip:a")]);
+  app.engineNow(waiting);
+  const bar = menuBarOf("darwin", waiting)!;
+  const menu = menuBarTemplate(bar, { open() {}, quit() {}, choose: app.notifications.choose });
+  menu[0]!.click!();
+  expect(app.chosen()).toBe(1);
+  expect(app.notifications.take()).toEqual({
+    gatewayId: GATEWAY,
+    taskKey: "agent:pip:a",
+    botId: "pip",
+    sessionId: "s-agent:pip:a",
+    card: "approval",
+  });
+  expect(app.notifications.take()).toBeNull();
+});
 
 describe("the desktop host's notifications", () => {
   it("F-204 shows the event through the system, under the bot's name", async () => {
@@ -270,6 +361,26 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([task("agent:marlow:a")]), true);
     notifications.update(state([asking("agent:marlow:a")]), true);
     expect(shown).toHaveLength(1);
+  });
+
+  it("#3535: call replies stay quiet until hang-up while approvals still notify", async () => {
+    for (const focused of [true, false]) {
+      const { notifications, shown, armed } = await host({ focused });
+      const key = "agent:marlow:a";
+      const finish = () => {
+        notifications.update(state([task(key, { status: "running" })]), true);
+        notifications.update(state([task(key, { status: "done" })]), true);
+        for (const timer of armed()) timer.run();
+      };
+      notifications.calling(key);
+      finish();
+      expect(shown).toHaveLength(0);
+      notifications.update(state([asking(key)]), true);
+      expect(shown).toHaveLength(1);
+      notifications.calling(null);
+      finish();
+      expect(shown).toHaveLength(2);
+    }
   });
 
   it("F-202 nothing is compared until the switches are read: a bot switched off stays off from the start", async () => {
@@ -300,6 +411,7 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([asking("agent:marlow:b")]), true);
     expect(shown).toEqual([]);
     expect(await notifications.get()).toEqual({
+      enabled: true,
       off: ["marlow"],
       system: "unknown",
       platform: "win32",
@@ -390,6 +502,7 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([task("agent:marlow:a")]), true);
     notifications.update(state([asking("agent:marlow:a")]), true);
     expect(await notifications.get()).toEqual({
+      enabled: true,
       off: [],
       system: "on",
       platform: "darwin",
@@ -715,7 +828,7 @@ describe("the desktop host's notifications", () => {
     expect(writes).toEqual([fileOf(["marlow", "pip"])]);
   });
 
-  it("F-202 F-203 F-367 each of the six channels answers only the app's own page; anything else gets nothing", async () => {
+  it("F-202 F-203 F-367 F-788 each of the seven channels answers only the app's own page; anything else gets nothing", async () => {
     const run = await host({ focused: true });
     const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
     serveNotifications(run.notifications, (caller: string) => caller === "app", {
@@ -725,6 +838,8 @@ describe("the desktop host's notifications", () => {
     const call = (channel: string, caller: string, ...args: unknown[]) =>
       handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
     expect([...handlers.keys()].sort()).toEqual([
+      "clawtrate:notifications:calling",
+      "clawtrate:notifications:enabled",
       "clawtrate:notifications:get",
       "clawtrate:notifications:quiet",
       "clawtrate:notifications:set",
@@ -734,6 +849,7 @@ describe("the desktop host's notifications", () => {
     ]);
     // Another page: nothing read, nothing switched, nothing silenced, nothing taken.
     expect(call("get", "other")).toBeNull();
+    expect(call("enabled", "other", false)).toBeNull();
     expect(call("set", "other", "pip", false)).toBeNull();
     expect(call("quiet", "other", { ...QUIET_HOURS_DEFAULT, on: true })).toBeNull();
     expect(call("task", "other", TARGET_A, "off")).toBeNull();
@@ -746,6 +862,8 @@ describe("the desktop host's notifications", () => {
     expect(call("take", "other")).toBeNull();
     // The app's own page.
     expect(((await call("get", "app")) as NotificationsSnapshot).off).toEqual([]);
+    expect(((await call("enabled", "app", false)) as NotificationsSnapshot).enabled).toBe(false);
+    expect(((await call("enabled", "app", true)) as NotificationsSnapshot).enabled).toBe(true);
     expect(((await call("set", "app", "pip", false)) as NotificationsSnapshot).off).toEqual([
       "pip",
     ]);
@@ -968,7 +1086,12 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(after.quiet).toEqual(NIGHT);
     expect(run.changes.at(-1)?.quiet).toEqual(NIGHT);
     // Nothing but switches, times and ids.
-    expect(JSON.parse(run.written[0]!)).toEqual({ off: [], quiet: NIGHT, tasks: [] });
+    expect(JSON.parse(run.written[0]!)).toEqual({
+      enabled: true,
+      off: [],
+      quiet: NIGHT,
+      tasks: [],
+    });
   });
 
   it("F-203 only whole, valid times are taken from the window: two whole numbers in range", async () => {
@@ -1094,19 +1217,21 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
   });
 
-  it("F-203 an older file with only the bots' switches is quiet hours off and no task's own setting", () => {
+  it("F-203 F-788 an older file with only the bots' switches is enabled, quiet hours off and no task's own setting", () => {
     expect(readNotificationFile(JSON.stringify({ off: ["pip"] }))).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: QUIET_HOURS_DEFAULT,
       tasks: [],
     });
   });
 
-  it("F-203 F-367 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
+  it("F-203 F-367 F-788 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
     const good = { gateway: GATEWAY, key: "agent:marlow:a", session: "s-1", on: false };
     expect(
       readNotificationFile(
         JSON.stringify({
+          enabled: "no",
           off: ["pip", 7],
           colour: "blue",
           quiet: { on: true, from: { hour: 25, minute: 0 }, to: { hour: 7, minute: 30 }, extra: 1 },
@@ -1122,11 +1247,13 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
         }),
       ),
     ).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: { on: true, from: { hour: 22, minute: 0 }, to: { hour: 7, minute: 30 } },
       tasks: [{ gatewayId: GATEWAY, taskKey: "agent:marlow:a", sessionId: "s-1", on: false }],
     });
     expect(readNotificationFile(JSON.stringify({ off: ["pip"], quiet: "on", tasks: {} }))).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: QUIET_HOURS_DEFAULT,
       tasks: [],
@@ -1151,11 +1278,13 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.written).toEqual([fileOf(["pip"], { quiet: NIGHT, tasks: own })]);
   });
 
-  it("F-203 F-367 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
+  it("F-203 F-367 F-788 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
     const longest = (n: number, size: number) => `${n}`.padStart(size, "~");
     const most = notificationFileText({
-      off: Array.from({ length: MAX_NOTIFICATIONS_OFF }, (_, n) =>
-        longest(n, MAX_NOTIFY_BOT_ID_CHARS),
+      enabled: false,
+      off: Array.from(
+        { length: MAX_NOTIFICATIONS_OFF },
+        (_, n) => "a".repeat(32) + ":" + String(n).padStart(MAX_NOTIFY_BOT_ID_CHARS, "a"),
       ),
       quiet: { on: false, from: { hour: 23, minute: 59 }, to: { hour: 23, minute: 59 } },
       tasks: Array.from({ length: MAX_TASK_NOTIFY_CHOICES }, (_, n) => ({
@@ -1166,6 +1295,8 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
       })),
     });
     expect(Buffer.byteLength(most)).toBeLessThanOrEqual(MAX_NOTIFICATION_FILE_BYTES);
+    expect(readNotificationFile(most)).toMatchObject({ enabled: false });
+    expect(readNotificationFile(most).off).toHaveLength(MAX_NOTIFICATIONS_OFF);
     expect(readNotificationFile(most).tasks).toHaveLength(MAX_TASK_NOTIFY_CHOICES);
   });
 });
@@ -1265,5 +1396,91 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
     expect((await run.notifications.get()).tasks).toEqual([kept, gone, elsewhere]);
     expect(run.written).toEqual([]);
     expect((await run.notifications.setBot("pip", false)).tasks).toEqual([kept, gone, elsewhere]);
+  });
+});
+
+describe("notifications on this Mac (F-788)", () => {
+  const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
+  const OWN = [{ ...TARGET_A, on: true }];
+
+  it("F-788 on by default; off silences every event, bot and task, even tasks set to On", async () => {
+    const run = await host({ file: fileOf(["marlow"], { tasks: OWN }) });
+    expect((await run.notifications.get()).enabled).toBe(true);
+    const off = await run.notifications.setEnabled(false);
+    expect(off.enabled).toBe(false);
+    expect(run.written).toEqual([fileOf(["marlow"], { enabled: false, tasks: OWN })]);
+    expect(run.changes.at(-1)?.enabled).toBe(false);
+    // Every event kind across bots and tasks (including Marlow's task explicitly set to On).
+    run.notifications.update(
+      state([
+        task("agent:marlow:a"),
+        task("agent:marlow:c"),
+        task("agent:pip:b"),
+        task("agent:pip:d"),
+      ]),
+      true,
+    );
+    run.notifications.update(
+      state([
+        task("agent:marlow:a", { status: "done" }),
+        task("agent:marlow:c", { status: "waiting", waitingFor: "question" }),
+        asking("agent:pip:b"),
+        task("agent:pip:d", { status: "failed" }),
+      ]),
+      true,
+    );
+    for (const timer of run.armed()) timer.run();
+    expect(run.shown).toEqual([]);
+  });
+
+  it("F-788 turning off keeps bots, tasks and quiet hours; turning back on restores them without replaying", async () => {
+    const run = await host({ file: fileOf(["pip"], { quiet: NIGHT, tasks: OWN }), at: at(12) });
+    await run.notifications.setEnabled(false);
+    expect(await run.notifications.get()).toMatchObject({
+      enabled: false,
+      off: ["pip"],
+      quiet: NIGHT,
+      tasks: OWN,
+    });
+    // Activity while off stays silent.
+    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect(run.shown).toEqual([]);
+    // Turned back on: settings intact, nothing replayed, next move follows them.
+    const on = await run.notifications.setEnabled(true);
+    expect(on).toMatchObject({
+      enabled: true,
+      off: ["pip"],
+      quiet: NIGHT,
+      tasks: OWN,
+    });
+    expect(run.shown).toEqual([]);
+    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
+  });
+
+  it("F-788 turning off while a Finished. waits suppresses it, and rejects non-boolean values", async () => {
+    const run = await host();
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([task("agent:marlow:a", { status: "done" })]), true);
+    await run.notifications.setEnabled(false);
+    for (const timer of run.armed()) timer.run();
+    expect(run.shown).toEqual([]);
+    for (const bad of [null, "false", 0, undefined, {}])
+      await expect(run.notifications.setEnabled(bad)).rejects.toThrow(
+        "invalid notification switch",
+      );
+    // Repeated same value does not rewrite the file.
+    const writes = run.written.length;
+    expect((await run.notifications.setEnabled(false)).enabled).toBe(false);
+    expect(run.written).toHaveLength(writes);
+  });
+
+  it("F-788 a failed write leaves enabled unchanged and fires no change event", async () => {
+    const run = await host({ write: () => Promise.reject(new Error("disk full")) });
+    await expect(run.notifications.setEnabled(false)).rejects.toThrow("disk full");
+    expect((await run.notifications.get()).enabled).toBe(true);
+    expect(run.changes).toEqual([]);
   });
 });

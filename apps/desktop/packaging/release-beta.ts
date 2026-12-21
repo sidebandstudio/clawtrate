@@ -34,6 +34,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -50,6 +51,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseFeed } from "../src/main/update/feed.ts";
 import { isNewer, parseVersion } from "../src/main/update/version.ts";
@@ -73,6 +75,11 @@ import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
 import {
+  connectionsProblem,
+  RELEASE_CONNECTION_VARIABLES,
+  releaseConnections,
+} from "./connections.ts";
+import {
   DEPS as ENGINE_DEPS,
   FEED_FILE as ENGINE_FEED_FILE,
   packageEngine,
@@ -82,7 +89,9 @@ import {
   tarballName,
   type EngineSession,
 } from "./engine-package.ts";
-import { ENGINE_TARGETS } from "./engine-pins.ts";
+import { Stopping } from "./engine-stop.ts";
+import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
+import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
@@ -214,9 +223,12 @@ const KEPT_VARIABLES = [
   "ELECTRON_BUILDER_CACHE",
 ];
 
-function kept(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function kept(
+  base: NodeJS.ProcessEnv,
+  names: readonly string[] = KEPT_VARIABLES,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const name of KEPT_VARIABLES) if (base[name] !== undefined) env[name] = base[name];
+  for (const name of names) if (base[name] !== undefined) env[name] = base[name];
   return env;
 }
 
@@ -471,9 +483,10 @@ export function searchListForBuild(
 }
 
 /**
- * The build's environment: the ordinary variables of `base` and nothing else,
- * plus the release keychain, the identity's hash, the notary profile's name,
- * the Beta feed and the build date. None of them is a secret.
+ * The build's environment: the ordinary variables of `base` and its public
+ * sign-in settings, and nothing else, plus the release keychain, the identity's
+ * hash, the notary profile's name, the Beta feed and the build date. None of
+ * them is a secret.
  */
 export function buildEnvironment(
   base: NodeJS.ProcessEnv,
@@ -485,6 +498,8 @@ export function buildEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     ...kept(base),
+    // The same sign-in settings the engine's connections.node is built with (connections.ts).
+    ...kept(base, RELEASE_CONNECTION_VARIABLES),
     CSC_KEYCHAIN: signing.keychain,
     CSC_NAME: signing.identity,
     APPLE_KEYCHAIN: signing.keychain,
@@ -595,8 +610,7 @@ export function verifyApp(
  * is the one its build reads (docs/decisions.md, "Moving betas to three numbers").
  */
 export function requireCompiledFeed(app: string): void {
-  const main = mainBundle(app);
-  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
+  if (!readsBetaFeedAlone(mainBundle(app)))
     stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
 }
 
@@ -605,8 +619,74 @@ export function requireCompiledFeed(app: string): void {
  * the build fixes for src/main/engine-package.ts, as one string literal.
  */
 export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
-  if (!mainBundle(app).includes(JSON.stringify(JSON.stringify(pkg))))
+  if (!carriesPackage(mainBundle(app), pkg))
     stop(`${app} is not built with this release's engine package.`);
+}
+
+/**
+ * Each Mac engine's `lib/connections.node`, in its tarball in `engineDir`, must carry exactly
+ * `expected` in every slice.
+ */
+export function requireEngineConnections(
+  engineDir: string,
+  version: string,
+  expected: string,
+): void {
+  for (const target of ENGINE_TARGETS.filter((each) => !isLinuxTarget(each))) {
+    const name = tarballName(version, target);
+    const path = `${name.replace(/\.tar\.gz$/, "")}/lib/connections.node`;
+    let entry: ReadEntry | undefined;
+    try {
+      entry = readTar(gunzipSync(readFileSync(join(engineDir, name)))).find(
+        (each) => each.path === path,
+      );
+    } catch {
+      stop(`${name} could not be read for its Google sign-in settings.`);
+    }
+    if (!entry) stop(`${name} has no lib/connections.node.`);
+    const problem = connectionsProblem(entry.data, expected);
+    if (problem) stop(`${name}: its lib/connections.node ${problem}.`);
+  }
+}
+
+/** The app's connections.node must carry exactly `expected` in every slice. */
+export function requireAppConnections(app: string, expected: string): void {
+  let module: Buffer;
+  try {
+    module = readFileSync(join(app, "Contents/Helpers/connections.node"));
+  } catch {
+    stop(`${app}: its connections.node could not be read.`);
+  }
+  const problem = connectionsProblem(module, expected);
+  if (problem) stop(`${app}: its connections.node ${problem}.`);
+}
+
+/** Whether a main bundle's text holds the Beta feed address as a whole literal, and no legacy one. */
+export function readsBetaFeedAlone(main: string): boolean {
+  return holdsLiteral(main, BETA_FEED_URL) && !main.includes(LEGACY_BETA_FEED_URL);
+}
+
+/** Whether a main bundle's text holds exactly `pkg`'s JSON text as one whole literal. */
+export function carriesPackage(main: string, pkg: EnginePackage): boolean {
+  return holdsLiteral(main, JSON.stringify(pkg));
+}
+
+/**
+ * Whether `text` holds `value` as one static string literal, delimiters included, in any spelling
+ * a bundler emits: double quotes, single quotes, or a template literal with nothing interpolated.
+ * Read as text only; nothing in the bundle is run.
+ */
+function holdsLiteral(text: string, value: string): boolean {
+  const escaped = (quote: string) =>
+    value
+      .replace(/\\/g, "\\\\")
+      .replace(/\n/g, "\\n")
+      .replace(/\r/g, "\\r")
+      .replaceAll(quote, `\\${quote}`);
+  const template = escaped("`").replace(/\$\{/g, "\\${");
+  return [JSON.stringify(value), `'${escaped("'")}'`, `\`${template}\``].some((literal) =>
+    text.includes(literal),
+  );
 }
 
 /** The app's main bundle from its app.asar. */
@@ -730,8 +810,16 @@ export type PackEngine = (
   session: EngineSession,
 ) => Promise<{ team: string }>;
 
+/** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
+export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
+
 export const packEngine: PackEngine = async (runner, version, out, session) => {
-  const deps = { ...ENGINE_DEPS(), runner };
+  const base = ENGINE_DEPS();
+  const deps = {
+    ...base,
+    runner,
+    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL },
+  };
   await packageEngine(
     { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
     deps,
@@ -1004,7 +1092,7 @@ export interface StartedBuild {
 export type StartBuild = (
   command: string,
   args: string[],
-  options: { env: NodeJS.ProcessEnv },
+  options: { env: NodeJS.ProcessEnv; timeout?: number },
 ) => StartedBuild;
 
 /** Whether any process of the group led by `pid` is left. */
@@ -1023,11 +1111,12 @@ function groupAlive(pid: number): boolean {
  * every other process it started (a stalled notarization included) before the
  * signing folder is removed.
  */
-export const startBuild: StartBuild = (command, args, { env }) => {
+export const startBuild: StartBuild = (command, args, { env, timeout }) => {
   const child = spawn(command, args, {
     cwd: ROOT,
     env,
     detached: true,
+    timeout,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -1230,6 +1319,14 @@ async function prepareLocked(
       process.exit(130);
     });
   };
+  const runBuild = async (...args: Parameters<StartBuild>) => {
+    building = startBuilding(...args);
+    const result = await building.done;
+    building = null;
+    // The signal handler owns cleanup until the whole process group has stopped.
+    if (interrupting) await new Promise(() => undefined);
+    return result;
+  };
   process.on("exit", atExit);
   process.on("SIGINT", interrupted);
   process.on("SIGTERM", interrupted);
@@ -1244,7 +1341,13 @@ async function prepareLocked(
     // The engine for this version, signed with this keychain under this lock. It is made in the
     // signing folder: the build starts only from a version folder that holds nothing yet.
     const engineDir = join(temp, "engine");
-    const engine = await packing(runner, version, engineDir, { signing, folder: temp });
+    const engine = await packing(runner, version, engineDir, {
+      signing,
+      folder: temp,
+      // Both signal handlers must leave the release in charge of waiting for notarytool.
+      stopping: new Stopping(interrupted),
+      submit: (args, timeout) => runBuild(XCRUN, args, { env: process.env, timeout }),
+    });
     // Interrupted while packaging: the handler exits once the folder is removed.
     if (interrupting) await new Promise(() => undefined);
     const engineFeed = join(engineDir, ENGINE_FEED_FILE);
@@ -1254,7 +1357,11 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
-    building = startBuilding(
+    // What both Mac builds compile from this environment: the engine's from it directly, the
+    // app's through buildEnvironment (connections.ts). Every slice of both must carry it.
+    const signIn = releaseConnections(process.env);
+    requireEngineConnections(engineDir, version, signIn);
+    const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
       {
@@ -1265,10 +1372,6 @@ async function prepareLocked(
         }),
       },
     );
-    const build = await building.done;
-    building = null;
-    // Interrupted while building: the handler exits once the folder is removed.
-    if (interrupting) await new Promise(() => undefined);
     restoreList!();
     if (build.status !== 0) {
       // The log is electron-builder's and can name the identity and team; it is not printed.
@@ -1326,6 +1429,7 @@ async function prepareLocked(
       checkZip(zip);
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
+      requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;
@@ -2076,6 +2180,7 @@ export async function main(
 ): Promise<number> {
   const [flag, version, record, extra] = argv;
   try {
+    requireOrdinaryBuild(process.env);
     if (flag === undefined) {
       if (platform !== "darwin") stop("A Mac beta is built on macOS.");
       // The real build only with the real tools: stand-ins run their own.

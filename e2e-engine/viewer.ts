@@ -2,7 +2,12 @@
 // acts in it, as a screen does, while the page under test watches. (seed.ts sends one command a
 // socket; a task a viewer acts in must stay open in that viewer.)
 
-import type { BridgeServerMessage, ClawtrateState } from "../packages/core/src/index.ts";
+import {
+  applyStatePatch,
+  bridgeError,
+  type BridgeServerMessage,
+  type ClawtrateState,
+} from "../packages/core/src/index.ts";
 
 export type Viewer = {
   /** The host's state as this viewer last had it. */
@@ -28,14 +33,23 @@ export function openViewer(url: string): Promise<Viewer> {
       const message = JSON.parse(String(data)) as BridgeServerMessage;
       if (message.type !== "result") {
         const first = latest === null || latest.connection.status !== "connected";
-        latest = message.state;
+        if (message.type === "patch") {
+          if (latest === null) return;
+          latest = applyStatePatch(latest, message.patch);
+        } else {
+          latest = message.state;
+        }
         if (first && latest.connection.status === "connected") ready(viewer);
         return;
       }
       const waiter = waiting.get(message.id);
       waiting.delete(message.id);
       if (message.ok) waiter?.resolve(message.value);
-      else waiter?.reject(new Error(message.error));
+      else {
+        // With the fields the host gave it, as a window's bridge throws it (`remote-bridge.ts`).
+        const { error, taskId, linkState, unanswered, taskMade, kind } = message;
+        waiter?.reject(bridgeError(error, taskId, linkState, unanswered, taskMade, kind));
+      }
     };
     const viewer: Viewer = {
       state: () => latest!,

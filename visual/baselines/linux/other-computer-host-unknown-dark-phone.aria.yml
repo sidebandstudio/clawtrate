@@ -1,11 +1,12 @@
 - status
 - navigation "Bots":
   - text: Clawtrate
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
-  - list
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
   - status
   - status:
     - heading "studio isn't one of your known SSH hosts yet." [level=2]
@@ -14,6 +15,7 @@
   - button "Copy command"
   - status
   - button "Try again"
+  - button "Routines"
   - button "studio, not connected."
   - button "Settings"
 - status

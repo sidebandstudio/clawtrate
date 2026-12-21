@@ -6,7 +6,50 @@ import {
   type ConnectionState,
   type UsagePeriod,
 } from "@clawtrate/core";
-import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
+import {
+  Button as UIButton,
+  Form,
+  HStack,
+  Host,
+  Image as UIImage,
+  LabeledContent,
+  NavigationDestination,
+  NavigationLink,
+  NavigationStack,
+  RNHostView,
+  Section,
+  Spacer,
+  Text as UIText,
+  Toggle,
+  Toolbar,
+  ToolbarItem,
+  VStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityAddTraits,
+  accessibilityHidden,
+  accessibilityHint,
+  accessibilityLabel,
+  background,
+  buttonStyle,
+  disabled,
+  font,
+  foregroundStyle,
+  ignoreSafeArea,
+  labelStyle,
+  labelsHidden,
+  listRowBackground,
+  listRowInsets,
+  navigationBarTitleDisplayMode,
+  navigationTitle,
+  onAppear,
+  onGeometryChange,
+  scrollContentBackground,
+  textSelection,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
+import { isCleartext, PRIVACY_POLICY, scopeWords } from "../presentation/connect-words.ts";
 import {
   accessWords,
   addressWords,
@@ -25,70 +68,54 @@ import {
   SETTINGS_WORDS as W,
   type DeviceSwitch,
 } from "../presentation/gateway-state.ts";
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentRef,
-  type ReactNode,
-  type Ref,
-} from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
-  Image,
-  Linking,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  useWindowDimensions,
-  View,
-  type Text,
-} from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AccessibilityInfo, Image, Linking, Modal, StyleSheet, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
-import { NameValueRow } from "../components/NameValueRow.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { Access } from "../components/Access.tsx";
-import { BackIcon, CheckIcon, CloseIcon, CopyIcon } from "../components/icons.tsx";
-import {
-  SettingsDivider,
-  SettingsGroup,
-  SettingsHeader,
-  SettingsRow,
-  settingsColumn,
-  settingsRowStyle,
-} from "../components/SettingsRows.tsx";
+import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
-import {
-  Button,
-  Choice,
-  lineHeight,
-  Name,
-  PageTitle,
-  RoundButton,
-  SHEET_TURNS,
-  Txt,
-} from "../components/ui.tsx";
+import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
-import { useRuntime } from "../runtime.ts";
-import type { Push } from "../push.ts";
+import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import { RuntimeContext, useRuntime } from "../runtime.ts";
+import type { Push, PushKind } from "../push.ts";
+import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
-import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
+import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import {
+  updateOn,
+  updateAsked,
+  updateEnded,
+  updateView,
+  workingBots,
+  type UpdatePress,
+} from "../presentation/engine-update.ts";
+import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import {
+  noPlanLimits,
+  planCard,
+  plansOf,
+  PLAN_SECTION,
+} from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
-import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
-import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
+import { useSheetAnimation } from "../components/motion.ts";
+import { FONTS, S, type Appearance, useTheme } from "../theme/index.ts";
+import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
 
 const LICENSES_TITLE = "Licenses";
 const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
-const MESSAGES = "Your messages";
+const MESSAGES = "Message color";
+const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
+  { kind: "finished", label: "Task completed", line: null },
+  { kind: "question", label: "Bot asks a question", line: null },
+  { kind: "approval", label: "Approval required", line: null },
+  { kind: "failed", label: "Task failed", line: null },
+  { kind: "routine", label: "Scheduled routines", line: "When a routine's run ends with a reply." },
+];
 
 const sheetBody = {
   ...settingsColumn,
@@ -96,18 +123,224 @@ const sheetBody = {
   gap: S["space-5"],
 } as const;
 
-const HEADING_SIZE = 22;
-const HEADING_MAX_SCALE = 3;
+type Tone = "text" | "text-muted" | "danger";
+
+function Words({
+  children,
+  color = "text",
+  style = "body",
+  weight,
+  mono = false,
+  selectable = false,
+  testID,
+}: {
+  children: string;
+  color?: Tone;
+  style?: "body" | "subheadline" | "footnote";
+  weight?: "semibold";
+  mono?: boolean;
+  selectable?: boolean;
+  testID?: string | undefined;
+}) {
+  const { c } = useTheme();
+  const text = (
+    <UIText
+      modifiers={[
+        font({
+          textStyle: style,
+          ...(weight ? { weight } : {}),
+          ...(mono ? { family: FONTS.mono } : {}),
+        }),
+        foregroundStyle(c[color]),
+        ...(selectable ? [textSelection(true)] : []),
+      ]}
+    >
+      {children}
+    </UIText>
+  );
+  // A SwiftUI text drops its own id in a list row; a stack around it hands the id down.
+  return testID ? <HStack testID={testID}>{text}</HStack> : text;
+}
+
+/** SwiftUI text has no alert role: a failure is read out when it appears. */
+function useSaid(words: string | null | undefined) {
+  useEffect(() => {
+    if (words) AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+  }, [words]);
+}
+
+/** One group of rows on the app's own surface colour. */
+function Group({
+  title,
+  footer,
+  children,
+}: {
+  title?: string | undefined;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const { c } = useTheme();
+  return (
+    <Section
+      {...(title ? { title } : {})}
+      {...(footer ? { footer } : {})}
+      modifiers={[listRowBackground(c["bg-bubble"])]}
+    >
+      {children}
+    </Section>
+  );
+}
+
+/** React Native content in a row of its own, with no surface behind it. */
+function Hosted({ children }: { children: ReactNode }) {
+  return (
+    <Section modifiers={[listRowBackground("transparent"), listRowInsets({})]}>
+      <RNHostView matchContents={{ vertical: true }}>
+        <View>{children}</View>
+      </RNHostView>
+    </Section>
+  );
+}
+
+type Row = {
+  label: string;
+  line?: string | undefined;
+  lineID?: string | undefined;
+  value?: string | undefined;
+  valueID?: string | undefined;
+  dot?: DotTone | undefined;
+  strong?: boolean;
+};
+
+const spoken = ({ label, line, value }: Row) => [label, line, value].filter(Boolean).join(", ");
+
+function Value({ value, id, dot }: { value: string; id?: string | undefined; dot?: DotTone }) {
+  const { c } = useTheme();
+  const text = (
+    <Words color="text-muted" testID={id}>
+      {value}
+    </Words>
+  );
+  if (!dot) return text;
+  return (
+    <HStack spacing={6}>
+      <UIImage
+        systemName="circle.fill"
+        size={8}
+        color={dotColor(c, dot)}
+        {...(id ? { testID: `${id}-dot` } : {})}
+      />
+      {text}
+    </HStack>
+  );
+}
+
+function RowContent(row: Row) {
+  const name = <Words {...(row.strong ? { weight: "semibold" as const } : {})}>{row.label}</Words>;
+  const label = row.line ? (
+    <VStack alignment="leading" spacing={2}>
+      {name}
+      <Words style="subheadline" color="text-muted" testID={row.lineID}>
+        {row.line}
+      </Words>
+    </VStack>
+  ) : (
+    name
+  );
+  if (row.value === undefined) return label;
+  return (
+    <LabeledContent label={label}>
+      <Value value={row.value} id={row.valueID} {...(row.dot ? { dot: row.dot } : {})} />
+    </LabeledContent>
+  );
+}
+
+/** A row with the system's disclosure chevron: it pushes `to` on Settings' stack. */
+function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
+  return (
+    <NavigationLink value={to} testID={testID} modifiers={[accessibilityLabel(spoken(row))]}>
+      <RowContent {...row} />
+    </NavigationLink>
+  );
+}
+
+function ButtonRow({ testID, onPress, ...row }: Row & { testID: string; onPress: () => void }) {
+  return (
+    <UIButton testID={testID} onPress={onPress} modifiers={[accessibilityLabel(spoken(row))]}>
+      <RowContent {...row} />
+    </UIButton>
+  );
+}
+
+function SwitchRow({
+  id,
+  label,
+  line,
+  failure,
+  on,
+  off = false,
+  onSwitch,
+}: {
+  id: string;
+  label: string;
+  line: string | null;
+  failure?: string | undefined;
+  on: boolean;
+  /** Shown but not to be changed. */
+  off?: boolean;
+  onSwitch: (on: boolean) => void;
+}) {
+  const note = failure ?? line;
+  useSaid(failure);
+  return (
+    <SwitchLine
+      label={label}
+      words={
+        note ? (
+          <Words style="subheadline" color="text-muted" testID={`${id}-line`}>
+            {note}
+          </Words>
+        ) : null
+      }
+    >
+      <Toggle
+        testID={id}
+        isOn={on}
+        onIsOnChange={(next) => {
+          if (next !== on) void Haptics.selectionAsync().catch(() => {});
+          onSwitch(next);
+        }}
+        modifiers={[labelsHidden(), accessibilityLabel(label), ...(off ? [disabled(true)] : [])]}
+      />
+    </SwitchLine>
+  );
+}
 
 /**
- * A header button at the largest text sizes: in a box as tall as the title's first line, so it
- * sits level with that line when the title wraps, and centred beside a title of one line.
+ * A system switch beside its words. VoiceOver reads the switch by its name, so its name beside it
+ * is hidden; a tap on the switch flips it, as in iOS's own settings.
  */
-function FirstLine({ children }: { children: ReactNode }) {
-  const { fontScale } = useWindowDimensions();
-  if (!stacked(fontScale)) return children;
-  const line = lineHeight(HEADING_SIZE) * Math.min(fontScale, HEADING_MAX_SCALE);
-  return <View style={{ height: line, justifyContent: "center" }}>{children}</View>;
+function SwitchLine({
+  label,
+  words,
+  children,
+}: {
+  label: string;
+  words: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <HStack modifiers={[accessibilityHidden(true)]}>
+          <Words>{label}</Words>
+        </HStack>
+        {words}
+      </VStack>
+      <Spacer />
+      {children}
+    </HStack>
+  );
 }
 
 /** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
@@ -116,93 +349,91 @@ function NotificationsGroup({ push }: { push: Push }) {
   if (permission === null) return null;
   if (permission === "denied")
     return (
-      <SettingsGroup>
-        <SettingsRow label="Notifications are off" testID="notifications-off" />
-        <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}>
-          <Button
-            label="Open Settings"
-            testID="notifications-open-settings"
-            onPress={() => void Linking.openURL(NOTIFICATION_SETTINGS_URL).catch(() => {})}
-            small
-            style={{ alignSelf: "flex-start" }}
-          />
-        </View>
-      </SettingsGroup>
+      <Group>
+        <Words testID="notifications-off">Notifications are off</Words>
+        <UIButton
+          label="Open Settings"
+          testID="notifications-open-settings"
+          onPress={() => void Linking.openURL(NOTIFICATION_SETTINGS_URL).catch(() => {})}
+        />
+      </Group>
     );
   return (
-    <SettingsGroup>
+    <Group>
       {permission === "granted" ? (
-        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+        <LinkRow to="notifications" label={NOTIFICATIONS} value="On" testID="notifications" />
       ) : (
-        <SettingsRow
+        <ButtonRow
           label={NOTIFICATIONS}
           value="Not asked yet"
           testID="notifications"
           onPress={push.ask}
-          navigates={false}
         />
       )}
-    </SettingsGroup>
+    </Group>
   );
 }
 
-function SettingsHeading({
-  title,
-  testID,
-  ref,
+function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
+  const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
+  return (
+    <Group>
+      <SwitchRow
+        id="notifications-words"
+        label="Show what bots say"
+        on={on}
+        line="Shows replies, questions and approval requests. Only this phone can read them."
+        onSwitch={showWords.set}
+      />
+    </Group>
+  );
+}
+
+/**
+ * The page the Notifications row opens once they are on: what reaches this phone. An engine whose
+ * welcome lacks `pushKinds` can't take the kinds, so their switches keep the phone's saved values
+ * but can't be changed, and they are sent once a newer engine connects.
+ */
+function NotificationsPage({
+  push,
+  pushKinds,
+  look,
 }: {
-  title: string;
-  testID?: string | undefined;
-  ref?: Ref<ComponentRef<typeof Text>>;
+  push: Push;
+  pushKinds: boolean;
+  look: ModifierConfig[];
 }) {
-  const { fontScale } = useWindowDimensions();
-  // At the largest text sizes, beside Back and Close, the title wraps between its words; a word
-  // too long for a line is made smaller, never broken.
-  if (stacked(fontScale))
-    return (
-      <View
-        ref={ref ?? null}
-        testID={testID}
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={title}
-        style={{ flex: 1 }}
+  const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  return (
+    <Form testID="notifications-settings" modifiers={look}>
+      {push.showWords && <ShowWordsRow showWords={push.showWords} />}
+      <Group
+        footer={
+          pushKinds ? null : (
+            <Words style="footnote" color="text-muted" testID="notifications-kinds-not-yet">
+              {NOT_YET.pushKinds}
+            </Words>
+          )
+        }
       >
-        <Name
-          size={HEADING_SIZE}
-          weight="strong"
-          maxFontSizeMultiplier={HEADING_MAX_SCALE}
-          minimumFontScale={0.5}
-          adjustsFontSizeToFit
-        >
-          {title}
-        </Name>
-      </View>
-    );
-  return (
-    <PageTitle testID={testID} ref={ref ?? null} style={{ flex: 1 }}>
-      {title}
-    </PageTitle>
-  );
-}
-
-const factPadding = { paddingHorizontal: S["space-4"], paddingVertical: S["space-3"] };
-const factLabel = { size: S["text-sm"], color: "text-muted" } as const;
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <View style={[factPadding, { gap: 2 }]}>
-      <Txt size={S["text-sm"]} color="text-muted">
-        {label}
-      </Txt>
-      {children}
-    </View>
+        {NOTIFICATION_KINDS.map(({ kind, label, line }) => (
+          <SwitchRow
+            key={kind}
+            id={`notifications-${kind}`}
+            label={label}
+            on={!offKinds.includes(kind)}
+            line={line}
+            off={!pushKinds}
+            onSwitch={(on) => push.setKind(kind, on)}
+          />
+        ))}
+      </Group>
+    </Form>
   );
 }
 
 function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boolean }) {
   const { saves } = useRuntime();
-  const { c } = useTheme();
   const { asked, saving, error } = useSyncExternalStore(saves.subscribe, () =>
     saves.get(setting.id),
   );
@@ -210,57 +441,61 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   useEffect(() => {
     if (!saving) saves.settle(setting.id, shown);
   }, [saves, setting.id, shown, asked, saving]);
+  useSaid(error);
   const value = asked ?? shown;
-  const toggle = (on: boolean) => saves.toggle(setting, on);
+  const toggle = (on: boolean) => {
+    if (on !== value && !saves.get(setting.id).saving)
+      void Haptics.selectionAsync().catch(() => {});
+    saves.toggle(setting, on);
+  };
   return (
     <>
-      <Pressable
-        accessible={false}
-        disabled={saving}
-        onPress={() => toggle(!value)}
-        style={settingsRowStyle}
+      <SwitchLine
+        label={setting.label}
+        words={
+          <HStack modifiers={[accessibilityHidden(true)]}>
+            <Words style="subheadline" color="text-muted" testID={`${setting.id}-note`}>
+              {setting.note}
+            </Words>
+          </HStack>
+        }
       >
-        <View
-          style={{ flex: 1, gap: 2 }}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        >
-          <Txt>{setting.label}</Txt>
-          <Txt testID={`${setting.id}-note`} size={S["text-sm"]} color="text-muted">
-            {setting.note}
-          </Txt>
-        </View>
-        <Switch
+        <Toggle
           testID={setting.id}
-          accessibilityLabel={setting.label}
-          accessibilityHint={setting.note}
-          value={value}
-          disabled={saving}
-          onValueChange={toggle}
-          trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
-          ios_backgroundColor={c["border-strong"]}
-          thumbColor={value ? c["text-inverse"] : undefined}
+          isOn={value}
+          onIsOnChange={toggle}
+          modifiers={[
+            labelsHidden(),
+            accessibilityLabel(setting.label),
+            accessibilityHint(setting.note),
+            ...(saving ? [disabled(true)] : []),
+          ]}
         />
-      </Pressable>
-      {error && (
-        <View
-          testID={`${setting.id}-error`}
-          accessibilityRole="alert"
-          style={{ backgroundColor: c["danger-soft"], padding: S["space-4"] }}
-        >
-          <Txt size={S["text-md"]}>{error}</Txt>
-        </View>
-      )}
+      </SwitchLine>
+      {error ? (
+        <Words color="danger" testID={`${setting.id}-error`}>
+          {error}
+        </Words>
+      ) : null}
     </>
   );
 }
 
-function GatewayDetails({ connection }: { connection: ConnectionState }) {
+function GatewayDetails({
+  connection,
+  look,
+}: {
+  connection: ConnectionState;
+  look: ModifierConfig[];
+}) {
   const { c } = useTheme();
-  const { send, redact, engine, engineSession } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   // On the engine this is the machine's own page, under Machines.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
   const problem = gatewayProblem(connection, machine);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
@@ -270,150 +505,133 @@ function GatewayDetails({ connection }: { connection: ConnectionState }) {
     const { copyAndSay } = await import("./SelectText.tsx");
     await copyAndSay(id, "Copied device ID");
   };
+  useSaid(problem && `${problem.title}. ${redact(problem.message)}`);
 
   return (
-    <ScrollView testID="gateway-details" contentContainerStyle={sheetBody}>
+    <Form testID="gateway-details" modifiers={look}>
       {actions.reconnect && (
-        <SettingsGroup>
-          <SettingsRow
+        <Group>
+          <UIButton
             label={W.reconnect}
             testID="reconnect"
             onPress={() => void send({ type: "retry", stamp }).catch(() => {})}
-            navigates={false}
-            strong
           />
-        </SettingsGroup>
+        </Group>
       )}
       {problem && (
-        <View
-          testID="gateway-problem"
-          accessibilityRole="alert"
-          style={{
-            backgroundColor: c["danger-soft"],
-            borderRadius: S["radius-md"],
-            padding: S["space-4"],
-            gap: S["space-1"],
-          }}
-        >
-          <Txt weight="medium">{problem.title}</Txt>
-          <Txt size={S["text-md"]}>{redact(problem.message)}</Txt>
-        </View>
+        <Section modifiers={[listRowBackground(c["danger-soft"])]}>
+          <VStack alignment="leading" spacing={4} testID="gateway-problem">
+            <Words weight="semibold">{problem.title}</Words>
+            <Words style="subheadline">{redact(problem.message)}</Words>
+          </VStack>
+        </Section>
       )}
-      <SettingsGroup title="Connection">
-        {engine && (
-          <>
-            <SettingsRow label={reachWords(connection.gatewayUrl)} testID="machine-reach" />
-            <SettingsDivider />
-          </>
-        )}
-        <NameValueRow
-          style={factPadding}
-          label={W.address}
-          labelProps={{ ...factLabel, testID: "gateway-address-label" }}
-          value={redact(engineSession ? engineSession.host : addressWords(connection.gatewayUrl))}
-          valueProps={{ testID: "gateway-address", selectable: true }}
-          testID="gateway-address-row"
-        />
-        <SettingsDivider />
-        <NameValueRow
-          style={factPadding}
-          label={W.state}
-          labelProps={factLabel}
-          state={{ label: status, tone: dot === "disconnected" ? "off" : dot }}
-          stateID="gateway-state"
-          valueProps={{ testID: "gateway-state-text" }}
-        />
-        {server && (
-          <>
-            <SettingsDivider />
-            <NameValueRow
-              style={factPadding}
-              label={engineSession ? W.version : "Software"}
-              labelProps={{ ...factLabel, testID: "gateway-version-label" }}
-              value={redact(
-                engineSession ? engineVersionWords(connection.serverVersion ?? "") : server,
-              )}
-              valueProps={{ testID: "gateway-version", selectable: true }}
+      <Group title="Connection">
+        {engine && <Words testID="machine-reach">{reachWords(connection.gatewayUrl)}</Words>}
+        <LabeledContent
+          label={
+            <Words color="text-muted" testID="gateway-address-label">
+              {W.address}
+            </Words>
+          }
+        >
+          <Words testID="gateway-address" selectable>
+            {redact(engineSession ? engineSession.host : addressWords(connection.gatewayUrl))}
+          </Words>
+        </LabeledContent>
+        <LabeledContent label={<Words color="text-muted">{W.state}</Words>}>
+          <HStack spacing={6}>
+            <UIImage
+              systemName="circle.fill"
+              size={8}
+              color={dotColor(c, dot === "disconnected" ? "off" : dot)}
             />
-          </>
-        )}
-      </SettingsGroup>
-      {isCleartext(connection.gatewayUrl) && <Cleartext />}
-      <SettingsGroup title={W.device}>
-        <NameValueRow
-          style={factPadding}
-          label="Name"
-          labelProps={factLabel}
-          value={engineSession ? engineSession.name : DEVICE_NAME}
-          valueProps={{ testID: "gateway-device" }}
-        />
-        {deviceId && (
-          <>
-            <SettingsDivider />
-            <NameValueRow
-              style={factPadding}
-              label="Device ID"
-              labelProps={factLabel}
-              value={deviceId.slice(0, 8)}
-              valueProps={{ testID: "gateway-device-id" }}
-              valueAccessory={
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Copy device ID"
-                  testID="gateway-device-copy"
-                  hitSlop={S["space-2"]}
-                  onPress={() => void copyDeviceId(deviceId)}
-                  style={({ pressed }) => ({
-                    width: 28,
-                    height: 28,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: S["radius-sm"],
-                    backgroundColor: pressed ? c["bg-selected"] : "transparent",
-                  })}
-                >
-                  <CopyIcon color={c["text-muted"]} />
-                </Pressable>
-              }
-            />
-          </>
-        )}
-        <SettingsDivider />
+            <Words testID="gateway-state-text">{status}</Words>
+          </HStack>
+        </LabeledContent>
+        {server ? (
+          <LabeledContent
+            label={
+              <Words color="text-muted" testID="gateway-version-label">
+                {engineSession ? W.version : "Software"}
+              </Words>
+            }
+          >
+            <Words testID="gateway-version" selectable>
+              {redact(engineSession ? engineVersionWords(connection.serverVersion ?? "") : server)}
+            </Words>
+          </LabeledContent>
+        ) : null}
+      </Group>
+      {isCleartext(connection.gatewayUrl) && (
+        <Hosted>
+          <Cleartext />
+        </Hosted>
+      )}
+      <Group title={W.device}>
+        <LabeledContent label={<Words color="text-muted">Name</Words>}>
+          <Words testID="gateway-device">{engineSession ? engineSession.name : DEVICE_NAME}</Words>
+        </LabeledContent>
+        {deviceId ? (
+          <LabeledContent label={<Words color="text-muted">Device ID</Words>}>
+            <HStack spacing={8}>
+              <Words testID="gateway-device-id">{deviceId.slice(0, 8)}</Words>
+              <UIButton
+                label="Copy device ID"
+                systemImage="doc.on.doc"
+                testID="gateway-device-copy"
+                onPress={() => void copyDeviceId(deviceId)}
+                modifiers={[labelStyle("iconOnly"), buttonStyle("borderless")]}
+              />
+            </HStack>
+          </LabeledContent>
+        ) : null}
         {engineSession ? (
-          <NameValueRow
-            style={factPadding}
-            label={W.access}
-            labelProps={factLabel}
-            value={accessWords(connection)}
-            valueProps={{ testID: "engine-access" }}
-          />
+          <LabeledContent label={<Words color="text-muted">{W.access}</Words>}>
+            <Words testID="engine-access">{accessWords(connection)}</Words>
+          </LabeledContent>
         ) : (
-          <Fact label={W.scopes}>
-            <Txt testID="granted-scopes" selectable>
+          <VStack alignment="leading" spacing={2}>
+            <Words style="subheadline" color="text-muted">
+              {W.scopes}
+            </Words>
+            <Words testID="granted-scopes" selectable>
               {redact(grantedWords(connection))}
-            </Txt>
-            {connection.status === "connected" &&
-              connection.scopes.map((scope) => (
-                <Txt key={scope} size={S["text-sm"]} color="text-muted">
-                  {redact(scopeWords(scope))}
-                </Txt>
-              ))}
-          </Fact>
+            </Words>
+            {connection.status === "connected"
+              ? connection.scopes.map((scope) => (
+                  <Words key={scope} style="subheadline" color="text-muted">
+                    {redact(scopeWords(scope))}
+                  </Words>
+                ))
+              : null}
+          </VStack>
         )}
-      </SettingsGroup>
-      <Access
-        connection={connection}
-        testID="settings-access"
-        cleartextShown
-        stamp={stamp}
-        briefReadOnly
-      />
-      {engineSession && <ForgetComputer computer={machine!} destructive />}
-    </ScrollView>
+      </Group>
+      <Hosted>
+        <View style={{ gap: S["space-5"] }}>
+          <Access
+            connection={connection}
+            testID="settings-access"
+            cleartextShown
+            stamp={stamp}
+            briefReadOnly
+          />
+          {engineSession && <ForgetComputer computer={machine!} destructive />}
+        </View>
+      </Hosted>
+    </Form>
   );
 }
 
-type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses" | "providers";
+type Page =
+  | "gateway"
+  | "gateways"
+  | "messages"
+  | "notifications"
+  | "conversation"
+  | "licenses"
+  | "providers";
 
 export function Settings({
   appearance,
@@ -422,230 +640,279 @@ export function Settings({
   visible,
   onClose,
   onOpenBot,
+  onAddMachine,
   layout,
   fullScreen = false,
+  onStack = false,
 }: {
-  appearance: BubblePreference;
+  appearance: Appearance;
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "accounts" | DeviceSwitch["stateKey"]
+    | "connection"
+    | "discovery"
+    | "bots"
+    | "tasksByBot"
+    | "accounts"
+    | "engineAgents"
+    | "engineUpdate"
+    | "usage"
+    | DeviceSwitch["stateKey"]
   >;
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
+  /** A sheet screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
   visible: boolean;
   onClose: () => void;
+  onAddMachine?: (() => void) | undefined;
   /** A bot tapped on Providers: Settings closes on it. */
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { redact, sample, engine, engineSession, push } = useRuntime();
-  const { c } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  const [page, setPage] = useState<Page | null>(null);
-  const gatewayRow = useRef<ComponentRef<typeof Pressable>>(null);
-  const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
-  const headingWasShown = useRef<Page | null>(null);
+  const runtime = useRuntime();
+  const { redact, send, sample, engine, engineSession, push } = runtime;
+  const machines = useMachines(runtime);
+  const { c, scheme } = useTheme();
+  const [pathEnd, setPage] = useState<string | null>(null);
+  const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
+  const machinePage = pathEnd?.startsWith("machine-");
+  const page = machinePage ? "gateway" : (pathEnd as Page | null);
+  if (machinePage && !detail) setPage("gateways");
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
+  const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
     period: UsagePeriod;
-    overview?: UsageSnapshot;
   } | null>(null);
-  const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
-  const [direction, setDirection] = useState(1);
-  const reduceMotion = useReduceMotion(visible);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
   const inline = fullScreen || vertical;
-  const indexUsesBar = vertical && layout?.kind !== "split";
-  const railActions = vertical && (indexUsesBar || usage !== null);
+  const splitLayout = layout?.kind === "split";
+  const [laidOut, setLaidOut] = useState(0);
   if (!visible && (usage || page)) {
     setPage(null);
     setUsage(null);
   }
-  useEffect(() => {
-    if (!visible || reduceMotion) {
-      progress.setValue(1);
-      return;
-    }
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: 170,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [page, progress, reduceMotion, visible]);
-  const split = layout?.kind === "split" && usage !== null ? layout : null;
-  const leftCovered = usage !== null && !split;
-  const settingsShown = page === null && !leftCovered;
-  // The page the Settings row opens and, on the engine, a machine's page opened from Machines:
-  // VoiceOver goes to the shown page's heading when it opens, so Back from a machine goes to the
-  // Machines heading; Back from the page the row opened goes to that row in Settings.
-  const headingShown =
-    visible && !leftCovered && (page === "gateway" || (engine && page === "gateways"))
-      ? page
+  if (!visible && laidOut) setLaidOut(0);
+  const update = state.engineUpdate;
+  const phase = update?.phase;
+  const manage = engine === true && !sample && connection.canAdmin;
+  const asked = updateAsked(update);
+  const result = updateEnded(update);
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
+  const updateWords =
+    manage && machine !== undefined && update && (phase !== "failed" || asked)
+      ? updateView(update, {
+          computer: machine,
+          working: workingBots(state).map(redact),
+        })
       : null;
+  const [updateOpen, setUpdateOpen] = useState(false);
+  if (updateOpen && (!visible || !updateWords)) setUpdateOpen(false);
+  // Once an opening, and not over an update under way or an end not yet seen.
+  const checked = useRef(false);
+  const connected = connection.status === "connected";
   useEffect(() => {
-    if (headingWasShown.current === headingShown) return;
-    headingWasShown.current = headingShown;
-    const node = headingShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
-    if (visible && node) AccessibilityInfo.sendAccessibilityEvent(node, "focus");
-  }, [headingShown, settingsShown, visible]);
+    if (!visible) checked.current = false;
+    else if (manage && connected && !checked.current) {
+      checked.current = true;
+      if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
+    }
+  }, [visible, manage, connected, phase, asked, send]);
+  const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
+  // An end, once shown, goes: the next opening asks the engine again.
+  const seen = () => {
+    if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
+  };
+  useSaid(recentSaveFailed ? "This iPhone couldn't save this choice." : null);
+  useSaid(bubbleSaveFailed ? "This iPhone couldn't save the message color." : null);
+  const split = splitLayout && usage !== null ? layout : null;
+  // Settings fills the window beside the bar, folded or open, unless Usage takes the pane by it.
+  const onRail = vertical && !split;
   const close = () => {
     setPage(null);
     setUsage(null);
     setBubbleSaveFailed(false);
+    setRecentSaveFailed(false);
+    seen();
     onClose();
   };
-  const openPage = (next: Page) => {
-    progress.setValue(reduceMotion ? 1 : 0);
-    setDirection(1);
-    setPage(next);
-  };
-  const goBack = (animate = true) => {
-    progress.setValue(animate && !reduceMotion ? 0 : 1);
-    setDirection(-1);
-    setPage(under);
-  };
+  // Each page's parent: on the engine, Machines under a machine's page.
+  const under: Page | null = engine && page === "gateway" ? "gateways" : null;
+  const goBack = () => setPage(under);
   const backFromUsage = () => {
     if (usage?.botId) setUsage({ ...usage, botId: null });
     else setUsage(null);
   };
-  const leftPageUsesBar = indexUsesBar && !split;
-  const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
-  // Each page's parent: on the engine, Machines under a machine's page.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
-  const under: Page | null = engine && page === "gateway" ? "gateways" : null;
-  const header = (
-    title: string,
-    usesBar: boolean,
-    back?: { label: string; id: string; press: () => void },
-    canClose = true,
-    titleId?: string,
-    heading?: ReactNode,
-  ) => (
-    <SettingsHeader top={stacked(fontScale)}>
-      {!usesBar && back && (
-        <FirstLine>
-          <RoundButton label={back.label} onPress={back.press} testID={back.id}>
-            <BackIcon color={c.text} />
-          </RoundButton>
-        </FirstLine>
-      )}
-      {heading ?? <SettingsHeading title={title} testID={titleId} />}
-      {!usesBar && canClose && (
-        <FirstLine>
-          <RoundButton label={W.close} onPress={close} testID="settings-close">
-            <CloseIcon color={c.text} />
-          </RoundButton>
-        </FirstLine>
-      )}
-    </SettingsHeader>
-  );
-  const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
-  const settingsPage = (
-    <ScreenFrame
-      rail={indexUsesBar}
-      pane={split ? "list" : undefined}
-      top={fullScreen || !!split}
-      style={{ flex: 1 }}
+  // The stack's pages follow Settings' own state; the system's Back and swipe come back through
+  // `follow`. On the open Duo, Usage sits in the pane beside Settings instead.
+  const usagePages = usage ? ["usage", ...(usage.botId ? ["usage-bot"] : [])] : [];
+  const usagePath = splitLayout ? [] : usagePages;
+  const path = [...(page ? [...(under ? [under] : []), pathEnd!] : []), ...usagePath];
+  const follow = (next: string[]) => {
+    const pages = next.filter((value) => value !== "usage" && value !== "usage-bot");
+    setPage(pages.at(-1) ?? null);
+    if (!next.includes("usage")) {
+      if (usagePath.length) setUsage(null);
+    } else if (!next.includes("usage-bot"))
+      setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
+  };
+  // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
+  // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
+  const clear = ignoreSafeArea({ regions: "container", edges: "horizontal" });
+  const look = [
+    scrollContentBackground("hidden"),
+    background(c.bg),
+    tint(c.accent),
+    ...(onRail ? [clear] : []),
+  ] satisfies ModifierConfig[];
+  // The bar's Close and Back take the label colour of the app's other bar items, while each Form tints
+  // its own controls with the accent.
+  const stackLook = (framed: boolean) => [tint(c.text), ...(framed ? [clear] : [])];
+  const closeButton = (shown: boolean) =>
+    shown &&
+    !vertical && (
+      <Toolbar.Content>
+        <ToolbarItem placement="topBarTrailing">
+          <UIButton
+            testID="settings-close"
+            role="close"
+            onPress={close}
+            modifiers={[accessibilityLabel(W.close)]}
+          />
+        </ToolbarItem>
+      </Toolbar.Content>
+    );
+  // Beside Usage on the open Duo, Close is Usage's alone.
+  const titled = (title: string, body: ReactNode, top = false, canClose = !split) => (
+    <Toolbar
+      modifiers={[navigationTitle(title), navigationBarTitleDisplayMode(top ? "large" : "inline")]}
     >
-      {header(W.title, indexUsesBar, undefined, !split, "settings-title")}
-      <ScrollView
-        testID="settings"
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        contentContainerStyle={sheetBody}
-      >
-        <SettingsGroup {...(!engine && { title: W.gateway })}>
-          <SettingsRow
-            label={
-              machine === undefined || sample ? redact(settingsGatewayName(connection)) : M.machines
-            }
-            rowRef={gatewayRow}
-            {...(machine !== undefined && !sample
+      {body}
+      {closeButton(canClose)}
+    </Toolbar>
+  );
+  const hosted = (body: ReactNode) => (
+    <RNHostView>
+      <View style={{ flex: 1, backgroundColor: c.bg }}>{body}</View>
+    </RNHostView>
+  );
+  const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
+  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
+  const index = (
+    <Form testID="settings" modifiers={look}>
+      {engine && !sample && (
+        <Group>
+          {plans.map(({ account, name, windows }, at) => {
+            const card = planCard(redact(name), windows, now);
+            return (
+              <LinkRow
+                key={account.id}
+                to="usage"
+                testID={at === 0 ? "usage-open" : `usage-open-${account.id}`}
+                label={redact(name)}
+                line={card?.summary ?? noPlanLimits(account.provider)}
+                lineID={`plan-line-${account.id}`}
+              />
+            );
+          })}
+          {plans.length === 0 && <LinkRow to="usage" label={usageTitle} testID="usage-open" />}
+          <LinkRow to="providers" label={PROVIDERS_TITLE} testID="providers-open" />
+        </Group>
+      )}
+      <Group title={engine ? undefined : W.gateway}>
+        {sample ? (
+          <Words weight="semibold" testID="gateway-details-open">
+            {redact(settingsGatewayName(connection))}
+          </Words>
+        ) : (
+          <LinkRow
+            to={engine ? "gateways" : "gateway"}
+            testID="gateway-details-open"
+            strong
+            {...(machine !== undefined
               ? {
+                  label: M.machines,
                   line: M.line(machine, connection.status === "connected"),
                   lineID: "settings-machine-line",
                 }
-              : !sample && {
+              : {
+                  label: redact(settingsGatewayName(connection)),
                   value: status,
                   valueID: "settings-gateway-state",
-                  valueDot: dot === "disconnected" ? "off" : dot,
+                  dot: dot === "disconnected" ? "off" : dot,
                 })}
-            testID="gateway-details-open"
-            onPress={sample ? undefined : () => openPage(engine ? "gateways" : "gateway")}
-            strong
           />
-          {sample && (
-            <View
-              testID="settings-gateway-actions"
-              style={{
-                flexDirection: "column",
-                alignItems: "stretch",
-                gap: S["space-2"],
-                paddingHorizontal: S["space-4"],
-                paddingBottom: S["space-3"],
-              }}
-            >
-              <Button
-                label="Connect to your computer"
-                testID="settings-leave-sample-bots"
-                onPress={sample.leave}
-                variant="primary"
-                style={{ alignSelf: "stretch" }}
-              />
-            </View>
-          )}
-        </SettingsGroup>
-        <SettingsGroup title="Tools">
-          <SettingsRow
-            label={USAGE_TITLE}
-            testID="usage-open"
-            onPress={() => setUsage({ botId: null, period: "week" })}
-          />
-          {engine && !sample && (
-            <>
-              <SettingsDivider />
-              <SettingsRow
-                label={PROVIDERS_TITLE}
-                testID="providers-open"
-                onPress={() => openPage("providers")}
-              />
-            </>
-          )}
-        </SettingsGroup>
-        <SettingsGroup title="Appearance">
-          <SettingsRow
-            label={MESSAGES}
-            value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
-            testID="bubbles-open"
-            onPress={sample ? undefined : () => openPage("messages")}
-          />
-        </SettingsGroup>
-        {push && <NotificationsGroup push={push} />}
-        {!sample && !engine && (
-          <SettingsGroup title="Chats">
-            <SettingsRow
-              label={W.conversation}
-              testID="conversation-open"
-              onPress={() => openPage("conversation")}
-            />
-          </SettingsGroup>
         )}
-        <SettingsGroup>
-          <SettingsRow
-            label={LICENSES_TITLE}
-            testID="licenses-open"
-            onPress={() => openPage("licenses")}
+        {updateWords && update && (
+          <ButtonRow
+            label={updateOn(machine!)}
+            {...(update.phase === "available"
+              ? { value: update.newest, valueID: "engine-update-version" }
+              : { line: updateWords.title, lineID: "engine-update-row-line" })}
+            testID="engine-update-open"
+            onPress={() => setUpdateOpen(true)}
           />
-        </SettingsGroup>
-        <View style={{ alignItems: "center", gap: S["space-1"], marginTop: S["space-4"] }}>
+        )}
+        {sample && (
+          <UIButton
+            label="Connect to your computer"
+            testID="settings-leave-sample-bots"
+            onPress={sample.leave}
+            modifiers={[buttonStyle("borderedProminent")]}
+          />
+        )}
+      </Group>
+      {(!engine || sample) && (
+        <Group title="Tools">
+          <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
+        </Group>
+      )}
+      <Group title="Appearance">
+        <LinkRow
+          to="messages"
+          label={MESSAGES}
+          value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
+          testID="bubbles-open"
+        />
+        <SwitchRow
+          id="recent-on-home"
+          label="Recent on Home"
+          on={appearance.recent}
+          line={null}
+          failure={recentSaveFailed ? "This iPhone couldn't save this choice." : undefined}
+          onSwitch={(on) => {
+            try {
+              appearance.chooseRecent(on);
+              setRecentSaveFailed(false);
+            } catch {
+              setRecentSaveFailed(true);
+            }
+          }}
+        />
+      </Group>
+      {push && <NotificationsGroup push={push} />}
+      {!sample && !engine && (
+        <Group title="Chats">
+          <LinkRow to="conversation" label={W.conversation} testID="conversation-open" />
+        </Group>
+      )}
+      <Group>
+        <ButtonRow
+          label={PRIVACY_POLICY.label}
+          testID="privacy-open"
+          onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+        />
+        <LinkRow to="licenses" label={LICENSES_TITLE} testID="licenses-open" />
+      </Group>
+      <Hosted>
+        <View style={{ alignItems: "center", gap: S["space-1"] }}>
           <Image
             source={MARK}
             style={{ width: 34, height: 34, marginBottom: S["space-1"] }}
@@ -656,90 +923,220 @@ export function Settings({
             {APP_VERSION}
           </Txt>
         </View>
-      </ScrollView>
-    </ScreenFrame>
+      </Hosted>
+    </Form>
   );
-  const usagePage = (selection: NonNullable<typeof usage>, preview?: UsageSnapshot) => (
-    <ScreenFrame
-      rail={vertical}
-      pane={split ? "detail" : undefined}
-      top={fullScreen || !!split}
-      style={{ flex: 1 }}
-    >
-      {header(USAGE_TITLE, vertical, {
-        label: selection.botId === null ? W.title : USAGE_TITLE,
-        id: "usage-back",
-        press: backFromUsage,
-      })}
+  const usageBody = (selection: NonNullable<typeof usage>, botId: string | null) =>
+    hosted(
       <Usage
         state={state}
         now={now}
-        botId={selection.botId}
+        botId={botId}
         botName={selection.botName}
         period={selection.period}
-        {...(preview ? { preview } : {})}
         onPeriod={(period) => setUsage({ ...selection, period })}
-        onBot={(botId, botName, overview) => setUsage({ ...selection, botId, botName, overview })}
-      />
-    </ScreenFrame>
-  );
-  const detail =
-    page &&
-    {
-      gateway: { title: machine ?? W.gateway, back: "gateway-details-back" },
-      gateways: { title: M.machines, back: "gateways-back" },
-      messages: { title: MESSAGES, back: "messages-settings-back" },
-      conversation: { title: W.conversation, back: "conversation-settings-back" },
-      licenses: { title: LICENSES_TITLE, back: "licenses-back" },
-      providers: { title: PROVIDERS_TITLE, back: "providers-back" },
-    }[page];
-  const gatewayPage = (heading?: ReactNode) => (
-    <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
-      {header(
-        machine ?? W.gateway,
-        leftPageUsesBar,
-        {
-          label: engine ? M.backToMachines : W.title,
-          id: "gateway-details-back",
-          press: () => goBack(),
-        },
-        !split,
-        "gateway-details-heading",
-        heading,
-      )}
-      <GatewayDetails connection={connection} />
-    </ScreenFrame>
-  );
-  const machinesPage = (heading?: ReactNode) => (
-    <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
-      {header(
+        onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
+      />,
+    );
+  const pages: Record<string, () => ReactNode> = {
+    gateways: () =>
+      titled(
         M.machines,
-        leftPageUsesBar,
-        { label: M.backToSettings, id: "gateways-back", press: () => goBack() },
-        !split,
-        "machines-title",
-        heading,
-      )}
-      <ScrollView testID="machines" contentContainerStyle={sheetBody}>
-        <SettingsGroup>
-          <SettingsRow
-            label={machine ?? ""}
-            line={reachWords(connection.gatewayUrl)}
-            testID="machine-open"
-            onPress={() => openPage("gateway")}
-          />
-        </SettingsGroup>
-      </ScrollView>
-    </ScreenFrame>
+        <Form testID="machines" modifiers={look}>
+          <Group>
+            {machines.length > 1 ? (
+              machines.map((each) => {
+                const link = each.client.state.connection;
+                const { label, dot } = GATEWAY_APPEARANCE[gatewayState(link)];
+                return (
+                  <LinkRow
+                    key={each.generation}
+                    to={`machine-${each.generation}`}
+                    label={machineLabel(each)}
+                    line={reachWords(link.gatewayUrl)}
+                    value={label}
+                    dot={dot === "disconnected" ? "off" : dot}
+                    testID={`machine-open-${each.generation}`}
+                  />
+                );
+              })
+            ) : (
+              <LinkRow
+                to="gateway"
+                label={machine ?? ""}
+                line={reachWords(connection.gatewayUrl)}
+                testID="machine-open"
+              />
+            )}
+            {onAddMachine && (
+              <UIButton
+                testID="add-machine"
+                label="Add machine"
+                onPress={() => {
+                  close();
+                  onAddMachine();
+                }}
+              />
+            )}
+          </Group>
+        </Form>,
+      ),
+    gateway: () =>
+      detail
+        ? titled(
+            machineLabel(detail),
+            <RuntimeContext.Provider value={detail} key={detail.generation}>
+              <GatewayDetails connection={detail.client.state.connection} look={look} />
+            </RuntimeContext.Provider>,
+          )
+        : !machinePage &&
+          titled(machine ?? W.gateway, <GatewayDetails connection={connection} look={look} />),
+    messages: () =>
+      titled(
+        MESSAGES,
+        <Form testID="messages-settings" modifiers={look}>
+          <Group>
+            {(["accent", "neutral"] as const).map((choice) => {
+              const selected = choice === appearance.bubbles;
+              const label = choice === "accent" ? "Accent" : "Neutral";
+              return (
+                <UIButton
+                  key={choice}
+                  testID={`bubbles-${choice}`}
+                  onPress={() => {
+                    try {
+                      appearance.chooseBubbles(choice);
+                      setBubbleSaveFailed(false);
+                    } catch {
+                      setBubbleSaveFailed(true);
+                    }
+                  }}
+                  modifiers={[
+                    accessibilityLabel(label),
+                    ...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
+                  ]}
+                >
+                  <HStack>
+                    <Words>{label}</Words>
+                    <Spacer />
+                    {selected ? <UIImage systemName="checkmark" color={c.accent} /> : null}
+                  </HStack>
+                </UIButton>
+              );
+            })}
+          </Group>
+          {bubbleSaveFailed && (
+            <Group>
+              <Words color="danger">This iPhone couldn't save the message color.</Words>
+            </Group>
+          )}
+        </Form>,
+      ),
+    notifications: () =>
+      push &&
+      titled(
+        NOTIFICATIONS,
+        <NotificationsPage push={push} pushKinds={connection.pushKinds === true} look={look} />,
+      ),
+    conversation: () =>
+      titled(
+        W.conversation,
+        <Form testID="conversation-settings" modifiers={look}>
+          <Group>
+            {DEVICE_SWITCHES.map((setting) => (
+              <DeviceSwitchRow
+                key={setting.id}
+                setting={setting}
+                shown={state[setting.stateKey] === true}
+              />
+            ))}
+          </Group>
+        </Form>,
+      ),
+    licenses: () =>
+      titled(
+        LICENSES_TITLE,
+        <Form testID="licenses" modifiers={look}>
+          {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map((license) => (
+            <Group key={license.name}>
+              <VStack alignment="leading" spacing={8}>
+                <UIText
+                  modifiers={[
+                    font({ textStyle: "body", weight: "semibold" }),
+                    foregroundStyle(c.text),
+                    accessibilityAddTraits(["isHeader"]),
+                  ]}
+                >
+                  {license.name}
+                </UIText>
+                <Words style="footnote" mono selectable>
+                  {license.text}
+                </Words>
+              </VStack>
+            </Group>
+          ))}
+        </Form>,
+      ),
+    providers: () =>
+      titled(
+        PROVIDERS_TITLE,
+        hosted(
+          <Providers
+            state={state}
+            now={now}
+            contentStyle={sheetBody}
+            onOpenBot={(botId) => {
+              close();
+              onOpenBot(botId);
+            }}
+          />,
+        ),
+      ),
+    usage: () => usage && titled(usageTitle, usageBody(usage, null), false, true),
+    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId), false, true),
+  };
+  const stack = (
+    shown: string[],
+    onPathChange: (next: string[]) => void,
+    root: ReactNode,
+    onRail: boolean,
+  ) => (
+    <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <NavigationStack
+        path={shown}
+        onPathChange={onPathChange}
+        modifiers={[
+          ...stackLook(onRail),
+          onAppear(() => setLaidOut((count) => count + 1)),
+          onGeometryChange(() => setLaidOut((count) => count + 1)),
+        ]}
+      >
+        {root}
+        {shown.map((value) => (
+          <NavigationDestination key={value} value={value}>
+            {pages[value.startsWith("machine-") ? "gateway" : value]!()}
+          </NavigationDestination>
+        ))}
+      </NavigationStack>
+    </Host>
   );
   const backLabel: Partial<Record<Page, string>> = {
     gateway: M.backToMachines,
     gateways: M.backToSettings,
   };
+  const backId: Record<Page, string> = {
+    gateway: "gateway-details-back",
+    gateways: "gateways-back",
+    messages: "messages-settings-back",
+    notifications: "notifications-back",
+    conversation: "conversation-settings-back",
+    licenses: "licenses-back",
+    providers: "providers-back",
+  };
   const backAction = usage
-    ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
-    : detail
-      ? barBack((page && backLabel[page]) ?? W.title, () => goBack(), detail.back)
+    ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
+    : page
+      ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
       : null;
   const content = (
     <View
@@ -747,179 +1144,68 @@ export function Settings({
       accessibilityViewIsModal={inline}
       onAccessibilityEscape={inline ? close : undefined}
     >
-      {railActions && (
+      {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
+          again each time a SwiftUI stack appears or resizes, which clears them. */}
+      {vertical && (
         <VerticalBar
+          key={laidOut}
           actions={[
             ...(backAction ? [backAction] : []),
             barAction("settings-close", "xmark", W.close, backAction ? "pinned" : "leading", close),
           ]}
         />
       )}
-      <Animated.View
-        accessibilityElementsHidden={leftCovered}
-        importantForAccessibility={leftCovered ? "no-hide-descendants" : "auto"}
-        pointerEvents={leftCovered ? "none" : "auto"}
-        style={[
-          StyleSheet.absoluteFill,
-          leftPane,
-          !reduceMotion && {
-            opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }),
-            transform: [
-              {
-                translateX: progress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [8 * direction, 0],
-                }),
-              },
-            ],
-          },
-        ]}
+      <ScreenFrame
+        rail={onRail}
+        pane={split ? "list" : undefined}
+        top={false}
+        style={[StyleSheet.absoluteFill, split && { left: split.list.x, width: split.list.width }]}
       >
-        <BackLayer shown={settingsShown} reveal={settingsReveal}>
-          {settingsPage}
-        </BackLayer>
-        {page && detail && (
-          <SwipeBack
-            page={page}
-            onBack={() => goBack(false)}
-            onPreview={under ? undefined : setSettingsReveal}
-            preview={under ? () => machinesPage() : null}
-          >
-            {page === "gateways" ? (
-              machinesPage(
-                <SettingsHeading title={M.machines} testID="machines-title" ref={gatewayHeading} />,
-              )
-            ) : page === "gateway" ? (
-              gatewayPage(
-                <SettingsHeading
-                  title={machine ?? W.gateway}
-                  testID="gateway-details-heading"
-                  ref={gatewayHeading}
-                />,
-              )
-            ) : (
-              <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
-                {header(
-                  detail.title,
-                  leftPageUsesBar,
-                  { label: W.title, id: detail.back, press: () => goBack() },
-                  !split,
-                  page === "conversation" ? "settings-conversation" : undefined,
-                )}
-                {page === "messages" && (
-                  <ScrollView testID="messages-settings" contentContainerStyle={sheetBody}>
-                    <SettingsGroup>
-                      <View
-                        accessibilityRole="radiogroup"
-                        accessibilityLabel={MESSAGES}
-                        style={{ padding: S["space-2"], gap: S["space-1"] }}
-                      >
-                        {(["accent", "neutral"] as const).map((choice) => (
-                          <Choice
-                            key={choice}
-                            label={choice === "accent" ? "Accent" : "Neutral"}
-                            selected={choice === appearance.bubbles}
-                            selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => {
-                              try {
-                                appearance.chooseBubbles(choice);
-                                setBubbleSaveFailed(false);
-                              } catch {
-                                setBubbleSaveFailed(true);
-                              }
-                            }}
-                            testID={`bubbles-${choice}`}
-                          />
-                        ))}
-                      </View>
-                    </SettingsGroup>
-                    {bubbleSaveFailed && (
-                      <Txt accessibilityRole="alert" color="danger">
-                        This iPhone couldn't save the message color.
-                      </Txt>
-                    )}
-                  </ScrollView>
-                )}
-                {page === "conversation" && (
-                  <ScrollView testID="conversation-settings" contentContainerStyle={sheetBody}>
-                    <SettingsGroup>
-                      {DEVICE_SWITCHES.map((setting, i) => (
-                        <View key={setting.id}>
-                          {i > 0 && <SettingsDivider />}
-                          <DeviceSwitchRow
-                            setting={setting}
-                            shown={state[setting.stateKey] === true}
-                          />
-                        </View>
-                      ))}
-                    </SettingsGroup>
-                  </ScrollView>
-                )}
-                {page === "providers" && (
-                  <Providers
-                    state={state}
-                    now={now}
-                    contentStyle={sheetBody}
-                    onOpenBot={(botId) => {
-                      close();
-                      onOpenBot(botId);
-                    }}
-                  />
-                )}
-                {page === "licenses" && (
-                  <ScrollView testID="licenses" contentContainerStyle={sheetBody}>
-                    {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map(
-                      (license) => (
-                        <SettingsGroup key={license.name}>
-                          <View style={{ padding: S["space-4"], gap: S["space-2"] }}>
-                            <Txt weight="medium" accessibilityRole="header">
-                              {license.name}
-                            </Txt>
-                            <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                              {license.text}
-                            </Txt>
-                          </View>
-                        </SettingsGroup>
-                      ),
-                    )}
-                  </ScrollView>
-                )}
-              </ScreenFrame>
-            )}
-          </SwipeBack>
-        )}
-      </Animated.View>
-      {visible && usage && (
-        <View
+        {stack(path, follow, titled(W.title, index, true), vertical || splitLayout)}
+      </ScreenFrame>
+      {visible && usage && split && (
+        <ScreenFrame
+          rail={vertical}
+          pane="detail"
+          top={false}
           style={[
             StyleSheet.absoluteFill,
-            split && { left: split.chat.x, width: split.chat.width },
-            split &&
-              !split.atFold && {
-                borderLeftWidth: StyleSheet.hairlineWidth,
-                borderLeftColor: c.border,
-              },
+            { left: split.chat.x, width: split.chat.width },
+            !split.atFold && {
+              borderLeftWidth: StyleSheet.hairlineWidth,
+              borderLeftColor: c.border,
+            },
           ]}
         >
-          <SwipeBack
-            page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
-            left={split?.chat.x ?? 0}
-            onBack={backFromUsage}
-            onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
-            preview={
-              usage.botId !== null
-                ? usagePage({ ...usage, botId: null }, usage.overview ?? { key: "", read: null })
-                : null
-            }
-          >
-            {usagePage(usage)}
-          </SwipeBack>
-        </View>
+          {stack(
+            usagePages,
+            (next) => {
+              if (!next.includes("usage")) setUsage(null);
+              else if (!next.includes("usage-bot")) setUsage({ ...usage, botId: null });
+            },
+            // Under Usage, so the system's Back closes the pane and says where it goes.
+            titled(W.title, <Form modifiers={look}>{null}</Form>, false, false),
+            true,
+          )}
+        </ScreenFrame>
+      )}
+      {updateOpen && updateWords && update && (
+        <EngineUpdateSheet
+          view={updateWords}
+          update={update}
+          computer={machine!}
+          version={connection.serverVersion}
+          onPress={pressUpdate}
+          onClose={() => {
+            seen();
+            setUpdateOpen(false);
+          }}
+        />
       )}
     </View>
   );
   // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
-  if (inline) return visible ? content : null;
+  if (inline || onStack) return visible ? content : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -933,3 +1219,5 @@ export function Settings({
     </Modal>
   );
 }
+
+const USAGE_START = { botId: null, period: "week" } as const;

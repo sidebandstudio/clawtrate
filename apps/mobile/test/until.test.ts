@@ -93,6 +93,26 @@ describe("parseLayout", () => {
     ]);
   });
 
+  it("#3475: keys a system view with no id by a pattern its words match", () => {
+    const tree = JSON.stringify({
+      attributes: {},
+      children: [
+        {
+          attributes: {
+            bounds: "[20,66][56,102]",
+            accessibilityText: "Settings, Connected to this Mac",
+          },
+        },
+        { attributes: { bounds: "[285,66][325,102]", accessibilityText: "Search" } },
+      ],
+    });
+    const pattern = /^Settings, Connected to .+$/;
+    expect(parseLayout(tree, pattern).boxes.get(String(pattern))).toEqual([
+      { x1: 20, y1: 66, x2: 56, y2: 102, text: "Settings, Connected to this Mac" },
+    ]);
+    expect(parseLayout(tree, "Search").boxes.get("Search")).toHaveLength(1);
+  });
+
   it("throws a clear error when hierarchy output contains no JSON", () => {
     expect(() => parseLayout("   ")).toThrow(/Maestro hierarchy returned no JSON: \(empty\)/);
     expect(() => parseLayout("driver crashed")).toThrow(
@@ -209,6 +229,7 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
   it("retries once with --reinstall-driver when attempt 1 receives an external SIGKILL", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const argsSeen: string[][] = [];
     const maestro: MaestroRun = (_file, args) => {
       argsSeen.push(args);
@@ -227,11 +248,21 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
     const out = await screenText(undefined, undefined, maestro);
     expect(out).toBe('{"attributes":{}}');
     expect(argsSeen.map((a) => a.at(-1))).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    // Its own port, or another device's driver on Maestro's default one answers.
+    expect(argsSeen[0]).toEqual([
+      "--device",
+      "booted",
+      "--driver-host-port",
+      "7123",
+      "hierarchy",
+      "--no-reinstall-driver",
+    ]);
   });
 
   it("does not retry when the caller's signal aborted the read", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const controller = new AbortController();
     let calls = 0;
     const maestro: MaestroRun = () => {

@@ -4,7 +4,7 @@
 // most a bot may do here, which starts at no limit; the folder each bot works in, under this
 // computer's own bots folder and named by the bot's id; and this computer's own environment and
 // sign-ins. It dials out to the home, so it needs no open port.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
@@ -24,8 +24,10 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
+import { checkRules } from "@clawtrate/agents";
 import type {
   AgentAdapter,
+  BotRules,
   AgentEvent,
   AgentSession,
   OpenSessionInput,
@@ -75,8 +77,11 @@ const MODES: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full
 /** This computer's own address, as an SSH forward ends on it: the only one dialled in plain text. */
 const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-export const SWITCH_OFF = "This computer doesn't let another engine run bots here now.";
-export const NOT_JOINED = "This computer hasn't joined another engine.";
+// The refusals of a session the home asked for are shown in its task there: they name this computer
+// as the home's person knows it.
+export const SWITCH_OFF =
+  "The machine this bot works on doesn't let another engine run bots there now.";
+export const NOT_JOINED = "The machine this bot works on hasn't joined another engine.";
 const ADDRESS_LINE =
   "The home's address is wss:// with its host, or ws:// with this computer's own 127.0.0.1, localhost or [::1] and a port, as an SSH forward gives it.";
 const LEAVE = JSON.stringify({ t: "leave" });
@@ -127,16 +132,16 @@ function frameOf(data: RawData | string): Record<string, unknown> | undefined {
 }
 
 export const NO_SUCH_SUBSCRIPTION =
-  "This computer runs a bot only on its own sign-in of the bot's agent.";
+  "The machine this bot works on runs a bot only on its own sign-in of the bot's agent.";
 /** What the home is told of a frame of its that isn't one this computer takes. */
-const REFUSED = "This computer didn't take that.";
+const REFUSED = "The machine this bot works on didn't take that.";
 /** What the home is told of a session that failed to open for a reason of the program's own. */
-export const COULD_NOT_START = "This computer couldn't start the bot's program.";
+export const COULD_NOT_START = "The machine this bot works on couldn't start the bot's program.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
-export const PROGRAM_REFUSED = "The bot's program on this computer didn't take that.";
+export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
 export const MAX_SESSIONS = 16;
-export const TOO_MANY_SESSIONS = `This computer runs at most ${MAX_SESSIONS} of the home's sessions at once.`;
+export const TOO_MANY_SESSIONS = `The machine this bot works on runs at most ${MAX_SESSIONS} sessions for another engine at once.`;
 /** The conversations this computer's own sessions reported, by bot: the only ones it resumes. */
 export const CONVERSATIONS_FILE = "conversations.json";
 /** Each bot's newest this many are kept. */
@@ -228,8 +233,9 @@ const choiceOf = (value: unknown): TurnChoice => {
 function turnInputOf(value: unknown): TurnInput {
   if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Said(REFUSED);
   if (!Array.isArray(value.files) || value.files.length > 0) throw new Said(REFUSED);
-  const { context, command, choice } = value;
+  const { context, history, command, choice } = value;
   if (!(context === undefined || isText(context))) throw new Said(REFUSED);
+  if (!(history === undefined || isText(history))) throw new Said(REFUSED);
   if (!(command === undefined || typeof command === "boolean")) throw new Said(REFUSED);
   const links = linksOf(value.links);
   return {
@@ -238,6 +244,7 @@ function turnInputOf(value: unknown): TurnInput {
     files: [],
     ...(links.length > 0 && { links }),
     ...(context !== undefined && { context }),
+    ...(history !== undefined && { history }),
     ...(command !== undefined && { command }),
     ...(choice !== undefined && { choice: choiceOf(choice) }),
   };
@@ -677,6 +684,8 @@ export interface WorkSessionAsked {
   effort?: string;
   mode?: string;
   fast?: boolean;
+  /** The bot's rules: this computer's program holds them, or the session doesn't open. */
+  rules?: BotRules;
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
@@ -784,6 +793,9 @@ export function startWork(options: WorkOptions): Work {
         if (!isMode(body.permissionMode)) throw new Said(REFUSED);
         asked.permissionMode = body.permissionMode;
       }
+      const rules = checkRules(body.rules);
+      if (rules !== null && "refused" in rules) throw new Said(REFUSED);
+      if (rules !== null) asked.rules = rules;
       // Its id is taken before anything waits, so a second open with it is refused.
       const held: Serving = { turnId: undefined };
       opened.set(sid, held);
@@ -801,7 +813,15 @@ export function startWork(options: WorkOptions): Work {
         made = await work.open(
           asked,
           proxy && {
-            toolServer: proxy.server,
+            toolServer: {
+              ...proxy.server,
+              // The home makes its own ticket for the same work item, and puts it in this one's place.
+              ticket(turnId, itemId) {
+                const ticket = randomBytes(24).toString("base64url");
+                send({ kind: "ticket", sid, ticket, turnId, itemId });
+                return ticket;
+              },
+            },
             secrets: [proxy.server.bearerToken],
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
@@ -1087,7 +1107,8 @@ export function startWork(options: WorkOptions): Work {
         throw new Said("That is not a bot's id.");
       }
       const adapter = agents.get(asked.agent);
-      if (adapter === undefined) throw new Said(`No agent "${asked.agent}" is set up here.`);
+      if (adapter === undefined)
+        throw new Said(`No agent "${asked.agent}" is set up on the machine this bot works on.`);
       if (sessions.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
       const most = stricter(asked.permissionMode, state.limit);
@@ -1096,9 +1117,11 @@ export function startWork(options: WorkOptions): Work {
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {
-        throw new Said(`"${asked.agent}" here offers no mode within ${most}.`);
+        throw new Said(
+          `"${asked.agent}" on the machine this bot works on offers no mode within ${most}.`,
+        );
       }
-      const { subscription, resumeSessionId, model, effort, mode, fast } = asked;
+      const { subscription, resumeSessionId, model, effort, mode, fast, rules } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
         throw new Said(NO_SUCH_SUBSCRIPTION);
       }
@@ -1116,6 +1139,7 @@ export function startWork(options: WorkOptions): Work {
         ...(effort !== undefined && { effort }),
         ...(mode !== undefined && { mode }),
         ...(fast !== undefined && { fast }),
+        ...(rules !== undefined && { rules }),
         ...own,
       });
       // The switch may have turned off, or the home been left, while it opened.

@@ -10,7 +10,8 @@
 
 import { mapSessionRow } from "./mapping.ts";
 import { mainTaskKey } from "./task-actions.ts";
-import type { Task } from "./types.ts";
+import type { Step } from "./runs.ts";
+import type { Bot, ClawtrateState, Task } from "./types.ts";
 
 /** The key of `botId`'s main conversation: the listed row the gateway marks main, else its own key. */
 export function botMainConversationKey(botId: string, tasks: readonly Task[] | undefined): string {
@@ -48,3 +49,26 @@ export function botMainConversation(botId: string, tasks: readonly Task[] | unde
   if (listed) return listed;
   return mapSessionRow({ key: mainTaskKey(botId), agentId: botId, isMain: true })!;
 }
+
+/**
+ * The main chat a failed `make_bot` call points to (F-726): its bot's, when the call failed in one
+ * of that bot's tasks that is not its main conversation, the only place a bot makes a bot, and the
+ * bot is still listed. Read from the record, never from the refusal's words.
+ */
+export function makeBotMainChat(
+  step: Pick<Step, "engineTool" | "status"> | undefined,
+  taskKey: string,
+  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+): { bot: Bot; key: string } | null {
+  // The engine's own `make_bot`, as its record says, whatever the program called it.
+  if (step?.status !== "failed" || step.engineTool !== "make_bot") return null;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === taskKey);
+  const bot = state.bots.find((each) => each.id === task?.botId);
+  if (task === undefined || task.isMain === true || bot === undefined) return null;
+  return { bot, key: botMainConversationKey(bot.id, state.tasksByBot[bot.id]) };
+}
+
+/** The button on the card of such a call, on the desktop and the iPhone. */
+export const openChatWith = (name: string): string => `Open chat with ${name}`;

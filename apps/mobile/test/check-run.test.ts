@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   deviceName,
-  instanceName,
   maestroEnv,
   newRun,
   ownsDevice,
@@ -22,7 +21,6 @@ const record = (change: Partial<CheckRecord> = {}): CheckRecord => {
     started: "Wed Nov 18 08:00:00 2026",
     device: "UDID-1",
     deviceName: deviceName(run),
-    instance: instanceName(run),
     ...change,
   };
 };
@@ -47,10 +45,9 @@ describe("what the Simulator check touches", () => {
     expect(ownsDevice({ ...legacy, device: null }, { udid: "UDID-1", name })).toBe(false);
   });
 
-  it("names its instance after its run and gives the dev tool a run id it accepts", () => {
+  it("#3707: names each Simulator run with 48 hex digits", () => {
     const run = newRun();
     expect(run).toMatch(/^[0-9a-f]{48}$/);
-    expect(instanceName(run)).toMatch(/^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/);
   });
 
   it("knows its runner by PID and start time, so a reused PID is not the run", () => {
@@ -67,7 +64,7 @@ describe("what the Simulator check touches", () => {
       const mine = record();
       writeRecord(path, mine);
       expect(readRecord(path)).toEqual(mine);
-      writeFileSync(path, JSON.stringify({ ...mine, instance: "someone-else" }));
+      writeFileSync(path, JSON.stringify({ ...mine, run: "invalid" }));
       expect(readRecord(path)).toBeNull();
       writeFileSync(path, JSON.stringify({ ...mine, deviceName: "Someone else's Simulator" }));
       expect(readRecord(path)).toBeNull();
@@ -79,12 +76,21 @@ describe("what the Simulator check touches", () => {
   });
 
   it("keeps the driver's update check and error reports on a closed loopback port", () => {
-    expect(maestroEnv(1)).toEqual({
+    expect(maestroEnv(1, "/run-temp")).toEqual({
+      MAESTRO_OPTS: "-Djava.io.tmpdir=/run-temp",
+      CLAWTRATE_IOS_MAESTRO_TEMP: "/run-temp",
       MAESTRO_CLI_NO_ANALYTICS: "1",
       MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true",
       MAESTRO_DISABLE_UPDATE_CHECK: "true",
       MAESTRO_API_URL: "http://127.0.0.1:1",
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000",
+    });
+  });
+
+  it("#3443: gives the driver's Java the run's own temp folder, after any options already set", () => {
+    expect(maestroEnv(1, "/run-temp", "-Xmx2g")).toMatchObject({
+      MAESTRO_OPTS: "-Xmx2g -Djava.io.tmpdir=/run-temp",
+      CLAWTRATE_IOS_MAESTRO_TEMP: "/run-temp",
     });
   });
 });

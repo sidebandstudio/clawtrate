@@ -1,15 +1,24 @@
 import {
+  allowedActionOf,
+  approvalHeadline,
   decisionRefusal,
   type ApprovalCard as Approval,
+  type ApprovalDecision,
   type Bot,
   type GatewayStamp,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { View } from "react-native";
-import { resolvedView, sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
+import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
+import {
+  allowLabel,
+  resolvedView,
+  sendableDecisions,
+} from "../../../../packages/ui/src/cards/model.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH } from "../theme/index.ts";
+import { FONTS, S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -19,32 +28,72 @@ export function ApprovalCard({
   taskKey,
   opened,
   enabled,
+  onRules,
 }: {
   card: Approval;
   bot: Bot;
   taskKey: string;
   opened: GatewayStamp;
   enabled: boolean;
+  /** Opens the bot's Rules, where an action allowed for good is taken back. */
+  onRules?: (() => void) | undefined;
 }) {
   const { client, send, redact } = useRuntime();
   const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
   const pending = useRef(false);
-  const [busy, setBusy] = useState<"allow-once" | "deny" | null>(null);
-  const title = redact(card.plugin?.title ?? "");
+  const [busy, setBusy] = useState<ApprovalDecision | null>(null);
+  const prompt = card.plugin?.title ?? "";
+  const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+  const title = redact(headline?.words ?? prompt);
+  const call = headline && redact(headline.call);
+  const callText = call && (
+    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
+      {call}
+    </Txt>
+  );
+  const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
+  if (card.status === "allowed" && allowed) {
+    const line = redact(alwaysAllowedLine(bot.name, allowed));
+    return (
+      // Inset as the chat's engine lines are, with Rules under it at the same edge.
+      <View style={{ alignItems: "flex-start", paddingHorizontal: 14, paddingTop: 5 }}>
+        <Txt testID="approval-always-line" size={S["text-sm"]} color="text-muted">
+          {line}
+        </Txt>
+        {onRules && (
+          <Button
+            testID="approval-rules"
+            label="Rules"
+            variant="quiet"
+            small
+            spoken={`${bot.name}'s rules`}
+            onPress={onRules}
+            style={{ paddingHorizontal: 0 }}
+          />
+        )}
+      </View>
+    );
+  }
   if (card.status !== "pending") {
     const { tag } = resolvedView(card, [bot], bot, undefined);
     return (
-      <RequestFrame testID="approval-folded" folded label={`${tag}. ${title}`}>
+      <RequestFrame
+        testID="approval-folded"
+        folded
+        label={[`${tag}. ${title}`, call].filter(Boolean).join(". ")}
+      >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{title}</Txt>
+        {callText}
       </RequestFrame>
     );
   }
 
   const decisions = sendableDecisions(card, false);
-  const decide = async (decision: "allow-once" | "deny") => {
+  const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
       !enabled ||
@@ -66,6 +115,11 @@ export function ApprovalCard({
         expiresInDays: null,
         shownDigest: null,
       });
+      void Haptics.notificationAsync(
+        decision === "deny"
+          ? Haptics.NotificationFeedbackType.Warning
+          : Haptics.NotificationFeedbackType.Success,
+      ).catch(() => {});
     } catch (reason) {
       setError(refusalWords(reason, redact));
     } finally {
@@ -73,6 +127,18 @@ export function ApprovalCard({
       setBusy(null);
     }
   };
+  const always = decisions.has("allow-always");
+  const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
+    <Button
+      testID={testID}
+      label={label}
+      style={{ minHeight: TOUCH.taskRow }}
+      {...(primary ? { variant: "primary" as const } : {})}
+      disabled={!enabled || busy !== null}
+      busy={busy === decision}
+      onPress={() => void decide(decision)}
+    />
+  );
   return (
     <RequestFrame testID="approval-card">
       <Txt size={S["text-sm"]} weight="medium" color="warn">
@@ -81,26 +147,31 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {decisions.has("allow-once") && (
+      {card.action?.reason && (
+        <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
+          {redact(card.action.reason)}
+        </Txt>
+      )}
+      {/* What runs, as the agent asked for it, one step down. */}
+      {call && (
+        <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
           <Button
-            testID="approval-approve"
-            label="Approve"
-            style={{ minHeight: TOUCH.taskRow }}
-            variant="primary"
-            disabled={!enabled || busy !== null}
-            busy={busy === "allow-once"}
-            onPress={() => void decide("allow-once")}
+            testID="approval-details"
+            label={details ? "Hide details" : "Details"}
+            variant="quiet"
+            small
+            onPress={() => setDetails(!details)}
+            // Its words line up with the card's text above.
+            style={{ paddingHorizontal: 0 }}
           />
-        )}
-        <Button
-          testID="approval-deny"
-          label="Deny"
-          style={{ minHeight: TOUCH.taskRow }}
-          disabled={!enabled || busy !== null}
-          busy={busy === "deny"}
-          onPress={() => void decide("deny")}
-        />
+          {details && callText}
+        </View>
+      )}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        {decisions.has("allow-once") &&
+          answer("allow-once", allowLabel({ always }), "approval-approve", true)}
+        {always && answer("allow-always", "Always allow", "approval-always")}
+        {answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">

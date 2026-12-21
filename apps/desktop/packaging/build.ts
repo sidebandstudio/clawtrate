@@ -13,18 +13,30 @@
 // electron-builder's output passes through and can include those values.
 // Keep signed-build logs private.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
-import { APP_ID, builderConfig, macHostOnlyRequested, PRODUCT_NAME } from "./config.ts";
+import {
+  APP_ID,
+  builderConfig,
+  macHostOnlyRequested,
+  PRODUCT_NAME,
+  winFastCompressionRequested,
+} from "./config.ts";
+import { checkLinkModule, LINK_MODULE } from "./computer-link.ts";
+import { checkHaptics } from "./haptics.ts";
+import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
+import { checkSpeech } from "./speech.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
+requireOrdinaryBuild(process.env);
 const APP_DIR = join(import.meta.dirname, "..");
 
 const target = process.argv[2];
@@ -80,6 +92,13 @@ if (check) {
   }
 }
 const env = check ? { ...process.env, [OUTPUT_VARIABLE]: process.argv[4] } : process.env;
+if (
+  target === "win" &&
+  winFastCompressionRequested(env) &&
+  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL == null
+) {
+  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
+}
 const config = builderConfig(env, electronVersion);
 const artifacts = await build({
   projectDir: APP_DIR,
@@ -106,5 +125,16 @@ if (target === "mac") {
       console.error("The signature is not the one the signing variables asked for.");
       process.exitCode = 1;
     }
+    // The trackpad feedback module, as signed into the app: it loads and answers.
+    checkHaptics(app);
+    console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
+    const module = join(app, "Contents", "Helpers", LINK_MODULE);
+    execFileSync("codesign", ["--verify", "--strict", "--all-architectures", module]);
+    checkLinkModule(app);
+    console.log(`The computer connection module of ${output.label}/${folder} loads.`);
+    // The microphone, on the app and its speech helper alone; the helper and the usage strings.
+    checkMicrophone(app, plan.mac);
+    checkSpeech(app);
+    console.log(`The speech helper of ${output.label}/${folder} is signed and answers its probe.`);
   }
 }

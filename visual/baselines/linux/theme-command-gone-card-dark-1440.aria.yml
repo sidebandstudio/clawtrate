@@ -1,0 +1,24 @@
+- region "Studio":
+  - strong: New theme
+  - text: Start with a prompt or an image.
+  - button "Play animation"
+  - heading "Studio" [level=4]
+  - group "Theme action":
+    - button "Refine"
+    - button "New" [pressed]
+  - log "Theme conversation":
+    - status: Claude Code · Work isn't available now, so choose where to design this.
+  - textbox "Describe a theme":
+    - /placeholder: Describe a color palette…
+    - text: midnight blue with soft gold accents
+  - button "Attach image": Add reference
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Quality High
+  - button "Faster, set quality to Low": Faster
+  - slider "Quality": "2"
+  - button "More detail, set quality to Max": More detail
+  - button "Surprise me" [disabled]
+  - button "Apply and save theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme"
+  - text: Colors only

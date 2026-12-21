@@ -105,11 +105,12 @@ function drawn(
   shown: Transcript,
   options: { interactive?: boolean; leaving?: boolean } = {},
 ): string[] {
+  const interactive = options.interactive ?? true;
   const parts = buildLive(otto, { key: TASK, botId: "otto" } as Task, shown, {
     connected: true,
     current: true,
-    interactive: options.interactive ?? true,
-    may: { canApprove: true, canAnswer: true },
+    interactive,
+    may: { canApprove: interactive, canAnswer: interactive },
     onRequestAccess: null,
     onShowAction: () => false,
     onReview: () => {},
@@ -253,4 +254,19 @@ describe("a turn's own rows and its live row, with messages queued behind it", (
     const rows = drawn(transcript(record([sent(1), began(1), reply("streaming")])));
     expect(rows).toEqual(["m1", "feed-u1", "status-u1"]);
   });
+});
+
+it("#3624: a published brief stays in its message while its run finishes", () => {
+  const whole = reply("whole");
+  whole.payload.brief = {
+    checkInId: null,
+    title: "Morning",
+    sections: { needsYou: [], today: [], overnight: [] },
+    read: { since: 0, bots: 0 },
+  };
+  const events = [sent(1), began(1), whole];
+  for (const shown of [transcript(record(events)), transcript(record([...events, ended(1)]))]) {
+    expect(shown.items.find((item) => item.id === "b1")?.routineBrief?.title).toBe("Morning");
+    expect(drawn(shown)).not.toContain("feed-u1");
+  }
 });

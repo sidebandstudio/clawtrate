@@ -2,6 +2,8 @@
 // them: an Electron utility process the main process starts (`process.ts`). It takes its start, the
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
+import { join } from "node:path";
+import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
@@ -18,7 +20,9 @@ import {
   type LanSetUp,
   type StartEngineOptions,
 } from "@clawtrate/engine";
+import { computerOnPort, type ComputerRequest } from "./computer.ts";
 import { withLoginPath } from "./login-path.ts";
+import { offerUnreleased } from "@clawtrate/engine/wire";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
 
@@ -32,6 +36,9 @@ export interface EngineStart {
   agents: EngineAgents;
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
+  useComputer?: true;
+  /** Only a desktop host that owns the session can answer its local Stop. */
+  computerActivity?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -52,6 +59,25 @@ export interface EnginePortTaken {
 }
 
 /**
+ * Sent back when the engine holds its record closed and does not start: it changed the record for
+ * this version and failed to start after it three times in a row (`failing`), or could not keep a
+ * copy of it first (`no-copy`). Its code alone, never the engine's words. The process then waits
+ * for the main process's stop, as for a taken port; the next start tries again.
+ */
+export interface EngineHeld {
+  type: "failed";
+  code: "HELD";
+  why: "failing" | "no-copy";
+  /** Its starts that failed in a row (`failing`). */
+  failures?: number;
+  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  reason?: string;
+  /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
+  needed?: number;
+  free?: number;
+}
+
+/**
  * Sent each sweep that leaves a stored file it can't remove, before the engine listens too: its type
  * alone, never the file's name, its path or the system's words. The main process says it in its log.
  */
@@ -63,7 +89,9 @@ export interface EngineFileNotRemoved {
 export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  postMessage(message: EngineReady | EnginePortTaken | EngineFileNotRemoved): void;
+  postMessage(
+    message: EngineReady | EnginePortTaken | EngineHeld | EngineFileNotRemoved | ComputerRequest,
+  ): void;
   start(): void;
 }
 
@@ -88,9 +116,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome } = (data ?? {}) as Partial<
-    Record<keyof EngineStart, unknown>
-  >;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
+    {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -98,14 +125,24 @@ function readStart(data: unknown): EngineStart | null {
     secret,
     ...(port === undefined ? {} : { port: port as number }),
     agents: readAgents(agents),
+    ...(useComputer === true && { useComputer: true as const }),
+    ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
     reachesHome: reachesHome === true,
   };
 }
 
-/** What the engine gets of this computer besides its agents and their environment. */
+/** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash"
+  | "google"
+  | "computerHost"
+  | "computer"
+  | "importFrom"
+  | "setUp"
+  | "tunnel"
+  | "lan"
+  | "trash"
+  | "clock"
 >;
 
 /**
@@ -143,6 +180,30 @@ export function fromThisComputer(
   };
 }
 
+/**
+ * What the engine's held outcome says by its fields (`EngineHeldError`), as the main process is
+ * sent it: never its message. Undefined for any other failure.
+ */
+function heldOf(error: unknown): EngineHeld | undefined {
+  const { code, why, failures, detail, room } = (error ?? {}) as {
+    code?: unknown;
+    why?: unknown;
+    failures?: unknown;
+    detail?: unknown;
+    room?: { needed?: unknown; free?: unknown };
+  };
+  if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
+  const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+  return {
+    type: "failed",
+    code: "HELD",
+    why,
+    ...(whole(failures) && { failures }),
+    ...(typeof detail === "string" && detail !== "" && { reason: detail.slice(0, 500) }),
+    ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
+  };
+}
+
 /** The port the engine kept when another program holds it (`PortTakenError`); else undefined. */
 function takenPort(error: unknown): number | undefined {
   const { code, port } = (error ?? {}) as { code?: unknown; port?: unknown };
@@ -154,7 +215,7 @@ function takenPort(error: unknown): number | undefined {
  * other line. A port that throws, as a closed one may, drops it, so the sweep that told it goes on.
  */
 export const fileNotRemovedTo =
-  (main: Pick<MainPort, "postMessage">) =>
+  (main: { postMessage(message: EngineFileNotRemoved): void }) =>
   (line: string): void => {
     if (line !== FILE_NOT_REMOVED_LINE) return;
     try {
@@ -211,7 +272,10 @@ export function serveEngine(
         start,
         agents(start.agents),
         programs,
-        machine(start.reachesHome, programs),
+        {
+          ...machine(start.reachesHome, programs),
+          ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
+        },
         fileNotRemovedTo(main),
       );
       // A stop during start-up waits for the start, then closes what it started.
@@ -232,27 +296,38 @@ export function serveEngine(
         },
         (error: unknown) => {
           const port = takenPort(error);
-          if (stopped || port === undefined) {
+          const held = heldOf(error);
+          if (stopped || (port === undefined && held === undefined)) {
             stopped = true;
             return reject(error);
           }
           stopped = true;
           failed = { error };
-          main.postMessage({ type: "failed", code: "PORT_TAKEN", port });
+          main.postMessage(held ?? { type: "failed", code: "PORT_TAKEN", port: port! });
         },
       );
     });
   });
 }
 
+/** A development run's switch (electron.vite.config.ts); a build fixes it off, a test has none. */
+declare const __CLAWTRATE_OFFER_UNRELEASED__: boolean | undefined;
+
 // Only in the utility process Electron started; a test calls `serveEngine` itself.
 const parentPort = (process as { parentPort?: ParentPort }).parentPort;
 if (parentPort !== undefined) {
+  // Before the agents are made: they are the offered ones.
+  if (typeof __CLAWTRATE_OFFER_UNRELEASED__ === "boolean" && __CLAWTRATE_OFFER_UNRELEASED__)
+    offerUnreleased(true);
   serveEngine(
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
+    (reachesHome, programs) => ({
+      ...fromThisComputer(reachesHome, process.env, programs),
+      ...(reachesHome &&
+        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"))),
+    }),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

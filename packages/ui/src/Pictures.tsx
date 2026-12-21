@@ -3,17 +3,24 @@
 // it, and only the bytes that come back are shown, as a data: address. Nothing
 // else in the message, such as the address it names, is ever loaded.
 
-import { toBase64, type ChatPicture } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { isReducedPictureSize, toBase64, type ChatPicture } from "@clawtrate/core";
+import { useEffect, useId, useState } from "react";
+import { BotFiles } from "./BotFiles.tsx";
 import { useBridge } from "./bridge.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
-import { screenStamp, shownStamp } from "./stamp.ts";
+import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
+import { screenStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
+import { noteRow, pictureFile } from "./work/reader-steps.ts";
 
 type Shown =
-  { status: "loading" } | { status: "shown"; url: string } | { status: "failed"; message: string };
+  | { status: "loading" }
+  | { status: "shown"; url: string }
+  | { status: "failed"; message: string }
+  /** Over 5 MB with more pixels than this device reduces: the file it is, by its name and size. */
+  | { status: "file" };
 
 /** The text a picture is read out as: what it was asked to show, when the gateway says. */
 export function pictureAlt(picture: ChatPicture): string {
@@ -34,23 +41,54 @@ function Picture({
 }) {
   const bridge = useBridge();
   // The gateway this picture was drawn from: it is read only while the host still has that one.
-  const [drawnOn] = useState(() => shownStamp(bridge.getState().connection));
+  const [drawnOn] = useState(() => pictureSource(bridge.getState()));
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const rowId = `picture-${useId().replace(/[^\w-]/g, "")}`;
+  // So "Show in chat" on the picture opened from Files finds it here.
+  useEffect(() => {
+    if (!thumbnail) noteRow(pictureFile(picture), rowId);
+  }, [picture, rowId, thumbnail]);
   useEffect(() => {
     let current = true;
     const fail = (message: string) => current && setShown({ status: "failed", message });
-    screenStamp(bridge, drawnOn)
-      .then((stamp) =>
-        bridge.invoke({
-          type: "readChatPicture",
-          key: taskKey,
-          artifactId: picture.artifactId,
-          stamp,
-        }),
-      )
+    // A copy this device already made of a picture over 5 MB: nothing is read or decoded again.
+    const keptKey = drawnOn.key(taskKey, picture.artifactId);
+    const reduced = picture.sizeBytes !== null && isReducedPictureSize(picture.sizeBytes);
+    const known = reduced ? keptPicture(keptKey) : undefined;
+    if (known !== undefined) {
+      setShown({ status: "shown", url: known });
+      return () => {
+        current = false;
+      };
+    }
+    const ask = (stamp: Awaited<ReturnType<typeof screenStamp>>, offset?: number) =>
+      bridge.invoke({
+        type: "readChatPicture",
+        key: taskKey,
+        artifactId: picture.artifactId,
+        stamp,
+        ...(offset === undefined ? {} : { offset }),
+      });
+    let readOn: Awaited<ReturnType<typeof screenStamp>>;
+    screenStamp(bridge, drawnOn.stamp)
+      .then((stamp) => {
+        readOn = stamp;
+        return ask(stamp);
+      })
       .then(
         async (read) => {
+          // Over 5 MB: drawn from a copy this device makes, read a piece at a time.
+          if (read.status === "piece") {
+            const drawn = await drawPieces(
+              keptKey,
+              read,
+              (offset) => ask(readOn, offset),
+              () => current,
+            );
+            if (drawn.status === "failed") return fail(drawn.message);
+            return current && setShown(drawn.status === "shown" ? drawn : { status: "file" });
+          }
           if (read.status !== "content") return fail(read.message);
           const data = await collectBytes(bridge, read.transfer, read.bytes);
           if (!(data instanceof Uint8Array)) return fail(data.message);
@@ -62,13 +100,32 @@ function Picture({
     return () => {
       current = false;
     };
-  }, [bridge, drawnOn, taskKey, picture.artifactId, attempt]);
+  }, [bridge, drawnOn, taskKey, picture.artifactId, picture.sizeBytes, attempt]);
 
+  // Not drawn here: the file it is, a row that saves or opens it as any file the bot handed over.
+  if (shown.status === "file")
+    return (
+      <BotFiles
+        taskKey={taskKey}
+        files={[
+          {
+            artifactId: picture.artifactId,
+            name: picture.alt ?? "picture",
+            mimeType: picture.mimeType,
+            sizeBytes: picture.sizeBytes,
+            ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
+            ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
+          },
+        ]}
+        sentAt={picture.sentAt ?? null}
+      />
+    );
   // The gateway's own size keeps the place while the picture loads, so the transcript doesn't jump.
   const ratio =
     picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
   return (
     <figure
+      id={rowId}
       className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}

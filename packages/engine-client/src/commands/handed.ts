@@ -3,9 +3,11 @@
 // task's own messages, read with `task.file` only while the engine the screen drew it from is still
 // the connected one. Nothing a file holds is logged.
 import {
+  chatDocument,
   cleanFileName,
   fromBase64,
   type GatewayStamp,
+  isReducedPictureSize,
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
@@ -19,7 +21,7 @@ import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { readWhole } from "./files.ts";
+import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
@@ -119,6 +121,18 @@ export const HANDED_COMMANDS = {
     if (file === undefined || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
     }
+    if (isReducedPictureSize(file.size)) {
+      const picture = {
+        mimeType: file.type,
+        size: file.size,
+        offset: command.offset ?? 0,
+        maxChars: viewer.policy.maxResultChars,
+      };
+      const piece = await picturePiece(picture, taskFileFrom(viewer.client, key, file.id));
+      return typeof piece === "object" && piece !== null
+        ? piece
+        : { status: "failed", message: PICTURE_FAILED };
+    }
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };
     const read = ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
@@ -148,10 +162,7 @@ export const HANDED_COMMANDS = {
       transfer: transfers.start(viewer, bytes, policy.maxResultChars),
     };
   },
-  /**
-   * "Sent in chat": every file the task's bot handed over that isn't a picture, newest first, read
-   * from the engine. Pictures open from the conversation, as on a gateway.
-   */
+  /** Every file the task's bot handed over, newest first. */
   async listHandedFiles(command, viewer): Promise<HandedFileList> {
     heldTo(viewer.client, command.stamp);
     const key = viewer.mine(command.key);
@@ -159,15 +170,17 @@ export const HANDED_COMMANDS = {
     const messages = viewer.client.record(key)?.messages;
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
-    const files = (await allHanded(viewer.client, key))
-      .filter((file) => !isHandedPicture(file))
-      .map((file) => ({
+    const files = (await allHanded(viewer.client, key)).map((file) => {
+      const document = chatDocument(file.document);
+      return {
         artifactId: file.id,
         name: cleanFileName(file.name),
         mimeType: file.type,
         sizeBytes: file.size,
         seq: file.ordinal,
-      }));
+        ...(document && { document }),
+      };
+    });
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     if (messages !== undefined) lists.set(messages, list);
     return list;

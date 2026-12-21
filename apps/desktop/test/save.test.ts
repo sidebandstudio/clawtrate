@@ -21,10 +21,11 @@ import {
   writePieces,
   type SaveFs,
 } from "../src/main/save.ts";
+import type * as LowPower from "../src/main/low-power.ts";
 
 type Chosen = { canceled: boolean; filePath?: string };
 const electron = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, raw: unknown) => unknown>(),
+  handlers: new Map<string, (event: unknown, raw?: unknown, origin?: unknown) => unknown>(),
   dialogs: [] as Array<{ options: { defaultPath: string }; answer: (chosen: Chosen) => void }>,
   appDir: "",
   /** The data folder a refused start under the test runner chose. */
@@ -32,6 +33,12 @@ const electron = vi.hoisted(() => ({
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
 }));
+// Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
+vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof LowPower>()),
+  watchLowPower: () => () => {},
+}));
+
 vi.mock("electron", () => {
   const app = {
     setName() {},
@@ -50,7 +57,7 @@ vi.mock("electron", () => {
   class BrowserWindow {
     static getAllWindows = () => [];
     static fromWebContents = () => null;
-    webContents = { send() {}, isDestroyed: () => false };
+    webContents = { send() {}, on() {}, isDestroyed: () => false };
     on() {}
     once() {}
     loadFile() {}
@@ -59,13 +66,14 @@ vi.mock("electron", () => {
   }
   return {
     app,
+    autoUpdater: { on() {}, removeListener() {} },
     BrowserWindow,
     dialog: {
       showSaveDialog: (options: { defaultPath: string }) =>
         new Promise<Chosen>((answer) => electron.dialogs.push({ options, answer })),
     },
     ipcMain: {
-      handle: (channel: string, fn: (event: unknown, raw: unknown) => unknown) =>
+      handle: (channel: string, fn: (event: unknown, raw?: unknown, origin?: unknown) => unknown) =>
         electron.handlers.set(channel, fn),
       on() {},
     },
@@ -73,13 +81,20 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}) },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
       destroy() {}
     },
     nativeTheme: { shouldUseDarkColors: false },
+    powerMonitor: { on() {}, removeListener() {} },
+    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    systemPreferences: {
+      isTrustedAccessibilityClient: () => false,
+      subscribeLocalNotification: () => 0,
+      unsubscribeLocalNotification() {},
+    },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},
@@ -100,6 +115,7 @@ vi.mock("../src/host/runtime.ts", async () => {
     startHostRuntime: async () => ({
       client: {
         state: initialState,
+        handlingEvent: () => false,
         store: { subscribe: () => () => {} },
         stop() {},
         setSetup() {},
@@ -349,9 +365,13 @@ describe("the main process's save handler", () => {
     /** A page with the task open: its session is made by its first command. */
     const opened = async () => {
       const sender = page();
+      const { origin } = (await electron.handlers.get("clawtrate:hello")!({ sender })) as {
+        origin: string;
+      };
       await electron.handlers.get("clawtrate:command")!(
         { sender },
         { type: "openSession", key: TASK },
+        origin,
       );
       return sender;
     };

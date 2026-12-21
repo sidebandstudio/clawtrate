@@ -1,41 +1,56 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 14"
-        - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -46,22 +61,25 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Draft me a reply to Rin's post. Friendly, no link.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Here's one that agrees with her and names what you build on.
+    - group "You":
+      - paragraph: Draft me a reply to Rin's post. Friendly, no link.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here's one that agrees with her and names what you build on.
     - button "Draft discarded reply to @rin"
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Shorter, please.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: Shorter, please.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Reply on X"':
       - text: Draft Reply on X Not sent
       - paragraph: Rin Okabe @rin
@@ -70,16 +88,18 @@
       - text: Fair. Mine sits on two open projects and says so in the readme. Build on it, credit it. 87 of 280 characters
       - button "Discard"
       - button "Copy the reply": Copy
-    - paragraph: Want it warmer?
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - group "Otto":
+      - paragraph: Want it warmer?
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Email"':
       - text: Draft Email Not sent
       - term: To
@@ -90,15 +110,16 @@
       - text: Hi Dana, Could we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room. Thanks
       - button "Discard"
       - button "Copy the email": Copy
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Text Sam that I'm running late.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: Text Sam that I'm running late.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Message on WhatsApp"':
       - text: Draft Message on WhatsApp Not sent
       - term: To
@@ -107,25 +128,26 @@
       - text: Running about 15 minutes late, sorry! Order for me if you're hungry.
       - button "Discard"
       - button "Copy the message": Copy
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: And a post for Bluesky about the release.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: And a post for Bluesky about the release.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Post on Bluesky"':
       - text: Draft Post on Bluesky Not sent
       - paragraph: You
       - text: "The media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full. 102 of 300 characters"
       - button "Discard"
       - button "Copy the post": Copy
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - status
   - button "Attach files"
   - textbox "Message Otto"

@@ -1,7 +1,6 @@
 // The title bar's update button (docs/design/titlebar.md, section 3): what the
-// host's update snapshot says, in one button's words. "Update available" and
-// "Restart to Update" open the update's panel under the button; every other
-// state opens Settings → Updates, which explains it, and Restarting does nothing.
+// host's update snapshot says, in one button's words. An app update takes
+// precedence over the engine so its action stays in the same place.
 
 import type { DesktopUpdateSnapshot, UpdateTrack } from "@clawtrate/core";
 import { downloadBlocked, restartCapability } from "./update-restart.ts";
@@ -10,6 +9,9 @@ import { showUpdateFooter } from "./Updates.tsx";
 export type UpdateEntry = {
   /** One word per state, for tests and styles. */
   state:
+    | "engine"
+    | "engine-updating"
+    | "engine-updated"
     | "offered"
     | "downloading"
     | "verifying"
@@ -26,7 +28,7 @@ export type UpdateEntry = {
   /** The accessible name: the visible words first. */
   name: string;
   tone: "plain" | "ready" | "warn";
-  icon: "download" | "restart" | "clock" | "warn" | "busy";
+  icon: "download" | "restart" | "clock" | "warn" | "busy" | "check";
   press: "updates" | "panel" | "none";
   /** Downloading: the share received, 0 to 100, rounded down to tens. */
   received?: number;
@@ -38,9 +40,12 @@ const OPEN = ". Open Updates";
 export function updateEntry(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null = s?.pendingTrack ?? null,
+  engineOfferOrFailure = false,
+  /** The engine's own update is under way, or restarting the engine. */
+  engineUpdating = false,
+  /** Hold the button under its open panel until the person dismisses the result. */
+  engineUpdated = false,
 ): UpdateEntry | null {
-  if (!s || !showUpdateFooter(s, pending)) return null;
-  const state = s.state;
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>
     `${text}${version ? `: Clawtrate ${version}` : ""}${press === "updates" ? OPEN : ""}`;
   const entry = (
@@ -51,6 +56,20 @@ export function updateEntry(
     version?: string,
     press: UpdateEntry["press"] = "updates",
   ): UpdateEntry => ({ state: kind, text, name: named(text, version, press), tone, icon, press });
+  if (
+    !s ||
+    !showUpdateFooter(s, pending) ||
+    (s.state.kind === "downloading" && s.state.background)
+  ) {
+    if (engineUpdating)
+      return entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "panel");
+    if (engineUpdated)
+      return entry("engine-updated", "Engine updated", "check", "plain", undefined, "panel");
+    return engineOfferOrFailure
+      ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
+      : null;
+  }
+  const state = s.state;
   switch (state.kind) {
     case "offered":
       return entry(
@@ -62,8 +81,6 @@ export function updateEntry(
         downloadBlocked(s.install) ? "updates" : "panel",
       );
     case "downloading": {
-      // A download the app started by itself shows only once it is ready.
-      if (state.background) return null;
       if (state.received >= state.expected)
         return {
           ...entry("verifying", "Checking download…", "download", "plain", state.version),

@@ -7,6 +7,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   settle,
   SIZES,
   THEMES,
@@ -18,7 +19,7 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 async function openCredits(page: Page, theme: "light" | "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   await settings.getByTestId("credits-open").click();
   await expect(

@@ -13,9 +13,6 @@ export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 /** The gateway protocol the pinned client speaks, for a host's synthetic gateway. */
 export { PROTOCOL_VERSION as GATEWAY_PROTOCOL } from "@openclaw/gateway-client/browser";
 
-/** Below this version Clawtrate doesn't offer automatic setup: Clawtrate's choice. */
-export const OLDEST_OPENCLAW_VERSION = "2026.7.0";
-
 /**
  * What the look found (§4, §6). `running` is a found gateway of the tested
  * version; `untested` and `too-old` are found gateways of another version;
@@ -101,7 +98,11 @@ export const PROOF_REFUSAL_LINES: Record<ProofRefusalKind, (port: number | null)
 
 /** The gateway's service, as the status reports it for this gateway. `none`: it reports no matching unit. */
 export type LookService =
-  "launchagent" | "launchagent-stopped" | "systemd" | "systemd-stopped" | "none";
+  | "launchagent"
+  | "launchagent-stopped"
+  | "systemd"
+  | "systemd-stopped"
+  | "none";
 
 export type SetupLook = {
   outcome: LookOutcome;
@@ -215,25 +216,6 @@ export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
   "2026.11.12",
   "2026.11.13",
 ];
-
-/** The pinned Node.js that setup installs beside OpenClaw. */
-export const INSTALL_NODE_VERSION = "24.22.1";
-
-/**
- * The oldest macOS that setting OpenClaw up runs on: the oldest the pinned Node.js's official
- * macOS builds support (Node.js `BUILDING.md` at v24.22.1). Clawtrate itself runs on macOS 13.
- */
-export const INSTALL_MACOS_MINIMUM = "13.5";
-
-/** Whether a macOS version such as `13.4.1` may set OpenClaw up; one it can't read may not. */
-export function macOSSetsUp(version: string): boolean {
-  const read = (text: string) => {
-    const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)?$/.exec(text.trim());
-    return match ? Number(match[1]) * 1000 + Number(match[2] ?? 0) : null;
-  };
-  const found = read(version);
-  return found !== null && found >= read(INSTALL_MACOS_MINIMUM)!;
-}
 
 /**
  * Why setting OpenClaw up failed (§10), each in fixed copy.
@@ -375,7 +357,14 @@ export type RemovalItemState = "removed" | "kept" | "left" | "trash" | "unknown"
  * (`lock`); or the install is another one than the person confirmed (`replaced`).
  */
 export type RemovalRefusal =
-  "record" | "program" | "profile" | "service" | "unreadable" | "busy" | "lock" | "replaced";
+  | "record"
+  | "program"
+  | "profile"
+  | "service"
+  | "unreadable"
+  | "busy"
+  | "lock"
+  | "replaced";
 
 /**
  * Why a removal stopped part way: OpenClaw's uninstall of the service failed; the service was
@@ -386,7 +375,14 @@ export type RemovalRefusal =
  * (`unconfirmed`).
  */
 export type RemovalFailure =
-  "uninstall" | "service" | "program" | "record" | "aside" | "profile" | "restore" | "unconfirmed";
+  | "uninstall"
+  | "service"
+  | "program"
+  | "record"
+  | "aside"
+  | "profile"
+  | "restore"
+  | "unconfirmed";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {
@@ -447,7 +443,8 @@ export type SetupCodeRead =
  * `no-code`, no code is held for the read Connect named; `busy`, a code is already connecting.
  */
 export type SetupCodeAnswer =
-  { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" } | { kind: SetupCodeRefusal };
+  | { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" }
+  | { kind: SetupCodeRefusal };
 
 /** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
 export type SetupCodeFailure =

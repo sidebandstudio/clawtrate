@@ -283,7 +283,38 @@ export const newestFirst = (hits: readonly MessageHit[]): MessageHit[] =>
 export const hitTitle = (task: { title: string } | undefined, reply: MessageSearch, key: string) =>
   task?.title ?? reply.titles[key] ?? key;
 
-export const snippetText = (snippet: string) => snippet.replace(/\s+/g, " ").trim();
+/** A cell of a table's `| --- | :---: |` rule. */
+const RULE_CELL = /^\s*:?-+:?\s*$/;
+/** Text between two pipes that can be a cell: short, and no sentence ends inside it. */
+const isCell = (text: string) => text.length <= 80 && !/[.!?]\s+\S/.test(text.trim());
+
+/**
+ * A snippet as plain text, the way the reply reads in the chat: a table's words without its pipes
+ * and rules. A table is found from its rule, two cells or more, or from one row's end beside the
+ * next one's start (`| |`, as the engine's one-line excerpt joins rows), then over the cells on
+ * either side. Any other pipe is the text's own, as in `cat - | sort` or `a || b`.
+ */
+export function snippetText(snippet: string): string {
+  const parts = snippet.replace(/\s+/g, " ").trim().split("|");
+  const inner = (at: number) => at > 0 && at < parts.length - 1;
+  const rule = (at: number) => inner(at) && RULE_CELL.test(parts[at]!);
+  const table = parts.map(() => false);
+  for (let at = 1; at < parts.length - 1; at++) {
+    if (parts[at] !== " " && !(rule(at) && (rule(at - 1) || rule(at + 1)))) continue;
+    for (let cell = at; inner(cell) && !table[cell] && isCell(parts[cell]!); cell--)
+      table[cell] = true;
+    for (let cell = at + 1; inner(cell) && !table[cell] && isCell(parts[cell]!); cell++)
+      table[cell] = true;
+  }
+  let text = "";
+  parts.forEach((part, at) => {
+    // A pipe beside a table's cell is the table's; so is a rule's cell clipped at either end.
+    const beside = table[at] || table[at - 1] || table[at + 1];
+    if (at > 0) text += table[at] || table[at - 1] ? " " : "|";
+    text += beside && RULE_CELL.test(part) ? " " : part;
+  });
+  return text.replace(/\s+/g, " ").trim();
+}
 
 export function dayAndTime(timestamp: number | null): string {
   if (timestamp === null) return "";
@@ -298,6 +329,10 @@ export const botRowName = (bot: Pick<Bot, "name" | "theme">) =>
 export const taskRowName = (title: string, bot: string, when: string) =>
   `Task ${title}, ${bot}${when ? `, ${when}` : ""}`;
 
+/** Who a message row says sent it: a bot by name, the person as "You" with the bot it went to. */
+export const messageSender = (role: "user" | "assistant", bot: string) =>
+  role === "user" ? `You to ${bot}` : bot;
+
 /** A message row's accessible name. */
 export const messageRowName = (
   title: string,
@@ -306,7 +341,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${role === "user" ? "a user" : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${role === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>
@@ -377,7 +412,8 @@ export type OpeningHit = {
 
 /** What reading the task's history found for a message result (search.md §9). */
 export type OpeningOutcome =
-  { status: "open" } | { status: "gone" | "failed" | "earlier" | "missing"; line: string };
+  | { status: "open" }
+  | { status: "gone" | "failed" | "earlier" | "missing"; line: string };
 
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while
@@ -426,6 +462,7 @@ function notInPlace(
 
 /** A group's name, as its count of results is said. */
 export const GROUP_WORD = {
+  commands: ["command", "commands"],
   bots: ["bot", "bots"],
   tasks: ["task", "tasks"],
   messages: ["message", "messages"],
@@ -433,6 +470,7 @@ export const GROUP_WORD = {
   links: ["link", "links"],
   routines: ["routine", "routines"],
   settings: ["setting", "settings"],
+  themes: ["theme", "themes"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type GroupId = keyof typeof GROUP_WORD;

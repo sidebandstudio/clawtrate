@@ -17,9 +17,10 @@ import {
 /** Where the computer node's own key is kept: a credential key, so secure storage seals it. */
 export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
 import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
+import type { googleHost } from "./google.ts";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "@clawtrate/engine";
-import type { EngineClient, HostClient } from "@clawtrate/engine-client";
+import type { EngineClient, HostClient, StartRecovery } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -121,6 +122,8 @@ export type EngineRuntimeOptions = {
         importFrom?: ImportFrom;
       }
     | {
+        /** Only the utility process shipped with the app. */
+        bundledEngine?: true;
         /** The loopback port it listens on. */
         port: number;
         /** The owner's secret the host gave this start of it. */
@@ -136,10 +139,15 @@ export type EngineRuntimeOptions = {
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
 export type EngineHostRuntime = {
+  google?: ReturnType<typeof googleHost>;
   client: HostClient & Pick<EngineClient, "handlingEvent">;
   info: HostInfo;
   policy: BridgePolicy;
-  session(policy: BridgePolicy): BridgeSession;
+  /**
+   * `recovery`: the window's starts of bringing bots over whose answer never came, which the host
+   * keeps for its outermost record of the window; a runtime given none makes the window's own.
+   */
+  session(policy: BridgePolicy, recovery?: StartRecovery): BridgeSession;
   /**
    * A file a bot handed over in a task the client follows, for a save: its size as the engine gave
    * it and its bytes a piece at a time, read only from the engine `stamp` names (`handedForSave`).

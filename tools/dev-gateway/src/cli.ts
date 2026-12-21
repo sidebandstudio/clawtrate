@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,7 +90,6 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
-  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
   refuseWindows,
@@ -118,13 +117,7 @@ import {
   PINNED_DIR,
   setupOpenclaw,
 } from "./pinned.ts";
-import {
-  isOpenclawVersion,
-  OPENCLAW_VERSIONS,
-  shapeOf,
-  type OpenclawVersion,
-  type Shape,
-} from "./versions.ts";
+import { isOpenclawVersion, OPENCLAW_VERSIONS, shapeOf, type OpenclawVersion } from "./versions.ts";
 import {
   choosePorts,
   listInstances,
@@ -988,11 +981,6 @@ function recordedPlugins(inst: DevInstance): DevPlugin[] {
 const renewChoice = (value: unknown) =>
   value === undefined || (BOT_BROWSER_CHOICES.renewTimeoutMs as readonly unknown[]).includes(value);
 
-/** The form of the OpenClaw version an instance's gateway runs, as its start recorded it. */
-export function instanceForm(inst: { runDir: string }): Shape {
-  return shapeOf(recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION);
-}
-
 /** What this run of the instance was started with besides plugins, beside its run file. */
 const startOptionsFile = (inst: DevInstance) => join(inst.runDir, "start-options.json");
 
@@ -1581,8 +1569,6 @@ export async function start(
     noCodingAgent?: boolean;
     /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
     t3CodeSignIn?: boolean;
-    iosT3ProofCa?: string;
-    iosT3ProofOrigin?: string;
     /** The gateway's own browser without a plugin (`StartOptions.browser`). */
     browser?: boolean;
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
@@ -1615,32 +1601,6 @@ export async function start(
   }
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
-  }
-  let iosT3ProofAuthority: string | undefined;
-  if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
-    const origin = URL.parse(options.iosT3ProofOrigin ?? "");
-    const ownAddress = Object.values(networkInterfaces()).some((interfaces) =>
-      interfaces?.some(
-        (address) =>
-          !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
-      ),
-    );
-    // The iPhone check proves its stand-in this way.
-    if (
-      !mayTrustCheckName(inst.name) ||
-      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
-      !options.iosT3ProofCa ||
-      !origin ||
-      origin.protocol !== "https:" ||
-      origin.origin !== options.iosT3ProofOrigin ||
-      Number(origin.port) < 49152 ||
-      !ownAddress
-    ) {
-      throw new Error(
-        "The T3 Code proof needs a named iPhone instance, its CA and its local HTTPS fixture.",
-      );
-    }
-    iosT3ProofAuthority = origin.host;
   }
   if (options.t3CodeSignIn && inst.name === null)
     throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
@@ -1793,7 +1753,6 @@ export async function start(
               ...(startOptions.t3CodeSignIn
                 ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
                 : {}),
-              ...(iosT3ProofAuthority ? { SCRIPTED_T3_HTTPS_AUTHORITY: iosT3ProofAuthority } : {}),
             },
           },
         ),
@@ -1821,7 +1780,6 @@ export async function start(
         runner.spawnGated(
           ["gateway", "run", "--port", String(ports.gatewayPort), "--bind", "loopback"],
           { stdio: ["ignore", gatewayLog, gatewayLog] },
-          options.iosT3ProofCa,
         ),
       );
       closeSync(gatewayLog);
@@ -3877,36 +3835,6 @@ export async function lockOrder(
   return (await lockMode(inst)) === "stopped" ? withGatewayStopped(inst, change) : change();
 }
 
-/**
- * Stop a named instance's running gateway and start it again on the same state and port: a real
- * restart, which closes every connection. With `account`, that scripted account is saved by the
- * gateway's own command line while the gateway is stopped, as an owner saves a named account
- * outside Clawtrate (OpenClaw 2026.11.10 refuses `--profile-id` beside a running gateway).
- * Clawtrate the application never does this; the tool does, so that checks can.
- */
-export async function restartGateway(inst: DevInstance, account?: string): Promise<void> {
-  if (inst.name === null) throw new Error("restart acts only on a named development instance");
-  const saving = account === undefined ? null : SCRIPTED_ACCOUNTS.find((a) => a.id === account);
-  if (saving === undefined) throw new Error(`not a scripted account: ${JSON.stringify(account)}`);
-  const refusal = inst.runner.refusal();
-  if (refusal) throw new Error(refusal);
-  if (saving) {
-    const store = "bot" in saving.store ? saving.store.bot : "main";
-    const problems = accountStoreProblems(inst.stateDir, readConfigForLock(inst), store);
-    if (problems.length > 0)
-      throw new Error(`refusing to save ${saving.id}: ${problems.join("; ")}`);
-  }
-  if (!(await gatewayHealthy(inst))) throw new Error(`${label(inst)} is not running`);
-  await withGatewayStopped(inst, async () => {
-    if (!saving) return;
-    const { args, stdin } = saveAccountCommand(saving);
-    const saved = inst.runner.runSync(args, { input: stdin });
-    if (saved.status !== 0) {
-      throw new Error(`could not save account ${saving.id}:\n${saved.stdout}${saved.stderr}`);
-    }
-  });
-}
-
 const USAGE =
   "usage: pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-browser] [--with-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
@@ -3946,8 +3874,6 @@ export async function main(
       "with-skill-review": { type: "boolean", default: false },
       "no-coding-agent": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
-      "ios-t3-proof-ca": { type: "string" },
-      "ios-t3-proof-origin": { type: "string" },
       "with-npm": { type: "boolean", default: false },
       desktop: { type: "string" },
       agent: { type: "string" },
@@ -3971,8 +3897,6 @@ export async function main(
       "with-skill-review",
       "no-coding-agent",
       "with-t3-code-sign-in",
-      "ios-t3-proof-ca",
-      "ios-t3-proof-origin",
       "with-browser",
       "with-npm",
       "renew-timeout-ms",
@@ -4035,10 +3959,6 @@ export async function main(
         skillReview: values["with-skill-review"],
         noCodingAgent: values["no-coding-agent"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
-        ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
-        ...(values["ios-t3-proof-origin"]
-          ? { iosT3ProofOrigin: values["ios-t3-proof-origin"] }
-          : {}),
         withNpm: values["with-npm"],
         ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),

@@ -4,7 +4,7 @@
 // the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
 // lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
-import type { KnownAgent } from "../wire/frames.ts";
+import { SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
 type InstallSystem = "posix" | "windows";
@@ -18,9 +18,26 @@ type InstallSystem = "posix" | "windows";
  * is built for: the OpenCode that its general instructions install now is a later major under the
  * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
  * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
+ *
+ * Kiro's are the person's too: its maker's own install script for each system, as Kiro's
+ * installation page gives them (kiro.dev/docs/getting-started/installation, the CLI tab). The
+ * engine never fetches or runs them.
+ *
+ * GitHub Copilot's is the person's, one line on every system, from its maker's npm package
+ * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), pinned to the major version its
+ * adapter is built for, as OpenCode's is. It needs npm where the bot runs.
  */
 /** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
+
+/** Kiro's lines: copied by the person, never run here. */
+export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
+  posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+  windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+};
+
+/** GitHub Copilot's line, the same on every system: copied by the person, never run here. */
+export const COPILOT_LINE = "npm install -g @github/copilot@1";
 
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
@@ -44,14 +61,27 @@ const INSTALLERS: Readonly<
     by: "person",
     lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
   },
+  kiro: { by: "person", lines: KIRO_LINES },
+  copilot: { by: "person", lines: { posix: COPILOT_LINE, windows: COPILOT_LINE } },
 };
 
-/** Each known kind's own sign-in, as a person runs it on the engine's computer. */
-const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
-  claude: "claude auth login",
-  codex: "codex login",
-  opencode: "opencode auth login",
+/**
+ * Who starts each known kind's sign-in: the engine, as a plain child with no terminal, or the
+ * person, in a terminal of their own. OpenCode's sign-in asks its questions in the terminal it
+ * runs in, which a program the engine starts never has, so the person runs it and then asks the
+ * engine to look again. Kiro's opens a browser, or shows a code in its terminal where it can't,
+ * so it is the person's too, as is GitHub Copilot's, which does the same.
+ */
+const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
+  claude: "engine",
+  codex: "engine",
+  opencode: "person",
+  kiro: "person",
+  copilot: "person",
 };
+
+/** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */
+export const signedInBy = (agent: KnownAgent): "engine" | "person" => SIGNED_IN_BY[agent];
 
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
   platform === "darwin" || platform === "linux"

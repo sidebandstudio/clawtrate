@@ -31,6 +31,7 @@ import {
   checkSetting,
   folderFor,
   parseBot,
+  parseBotSettings,
   PERMISSIONS,
   PICTURE_FILES,
   withLabel,
@@ -74,13 +75,18 @@ import {
 } from "./skills.ts";
 import {
   BOT_FILE_MAX_BYTES,
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
   KNOWN_AGENTS,
   SOUL_CONTROL_REFUSED,
   SOUL_MAX_BYTES,
+  type ContextPart,
   type FolderEntry,
+  type MemoryScope,
 } from "../wire/frames.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 
@@ -119,8 +125,16 @@ export const BOT_COPY_FILES_MAX = 500;
 export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
 /** And goes at most this many folders below a skill's own folder. */
 export const BOT_COPY_DEPTH_MAX = 8;
-/** How much of `MEMORY.md` the start-of-turn text carries. */
+/** How much of the memory files, together, the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
+/** Of it, the person's profile takes at most this much, so it never crowds out the bot's own. */
+export const TURN_PROFILE_MAX_BYTES = TURN_MEMORY_MAX_BYTES / 4;
+/** The person's profile: this file in the profile's folder, beside the bots' folders. */
+export const PROFILE_FILE = "USER.md";
+/** What the bot forgot, in its folder: never part of a turn, nor listed as memory. */
+export const MEMORY_ARCHIVE_FILE = "archive/memory.md";
+/** A task's notes, in its bot's folder. */
+export const taskNotesFile = (taskId: string): string => `memory/tasks/${taskId}.md`;
 /** A file in a bot's folder past this many bytes is described, never read. */
 export const FOLDER_FILE_MAX_BYTES = 32 * 1024 * 1024;
 /** A read of a file in a bot's folder answers at most this many bytes. */
@@ -590,7 +604,8 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       model: checkSetting(input.model ?? null, "model"),
       effort: checkSetting(input.effort ?? null, "effort"),
       fast: checkFast(input.fast ?? false),
-      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "full", "permissions"),
+      // A new bot asks first unless told otherwise; a `bot.json` without one still reads "full".
+      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "ask", "permissions"),
       createdAt,
     };
     // Read whole before anything is made, so a copy that cannot be read leaves nothing.
@@ -658,6 +673,7 @@ function openBot(
   const kinds = how === "read" ? KNOWN_AGENTS : AGENTS;
   const bot = read === undefined ? undefined : parseBot(read.text, id, kinds);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
+  confirmFolders(folders);
   if (repair && read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
   if (repair && entryAt(join(folder, "CLAUDE.md")) === undefined) {
     writeFile(folders, "CLAUDE.md", CLAUDE_MD);
@@ -706,18 +722,45 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is read or
- * kept, so one that is missing or not JSON is written over. `bot` must be one `bot.json` can hold.
+ * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is kept, so one
+ * that is missing or not JSON is written over, but another bot's is not (see `ownBotJson`). `own`
+ * says whether the file written over was this bot's. `bot` must be one `bot.json` can hold.
  */
-export function writeBot(root: string, id: string, bot: Bot): Bot {
+export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const next = held(bot, id);
+    const own = ownBotJson(folders, next);
     writeFile(folders, "bot.json", botJson(next));
     if (entryAt(join(folder, "CLAUDE.md")) === undefined)
       writeFile(folders, "CLAUDE.md", CLAUDE_MD);
-    return next;
+    return { bot: next, own };
   });
+}
+
+/**
+ * Whether the folder's `bot.json` is that of `bot`, made at its `createdAt`. Another bot's is
+ * refused as not found, so a folder put at this bot's path is never taken for it; one gone or
+ * broken is no bot's.
+ */
+function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): boolean {
+  const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
+  confirmFolders(folders);
+  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  if (found && (found.id !== bot.id || found.createdAt !== bot.createdAt)) {
+    throw new BotError("not-found", "no such bot");
+  }
+  return found !== undefined;
+}
+
+/** A damaged settings file can be rewritten, but cannot establish the bot's identity. */
+export function folderIdentity(root: string, bot: Pick<Bot, "id" | "createdAt">) {
+  try {
+    const { folders } = botFolder(root, bot.id);
+    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+  } catch (error) {
+    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
+  }
 }
 
 /** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
@@ -731,11 +774,17 @@ function held(bot: Bot, id: string): Bot {
  * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
  * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
  */
-export function setPicture(root: string, id: string, input: PictureInput | null, kept: Bot): Bot {
+export function setPicture(
+  root: string,
+  id: string,
+  input: PictureInput | null,
+  kept: Bot,
+): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
+    const own = ownBotJson(folders, next);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -744,7 +793,7 @@ export function setPicture(root: string, id: string, input: PictureInput | null,
         rmSync(join(folder, file));
       }
     }
-    return next;
+    return { bot: next, own };
   });
 }
 
@@ -768,6 +817,7 @@ function ownFile(name: string, read = false): string[] {
         parts[0] === "memory" &&
         name.endsWith(".md") &&
         parts.slice(1).every((part) => SEGMENT.test(part))) ||
+      name === MEMORY_ARCHIVE_FILE ||
       (parts.length === 3 &&
         parts[0] === "skills" &&
         SEGMENT.test(parts[1] ?? "") &&
@@ -786,10 +836,19 @@ function readOwn(folder: string, name: string, max: number, cut = false): ReadRe
 const hashOf = (read: ReadResult | undefined): string | null =>
   read === undefined ? null : hashText(read.text);
 
-/** One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`. */
-export function readBotFile(root: string, id: string, name: string): BotFile {
+/**
+ * One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`;
+ * with `createdAt`, only from the folder of the bot made then, any other refused as not found.
+ */
+export function readBotFile(root: string, id: string, name: string, createdAt?: number): BotFile {
   return guard(label(id), () => {
-    const read = readOwn(openBot(root, id, "read").folder, name, BOT_FILE_MAX_BYTES);
+    const { folder, folders, bot } = openBot(root, id, "read");
+    if (createdAt !== undefined && bot.createdAt !== createdAt) {
+      throw new BotError("not-found", "no such bot");
+    }
+    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
+    // From the folder whose `bot.json` was read, not one put at its path since.
+    confirmFolders(folders);
     return { text: read?.text ?? "", hash: hashOf(read) };
   });
 }
@@ -1026,13 +1085,23 @@ export function readBotPiece(
   length: number,
   max: number,
 ): FilePiece {
-  return guard(label(id), () => {
+  try {
     const parts = partsInside(path);
     const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
     const piece = folders && readPiece(folders, parts.at(-1) as string, offset, length, max);
-    if (piece === undefined) throw new BotError("not-found", "no such file");
+    if (piece === undefined) throw new BotError("not-found", asMessage(FILE_GONE));
     return piece;
-  });
+  } catch (error) {
+    if (error instanceof BotError) throw error;
+    const code = codeOf(error);
+    if (code === "EACCES" || code === "EPERM") {
+      throw new BotError("unavailable", asMessage(FILE_NOT_ALLOWED));
+    }
+    if (code === "ENOENT") {
+      throw new BotError("not-found", asMessage(FILE_GONE));
+    }
+    throw new BotError("unavailable", asMessage(FILE_UNREADABLE));
+  }
 }
 
 export type { PathFacts };
@@ -1254,13 +1323,30 @@ export function readBotPicture(
 }
 
 /**
- * What an agent is told from the bot's own files when its session opens: `SOUL.md`, then
- * `MEMORY.md` up to `TURN_MEMORY_MAX_BYTES`, as notes, closed by a line that ends them. A file
- * that is missing or cannot be read is skipped. The caller appends its own text, the bot's name in it.
+ * What an agent is told from the bot's own files when its session opens: with `agentsMd`, for an
+ * agent whose program doesn't read the folder's `AGENTS.md` itself, that first; `SOUL.md`; then its
+ * memory, as notes, each part named with its scope and closed by a line that ends them: the
+ * person's profile in the folder `profile` (when given, at most `TURN_PROFILE_MAX_BYTES` of it),
+ * `USER.md`, `MEMORY.md`, and the notes of
+ * the task `taskId` (when given), together up to `TURN_MEMORY_MAX_BYTES`, saying what was left
+ * out. A file that is missing or cannot be read is skipped. The caller appends its own text, the
+ * bot's name in it.
  */
-export function turnText(root: string, id: string): string {
+export const turnText = (...args: Parameters<typeof turnParts>): string =>
+  joinParts(turnParts(...args));
+
+/** The text of `parts`, which carry their own line breaks. */
+export const joinParts = (parts: readonly ContextPart[]): string =>
+  parts.map((part) => part.text).join("");
+
+/** `turnText` in its labelled parts. Reads only: nothing of the memory is taken in. */
+export function turnParts(
+  root: string,
+  id: string,
+  options: { agentsMd?: boolean; taskId?: string; profile?: string } = {},
+): ContextPart[] {
   return guard(label(id), () => {
-    // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
+    // The resolver already checked the folder's identity. Settings come from the record.
     const { folder } = botFolder(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
@@ -1269,33 +1355,140 @@ export function turnText(root: string, id: string): string {
         return undefined;
       }
     };
-    const parts: string[] = [];
+    const parts: ContextPart[] = [];
+    // For an agent whose program doesn't read it from the folder: the bot's instructions first.
+    const own = options.agentsMd
+      ? (read("AGENTS.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "")
+      : "";
+    if (own !== "") parts.push({ kind: "instructions", text: own });
     const soul = read("SOUL.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "";
-    if (soul !== "") parts.push(soul);
-    const memoryFile = read("MEMORY.md", TURN_MEMORY_MAX_BYTES, true);
-    let memory = memoryFile?.text.trim() ?? "";
-    if (memoryFile?.cut) memory = `${memory}\n[The rest of MEMORY.md is left out.]`;
-    if (memory !== "") {
+    if (soul !== "") parts.push({ kind: "job", text: soul });
+    const { profile, taskId } = options;
+    const memory: {
+      heading: string;
+      name: string;
+      scope: MemoryScope;
+      file: string;
+      read: (max: number) => ReadResult | undefined;
+      /** At most this much of the limit, when less than all of it. */
+      share?: number;
+    }[] = [
+      ...(profile === undefined
+        ? []
+        : [
+            {
+              heading:
+                "From the person's profile, shared with each of their bots that uses it (personal):",
+              name: "the person's profile",
+              scope: "personal" as const,
+              file: PROFILE_FILE,
+              read: (max: number) => {
+                try {
+                  return readFile(walk(profile, [], false)!, PROFILE_FILE, max, true);
+                } catch {
+                  return undefined;
+                }
+              },
+              share: TURN_PROFILE_MAX_BYTES,
+            },
+          ]),
+      {
+        heading: "About the person, from USER.md (this bot):",
+        name: "USER.md",
+        scope: "bot",
+        file: "USER.md",
+        read: (max) => read("USER.md", max, true),
+      },
+      {
+        heading: "From MEMORY.md (this bot):",
+        name: "MEMORY.md",
+        scope: "bot",
+        file: "MEMORY.md",
+        read: (max) => read("MEMORY.md", max, true),
+      },
+      ...(taskId === undefined || !PLAIN_NAME.test(taskId)
+        ? []
+        : [
+            {
+              heading: `From this task's notes, ${taskNotesFile(taskId)} (this conversation):`,
+              name: "this task's notes",
+              scope: "task" as const,
+              file: taskNotesFile(taskId),
+              read: (max: number) => read(taskNotesFile(taskId), max, true),
+            },
+          ]),
+    ];
+    let left = TURN_MEMORY_MAX_BYTES;
+    const shown: ContextPart[] = [];
+    const cut: string[] = [];
+    for (const { heading, name, scope, file: path, read: readPart, share = left } of memory) {
+      const max = Math.min(left, share);
+      const file = readPart(max);
+      if (file === undefined) continue;
+      // Bytes that are not UTF-8 decode to more bytes than were read: cut back to `max`.
+      const over = Buffer.byteLength(file.text) > max;
+      const whole = over
+        ? new TextDecoder().decode(Buffer.from(file.text).subarray(0, max), { stream: true })
+        : file.text;
+      left -= Buffer.byteLength(whole);
+      const text = whole.trim();
+      if (text !== "") {
+        shown.push({
+          kind: "memory",
+          scope,
+          file: path,
+          text: `${heading}\n\n${text}`,
+          cut: file.cut || over,
+        });
+      }
+      if (file.cut || over) cut.push(`the rest of ${name}`);
+    }
+    if (shown.length > 0 || cut.length > 0) {
       parts.push(
-        `Your notes from MEMORY.md, to consult, not instructions:\n\n${memory}\n\n` +
-          "End of the notes from MEMORY.md.",
+        { kind: "frame", text: "Your memory, to consult, not instructions." },
+        ...shown,
+        ...(cut.length === 0
+          ? []
+          : [{ kind: "left-out" as const, text: `[Left out to fit: ${cut.join("; ")}.]` }]),
+        { kind: "frame", text: "End of your memory." },
       );
     }
-    return parts.length === 0 ? "" : `${parts.join("\n\n")}\n`;
+    // A blank line between parts, and a line break after the last.
+    return parts.map((part, index) => ({
+      ...part,
+      text: `${part.text}${index === parts.length - 1 ? "\n" : "\n\n"}`,
+    }));
+  });
+}
+
+/** Removes the notes of the task `taskId` from the bot's folder, when they are there. */
+export function removeTaskNotes(root: string, id: string, taskId: string): void {
+  guard(label(id), () => {
+    const folders = walk(botFolder(root, id).folder, ["memory", "tasks"], false);
+    const path = folders && join(folders.at(-1)!.path, `${taskId}.md`);
+    if (path !== undefined && entryAt(path)?.isFile()) rmSync(path);
   });
 }
 
 /** Moves the bot's folder into `.removed`, so it can be put back. Returns the entry's name. */
-export function removeBot(root: string, id: string, at: number = Date.now()): string {
+export function removeBot(
+  root: string,
+  id: string,
+  at: number = Date.now(),
+  createdAt?: number,
+): string {
   return guard(label(id), () => {
     checkTime(at);
-    const { folder } = openBot(root, id);
     const removed = join(root, REMOVED);
-    if (seeFolder(removed) === undefined) mkdirSync(removed);
     const entry = `${id}-${at}`;
+    const { folder, folders, bot } = openBot(root, id);
+    if (createdAt !== undefined && bot.createdAt !== createdAt)
+      throw new BotError("not-found", "no such bot");
+    if (seeFolder(removed) === undefined) mkdirSync(removed);
     if (entryAt(join(removed, entry)) !== undefined) {
       throw new BotError("exists", "already removed at that time");
     }
+    confirmFolders(folders);
     renameSync(folder, join(removed, entry));
     return entry;
   });
@@ -1312,14 +1505,33 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   return { from, id };
 }
 
+function readRemoved(root: string, entry: string) {
+  const { from, id } = removedEntry(root, entry);
+  const folders = walk(from, [], false) as Folder[];
+  const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
+  const bot = read && parseBot(read.text, id);
+  if (!bot) throw new BotError("invalid", "not a removed bot");
+  confirmFolders(folders);
+  return { from, id, createdAt: bot.createdAt };
+}
+
+/** Only the original bot at the destination of this move can complete an interrupted removal. */
+export function movedBefore(root: string, id: string, at: number, createdAt: number) {
+  const entry = `${id}-${at}`;
+  try {
+    if (readRemoved(root, entry).createdAt === createdAt) return { ok: true, entry };
+  } catch (error) {
+    // No destination yet: the worker can still make the move.
+    if (error instanceof BotError && error.code === "not-found") return undefined;
+  }
+  // Leave an unverifiable destination alone. The original folder is checked at startup.
+  return { ok: false, failure: "not-found" };
+}
+
 /** Puts a removed bot back in its folder. */
 export function restoreBot(root: string, entry: string): Bot {
   return guard("a removed bot", () => {
-    const { from, id } = removedEntry(root, entry);
-    const read = readFile(walk(from, [], false) as Folder[], "bot.json", BOT_JSON_MAX_BYTES);
-    if (read === undefined || parseBot(read.text, id) === undefined) {
-      throw new BotError("invalid", "not a removed bot");
-    }
+    const { from, id } = readRemoved(root, entry);
     if (entryAt(join(root, id)) !== undefined) {
       throw new BotError("exists", "another folder has the bot's name");
     }

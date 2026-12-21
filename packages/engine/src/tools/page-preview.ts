@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { refuse, type ToolResult } from "./tool.ts";
+import { refuse, ToolRefusal, type ToolResult } from "./tool.ts";
 
 interface PageInput {
   frame: string;
@@ -17,7 +17,7 @@ interface PageInput {
 
 // Only fixed system locations. Never run a path from a message, the working
 // directory or the bot's PATH. The browser keeps its platform sandbox.
-function browserPath() {
+export function browserPath() {
   const paths =
     process.platform === "darwin"
       ? [
@@ -45,6 +45,11 @@ export async function previewInChrome(
   input: PageInput,
   signal: AbortSignal,
 ): Promise<ToolResult> {
+  // On Linux, Chrome will not start as root with its sandbox on, and the sandbox stays on.
+  if (process.platform === "linux" && process.getuid?.() === 0)
+    return refuse(
+      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.",
+    );
   const path = browserPath();
   if (!path)
     return refuse(
@@ -53,19 +58,45 @@ export async function previewInChrome(
   if (signal.aborted) return refuse("Cancelled.");
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   active++;
-  try {
+  // One time limit for the whole preview, a second browser included: a start, then the page.
+  const deadline = Date.now() + 44000;
+  const attempt = async () => {
     const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
     try {
-      return await capture(path, folder, preview, input, signal);
+      return await capture(path, folder, preview, input, signal, deadline);
     } finally {
       await rm(folder, { force: true, recursive: true, maxRetries: 3 });
     }
-  } catch {
+  };
+  try {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!(error instanceof Crashed) || signal.aborted) throw error;
+    }
+    // A browser can crash on a machine that has just started or is loaded, through no fault of
+    // the page. One fresh browser, never more. A page's own errors come back as its report.
+    try {
+      return await attempt();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return refuse(
+        error instanceof Crashed
+          ? "The temporary browser crashed twice while capturing the page. Nothing was published."
+          : "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
+      );
+    }
+  } catch (error) {
+    if (error instanceof ToolRefusal) throw error;
     return refuse("Could not capture the page in a temporary browser. Nothing was published.");
   } finally {
     active--;
   }
 }
+
+// The browser's process ended, its tab crashed or it lost the page, without the preview
+// stopping it. A time limit, a cancel or an oversized answer is not a crash.
+class Crashed extends Error {}
 
 // A private Chromium DevTools pipe, with no listening port and a disposable
 // profile. One command at a time. The browser never sees a real task or token.
@@ -75,6 +106,7 @@ async function capture(
   preview: string,
   input: PageInput,
   signal: AbortSignal,
+  deadline: number,
 ) {
   const child = spawn(
     path,
@@ -87,6 +119,9 @@ async function capture(
       "--disable-sync",
       "--disable-component-update",
       "--host-resolver-rules=MAP * ~NOTFOUND",
+      // A container's /dev/shm is often 64 MB, too small for a large capture. Chrome then keeps
+      // its shared memory in TMPDIR, the disposable folder, and the page gains no access.
+      ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
       "--remote-debugging-pipe",
       "--user-data-dir=" + folder,
       "about:blank",
@@ -109,27 +144,54 @@ async function capture(
   const write = child.stdio[3]!;
   const read = child.stdio[4]!;
   if (!("write" in write) || !("setEncoding" in read)) throw Error();
+  interface Message {
+    method?: string;
+    params?: { targetId?: string; sessionId?: string };
+  }
   interface Reply {
     targetId: string;
     sessionId: string;
-    result: { objectId: string; value: { height: number; errors: string[] } };
+    result: { objectId: string; value?: { height: number; errors: string[] } };
+    exceptionDetails?: object;
     data: string;
+    frameTree: { frame: { url: string } };
   }
   const pipe = write;
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
   let stopped = false;
-  const stop = () => {
+  // The first reason the capture ended is the one it reports.
+  let ended: Error | undefined;
+  const stop = (reason: Error = Error("Preview ended.")) => {
+    ended ??= reason;
     stopped = true;
     if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
-    pending?.reject(Error("Preview ended."));
+    pending?.reject(ended);
   };
-  const timer = setTimeout(stop, 14000);
-  signal.addEventListener("abort", stop, { once: true });
-  child.on("error", stop);
-  child.on("exit", stop);
-  read.on("error", stop);
-  write.on("error", stop);
+  const crashed = () => stop(new Crashed());
+  const later = (ms: number) => setTimeout(stop, Math.min(ms, deadline - Date.now()));
+  // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
+  // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
+  let timer = later(30000);
+  const cancel = () => stop();
+  signal.addEventListener("abort", cancel, { once: true });
+  child.on("error", crashed);
+  child.on("exit", crashed);
+  read.on("error", crashed);
+  write.on("error", crashed);
+  let targetId: string | undefined;
+  let sessionId: string | undefined;
+  // A crashed tab answers nothing more, so the command waiting on it would wait out the limit.
+  // Chrome says the page is gone in several ways, and a build need not send each of them.
+  const gone = ({ method, params }: Message) =>
+    method === "Inspector.targetCrashed" ||
+    method === "Inspector.detached" ||
+    (targetId !== undefined &&
+      (method === "Target.targetCrashed" || method === "Target.targetDestroyed") &&
+      params?.targetId === targetId) ||
+    (sessionId !== undefined &&
+      method === "Target.detachedFromTarget" &&
+      params?.sessionId === sessionId);
   let buffer = "";
   read.setEncoding("utf8");
   read.on("data", (chunk: string) => {
@@ -139,8 +201,12 @@ async function capture(
     while ((at = buffer.indexOf("\0")) !== -1) {
       try {
         const message = JSON.parse(buffer.slice(0, at));
-        if (message.id === seq && pending) {
-          if (message.error || !message.result) pending.reject(Error("Preview failed."));
+        if (gone(message)) crashed();
+        else if (message.id === seq && pending) {
+          // An error answer is the browser losing its page ("Cannot find context with specified
+          // id"). A page's own errors arrive inside the report, never as one.
+          if (message.error) pending.reject(new Crashed());
+          else if (!message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
       } catch {
@@ -149,19 +215,28 @@ async function capture(
       buffer = buffer.slice(at + 1);
     }
   });
-  let sessionId: string | undefined;
   function call(method: string, params: object) {
-    if (stopped || signal.aborted) throw Error();
+    if (stopped || signal.aborted) throw ended ?? Error();
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
   }
   try {
+    // Chrome's own word on the tab: a crash or its end, as the browser sees it.
+    await call("Target.setDiscoverTargets", { discover: true });
     // No scrollbar on the top document, so a tall page is measured and captured at one width.
-    const { targetId } = await call("Target.createTarget", {
+    ({ targetId } = await call("Target.createTarget", {
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
-    });
+    }));
+    clearTimeout(timer);
+    timer = later(14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+    // The tab answers before its blank page commits. Run in the empty document it starts with,
+    // and the commit destroys the preview's context mid-run, which reads as a crash.
+    while (!(await call("Page.getFrameTree", {})).frameTree.frame.url.startsWith("data:"))
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    // And the tab's own word, which Chrome sends once its domain is on.
+    await call("Inspector.enable", {});
     const { width } = input;
     await call("Emulation.setDeviceMetricsOverride", {
       width,
@@ -173,15 +248,17 @@ async function capture(
       features: [{ name: "prefers-color-scheme", value: input.dark ? "dark" : "light" }],
     });
     const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
-    const { value } = (
-      await call("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: preview,
-        arguments: [{ value: input }],
-        returnByValue: true,
-        awaitPromise: true,
-      })
-    ).result;
+    const report = await call("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: preview,
+      arguments: [{ value: input }],
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    // The fixed function catches every error of the page, which runs in its own frame. If it
+    // fails itself, the browser lost its document, and its empty answer is no report.
+    const { value } = report.result;
+    if (report.exceptionDetails || typeof value?.height !== "number") throw new Crashed();
     const offset = Math.min(input.offset ?? 0, Math.max(0, value.height - 1));
     const height = Math.min(value.height - offset, 1800);
     const text = JSON.stringify({ ...value, offset, capturedHeight: height });
@@ -202,7 +279,7 @@ async function capture(
     return { text, png: data };
   } finally {
     clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
+    signal.removeEventListener("abort", cancel);
     stop();
     await closed;
   }

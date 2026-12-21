@@ -1,6 +1,7 @@
 // The Routines view on the engine (docs/design/automation.md) against approved baselines, in
-// light and dark at 1440, 1100 and 800 px and at phone width: the list, one bot's routines, a
-// routine's page with its runs, a run with its conversation and one without, and the calendar.
+// light and dark at 1440, 1100 and 800 px and at phone width: the schedule, one bot's routines, a
+// routine's page with its runs, a run with its conversation and one without, the calendar, every
+// routine's runs, and a template opened in the editor.
 // The fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
@@ -59,10 +60,26 @@ const SCENES: Scene[] = [
     query: ON,
     ready: async (page, phone) => {
       await routines(page, phone);
-      await view(page)
-        .getByRole("radio", { name: phone ? "Day" : "Week" })
-        .click();
+      await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
       await expect(page.getByTestId("calendar")).toBeVisible();
+    },
+  },
+  {
+    name: "history",
+    query: ON,
+    ready: async (page, phone) => {
+      await routines(page, phone);
+      await view(page).getByRole("button", { name: "History", exact: true }).click();
+      await expect(view(page).getByTestId("history-row").first()).toBeVisible();
+    },
+  },
+  {
+    name: "template",
+    query: "scene=main&routines=on&access=admin&others=show",
+    ready: async (page, phone) => {
+      await routines(page, phone);
+      await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
+      await expect(page.getByTestId("routine-editor")).toBeVisible();
     },
   },
 ];
@@ -91,14 +108,15 @@ test.describe("routine rows", () => {
       "dark",
     ),
   );
-  test("a row ends in a chevron, and a schedule with no plain form reads Custom schedule", async ({
+  test("a row ends in its switch and its menu, and a schedule with no plain form reads Custom schedule", async ({
     page,
   }) => {
-    await openFixture(page, ON, "dark");
+    await openFixture(page, `${ON}&access=admin`, "dark");
     await onEngine(page);
     await routines(page, false);
     const rows = view(page).getByTestId("routine-row");
-    await expect(rows.first().locator(".r-row-chevron")).toHaveCount(1);
+    await expect(rows.first().getByRole("switch")).toHaveCount(1);
+    await expect(rows.first().getByRole("button", { name: /^More for / })).toHaveCount(1);
     // No expression on the first level: it is on the routine's page.
     await expect(view(page).locator(".r-rows .r-mono")).toHaveCount(0);
     await expect(rows.filter({ hasText: "Certificate renewal" })).toContainText("Custom schedule");

@@ -35,13 +35,17 @@ async function fill(page: Page) {
   await editor(page)
     .getByLabel("Instruction")
     .fill("Collect the articles I saved this week and list the three worth reading first.");
-  await editor(page).getByRole("radio", { name: "Some days of the week" }).click();
-  await editor(page).getByRole("button", { name: "Fri" }).click();
+  await editor(page).getByLabel("Repeats").selectOption({ label: "Weekly" });
+  await editor(page).getByRole("button", { name: "Friday" }).click();
 }
 
 async function routinePage(page: Page, phone: boolean, name = "Morning digest") {
   await routines(page, phone);
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   await expect(view(page).getByTestId("run-row").first()).toBeVisible();
 }
@@ -56,30 +60,80 @@ async function editDigest(page: Page, phone: boolean) {
 }
 
 const save = (page: Page) =>
-  editor(page).getByRole("button", { name: "Save", exact: true }).click();
+  editor(page)
+    .getByRole("button", { name: /^(Save changes|Create routine)$/ })
+    .click();
 
 const SCENES: Scene[] = [
+  {
+    name: "admin-empty",
+    query: "scene=main&routines=empty&access=admin",
+    ready: async (page, phone) => {
+      if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await expect(view(page).getByTestId("routine-templates")).toBeVisible();
+    },
+  },
   { name: "admin-list", ready: routines },
   { name: "admin-page", ready: (page, phone) => routinePage(page, phone) },
   { name: "editor-new", ready: newRoutine },
+  {
+    name: "editor-once",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
+      await editor(page).getByTestId("preview").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "once-page",
+    ready: async (page, phone) => {
+      await routines(page, phone);
+      await row(page, "Send the draft to Sam").locator(".r-row-main").click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      await expect(view(page).getByTestId("no-runs")).toBeVisible();
+    },
+  },
+  {
+    name: "editor-cron-error",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await fill(page);
+      await editor(page).getByText("More", { exact: true }).click();
+      await editor(page).getByLabel("Cron expression").fill("not a cron");
+      await save(page);
+      await expect(editor(page).getByLabel("Cron expression")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      await editor(page).locator("#e-cron-error").scrollIntoViewIfNeeded();
+    },
+  },
   {
     name: "editor-filled",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await expect(editor(page).getByTestId("preview")).toContainText("Fridays");
+      await expect(editor(page).getByTestId("preview")).toHaveText(
+        "Next run · Fri Nov 20 at 8:00 AM",
+      );
     },
   },
   {
-    // A cron expression typed under More on Once: its zone is shown, and named in the preview.
+    // A cron expression typed under More on Once: its zone is shown, and its next run below.
     name: "editor-typed",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
       await editor(page).getByText("More", { exact: true }).click();
       await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
-      await expect(editor(page).getByTestId("preview")).toContainText("New York time");
+      await expect(editor(page).getByTestId("preview")).toHaveText(
+        "Next run · Tue Dec 15 at 8:00 AM",
+      );
       await editor(page).getByLabel("Time zone").scrollIntoViewIfNeeded();
     },
   },
@@ -88,7 +142,9 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page).getByRole("radio", { name: "Every few hours or minutes" }).click();
+      await editor(page)
+        .getByLabel("Repeats")
+        .selectOption({ label: "Every few hours or minutes" });
       await editor(page).getByLabel("Every").fill("2");
       await save(page);
       await expect(editor(page)).toContainText("Routines run at least 5 minutes apart.");
@@ -157,7 +213,11 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routines(page, phone);
       await row(page, "Morning digest").getByRole("switch").click();
-      await expect(row(page, "Morning digest")).toContainText("Paused ·");
+      await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
+        "Morning digest",
+      );
+      // Said in the view's notice, with Undo.
+      await expect(view(page).getByTestId("rail-notice")).toContainText("Paused “Morning digest”");
     },
   },
 ];

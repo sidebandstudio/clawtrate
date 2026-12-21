@@ -1,11 +1,21 @@
 // The phone's own lines on the engine say its machine where they said the gateway, in the desk's
 // words; on a gateway they stay as they were.
 
-import { initialState, type BotCreationState, type ClawtrateState } from "@clawtrate/core";
+import {
+  initialState,
+  type BotCreationState,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botFileView } from "../src/presentation/bot-files.ts";
 import { waitWords } from "../src/presentation/composer.ts";
-import { notConnected, phoneMachine } from "../src/presentation/gateway-state.ts";
+import {
+  connectingMachine,
+  notConnected,
+  phoneMachine,
+} from "../src/presentation/gateway-state.ts";
+import { ENGINE_CONNECT_WORDS } from "../src/presentation/connect-words.ts";
 import { BOT_ACTION_WORDS } from "../src/presentation/bot-actions.ts";
 import { sentPictureLine } from "../src/presentation/sent-files.ts";
 import { newBotFoot, noAccountsOn } from "../src/presentation/new-bot.ts";
@@ -33,6 +43,34 @@ const error = (connection: object, machine?: string) =>
   );
 
 describe("the phone's lines on the engine", () => {
+  it("#3775: New bot says to sign in to the plans of the agents its machine has, by their services", () => {
+    const plan = (provider: string, status: GatewayAccount["status"]): GatewayAccount => ({
+      id: `${provider}:default`,
+      provider,
+      label: null,
+      kind: "subscription",
+      made: null,
+      type: null,
+      status,
+      expiresAt: null,
+      keptBy: null,
+      logoutSupported: false,
+    });
+    const on = (...accounts: GatewayAccount[]) =>
+      noAccountsOn("Garden Mac", { ...initialState.accounts, accounts });
+    expect([
+      on(plan("claude", "missing"), plan("codex", "missing")),
+      on(plan("claude", "missing"), plan("codex", "not-found")),
+      on(plan("codex", "missing"), plan("kiro", "unchecked"), plan("claude", "missing")),
+      on(plan("claude", "not-found"), plan("codex", "not-found")),
+    ]).toEqual([
+      "Sign in to Claude or ChatGPT on Garden Mac first, in Clawtrate on your computer.",
+      "Sign in to Claude on Garden Mac first, in Clawtrate on your computer.",
+      "Sign in to ChatGPT, Kiro or Claude on Garden Mac first, in Clawtrate on your computer.",
+      "Set up an agent on Garden Mac first, in Clawtrate on your computer.",
+    ]);
+  });
+
   it("name its machine where they named the gateway", () => {
     expect([
       waitWords("waiting", engine),
@@ -41,7 +79,7 @@ describe("the phone's lines on the engine", () => {
       notConnected(on),
       outboxWords(on).checking,
       outboxWords(on).unknown,
-      outboxWords("your machine").unconfirmed,
+      outboxWords("your computer").unconfirmed,
       outboxWords(on).checkingTask,
       listNote(0, { status: "loading", error: null }, on)?.body,
       listNote(0, { status: "ready", error: null }, on)?.body,
@@ -52,15 +90,15 @@ describe("the phone's lines on the engine", () => {
       safeUsageError(new Error(`wss://${tailnet}/ws refused`), null, (t) => t, on),
       botFileView(unreadable, { status: "idle" } as never, true, true).note,
       newBotFoot(uncertain, false, false, true, on).note,
-      noAccountsOn(on),
+      noAccountsOn(on, initialState.accounts),
     ]).toEqual([
       "Waiting for Garden Mac. Your words stay here.",
       "Waiting for Garden Mac. Your words stay here.",
-      "This chat is from another machine. Go back and open the task again to send there.",
+      "This chat is from another computer. Go back and open the task again to send there.",
       "Not connected to Garden Mac.",
       "No answer from Garden Mac yet. Checking whether it was sent…",
       "Not known whether Garden Mac received it",
-      "Your machine took it, but the chat doesn't show it",
+      "Your computer took it, but the chat doesn't show it",
       "No answer from Garden Mac yet. Checking whether the task was made…",
       "Loading the bots on Garden Mac.",
       "No bots on Garden Mac yet.",
@@ -71,7 +109,7 @@ describe("the phone's lines on the engine", () => {
       "Garden Mac refused",
       "This file didn't come through, so it can't be saved.",
       "Garden Mac didn't confirm whether it made your bot. Clawtrate checks before trying again.",
-      "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+      "Set up an agent on Garden Mac first, in Clawtrate on your computer.",
     ]);
   });
 
@@ -115,12 +153,33 @@ describe("the machine's name on the engine", () => {
       before(address),
       before(`${address}:4410`),
       phoneMachine({}),
-    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your machine"]);
+    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your computer"]);
   });
 
   it("after a hello, is the hello's; an engine that names nothing leaves the session's", () => {
     expect(phoneMachine({ computer: on }, { computer: "garden" })).toBe(on);
     expect(phoneMachine({ computer: "this computer" }, { computer: "garden" })).toBe("garden");
+  });
+
+  it("#3748: the connection screens say your computer, not the address, until a name is kept", () => {
+    const joined = (host: string) => ({ host, computer: machineOf(host) });
+    const name = connectingMachine({}, joined(`${address}:4410`));
+    expect([
+      name,
+      connectingMachine({}, joined("garden.example.com:8443")),
+      connectingMachine({}, joined(`${tailnet}:443`)),
+      connectingMachine({}, { host: `${address}:4410`, computer: on }),
+      connectingMachine({ computer: on }, joined(address)),
+    ]).toEqual(["your computer", "your computer", "garden", on, on]);
+    expect([
+      ENGINE_CONNECT_WORDS.cantReach(name),
+      ENGINE_CONNECT_WORDS.cantReachLine,
+      ENGINE_CONNECT_WORDS.check(name, false),
+    ]).toEqual([
+      "Can't reach your computer",
+      "Clawtrate keeps trying.",
+      "Check that your phone is on the same Wi-Fi as your computer.",
+    ]);
   });
 
   it("says Can't reach it in the strip before any welcome, from the runtime's engine", () => {

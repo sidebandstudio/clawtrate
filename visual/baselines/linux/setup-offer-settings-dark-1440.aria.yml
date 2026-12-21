@@ -1,22 +1,43 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats" [expanded]
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+          - list "Marlow's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -26,8 +47,10 @@
   - region "Transcript":
     - heading "Marlow" [level=1]
     - text: Today 4:56 PM
-    - paragraph: Can you tighten the intro of the newsletter draft?
-    - paragraph: Tightened the intro and cut about 80 words.
+    - group "You":
+      - paragraph: Can you tighten the intro of the newsletter draft?
+    - group "Marlow":
+      - paragraph: Tightened the intro and cut about 80 words.
     - status
   - region "Setting Marlow up":
     - paragraph: Marlow hasn't been asked to set itself up yet.
@@ -39,32 +62,35 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
     - button "Marlow. Rename": Marlow
   - button "Change Marlow's label, editing": editing
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Computer"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
-    - definition:
-      - button "Ask Marlow to set up"
-      - button "Not now"
-    - heading "Model" [level=3]
-    - button "Runs on, openai · Work. Open.": Runs on openai · Work
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
-    - 'button "Effort: Low"': Effort Low
-    - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
-    - button "Memory"
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, openai · Work. Open.": Runs on openai · Work
+      - 'button "Model: gpt-5.5"': gpt-5.5
+      - 'button "How hard it thinks: Low"': How hard it thinks Low
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
     - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
     - heading "Manage" [level=3]
     - button "Duplicate…"

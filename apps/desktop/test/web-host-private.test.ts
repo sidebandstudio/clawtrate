@@ -533,15 +533,17 @@ describe("web host listen choice", () => {
     "rotate-access-secret": false,
     "no-access-token": false,
     "dev-gateway": false,
-    "setup-look": false,
   };
+
+  it("listens on loopback with the token off, unless an address is named", () => {
+    const tokenOff = { ...flags, "no-access-token": true, "dev-gateway": true };
+    expect(listenChoice(tokenOff)).toEqual({ host: "127.0.0.1", publicOrigin: null });
+    expect(listenChoice({ ...tokenOff, host: "0.0.0.0" }).host).toBe("0.0.0.0");
+    expect(listenChoice({ ...tokenOff, host: "203.0.113.20" }).host).toBe("203.0.113.20");
+  });
 
   it("keeps the disposable mode: every interface, a token per start, no sign-in", async () => {
     expect(listenChoice(flags)).toEqual({ host: "0.0.0.0", publicOrigin: null });
-    expect(listenChoice({ ...flags, "no-access-token": true, "dev-gateway": true })).toEqual({
-      host: "0.0.0.0",
-      publicOrigin: null,
-    });
     const { base } = await start(tempDir("clawtrate-token-"), { token: "a-token" });
     const denied = await page(base);
     expect(denied.status).toBe(401);
@@ -582,7 +584,7 @@ describe("web host listen choice", () => {
 
   it("refuses private mode with the disposable flags, and its own flags without it", () => {
     const own = { ...flags, private: true };
-    for (const flag of ["no-access-token", "dev-gateway", "setup-look"] as const) {
+    for (const flag of ["no-access-token", "dev-gateway"] as const) {
       expect(() => listenChoice({ ...own, [flag]: true })).toThrow(
         `--private cannot be used with --${flag}`,
       );

@@ -14,6 +14,7 @@ export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
 export * from "./avatar.ts";
+export * from "./engine-repair.ts";
 export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
 export * from "./runs.ts";
@@ -34,6 +35,7 @@ export * from "./attachments.ts";
 export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
+export * from "./chat-document.ts";
 export * from "./handed-files.ts";
 export * from "./bot-names.ts";
 export * from "./diagnostics.ts";
@@ -99,7 +101,7 @@ export * from "./chat-link.ts";
 export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
 export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-export { jsonTextLength, worstCase, type Bound } from "./bounds.ts";
+export { jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
@@ -148,20 +150,23 @@ export type * from "./desktop-updates.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 
 export {
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
   MEMORY_NOTES_WRITABLE,
+  replacedItem,
   ROOT_MEMORY,
+  type MemoryChange,
   type MemoryDocument,
+  type MemoryEntry,
   type MemoryFile,
   type MemoryList,
+  type MemoryScope,
+  type MemorySource,
+  type ContextPart,
+  type TurnContext,
+  type MemoryItems,
+  type MemoryUnread,
 } from "./memory.ts";
-export {
-  addMemoryItem,
-  changeMemoryItem,
-  memoryItems,
-  memoryItemSource,
-  USER_TEMPLATES,
-  type MemoryItem,
-} from "./memory-items.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
@@ -170,3 +175,6 @@ export * from "./nothing-new.ts";
 export * from "./notifications.ts";
 export * from "./claude-code.ts";
 export * from "./drafts.ts";
+export * from "./state-patch.ts";
+export * from "./speech.ts";
+export * from "./call-speech.ts";

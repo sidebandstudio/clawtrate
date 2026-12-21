@@ -8,10 +8,14 @@ import type {
   AgentEvent,
   AgentLimits,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   ChangedFile,
+  MessageEvent,
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
+  RequestAction,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -24,12 +28,20 @@ import type {
 } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
-import { startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ruleRefusal } from "./rule-check.ts";
+import { type BotRules, refusalText } from "./rules.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
   /** One message, streamed piece by piece; the last piece ends its streaming. */
-  | { readonly type: "say"; readonly pieces: readonly string[]; readonly id?: string }
+  | {
+      readonly type: "say";
+      readonly pieces: readonly string[];
+      readonly id?: string;
+      readonly phase?: MessageEvent["phase"];
+      readonly responseId?: string;
+    }
   /** Shows a work item, or updates one shown earlier with the same id. */
   | {
       readonly type: "work";
@@ -48,6 +60,7 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      readonly action?: RequestAction;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -55,6 +68,8 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
+  /** Says the tools the session has, by the program's names (`ToolsEvent`). */
+  | { readonly type: "tools"; readonly tools: readonly string[] }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -64,6 +79,17 @@ export type ScriptStep =
    */
   | {
       readonly type: "tool";
+      readonly id: string;
+      readonly tool: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+    }
+  /**
+   * Uses one of the agent program's own tools, by Claude Code's name for it (`mcp__mail__send`,
+   * `Write`, `Bash`), with its input: refused by the bot's rules as Claude Code's hook refuses it,
+   * shown as a failed call that names what was blocked and by which rule, or else shown as done.
+   */
+  | {
+      readonly type: "use";
       readonly id: string;
       readonly tool: string;
       readonly input?: Readonly<Record<string, unknown>>;
@@ -97,7 +123,9 @@ export interface ScriptedAgentOptions {
   /** What it says, with that id, it started the session on. */
   readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  /** How it answers one question; without one it has no `askOnce`. */
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -120,12 +148,14 @@ export class ScriptedAgent implements AgentAdapter {
    * session's conversation is new.
    */
   readonly prompts: string[] = [];
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
     this.#options = options;
     if (options.nameTask !== undefined) this.nameTask = options.nameTask;
+    if (options.askOnce !== undefined) this.askOnce = options.askOnce;
   }
 
   capabilities(): AgentCapabilities {
@@ -145,7 +175,9 @@ export class ScriptedAgent implements AgentAdapter {
       prompts: this.prompts,
       resumed: asked !== undefined && !gone,
     };
-    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone);
+    const ruled =
+      input?.rules === undefined ? undefined : { rules: input.rules, folder: input.cwd };
+    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone, ruled);
   }
 }
 
@@ -170,6 +202,8 @@ class ScriptedSession implements AgentSession {
   readonly #steered: string[] | undefined;
   readonly #given: { started: TurnInput[]; prompts: string[]; resumed: boolean };
   readonly #toolServer: ToolServer | undefined;
+  /** The bot's rules and folder, when it has rules. */
+  readonly #ruled: { rules: BotRules; folder: string } | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   #state: SessionEvent;
@@ -184,11 +218,13 @@ class ScriptedSession implements AgentSession {
     given: { started: TurnInput[]; prompts: string[]; resumed: boolean },
     toolServer: ToolServer | undefined,
     gone: boolean,
+    ruled?: { rules: BotRules; folder: string },
   ) {
     this.#options = options;
     this.#steered = steered;
     this.#given = given;
     this.#toolServer = toolServer;
+    this.#ruled = ruled;
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     const said = gone ? { conversationGone: true as const } : {};
     this.#state = { type: "session", status: "ready", ...id, ...said };
@@ -298,7 +334,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [] } = step;
+        const { id, kind, prompt, options = [], action } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -307,6 +343,7 @@ class ScriptedSession implements AgentSession {
           prompt,
           options,
           status: "open",
+          ...(action === undefined ? {} : { action }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));
@@ -317,10 +354,14 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "limits", limits: step.limits });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
+      } else if (step.type === "tools") {
+        this.#emit({ type: "tools", tools: step.tools });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
         await this.#call(turn, step);
+      } else if (step.type === "use") {
+        this.#use(turn, step);
       } else if (step.type === "heed") {
         if (turn.steers.length === 0) {
           await new Promise<void>((resolve) => (turn.heeding = resolve));
@@ -358,7 +399,9 @@ class ScriptedSession implements AgentSession {
     const calling = new AbortController();
     turn.calling = calling;
     try {
-      const result = await callTool(server, step.tool, input, calling.signal);
+      // The engine's ticket for this item, sent with this call alone: the engine marks the item.
+      const ticket = server.ticket?.(turn.id, step.id);
+      const result = await callTool(server, step.tool, input, calling.signal, ticket);
       if (result.isError) {
         this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
       } else {
@@ -376,6 +419,28 @@ class ScriptedSession implements AgentSession {
     }
   }
 
+  #use(turn: Turn, step: Extract<ScriptStep, { type: "use" }>) {
+    const { id, tool, input = {} } = step;
+    const item = {
+      type: "work_item",
+      turnId: turn.id,
+      id,
+      kind: "tool_call",
+      status: "running",
+      title: tool,
+      input,
+    } as const;
+    this.#emitFor(turn, item);
+    const ruled = this.#ruled;
+    const blocked = ruled && ruleRefusal(ruled.rules, ruled.folder, tool, input);
+    this.#emitFor(
+      turn,
+      blocked === undefined
+        ? { ...item, status: "completed" }
+        : { ...item, status: "failed", detail: refusalText(blocked.what), blocked },
+    );
+  }
+
   #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {
     turn.messages += 1;
     const id = step.id ?? `${turn.id}:message:${turn.messages}`;
@@ -385,7 +450,15 @@ class ScriptedSession implements AgentSession {
       if (this.#turn !== turn) return;
       text += piece;
       const streaming = index < pieces.length - 1;
-      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+      this.#emitFor(turn, {
+        type: "message",
+        turnId: turn.id,
+        id,
+        text,
+        streaming,
+        ...(!streaming && step.phase && { phase: step.phase }),
+        ...(!streaming && step.responseId && { responseId: step.responseId }),
+      });
     }
   }
 
@@ -434,6 +507,7 @@ async function callTool(
   tool: string,
   input: Readonly<Record<string, unknown>>,
   signal: AbortSignal,
+  ticket?: string,
 ): Promise<ToolCallResult> {
   /** One message; `version`, the one `initialize` agreed, on each after it. */
   const post = async (
@@ -471,7 +545,15 @@ async function callTool(
     typeof opened?.protocolVersion === "string" ? opened.protocolVersion : MCP_VERSION;
   await post({ method: "notifications/initialized" }, version);
   const result = await post(
-    { id: 2, method: "tools/call", params: { name: tool, arguments: input } },
+    {
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: tool,
+        arguments: input,
+        ...(ticket === undefined ? {} : { _meta: { [ENGINE_TICKET]: ticket } }),
+      },
+    },
     version,
   );
   const content = Array.isArray(result?.content) ? (result.content as unknown[]) : [];

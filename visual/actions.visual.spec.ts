@@ -5,7 +5,16 @@
 // (apps/desktop/src/fixture/actions.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 import {
   markReadingLine,
   readingLineSamples,
@@ -151,6 +160,48 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
 ];
 
 for (const size of SIZES) {
+  if (size.name === "1440" || size.phone) {
+    test.describe(`opened actions ${size.name} dark`, () => {
+      test.use(contextFor(size));
+
+      test("F-090: the run record offers Copy run id in quiet words, and the id isn't drawn", async ({
+        page,
+      }) => {
+        await open(page, "actions-long", "dark");
+        const run = page.getByTestId("run-line");
+        await line(run).click();
+        const record = run.locator(".run-record");
+        const copy = record.getByRole("button", { name: "Copy run id" });
+        // At rest, away from the pointer: the opened fold can move the line under it.
+        await page.mouse.move(0, 0);
+        await expect(copy).toHaveText("Copy run id");
+        await expect(copy).toHaveAttribute("data-variant", "quiet");
+        await expect(copy).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(copy).toHaveCSS("height", size.phone ? "32px" : "24px");
+        // The model, then the words; the id is on the line for what reads it, never in its text.
+        await expect(record).toHaveText(/^scripted\/dev-1\s·Copy run id$/);
+        await expect(record).toHaveAttribute("data-run-id", "run-1");
+        await expect(record.locator(".mono")).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`actions-run-record-dark-${size.name}.png`);
+      });
+
+      test("F-293: an edit shows its path once beside Open file", async ({ page }) => {
+        await open(page, "actions-long", "dark");
+        const fold = cards(page).filter({ hasText: "Edited 2 files" });
+        await line(fold).click();
+        const edit = fold.locator(".step").first();
+        await line(edit).click();
+        const panel = edit.getByRole("tabpanel");
+        await expect(panel.locator(".step-file-link code")).toHaveText("house/heat-pump.md");
+        await expect(panel.getByText("house/heat-pump.md", { exact: true })).toHaveCount(1);
+        // Near the end the transcript holds the last opened row in view. Align
+        // that edit, since its parent fold can sit above the reading line.
+        await atReadingLine(line(edit));
+        await expect(page).toHaveScreenshot(`actions-edit-dark-${size.name}.png`);
+      });
+    });
+  }
   for (const theme of THEMES) {
     test.describe(`actions ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
@@ -485,6 +536,172 @@ test.describe("action cards", () => {
     await expect(page.getByTestId("run-line")).not.toContainText("effort");
   });
 
+  test("#3582: Copy run id copies the whole id and shows a check, by pointer or key; refused, it says so", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    // The check's time runs on the page's clock, held from before the page loads.
+    await page.clock.install({ time: NOW });
+    await page.clock.pauseAt(NOW);
+    await open(page, "actions-short", "dark");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const copy = run.getByRole("button", { name: "Copy run id" });
+    await copy.click();
+    // The announcer speaks on the next frame, which the held clock lets through.
+    await page.clock.runFor(50);
+    await expect(page.getByTestId("card-announcer")).toHaveText("Copied run id");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await expect(copy).toHaveAttribute("data-copied", "true");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    // The check keeps the words' room, so the line doesn't move, and the name stays.
+    await expect(copy).toHaveAccessibleName("Copy run id");
+    await page.clock.runFor(1_350);
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    await page.clock.runFor(200);
+    await expect(copy.locator(".copy-face-check")).toHaveCount(0);
+    await expect(copy).toHaveText("Copy run id");
+    // By key, from the fold's line: Tab reaches it, Enter and Space copy.
+    await page.evaluate(() => navigator.clipboard.writeText("before the key"));
+    await copy.focus();
+    await page.keyboard.press("Enter");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    // The focus ring leaves the dot after the model visible.
+    const gap = await copy.evaluate((button) => {
+      const style = getComputedStyle(button);
+      const edge = button.getBoundingClientRect().left;
+      const dot = button.previousElementSibling!.getBoundingClientRect().right;
+      return edge - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset) - dot;
+    });
+    expect(gap).toBeGreaterThan(0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await page.clock.runFor(1_600);
+    await page.evaluate(() => navigator.clipboard.writeText("before Space"));
+    await page.keyboard.press("Space");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await page.clock.runFor(1_600);
+    // The clipboard refuses: a visible warning in the same space, and what every Copy says.
+    const size = await copy.boundingBox();
+    await page.evaluate(() => {
+      Clipboard.prototype.writeText = () =>
+        Promise.reject(new DOMException("Denied", "NotAllowedError"));
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (command, showUI, value) =>
+        command !== "copy" && exec(command, showUI, value);
+    });
+    await copy.click();
+    await page.clock.runFor(50);
+    await expect(page.getByTestId("card-announcer")).toHaveText("Couldn't copy.");
+    const warning = run.getByRole("button", { name: "Couldn't copy", exact: true });
+    await expect(warning).toHaveAttribute("data-copied", "failed");
+    await expect(warning).toHaveAttribute("title", "Couldn't copy");
+    await expect(warning.locator(".copy-face-check")).toHaveCount(0);
+    await expect(warning.locator("svg")).toBeVisible();
+    expect(await warning.boundingBox()).toEqual(size);
+    await page.clock.runFor(1_350);
+    await expect(warning).toBeVisible();
+    await page.clock.runFor(200);
+    await expect(warning).toHaveCount(0);
+    await expect(copy).toHaveAttribute("title", "Copy run id");
+    await expect(copy.locator("svg")).toHaveCount(0);
+    await expect(copy).toHaveText("Copy run id");
+  });
+
+  test("#3582: Copy run id has a 44 px touch target", async ({ page }) => {
+    await open(page, "actions-short");
+    await line(page.getByTestId("run-line")).click();
+    await page.evaluate(() => (document.documentElement.dataset.input = "touch"));
+    const copy = page.getByRole("button", { name: "Copy run id" });
+    await copy.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await settle(page);
+    expect(
+      await copy.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return [-21, 21].map((offset) =>
+          button.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)),
+        );
+      }),
+    ).toEqual([true, true]);
+  });
+
+  test("#3582: the recorded effort appears with a model and leaves only Copy run id without one", async ({
+    page,
+  }) => {
+    await open(page, "actions-short");
+    await setState(
+      page,
+      `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const tasksByBot = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
+         [bot, list.map((task) => task.key === key ? { ...task, effort: "high" } : task)]));
+       const runs = t.runs.map(run => ({ ...run, state: "running" }));
+       return { ...state, tasksByBot, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+    );
+    await settle(page);
+    const finish = (model: string | null) =>
+      setState(
+        page,
+        `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const runs = t.runs.map(run => ({ ...run, state: "completed", model: value }));
+       return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+        model,
+      );
+    await finish("scripted/dev-1");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const record = run.locator(".run-record");
+    await expect(record).toContainText("requested effort high");
+    await finish(null);
+    await expect(record).toHaveText("Copy run id");
+  });
+
+  test("#3582: a run with no model is only Copy run id, and two open folds each copy their own id", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(page, "actions-short", "dark");
+    await setState(
+      page,
+      `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const runs = t.runs.map((run) => ({ ...run, model: null }));
+       return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+    );
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const record = run.locator(".run-record");
+    await expect(record).toHaveText("Copy run id");
+    // Alone, the words start where the record's would.
+    const [words, list] = await Promise.all([
+      record.getByRole("button", { name: "Copy run id" }).evaluate((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return range.getBoundingClientRect().left;
+      }),
+      record.evaluate(
+        (p) => p.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(p).paddingLeft),
+      ),
+    ]);
+    expect(Math.abs(words - list)).toBeLessThanOrEqual(1);
+    // Yesterday's run and today's, both open: each line copies its own run's id, whole.
+    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed`);
+    const runs = page.getByTestId("run-line");
+    await expect(runs).toHaveCount(2);
+    for (const each of await runs.all()) await line(each).click();
+    const ids = await runs.evaluateAll((all) => all.map((each) => each.getAttribute("data-run")));
+    expect(new Set(ids).size).toBe(2);
+    for (const [index, id] of ids.entries()) {
+      const copy = runs.nth(index).getByRole("button", { name: "Copy run id" });
+      await expect(runs.nth(index).locator(".run-record")).toHaveAttribute("data-run-id", id!);
+      await expect(runs.nth(index).locator(".run-record")).not.toContainText(id!);
+      await copy.click();
+      await expect(copy.locator(".copy-face-check")).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+    }
+  });
+
   test("F-090: a stopped run's line reads Stopped after, under the stop note", async ({ page }) => {
     await open(page, "run-stopped");
     await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
@@ -744,16 +961,16 @@ test.describe("action cards", () => {
     await expect(live.locator(".action-state")).toHaveText("2.0s");
   });
 
-  test("F-082 F-087: the status line says the running card's words, its tooltip is the whole phrase, and it brings that card into view and focuses its line without opening it", async ({
+  test("F-082 F-087: with commands shown a running shell command's status line says Running commands, its tooltip is the whole phrase, and it brings that card into view and focuses its line without opening it", async ({
     page,
   }) => {
     await open(page, "actions-running");
     const status = page.getByTestId("status-line");
     const running = cards(page).last();
     await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
-    await expect(status.getByTestId("status-phrase")).toHaveText("Running du");
-    await expect(status).toHaveAttribute("title", "Running du");
-    await expect(status).toHaveAccessibleName("Otto, working: Running du. Show the action.");
+    await expect(status.getByTestId("status-phrase")).toHaveText("Running commands");
+    await expect(status).toHaveAttribute("title", "Running commands");
+    await expect(status).toHaveAccessibleName("Otto, working: Running commands. Show the action.");
     await transcript(page).evaluate((element) => (element.scrollTop = 0));
     await status.click();
     await expect(line(running)).toBeFocused();

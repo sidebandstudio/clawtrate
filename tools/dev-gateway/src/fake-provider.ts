@@ -4,7 +4,6 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 import { MODEL_ID } from "./env.ts";
 import { ScriptedAccounts, type FailureStatus, type ScriptedFailure } from "./scripted-accounts.ts";
@@ -63,8 +62,6 @@ export type FakeProviderOptions = {
   skillReview?: boolean;
   /** How long a held reply waits for its check (`ReplyHolds`); fifteen minutes unless set. */
   replyHoldLimitMs?: number;
-  /** The exact host and port of the named iPhone check's local TLS stand-in. */
-  t3HttpsAuthority?: string;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -190,19 +187,7 @@ function completionId(messages: ChatMessage[]): string {
   return `chatcmpl-scripted-${messages.length}`;
 }
 
-/**
- * How long the scripted model keeps a stream open while an iOS check holds it (`streamHoldFile`).
- * It must be the longer of two limits, this one and the longest a check can hold a run: a model
- * that ends the stream first ends the run while the check still holds it, and the check fails at
- * a step that expects the run held (#1164). A check holds a run at most until the run's
- * `--timeout`, its limit on the gateway, which `runLimit` in apps/mobile/simulator/held-runs.ts
- * derives from the check's steps. This is the longest `--timeout`, F-020's first run's 3029 s
- * (its flows' limits while held and after release, and a margin for each flow's start, its look at
- * an avatar, the run's own time with the wait for the gateway to report it, and one driver start), and 5 minutes more,
- * so the run's limit and the CLI's wait, 30 s after it, both come first.
- * apps/mobile/test/held-runs.test.ts checks that it covers every held run's `--timeout`.
- * A stream no check releases still ends when it runs out, and its run with it, as before.
- */
+/** Bound a scripted stream even if its holder never releases it. */
 export const STREAM_HOLD_LIMIT_MS = (3029 + 5 * 60) * 1000;
 
 function heldSession(path: string): string | null {
@@ -376,7 +361,12 @@ export type ComputerTurn = {
   computerOffered: boolean;
   results: string[];
   lastAnswer:
-    "a tool call" | "used" | "refused" | "asked for the points" | "no screenshot size" | "other";
+    | "a tool call"
+    | "used"
+    | "refused"
+    | "asked for the points"
+    | "no screenshot size"
+    | "other";
 };
 
 /** A `computer` result's own code: the first CODE: in its text, else "answered". */
@@ -659,23 +649,11 @@ export function startFakeProvider(options: FakeProviderOptions) {
       else res.end();
     });
   });
-  // The iPhone check's own TLS fixture is the only tunnel this proxy can open.
-  server.on("connect", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on("connect", (req: IncomingMessage, socket: Duplex) => {
     // A client may reset the tunnel before or while the refusal is written. That ends this socket
     // alone: Node hands a tunnel's socket over with no 'error' listener, and an error on it would
     // otherwise end the whole scripted model, and every check after it with "fetch failed".
     socket.on("error", () => socket.destroy());
-    if (options.t3HttpsAuthority && req.url === options.t3HttpsAuthority) {
-      const [host, port] = options.t3HttpsAuthority.split(":");
-      const peer = connect({ host, port: Number(port) }, () => {
-        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        if (head.length > 0) peer.write(head);
-        socket.pipe(peer).pipe(socket);
-      });
-      peer.on("error", () => socket.destroy());
-      socket.on("close", () => peer.destroy());
-      return;
-    }
     log(`refused a request beyond loopback: CONNECT ${req.url ?? ""}`);
     socket.end("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
   });

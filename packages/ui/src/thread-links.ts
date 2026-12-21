@@ -2,7 +2,7 @@ import type { Bot, Task } from "@clawtrate/core";
 
 /** What has become of a thread, on its chip: a few words, never a sentence and never cut. */
 export const THREAD_STATE_WORDS = {
-  archived: "Archived",
+  archived: "Settled",
   gone: "No longer there",
   unlinked: "No longer linked",
 } as const;

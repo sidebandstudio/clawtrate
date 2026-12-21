@@ -90,7 +90,7 @@ export function waitWords(wait: SendWait, connection: EngineConnection): string 
   const on = engineMachine(connection);
   if (on === undefined) return COMPOSER_WORDS[wait];
   return wait === "elsewhere"
-    ? "This chat is from another machine. Go back and open the task again to send there."
+    ? "This chat is from another computer. Go back and open the task again to send there."
     : `Waiting for ${on}. Your words stay here.`;
 }
 
@@ -132,4 +132,18 @@ export function fieldMaxHeight(
 ): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
   return Math.max(line, Math.min(line * lines, windowHeight * FIELD_SHARE));
+}
+
+/**
+ * The field's most height while the chat needs room back from it (`jumpShortfall`): what it is now
+ * less the shortfall, or more by the room to spare, within its own most and one line.
+ */
+export function yieldingFieldHeight(
+  most: number,
+  oneLine: number,
+  field: number,
+  shortfall: number | undefined,
+): number {
+  if (shortfall === undefined || field === 0) return most;
+  return Math.min(most, Math.max(Math.min(oneLine, most), field - shortfall));
 }

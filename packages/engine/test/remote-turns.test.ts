@@ -19,6 +19,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { carriedOnLine } from "../src/turns/runner.ts";
 import {
   createMachineHub,
   NAME_CHARS,
@@ -51,6 +52,9 @@ vi.mock("node:fs", async (original) => ({
   },
 }));
 
+// Two engines and the machine's link on one computer: more than `waitFor`'s second, on a busy one.
+const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+
 const MACHINE_ENV = { PATH: "/usr/bin", HOME: "/machine/own" };
 let ids = 0;
 
@@ -81,7 +85,12 @@ async function snapshot(peer: Peer, taskId: string) {
     (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
   );
   peer.send({ t: "unfollow", stream: "task", taskId });
-  return shown as Frame & { turns: Frame[]; messages: Frame[]; requests: Frame[] };
+  return shown as Frame & {
+    turns: Frame[];
+    messages: Frame[];
+    requests: Frame[];
+    items: Frame[];
+  };
 }
 
 /** What the home's record holds on disk, its write-ahead log included. */
@@ -114,9 +123,14 @@ function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
 
 /**
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
- * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped.
+ * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
+ * runs while Pip still works at home.
  */
-async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_chosen = 1") {
+async function machineAndHome(
+  machineAgent: AgentAdapter,
+  set = "subscription_chosen = 1",
+  before?: (me: Peer, taskId: string) => Promise<void>,
+) {
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
   const start = async () => {
@@ -149,7 +163,7 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
     agent: "codex",
   });
   const botId = (made.made as string[])[0]!;
-  await vi.waitFor(async () => {
+  await settle(async () => {
     first.me.send({ t: "follow", stream: "shell" });
     const shell = await until(first.me, (frame) => frame.t === "shell");
     first.me.send({ t: "unfollow", stream: "shell" });
@@ -157,6 +171,7 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
+  await before?.(first.me, taskId);
   await first.running.close();
   const db = new DatabaseSync(join(engineHome, "record.sqlite"));
   db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, botId);
@@ -174,7 +189,7 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
     stop.abort();
     await running.done;
   });
-  await vi.waitFor(async () =>
+  await settle(async () =>
     expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([
       { connected: true },
     ]),
@@ -237,10 +252,10 @@ async function machineAndFakeHome(machineAgent: AgentAdapter) {
     stop.abort();
     await running.done;
   });
-  await vi.waitFor(() => expect(heard).toContainEqual(expect.objectContaining({ kind: "agents" })));
+  await settle(() => expect(heard).toContainEqual(expect.objectContaining({ kind: "agents" })));
   const say = (body: Payload) => socket!.send(JSON.stringify({ t: "work", body }));
   const answerTo = (id: string) =>
-    vi.waitFor(() => {
+    settle(() => {
       const answer = heard.find((body) => body.kind === "answer" && body.id === id);
       expect(answer).toBeDefined();
       return answer!;
@@ -260,8 +275,9 @@ async function machineAndFakeHome(machineAgent: AgentAdapter) {
   return { work, heard, ends, say, open, call, socket: () => socket! };
 }
 
-describe("a turn on the machine a bot works on", () => {
-  it("F-274 runs there, on that machine's own program and sign-in, and its events land at home", async () => {
+// Each starts two engines, one twice, and links them.
+describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
     // It names the file it made by its whole path on the machine, as a program does.
     const opened: OpenSessionInput[] = [];
     const programs: ScriptedAgent[] = [];
@@ -289,7 +305,7 @@ describe("a turn on the machine a bot works on", () => {
     };
     const at = await machineAndHome(agent);
     expect(await at.send("Plan the launch.")).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const shown = await snapshot(at.me, at.taskId);
     expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Planned on the laptop." });
     expect(shown.turns[0]).toMatchObject({ worksOn: at.machineId, subscriptionId: "codex" });
@@ -321,7 +337,7 @@ describe("a turn on the machine a bot works on", () => {
     }
   });
 
-  it("F-274 Stop ends a turn running there", async () => {
+  it("#2531: Stop ends a turn running there", async () => {
     const agent = scripted([
       { type: "say", pieces: ["Starting"] },
       { type: "ask", id: "q1", kind: "question", prompt: "Which day?" },
@@ -329,15 +345,15 @@ describe("a turn on the machine a bot works on", () => {
     ]);
     const at = await machineAndHome(agent);
     await at.send("Plan the launch.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     const shown = await snapshot(at.me, at.taskId);
     expect(shown.messages.map((message) => message.text)).not.toContain("Never said");
   });
 
-  it("F-274 an approval waits for the person there, and their answer reaches the machine", async () => {
+  it("#2531: an approval waits for the person there, and their answer reaches the machine", async () => {
     const agent = scripted([
       {
         type: "ask",
@@ -353,7 +369,7 @@ describe("a turn on the machine a bot works on", () => {
     ]);
     const at = await machineAndHome(agent);
     await at.send("Check it.");
-    await vi.waitFor(async () =>
+    await settle(async () =>
       expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
         { id: "a1", kind: "approval", status: "open" },
       ]),
@@ -367,34 +383,39 @@ describe("a turn on the machine a bot works on", () => {
       answer: { optionId: "allow" },
     });
     expect(answered).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Ran them." });
   });
 
-  it("F-274 the bot's tools reach the home through the machine's loopback proxy", async () => {
+  it("#2531: the bot's tools reach the home through the machine's loopback proxy", async () => {
     const agent = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
       { type: "say", pieces: ["Renamed."] },
     ]);
     const at = await machineAndHome(agent);
     await at.send("Take a new name.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     at.me.send({ t: "follow", stream: "shell" });
     const shell = await until(at.me, (frame) => frame.t === "shell");
     expect(shell.bots).toContainEqual(
       expect.objectContaining({ id: at.botId, name: "Pip the Second" }),
     );
-    expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Renamed." });
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Renamed." });
+    // The machine's ticket for the call was swapped for the home's own: the call is the engine's.
+    expect(shown.items).toContainEqual(
+      expect.objectContaining({ id: "t1", engineTool: "rename_bot" }),
+    );
   });
 
-  it("F-274 the proxy takes only its session's secret, by its own loopback host, while the turn it serves runs", async () => {
+  it("#2531: the proxy takes only its session's secret, by its own loopback host, while the turn it serves runs", async () => {
     const agent = scripted([
       { type: "ask", id: "q1", kind: "question", prompt: "Which day?" },
       { type: "say", pieces: ["Done."] },
     ]);
     const at = await machineAndHome(agent);
     await at.send("Plan the launch.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     const server = agent.opened[0]!.toolServer!;
     const url = new URL(server.url);
     expect(url.hostname).toBe("127.0.0.1");
@@ -457,12 +478,12 @@ describe("a turn on the machine a bot works on", () => {
       requestId: "q1",
       answer: { text: "Friday" },
     });
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     // No turn runs now, so nothing is taken, whatever the secret.
-    await vi.waitFor(async () => expect(await post(server.bearerToken)).toBe(403));
+    await settle(async () => expect(await post(server.bearerToken)).toBe(403));
   });
 
-  it("F-274 the proxy's secret goes to the machine's program to hide, and never home, even when the program says it", async () => {
+  it("#2531: the proxy's secret goes to the machine's program to hide, and never home, even when the program says it", async () => {
     const programs: ScriptedAgent[] = [];
     const agent: AgentAdapter = {
       kind: "scripted",
@@ -476,7 +497,7 @@ describe("a turn on the machine a bot works on", () => {
     };
     const at = await machineAndHome(agent);
     await at.send("Say it.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const given = programs[0]!.opened[0]!;
     const secret = given.toolServer!.bearerToken;
     expect(given.secrets).toContain(secret);
@@ -485,7 +506,7 @@ describe("a turn on the machine a bot works on", () => {
     expect(kept(at.engineHome).some((bytes) => bytes.includes(secret))).toBe(false);
   });
 
-  it("F-274 a program that can't start there is told home in a fixed line, never in its own words", async () => {
+  it("#2531: a program that can't start there is told home in a fixed line, never in its own words", async () => {
     const agent: AgentAdapter = {
       kind: "scripted",
       capabilities: () => scripted().capabilities(),
@@ -495,7 +516,7 @@ describe("a turn on the machine a bot works on", () => {
     };
     const at = await machineAndHome(agent);
     await at.send("Plan the launch.");
-    await vi.waitFor(async () =>
+    await settle(async () =>
       expect(await at.turns()).toMatchObject([
         { status: "failed", failureMessage: COULD_NOT_START },
       ]),
@@ -503,7 +524,7 @@ describe("a turn on the machine a bot works on", () => {
     for (const bytes of kept(at.engineHome)) expect(bytes).not.toContain(MACHINE_ENV.HOME);
   });
 
-  it("F-274 a session there is told only of the bots its bot can message", async () => {
+  it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const at = await machineAndHome(agent);
     const made = async (name: string) =>
@@ -516,14 +537,14 @@ describe("a turn on the machine a bot works on", () => {
     const closed = await command(at.me, "bot.update", { botId: ada, closedTo: [at.botId] });
     expect(closed).toMatchObject({ ok: true });
     await at.send("Hello.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const card = agent.opened[0]!.engineToolCard!;
     expect(card("message_bot", { bot: "Otto", message: "Hi" })).toContain("Otto");
     expect(card("message_bot", { bot: "Ada", message: "Hi" })).toBeUndefined();
     expect(card("message_bot", { bot: "Pip", message: "Hi" })).toBeUndefined();
   });
 
-  it("F-274 a conversation made there doesn't go on once the bot works at home", async () => {
+  it("#2531: a conversation made there doesn't go on once the bot works at home", async () => {
     const agent = new ScriptedAgent({
       turns: [[{ type: "say", pieces: ["There."] }]],
       sessionId: "conversation-there",
@@ -531,21 +552,65 @@ describe("a turn on the machine a bot works on", () => {
     });
     const at = await machineAndHome(agent);
     await at.send("One.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const removed = await ask(at.me, "call", "machine.remove", { machineId: at.machineId });
     expect(removed.refused).toBeUndefined();
     const chosen = { botId: at.botId, subscription: "codex" };
     expect(await command(at.me, "bot.update", chosen)).toMatchObject({ ok: true });
     expect(await at.send("Two.")).toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(at.atHome).toHaveLength(1));
+    await settle(() => expect(at.atHome).toHaveLength(1));
     expect(at.atHome[0]!.resumeSessionId).toBeUndefined();
   });
 
-  it("F-274 runs only on the subscription it was sent for, which the machine must have: the home picks none", async () => {
+  it("#2531: a task moved onto a machine hands its conversation so far to the new conversation there", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["There."] }]],
+      sessionId: "conversation-there",
+      capabilities: { canResumeAfterRestart: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent, undefined, async (me, taskId) => {
+      await command(me, "message.send", { taskId, text: "Remember the launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, taskId)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    // A new conversation there, never the home's resumed.
+    expect(agent.opened[0]).not.toHaveProperty("resumeSessionId");
+    const prompt = agent.prompts[0]!;
+    const said = ["Remember the launch is on Friday.", "At home"].map((text) =>
+      prompt.indexOf(text),
+    );
+    expect(said.every((at) => at >= 0)).toBe(true);
+    expect(said[0]).toBeLessThan(said[1]!);
+    // The person's newest message last.
+    expect(prompt.endsWith("When is the launch?")).toBe(true);
+    const lines = (await snapshot(at.me, at.taskId)).messages
+      .filter((message) => message.role === "system")
+      .map((message) => message.text);
+    expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#2531: the bot's rules go with its session, for the machine's own program to hold", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Held."] }]);
+    const at = await machineAndHome(agent);
+    const rules = { deny: ["shell"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules })).toMatchObject({
+      ok: true,
+    });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]!.rules).toEqual(rules);
+  });
+
+  it("#2531: runs only on the subscription it was sent for, which the machine must have: the home picks none", async () => {
     const agent = scripted([{ type: "say", pieces: ["Never"] }]);
     const at = await machineAndHome(agent, "subscription_chosen = 1, subscription = 'codex-work'");
     await at.send("Plan the launch.");
-    await vi.waitFor(async () =>
+    await settle(async () =>
       expect(await at.turns()).toMatchObject([
         { status: "failed", subscriptionId: "codex-work", failureMessage: NO_SUCH_SUBSCRIPTION },
       ]),
@@ -554,14 +619,14 @@ describe("a turn on the machine a bot works on", () => {
     expect(at.atHome).toEqual([]);
   });
 
-  it("F-274 the machine's own subscription's limits and usage mark none of the home's", async () => {
+  it("#2531: the machine's own subscription's limits and usage mark none of the home's", async () => {
     const agent = scripted([
       { type: "limits", limits: { windows: [{ id: "five-hour", usedPercent: 100 }] } },
       { type: "end", outcome: "failed", failure: { kind: "usage_limit" } },
     ]);
     const at = await machineAndHome(agent);
     await at.send("Plan the launch.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
     at.me.send({ t: "follow", stream: "shell" });
     const shell = await until(at.me, (frame) => frame.t === "shell");
     expect(shell.subscriptions).toContainEqual(
@@ -569,18 +634,18 @@ describe("a turn on the machine a bot works on", () => {
     );
   });
 
-  it("F-274 nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
+  it("#2531: nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
     const agent = scripted(
       [{ type: "say", pieces: ["First"] }],
       [{ type: "say", pieces: ["Never"] }],
     );
     const at = await machineAndHome(agent);
     await at.send("One.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     setWork(at.work, { on: false });
     // The session the home keeps for the task is refused a turn.
     await at.send("Two.");
-    await vi.waitFor(async () =>
+    await settle(async () =>
       expect((await at.turns()).at(-1)).toMatchObject({
         status: "failed",
         failureMessage: SWITCH_OFF,
@@ -590,7 +655,7 @@ describe("a turn on the machine a bot works on", () => {
     expect(at.atHome).toEqual([]);
   });
 
-  it("F-274 a machine that loses its home ends the turn it ran for it", async () => {
+  it("#2531: a machine that loses its home ends the turn it ran for it", async () => {
     const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const ended: string[] = [];
     const agent: AgentAdapter = {
@@ -606,13 +671,13 @@ describe("a turn on the machine a bot works on", () => {
     };
     const at = await machineAndHome(agent);
     await at.send("Plan the launch.");
-    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     expect(ended).toEqual([]);
     await at.running.close();
-    await vi.waitFor(() => expect(ended).toEqual(["closed"]));
+    await settle(() => expect(ended).toEqual(["closed"]));
   });
 
-  it("F-274 only a machine's own session sends `work` frames", async () => {
+  it("#2531: only a machine's own session sends `work` frames", async () => {
     const at = await machineAndHome(scripted());
     at.me.send({ t: "work", body: { kind: "agents", agents: {} } });
     expect(await at.me.next()).toEqual({ t: "refused", reason: "credential" });
@@ -658,7 +723,7 @@ describe("the home's remote adapter", () => {
     model: "gpt",
   };
 
-  it("F-274 sends the machine no folder, environment, program home or token of the home's", async () => {
+  it("#2531: sends the machine no folder, environment, program home or token of the home's", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     const [open] = sent;
@@ -690,7 +755,7 @@ describe("the home's remote adapter", () => {
     ).rejects.toThrow(NO_FILES_THERE);
   });
 
-  it("F-274 answers a tool request only for a session it opened there, in the turn it runs", async () => {
+  it("#2531: answers a tool request only for a session it opened there, in the turn it runs", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     const open = sent[0]!;
@@ -709,7 +774,7 @@ describe("the home's remote adapter", () => {
       body: "{}",
     });
     link.receive({ kind: "tool", id: "x2", sid: open.sid, turnId: "t1", headers: {}, body: "{}" });
-    await vi.waitFor(() => {
+    await settle(() => {
       expect(answered("x1")).toMatchObject({ status: 401 });
       expect(answered("x2")).toMatchObject({ status: 403 });
     });
@@ -727,7 +792,7 @@ describe("the home's remote adapter", () => {
     ]);
   });
 
-  it("F-274 keeps what a machine says outside a turn small: one conversation a session, short names, few reports a minute", async () => {
+  it("#2531: keeps what a machine says outside a turn small: one conversation a session, short names, few reports a minute", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     const open = sent[0]!;
@@ -759,7 +824,7 @@ describe("the home's remote adapter", () => {
     );
   });
 
-  it("F-274 a machine that disconnects closes its sessions, and opens none until it is back", async () => {
+  it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {
     const { hub, sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     link.receive({ kind: "answer", id: sent[0]!.id, ok: true });
@@ -777,7 +842,7 @@ describe("the home's remote adapter", () => {
 });
 
 describe("a machine's own checks, whatever its home asks", () => {
-  it("F-274 takes each session's id once, and at most its limit of sessions", async () => {
+  it("#2531: takes each session's id once, and at most its limit of sessions", async () => {
     const agent = scripted();
     const at = await machineAndFakeHome(agent);
     const first = at.open("s1");
@@ -792,7 +857,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(agent.opened).toHaveLength(MAX_SESSIONS);
   });
 
-  it("F-274 carries on only a conversation one of its own sessions reported for that bot", async () => {
+  it("#2531: carries on only a conversation one of its own sessions reported for that bot", async () => {
     const agent = new ScriptedAgent({
       turns: [],
       sessionId: "conversation-there",
@@ -801,7 +866,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     const at = await machineAndFakeHome(agent);
     expect(await at.open("s1", { resumeSessionId: "someone-elses" })()).toMatchObject({ ok: true });
     expect(agent.opened[0]!.resumeSessionId).toBeUndefined();
-    await vi.waitFor(() =>
+    await settle(() =>
       expect(readFileSync(join(at.work, CONVERSATIONS_FILE), "utf8")).toContain(
         "conversation-there",
       ),
@@ -815,7 +880,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(agent.opened[2]!.resumeSessionId).toBeUndefined();
   });
 
-  it("F-274 its proxy takes a tool request only while the turn it serves runs, whatever the home answers", async () => {
+  it("#2531: its proxy takes a tool request only while the turn it serves runs, whatever the home answers", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndFakeHome(agent);
     expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
@@ -833,9 +898,9 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(await post()).toBe(200);
   });
 
-  it("F-274 ends a link whose home sends a frame larger than a home ever sends", async () => {
+  it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {
     const at = await machineAndFakeHome(scripted());
     at.socket().send("x".repeat(HARD_FRAME_BYTES + 1));
-    await vi.waitFor(() => expect(at.ends).toContain(1009));
+    await settle(() => expect(at.ends).toContain(1009));
   });
 });

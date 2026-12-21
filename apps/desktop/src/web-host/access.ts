@@ -163,11 +163,11 @@ export type ListenFlags = {
   "rotate-access-secret": boolean;
   "no-access-token": boolean;
   "dev-gateway": boolean;
-  "setup-look": boolean;
 };
 
 /**
- * Where the host listens, and private mode's public origin. Private mode
+ * Where the host listens, and private mode's public origin. Without a token
+ * the host listens on loopback unless `--host` names an address. Private mode
  * listens on loopback only, because the host speaks plain HTTP: a browser on
  * another machine reaches it through an SSH tunnel or an HTTPS proxy on this one.
  */
@@ -179,9 +179,11 @@ export function listenChoice(
     for (const flag of ["public-origin", "rotate-access-secret"] as const) {
       if (flags[flag]) throw new Error(`--${flag} is only allowed with --private.`);
     }
-    return { host: flags.host ?? "0.0.0.0", publicOrigin: null };
+    // Without a token anyone who reaches the port can use the host, so it stays on this computer unless --host says otherwise.
+    const host = flags.host ?? (flags["no-access-token"] ? "127.0.0.1" : "0.0.0.0");
+    return { host, publicOrigin: null };
   }
-  for (const flag of ["no-access-token", "dev-gateway", "setup-look"] as const) {
+  for (const flag of ["no-access-token", "dev-gateway"] as const) {
     if (flags[flag]) throw new Error(`--private cannot be used with --${flag}.`);
   }
   // Node makes up a Windows file's group and other bits, so the owner-only checks on the

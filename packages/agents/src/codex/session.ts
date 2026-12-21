@@ -3,6 +3,7 @@
 import type {
   AgentEvent,
   AgentSession,
+  LimitWindow,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -10,11 +11,11 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { MAX_SUBSCRIPTION_WINDOWS, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
-import type { ProgramExit } from "../transport.ts";
+import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
 import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
@@ -44,19 +45,26 @@ export class CodexSession implements AgentSession {
   readonly #own: OwnSettings | undefined;
   /** The engine's own tool server, when the session was given one. */
   readonly #engine: EngineServer | undefined;
+  /** The engine's receipts are given back on its done calls. */
+  readonly #receipts: boolean;
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
+  /** The program's snapshot for a refused turn, independent of the readings shown in Usage. */
   #limits: RateLimitSnapshot | null = null;
+  /** A session can report several different quotas before anyone subscribes. */
+  readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
+  readonly #toolServers = new Set<string>();
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
 
-  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock) {
+  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock, receipts = false) {
+    this.#receipts = receipts;
     this.#process = process;
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
@@ -97,9 +105,14 @@ export class CodexSession implements AgentSession {
     this.#listeners.add(listener);
     listener(this.#state);
     // What Codex has said of its limits so far, sent before anyone was listening included.
-    const known = this.#limits && codexLimits(this.#limits);
-    if (known) listener({ type: "limits", limits: known });
+    const plan = this.#limits?.planType;
+    if (this.#windows.size > 0 || plan != null) {
+      const windows = [...this.#windows.values()];
+      listener({ type: "limits", limits: plan == null ? { windows } : { windows, plan } });
+    }
     for (const notice of this.#unheard.splice(0)) listener(notice);
+    // Codex names its tool servers as the conversation starts, before anyone listens.
+    if (this.#toolServers.size > 0) listener(this.#toolsEvent());
     return () => this.#listeners.delete(listener);
   }
 
@@ -184,6 +197,24 @@ export class CodexSession implements AgentSession {
     this.#emit({ ...this.#state, status: "closed" });
   }
 
+  /**
+   * Reports the session's tool servers, as `mcp__<server>`, once more each time Codex names a new
+   * one starting: it names no tools of theirs, and its own are not named at all.
+   */
+  #toolServerSeen(params: unknown) {
+    const { name, threadId } = (params ?? {}) as { name?: unknown; threadId?: unknown };
+    if (typeof threadId === "string" && this.#threadId !== null && threadId !== this.#threadId)
+      return;
+    if (typeof name !== "string" || name === "" || name === this.#engine?.name) return;
+    if (this.#toolServers.has(name)) return;
+    this.#toolServers.add(name);
+    if (this.#listeners.size > 0) this.#emit(this.#toolsEvent());
+  }
+
+  #toolsEvent(): AgentEvent {
+    return { type: "tools", tools: [...this.#toolServers].map((each) => `mcp__${each}`) };
+  }
+
   #interrupt(turn: Turn): Promise<void> {
     return this.#rpc
       .request<unknown>("turn/interrupt", { threadId: this.#threadId, turnId: turn.codexId })
@@ -196,12 +227,14 @@ export class CodexSession implements AgentSession {
   }
 
   #onNotification(method: string, params: unknown) {
+    if (method === "mcpServer/startupStatus/updated") this.#toolServerSeen(params);
     const effect = notificationEffect(method, params, {
       threadId: this.#threadId,
       turn: this.#turn,
       endedTurns: this.#endedTurns,
       hide: (text) => this.#secrets.text(text),
       engineServer: this.#engine?.name,
+      receipts: this.#receipts,
     });
     if (!effect) return;
     if (effect.limits) {
@@ -211,6 +244,11 @@ export class CodexSession implements AgentSession {
       const shown = JSON.stringify(limits);
       if (limits && shown !== this.#shownLimits) {
         this.#shownLimits = shown;
+        for (const window of limits.windows) {
+          if (this.#windows.size < MAX_SUBSCRIPTION_WINDOWS || this.#windows.has(window.id)) {
+            this.#windows.set(window.id, window);
+          }
+        }
         this.#emit({ type: "limits", limits });
       }
     }
@@ -246,7 +284,8 @@ export class CodexSession implements AgentSession {
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
-    const ask = describeAsk(method, params, own, this.#engine);
+    const changed = (itemId: string) => this.#turn?.changes.get(itemId);
+    const ask = describeAsk(method, params, own, this.#engine, undefined, changed);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -265,14 +304,15 @@ export class CodexSession implements AgentSession {
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
       return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
     }
-    const shown = count === undefined ? ask : describeAsk(method, params, own, this.#engine, count);
+    const shown =
+      count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
     for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {
     if (this.#state.status === "closed") return;
     if (this.#turn) {
-      const message = exit.status === "success" ? undefined : "Codex stopped unexpectedly";
+      const message = exit.status === "success" ? undefined : programEndedWords("Codex", exit);
       const failure: TurnFailure = { kind: "process_ended", ...(message ? { message } : {}) };
       this.#end(this.#turn, { failure });
     }
@@ -304,9 +344,19 @@ export class CodexSession implements AgentSession {
   /** Nothing follows the session's closed event, and no event shows a secret, even in part. */
   #emit(event: AgentEvent) {
     if (this.#state.status === "closed") return;
-    let shown = this.#secrets.value(event);
-    if (shown.type === "message" && shown.streaming) {
-      shown = { ...shown, text: this.#secrets.streamed(shown.text) };
+    let shown: AgentEvent;
+    if (event.type === "message" && event.streaming) {
+      const key = `${event.turnId}\0${event.id}`;
+      const text = this.#secrets.streamedFor(key, event.text);
+      const turnId = this.#secrets.text(event.turnId);
+      const id = this.#secrets.text(event.id);
+      shown =
+        text === event.text && turnId === event.turnId && id === event.id
+          ? event
+          : { ...event, turnId, id, text };
+    } else {
+      if (event.type === "message") this.#secrets.endStream(`${event.turnId}\0${event.id}`);
+      shown = this.#secrets.value(event);
     }
     this.#open.track(shown);
     if (shown.type === "session") this.#state = shown;

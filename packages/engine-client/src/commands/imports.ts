@@ -6,15 +6,20 @@ import {
   gatewayStamp,
   MAX_IMPORT_BOTS,
   sameStamp,
+  CHANGED_WHILE_CHOOSING,
+  type ImportStamp,
   type ImportBotPreview,
+  type ImportLeftItem,
   type ImportProduct,
   type ReadStamp,
 } from "@clawtrate/core";
-import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "@clawtrate/engine/wire";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN, settleIdOf } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
-import { EngineRefusal } from "../requests.ts";
-import type { Handlers } from "../session.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
+import type { Handlers, Viewer } from "../session.ts";
+import { randomHex, type HeldStart } from "../start-recovery.ts";
+import { heldToHello } from "./bots.ts";
 
 type Counts = Record<string, number>;
 
@@ -60,6 +65,26 @@ function onThisConnection(client: EngineClient, stamp: ReadStamp | undefined, si
   if (!stillOnIt(client, stamp, signal)) throw new Error(IMPORT_MOVED);
 }
 
+/** Why a start the window holds can't be read or settled now: not this connection's, or no `manage`. */
+export const START_ELSEWHERE = "That start can't be checked on this connection.";
+
+/**
+ * The start a window's reference names, on the engine it went to, read or settled on the very
+ * connection the window stamped and only with `manage`; null when the host no longer holds it for
+ * this window (another document, or never). Anything else throws: the window asks again later.
+ */
+function heldStart(viewer: Viewer, ref: string, stamp: ImportStamp): HeldStart | null {
+  const { client, recovery, signal } = viewer;
+  const start = recovery?.held(ref);
+  if (start === undefined || signal.aborted) return null;
+  heldToHello(client, stamp);
+  const now = client.state.connection;
+  if (now.clientId !== stamp.clientId) throw new Error(CHANGED_WHILE_CHOOSING);
+  if (now.status !== "connected" || now.gatewayId !== start.engine || !now.canAdmin)
+    throw new Error(START_ELSEWHERE);
+  return start;
+}
+
 // The engine's reads, as `packages/engine/src/import/work.ts` gives them.
 interface Home {
   id: string;
@@ -92,6 +117,7 @@ interface Result {
     added?: Record<string, unknown>;
     came: Counts;
     left: Counts;
+    items?: ImportLeftItem[];
   }[];
 }
 interface Listed {
@@ -172,26 +198,75 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent, pictures, stamp }, { client, signal }) {
+  async importStart(
+    { home, path, bots, agent, pictures, stamp, ref: requested },
+    { client, signal, recovery },
+  ) {
     onThisConnection(client, stamp, signal);
+    // Its own id, made for this start only: what the engine answers for, if its answer is lost.
+    const startId = `import-start:${randomHex()}`;
+    const { gatewayId, target } = client.state.connection;
+    // Which document sent it, and where, taken before it goes: a late answer is kept only for it.
+    const attempt =
+      recovery === undefined || gatewayId === null
+        ? undefined
+        : recovery.attempt(gatewayId, target);
     try {
-      const { made } = await client.command("import.start", {
+      const payload = {
         home,
         ...(path === undefined ? {} : { path }),
         bots,
         agent,
         ...(pictures === undefined ? {} : { pictures }),
-      });
+      };
+      const { made } = await client.commandOnce("import.start", payload, startId);
       return { importId: made[0] ?? "" };
     } catch (error) {
       // Sent, and the engine's answer never fully came: said as such, with the import's id when
-      // its answer arrived and only the shell's catching up was lost. Never sent again from here.
+      // its answer arrived and only the shell's catching up was lost. Never sent again: with no
+      // id, the host keeps the start for its window, which reads it later by a reference alone.
       if (!(error instanceof OutcomeUnknownError)) throw error;
       const importId = error.made?.[0];
-      return importId === undefined
+      if (importId !== undefined) return { importId, unconfirmed: true as const };
+      const ref = attempt === undefined ? null : recovery!.install(attempt, startId, requested);
+      return ref === null
         ? { importId: null, unconfirmed: true as const }
-        : { importId, unconfirmed: true as const };
+        : { importId: null, unconfirmed: true as const, ref };
     }
+  },
+  async importStarted({ ref, stamp }, viewer) {
+    const start = heldStart(viewer, ref, stamp);
+    if (start === null) return { state: "gone" as const };
+    // One read, on this connection only: never sent again on another.
+    const asked = viewer.client.readNow("import.started", { commandId: start.startId });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    let found: { state?: unknown; importId?: unknown };
+    try {
+      found = (await asked) as typeof found;
+    } catch (error) {
+      // An engine from before it could say: never known from here.
+      if (error instanceof NotAvailable) return { state: "gone" as const };
+      throw error;
+    }
+    if (found.state === "started" && typeof found.importId === "string")
+      return { state: "started" as const, importId: found.importId };
+    // A refusal's own words stay with the engine: the window says it didn't start.
+    if (found.state === "refused" || found.state === "settled" || found.state === "no-receipt")
+      return { state: found.state };
+    throw new Error("The engine's answer can't be read.");
+  },
+  async importSettle({ ref, stamp }, viewer) {
+    const start = heldStart(viewer, ref, stamp);
+    if (start === null) return;
+    // Under the one id made from the start's, once. What it did is read after, whatever it says.
+    await viewer.client.commandOnce(
+      "import.settle",
+      { commandId: start.startId },
+      settleIdOf(start.startId),
+    );
+  },
+  async importRelease({ ref }, { recovery }) {
+    recovery?.release(ref);
   },
   async importStop({ importId, stamp }, { client, signal }) {
     onThisConnection(client, stamp, signal);
@@ -199,15 +274,18 @@ export const IMPORT_COMMANDS = {
   },
   async importResult({ importId }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
-    // Routines are read only once the run has ended: a running one is asked about often.
+    // Routines are read only once the run has ended, and only when one came over: a running run
+    // is asked about often.
     const paused =
-      result.status === "running" ? new Map<string, number>() : await pausedByBot(client);
+      result.status === "running" || !result.bots.some((bot) => (bot.came.schedules ?? 0) > 0)
+        ? undefined
+        : await pausedByBot(client);
     return {
       id: result.id,
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, added }) => {
+      bots: result.bots.map(({ source, botId: given, came, left, items, added }) => {
         const botId = notReady(left) ? null : given;
         const chats = Object.keys(added ?? {}).length;
         return {
@@ -215,7 +293,11 @@ export const IMPORT_COMMANDS = {
           botId,
           came,
           left,
-          paused: botId === null ? 0 : (paused.get(botId) ?? 0),
+          ...(items === undefined ? {} : { items }),
+          // Not read, it is left out rather than said as none.
+          ...(paused === undefined
+            ? {}
+            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
           ...(chats > 0 ? { added: chats } : {}),
         };
       }),

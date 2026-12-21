@@ -22,14 +22,24 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
-import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
+import {
+  BackIcon,
+  FileIcon,
+  FolderIcon,
+  PinIcon,
+  RefreshIcon,
+  SearchIcon,
+  SortIcon,
+  WarnIcon,
+} from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
-import { FileRow, onRowKeys } from "./FileRow.tsx";
+import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
-import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
@@ -52,10 +62,34 @@ import {
   sameGateway,
   whenEmptied,
 } from "./read-places.ts";
-import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
-import { SentInChat } from "./SentInChat.tsx";
+import {
+  entryName,
+  isDocument,
+  sentEntries,
+  sentRowKey,
+  shownSent,
+  type SentDocument,
+  type SentEntry,
+  type SentList,
+  type SentRow,
+} from "./sent-in-chat.ts";
+import { sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
+import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
+import { LibrarySearch } from "./LibrarySearch.tsx";
+import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
+import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
+import {
+  coverFormat,
+  isPdfName,
+  isWordName,
+  SentCover,
+  TaskFileThumb,
+  TaskPdfCover,
+  TaskWordCover,
+  wantsThumb,
+} from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -217,7 +251,21 @@ export function FilesTab({
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const focusNext = useRef<"heading" | { row: string } | null>(null);
+  /**
+   * Where focus goes once the level shows: a folder's heading, an opened file's preview (with what
+   * had focus as it opened), or a row Back returns to.
+   */
+  const focusNext = useRef<
+    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
+  >(null);
+  /**
+   * An opened file's preview gets focus, never its name; with the ring when a key started the open
+   * and none after a pointer, whatever the browser kept from an earlier key.
+   */
+  const previewTarget = () => ({ preview: document.activeElement, byKey: openedByKey() });
+  /** What a level opens over: a folder's heading, or a file's preview. */
+  const openedTarget = (next: Level) =>
+    next.kind === "folder" ? ("heading" as const) : previewTarget();
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
@@ -239,7 +287,7 @@ export function FilesTab({
   const push = (next: Level, from: string | null) => {
     const el = scroller();
     if (el) scrolls.current[levelKey(level)] = el.scrollTop;
-    focusNext.current = "heading";
+    focusNext.current = openedTarget(next);
     setStack((previous) => [...previous, { ...next, from } as Level]);
   };
   const back = useCallback(() => {
@@ -264,13 +312,17 @@ export function FilesTab({
     if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
     applied.add(request);
-    focusNext.current = "heading";
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
         kind: "file",
-        source: "task",
+        source: request.source,
         path: request.path,
+        // Search finds files only on the engine, which names them by their path in the folder.
+        ...(request.source === "workspace"
+          ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
+          : {}),
         size: null,
         view: request.view,
         stepId: request.stepId,
@@ -292,7 +344,7 @@ export function FilesTab({
       return;
     handledArtifact.current = artifactRequest.nonce;
     applied.add(artifactRequest);
-    focusNext.current = "heading";
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
@@ -374,6 +426,7 @@ export function FilesTab({
     const saved = scrolls.current[levelKey(level)] ?? 0;
     if (el && el.scrollHeight - el.clientHeight >= saved) el.scrollTop = saved;
     if (!target) return;
+    if ("preview" in target) return;
     const row = rootRef.current?.querySelector<HTMLElement>(
       `[data-row="${CSS.escape(target.row)}"]`,
     );
@@ -383,6 +436,53 @@ export function FilesTab({
     }
   }, [level]);
   useLayoutEffect(settleLevel, [settleLevel]);
+  // An opened file's focus goes to its preview once it is drawn (or Back, when it has nothing to
+  // show), unless the person has moved focus meanwhile. The file's name is never focused. While it
+  // loads, Files itself holds focus, with no ring, so its keys (⌘[, Escape) work at once.
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    const root = rootRef.current;
+    if (!root || !target || target === "heading" || !("preview" in target)) return;
+    // Where the open leaves focus, and whether the person presses anything while it loads: from
+    // then on, focus they put anywhere but the Files pane stays where they put it.
+    const opened = {
+      atOpen: target.preview,
+      holder: root,
+      pane: root.closest('[data-testid="work-panel"]') ?? root,
+      pressed: false,
+    };
+    const press = () => (opened.pressed = true);
+    window.addEventListener("keydown", press, true);
+    window.addEventListener("pointerdown", press, true);
+    const release = () => {
+      window.removeEventListener("keydown", press, true);
+      window.removeEventListener("pointerdown", press, true);
+      if (root.getAttribute("tabindex") === "-1") root.removeAttribute("tabindex");
+    };
+    const settle = () => {
+      const to = openedFocus(root);
+      if (to === undefined) return false;
+      focusNext.current = null;
+      // The ring as the open was started: a pointer's open shows none, a key's shows it.
+      if (to && mayMoveFocus(document.activeElement, opened))
+        to.focus({ preventScroll: true, focusVisible: target.byKey });
+      release();
+      return true;
+    };
+    if (settle()) return;
+    if (mayMoveFocus(document.activeElement, opened)) {
+      root.tabIndex = -1;
+      root.focus({ preventScroll: true });
+    }
+    const watch = new MutationObserver(() => {
+      if (focusNext.current !== target || settle()) watch.disconnect();
+    });
+    watch.observe(root, { childList: true, subtree: true, attributes: true });
+    return () => {
+      watch.disconnect();
+      release();
+    };
+  }, [level]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -411,15 +511,87 @@ export function FilesTab({
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
   );
+  // The Library's search, kind and order: kept while the task's Library is open, a file opened
+  // from it and closed again included.
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
+  // Whether the files sent before today are shown, kept as the search is.
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  // The bot's pins on this gateway, kept on this device.
+  const pins = useLibraryPins(connection, botId, taskKey);
+  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF or a
+  // Word file shows its first page, on an engine only: a gateway sends neither's bytes, so nothing
+  // is asked of it.
+  const engine = connection.engine === true;
+  const thumbFor = useCallback(
+    (file: TaskFile) =>
+      file.missing ||
+      !wantsThumb(file.name, file.size) ||
+      ((isPdfName(file.name) || isWordName(file.name)) && !engine)
+        ? undefined
+        : isWordName(file.name)
+          ? (icon: ReactNode) => (
+              <TaskWordCover
+                bridge={bridge}
+                taskKey={taskKey}
+                path={file.path}
+                version={file.updatedAt}
+                fallback={icon}
+              />
+            )
+          : isPdfName(file.name)
+            ? (icon: ReactNode) => (
+                <TaskPdfCover
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              )
+            : (icon: ReactNode) => (
+                <TaskFileThumb
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              ),
+    [bridge, taskKey, engine],
+  );
+  // A document's cover: the first page of its PDF, else of its Word file, when it has one.
+  const documentCover = useCallback(
+    (document: SentDocument, icon: ReactNode) => {
+      const from = coverFormat(document.formats.map((row) => row.file));
+      return from ? (
+        <SentCover bridge={bridge} taskKey={taskKey} file={from} fallback={icon} />
+      ) : (
+        <span className="file-cover">{icon}</span>
+      );
+    },
+    [bridge, taskKey],
+  );
 
   return (
     <div className="files" ref={rootRef} onKeyDown={onKey} data-testid="files">
       {level.kind === "task" && (
         <TaskLevel
+          taskKey={taskKey}
+          pins={pins}
+          onTop={() => {
+            const el = scroller();
+            if (el) el.scrollTop = 0;
+          }}
           files={files}
           marks={marks}
           bot={bot}
           online={online}
+          filter={libraryFilter}
+          onFilter={setLibraryFilter}
+          earlierOpen={earlierOpen}
+          onEarlier={setEarlierOpen}
+          thumbFor={thumbFor}
+          documentCover={documentCover}
           transcript={transcript}
           now={now}
           sent={sent}
@@ -625,11 +797,35 @@ function Skeleton() {
   );
 }
 
+/**
+ * A pinned file in the Pinned section: one the task changed or read, or one sent in chat, or a
+ * document sent in chat in several formats; `also` its other formats' pins.
+ */
+type PinnedRow =
+  | { rank: number; name: string; key: string; file: TaskFile; sent?: undefined }
+  | {
+      rank: number;
+      name: string;
+      key: string;
+      sent: SentEntry;
+      also: readonly string[];
+      file?: undefined;
+    };
+
 function TaskLevel({
+  taskKey,
+  pins,
+  onTop,
   files,
   marks,
   bot,
   online,
+  filter,
+  onFilter,
+  earlierOpen,
+  onEarlier,
+  thumbFor,
+  documentCover,
   transcript,
   now,
   sent,
@@ -638,10 +834,21 @@ function TaskLevel({
   onOpen,
   onWorkspace,
 }: {
+  taskKey: string;
+  pins: LibraryPins;
+  /** Scrolls the Library to its top. */
+  onTop: () => void;
   files: ReturnType<typeof useTaskFiles>;
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
+  filter: LibraryFilter;
+  onFilter: (next: LibraryFilter) => void;
+  /** Whether the files sent before today show under Today. */
+  earlierOpen: boolean;
+  onEarlier: (open: boolean) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
+  documentCover: (document: SentDocument, icon: ReactNode) => ReactNode;
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
@@ -651,7 +858,6 @@ function TaskLevel({
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
-  const [filter, setFilter] = useState("");
   const { list, loading, error } = files;
   const all = list?.files ?? [];
   // A file being written that the list does not have yet shows at the top of Changed.
@@ -666,31 +872,178 @@ function TaskLevel({
       size: null,
       updatedAt: null,
     }));
-  const query = filter.trim().toLowerCase();
-  const matches = (file: TaskFile) => !query || file.path.toLowerCase().includes(query);
   const newest = (a: TaskFile, b: TaskFile) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-  const changed = [
-    ...writingNew,
-    ...all.filter((file) => file.kind === "modified").sort(newest),
-  ].filter(matches);
-  const read = all
-    .filter((file) => file.kind === "read")
-    .sort(newest)
-    .filter(matches);
-  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
-  const total = all.length + writingNew.length + sent.rows.length;
-  // The first group: what the bot handed over in this task (F-635).
-  const sentGroup = (
-    <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
+  // A task's file is searched by its path, as the row shows its folder; one sent in chat by name.
+  const nameOf = (file: TaskFile) => file.name;
+  const pathOf = (file: TaskFile) => file.path;
+
+  // Pins: a listed file the task changed or read by its path in the workspace, one sent in chat as
+  // that file in this task. A file still being written, or gone, has none.
+  const listed = new Set(all);
+  const taskPin = (file: TaskFile) =>
+    list && pins.available && !file.missing && listed.has(file)
+      ? taskFilePin(file, list, taskKey)
+      : null;
+  // A document's pin is kept under its first format's key and holds while any format's is pinned.
+  const sentPin = (entry: SentEntry): { key: string; also: string[] } | null => {
+    if (!pins.available) return null;
+    const keys = (isDocument(entry) ? entry.formats : [entry])
+      .map((row) => sentFilePin(row.file, taskKey))
+      .filter((key): key is string => key !== null);
+    return keys.length > 0 ? { key: keys[0]!, also: keys.slice(1) } : null;
+  };
+  const rankOf = (key: string | null, also?: readonly string[]) =>
+    key === null ? undefined : pins.rankOf(key, also);
+  const pinnedOnly = filter.kind === "pinned";
+  const pinned: PinnedRow[] = [];
+  const unpinnedTask = (files: TaskFile[]) =>
+    files.filter((file) => {
+      const key = taskPin(file);
+      const rank = rankOf(key);
+      if (rank === undefined || key === null) return !pinnedOnly;
+      pinned.push({ rank, name: file.name, key, file });
+      return false;
+    });
+  const changed = unpinnedTask(
+    shownFiles(
+      [...writingNew, ...all.filter((file) => file.kind === "modified").sort(newest)],
+      filter,
+      nameOf,
+      pathOf,
+    ),
   );
+  const read = unpinnedTask(
+    shownFiles(all.filter((file) => file.kind === "read").sort(newest), filter, nameOf, pathOf),
+  );
+  // A document sent in several formats is one entry, counted once.
+  const entries = sentEntries(sent.rows);
+  const sentRows = shownSent(entries, filter).filter((entry) => {
+    const pin = sentPin(entry);
+    const rank = pin ? rankOf(pin.key, pin.also) : undefined;
+    if (rank === undefined || pin === null) return !pinnedOnly;
+    pinned.push({ rank, name: entryName(entry), key: pin.key, sent: entry, also: pin.also });
+    return false;
+  });
+  // The newest pin first, or by name with the name order.
+  pinned.sort(
+    filter.sort === "name"
+      ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
+      : (a, b) => a.rank - b.rank,
+  );
+  const total = all.length + writingNew.length + entries.length;
+  const shown = pinned.length + changed.length + read.length + sentRows.length;
+  const narrowed = narrowing(filter);
+
+  // A pinned file that is gone loses its pin without a word.
+  const { rankOf: pinRank, drop } = pins;
+  useEffect(() => {
+    if (!list) return;
+    const gone = list.files
+      .filter((file) => file.missing)
+      .map((file) => taskFilePin(file, list, taskKey))
+      .filter((key): key is string => key !== null && pinRank(key) !== undefined);
+    if (gone.length) drop(gone);
+  }, [list, taskKey, pinRank, drop]);
+
+  // A press pins or unpins; focus stays on that row's pin, and a pin brings the list to its top.
+  const listRef = useRef<HTMLDivElement>(null);
+  const pressed = useRef<{ key: string; at: number; pinning: boolean } | null>(null);
+  const rowPin = (
+    key: string | null,
+    earlier = false,
+    also: readonly string[] = [],
+  ): RowPin | undefined =>
+    key === null
+      ? undefined
+      : {
+          key,
+          pinned: rankOf(key, also) !== undefined,
+          onPin: () => {
+            const buttons = [...(listRef.current?.querySelectorAll(".file-pin") ?? [])];
+            const at = buttons.findIndex((each) => (each as HTMLElement).dataset.pin === key);
+            const pinning = rankOf(key, also) === undefined;
+            pressed.current = { key, at, pinning };
+            // Unpinned from Pinned, a file sent before today goes back under the open fold.
+            if (!pinning && earlier) onEarlier(true);
+            pins.toggle(key, also);
+          },
+        };
+  const entryPin = (entry: SentEntry) => {
+    const pin = sentPin(entry);
+    return pin && rowPin(pin.key, false, pin.also);
+  };
+  useLayoutEffect(() => {
+    const press = pressed.current;
+    if (!press) return;
+    pressed.current = null;
+    if (press.pinning) onTop();
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLElement>(".file-pin") ?? [])];
+    const target =
+      buttons.find((each) => each.dataset.pin === press.key) ??
+      buttons[Math.min(press.at, buttons.length - 1)] ??
+      listRef.current?.querySelector<HTMLElement>(".work-empty button");
+    target?.focus();
+  });
+  // Pinned files first, then what the bot handed over in this task (F-635).
+  const pinnedGroup = pinned.length > 0 && (
+    <>
+      <h3>Pinned</h3>
+      <ul className="file-list" aria-label="Pinned" data-testid="library-pinned">
+        {pinned.map((each, index) =>
+          each.sent ? (
+            <SentEntryRow
+              key={`${each.key}:${index}`}
+              entry={each.sent}
+              now={now}
+              hostReads={hostReads}
+              onOpen={onOpenSent}
+              pin={rowPin(each.key, !sameDay(each.sent.sentAt, now), each.also)}
+              cover={documentCover}
+            />
+          ) : (
+            <TaskFileRow
+              key={`${each.key}:${index}`}
+              file={each.file}
+              marks={marks}
+              bot={bot}
+              now={now}
+              onOpen={onOpen}
+              thumbFor={thumbFor}
+              pin={rowPin(each.key)}
+            />
+          ),
+        )}
+      </ul>
+    </>
+  );
+  const sentGroup = (
+    <>
+      {pinnedGroup}
+      <SentInChat
+        list={sent}
+        rows={sentRows}
+        now={now}
+        hostReads={hostReads}
+        onOpen={onOpenSent}
+        grouped={!narrowed && filter.sort === "newest"}
+        earlierOpen={earlierOpen}
+        onEarlier={onEarlier}
+        pinFor={(entry) => entryPin(entry) ?? undefined}
+        cover={documentCover}
+      />
+    </>
+  );
+  const pinFor = (file: TaskFile) => rowPin(taskPin(file));
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
+  // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
+  // the chevron. Its name says whose workspace it is and what it holds. Its key keeps it the same
+  // row when the list arrives or fails, where it sits at another place: focus on it stays.
   const workspaceRow = (
-    <>
-      <h3>Workspace</h3>
+    <div className="files-foot" key="workspace">
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
           <button
@@ -703,14 +1056,12 @@ function TaskLevel({
             <span className="file-icon" aria-hidden="true">
               <FolderIcon />
             </span>
-            <span className="file-name">{bot}'s workspace</span>
-            <span className="file-time" />
-            <span className="file-sub">All files, by folder</span>
+            <span className="file-name">Workspace</span>
             <BackIcon className="chevron forward" />
           </button>
         </li>
       </ul>
-    </>
+    </div>
   );
 
   const form = taskListForm(files);
@@ -718,7 +1069,11 @@ function TaskLevel({
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
-        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
+        {shown > 0 && (
+          <div onKeyDown={onRowKeys} ref={listRef}>
+            {sentGroup}
+          </div>
+        )}
         <Skeleton />
         {workspaceRow}
       </>
@@ -727,7 +1082,11 @@ function TaskLevel({
   if (form === "failed") {
     return (
       <>
-        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
+        {shown > 0 && (
+          <div onKeyDown={onRowKeys} ref={listRef}>
+            {sentGroup}
+          </div>
+        )}
         <div className="work-empty" data-tone="danger" data-testid="files-failed">
           <span className="empty-mark" data-tone="danger">
             <WarnIcon />
@@ -761,31 +1120,34 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > FILTER_FROM && (
-        <div className="files-filter">
-          <input
-            className="input"
-            type="search"
-            placeholder="Filter by name"
-            aria-label="Filter this task's files by name"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && filter) {
-                event.preventDefault();
-                event.stopPropagation();
-                setFilter("");
-              }
-            }}
-          />
-          {query && (
-            <p role="status">
-              {changed.length + read.length + sentRows.length} of {total} files
-            </p>
-          )}
-        </div>
+      {total > 0 && (
+        <LibrarySearch
+          filter={filter}
+          onFilter={onFilter}
+          status={narrowed ? `${shown} of ${total} files` : null}
+        />
       )}
-      {total === 0 ? (
+      {total > 0 && shown === 0 && pinnedOnly && !filter.query.trim() ? (
+        <div className="work-empty" data-testid="library-no-pins" ref={listRef}>
+          <span className="empty-mark">
+            <PinIcon />
+          </span>
+          <h3>No pinned files</h3>
+          <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
+            Show all files
+          </button>
+        </div>
+      ) : total > 0 && shown === 0 ? (
+        <div className="work-empty" data-testid="library-no-match">
+          <span className="empty-mark">
+            <SearchIcon />
+          </span>
+          <h3>No matching files</h3>
+          <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
+            Show all files
+          </button>
+        </div>
+      ) : total === 0 ? (
         <div className="work-empty">
           <span className="empty-mark">
             <FileIcon />
@@ -794,16 +1156,18 @@ function TaskLevel({
           <p>Files {bot} reads or writes in this task appear here.</p>
         </div>
       ) : (
-        <div onKeyDown={onRowKeys} aria-busy={loading || undefined}>
+        <div onKeyDown={onRowKeys} aria-busy={loading || undefined} ref={listRef}>
           {sentGroup}
           {changed.length > 0 && (
             <FileGroup
-              title="Changed"
+              title="Changed in this task"
               files={changed}
               marks={marks}
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
+              pinFor={pinFor}
             />
           )}
           {read.length > 0 && (
@@ -814,6 +1178,8 @@ function TaskLevel({
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
+              pinFor={pinFor}
             />
           )}
           {list && (list.incomplete || list.omitted > 0) && (
@@ -821,7 +1187,7 @@ function TaskLevel({
               {list.incomplete
                 ? "More of this task's files didn't fit here."
                 : `${list.omitted} more of this task's files didn't fit here.`}{" "}
-              The filter searches only the files listed above.
+              Search covers only the files listed above.
             </p>
           )}
         </div>
@@ -831,39 +1197,58 @@ function TaskLevel({
   );
 }
 
-function FileGroup({
-  title,
-  files,
-  marks,
-  bot,
-  now,
-  onOpen,
-}: {
-  title: string;
-  files: TaskFile[];
+type TaskRowProps = {
   marks: Map<string, FileMark>;
   bot: string;
   now: number;
   onOpen: (file: TaskFile) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
+};
+
+/** A file the task changed or read, as its group, or Pinned, shows it. */
+function TaskFileRow({
+  file,
+  marks,
+  bot,
+  now,
+  onOpen,
+  thumbFor,
+  pin,
+}: TaskRowProps & { file: TaskFile; pin: RowPin | undefined }) {
+  return (
+    <FileRow
+      rowKey={`task:${file.path}`}
+      name={file.name}
+      folder={shownFolder(file.path, file.workspacePath) || null}
+      size={file.size}
+      updatedAt={file.updatedAt}
+      mark={marks.get(file.path)}
+      missing={file.missing}
+      bot={bot}
+      now={now}
+      onOpen={() => onOpen(file)}
+      thumb={thumbFor(file)}
+      pin={pin}
+    />
+  );
+}
+
+function FileGroup({
+  title,
+  files,
+  pinFor,
+  ...row
+}: TaskRowProps & {
+  title: string;
+  files: TaskFile[];
+  pinFor: (file: TaskFile) => RowPin | undefined;
 }) {
   return (
     <>
       <h3>{title}</h3>
       <ul className="file-list" aria-label={title}>
         {files.map((file) => (
-          <FileRow
-            key={file.path}
-            rowKey={`task:${file.path}`}
-            name={file.name}
-            folder={shownFolder(file.path, file.workspacePath) || null}
-            size={file.size}
-            updatedAt={file.updatedAt}
-            mark={marks.get(file.path)}
-            missing={file.missing}
-            bot={bot}
-            now={now}
-            onOpen={() => onOpen(file)}
-          />
+          <TaskFileRow key={file.path} file={file} pin={pinFor(file)} {...row} />
         ))}
       </ul>
     </>
@@ -923,12 +1308,15 @@ function FolderLevel({
     if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, [menu]);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
     return a.name.localeCompare(b.name);
   });
+  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (
@@ -1048,11 +1436,37 @@ function FolderLevel({
               </button>
             </div>
           )}
+          {/* Kept while it filters, so a folder that shrank can still be shown whole again. */}
+          {(folder.entries.length > FILTER_FROM || filter !== "") && (
+            <div className="files-filter">
+              <input
+                className="input"
+                type="search"
+                placeholder="Filter by name"
+                aria-label="Filter this folder by name"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && filter) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {query && (
+                <p role="status">
+                  {shown.length} of {folder.entries.length.toLocaleString("en-US")}{" "}
+                  {partial ? "loaded items" : "items"}
+                </p>
+              )}
+            </div>
+          )}
           {sorted.length === 0 ? (
             <p className="files-note">This folder is empty.</p>
           ) : (
             <ul className="file-list" onKeyDown={onRowKeys} aria-label={title}>
-              {sorted.map((entry) => (
+              {shown.map((entry) => (
                 <FileRow
                   key={entry.path}
                   rowKey={`folder:${entry.path}`}

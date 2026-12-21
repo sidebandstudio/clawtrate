@@ -4,15 +4,24 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
-import { cleanText } from "@clawtrate/agents";
+import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
-import { madeHomePath, makeHome, type MadeHomeEnd, type MadeHomeReason } from "./home.ts";
+import {
+  identityOf,
+  madeHomePath,
+  madeIdentityOf,
+  makeHome,
+  sameFolder,
+  type MadeHomeEnd,
+  type MadeHomeReason,
+} from "./home.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Command, Decider, Decision, Payload, Projector, Reader } from "../types.ts";
 import {
+  AGENT_NAMES,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -20,7 +29,6 @@ import {
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
-  type SubscriptionLimits,
 } from "../wire/frames.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
@@ -61,6 +69,8 @@ export interface Subscription {
 export interface SubscriptionState {
   limits: string | null;
   outAt: number | null;
+  /** When the usage limit it was marked with resets, when the agent said; null otherwise. */
+  outUntil: number | null;
   /** The models its program last listed, as JSON; null when it listed none. */
   models: string | null;
   /** When the models were last read. */
@@ -133,17 +143,19 @@ export const SUBSCRIPTION_READERS: Record<string, Reader> = {
 
 type Row = Record<string, unknown>;
 
-const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
-  id: agent,
-  agent,
-  name: DEFAULT_SUBSCRIPTION_NAME,
-  home: null,
-  homeIdentity: null,
-  homeChanged: false,
-  homeMade: false,
-  madeIdentity: null,
-  isDefault: true,
-}));
+/** Each offered agent's default subscription, on its program's own home. */
+const defaults = (): Subscription[] =>
+  AGENTS.map((agent) => ({
+    id: agent,
+    agent,
+    name: DEFAULT_SUBSCRIPTION_NAME,
+    home: null,
+    homeIdentity: null,
+    homeChanged: false,
+    homeMade: false,
+    madeIdentity: null,
+    isDefault: true,
+  }));
 
 const toSubscription = (row: Row): Subscription => ({
   id: String(row.id),
@@ -165,13 +177,13 @@ const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
 
 function listSubscriptions(db: DatabaseSync): Subscription[] {
   const rows = db.prepare("SELECT * FROM subscriptions ORDER BY created_at, id").all();
-  return [...DEFAULTS, ...rows.map(toSubscription)];
+  return [...defaults(), ...rows.map(toSubscription)];
 }
 
 export function subscriptionView(db: DatabaseSync): SubscriptionView {
   return {
     subscription(id) {
-      const found = DEFAULTS.find((each) => each.id === id);
+      const found = defaults().find((each) => each.id === id);
       if (found !== undefined) return found;
       const row = db.prepare("SELECT * FROM subscriptions WHERE id = ?").get(id);
       return row === undefined ? undefined : toSubscription(row);
@@ -183,6 +195,7 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       return {
         limits: row.limits_json === null ? null : String(row.limits_json),
         outAt: row.out_at === null ? null : Number(row.out_at),
+        outUntil: row.out_until == null ? null : Number(row.out_until),
         models: row.models_json == null ? null : String(row.models_json),
         modelsAt: row.models_at == null ? null : Number(row.models_at),
         modelsSeen: row.models_seen_json == null ? null : String(row.models_seen_json),
@@ -213,8 +226,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
   const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
-    const seen =
-      state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
+    const seen = state?.limits_json == null ? null : storedLimits(String(state.limits_json), at);
     const until = state?.out_until == null ? null : Number(state.out_until);
     const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
     return {
@@ -228,7 +240,11 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       limits:
         seen === null
           ? null
-          : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
+          : {
+              ...seen,
+              windows: seen.windows.map(({ lastKnownReset: _orderingOnly, ...window }) => window),
+              seenAt: Number(state!.limits_seen_at),
+            },
       out,
       ...(isDefault
         ? shownList(null, null)
@@ -292,16 +308,6 @@ const NOTHING: Decision = { events: [], effects: [] };
 const isInside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
-/**
- * Which folder this is beyond its path: its inode, and its birth time, which tells apart a folder
- * made later that the file system gave the same inode. Not its device, which a remount, a restore
- * or a new computer changes for the person's own folder. Where the system keeps no birth time, Node
- * gives 0 or the change time, which moves as files are made inside: a birth time equal to the
- * change time is kept as 0, and a 0 leaves the inode.
- */
-const identityOf = (found: BigIntStats): string =>
-  `${found.ino}:${found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs}`;
-
 /** The last two parts, so one kept with its device in front, as one once was, compares the same. */
 const isIdentity = (kept: string, found: BigIntStats): boolean => {
   const [ino, birth] = kept.split(":").slice(-2);
@@ -346,8 +352,14 @@ export function checkHome(subscription: Subscription, report: (payload: Payload)
   return true;
 }
 
-/** The folder a home names, as the system resolves it, and its identity; or why it cannot be one. */
-function resolvedFolder(home: string): { folder: string; identity: string } {
+/**
+ * The folder a home names, as the system resolves it, its identity (`own`, as `identityOf` takes
+ * it) and what the system says of it; or why it cannot be one.
+ */
+function resolvedFolder(
+  home: string,
+  own?: boolean,
+): { folder: string; identity: string; found: BigIntStats } {
   let real: string;
   let found: BigIntStats;
   try {
@@ -359,7 +371,7 @@ function resolvedFolder(home: string): { folder: string; identity: string } {
     throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
   }
   if (!found.isDirectory()) throw new Refusal("That is not a folder.");
-  return { folder: real, identity: identityOf(found) };
+  return { folder: real, identity: identityOf(found, own), found };
 }
 
 /** The engine's own home as the system names it; as given when it cannot be resolved. */
@@ -371,33 +383,139 @@ function realOrGiven(path: string): string {
   }
 }
 
-type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
+/** When a report omits its reset, keep the last one solely to reject late periods. */
+type StoredWindow = LimitWindow & { lastKnownReset?: string };
+type StoredLimits = { windows: StoredWindow[]; plan?: string };
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
-function windowOf(value: unknown): LimitWindow | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
-  if (typeof id !== "string" || id === "") return undefined;
-  return {
-    id,
-    ...(finite(usedPercent) ? { usedPercent } : {}),
-    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
-    ...(finite(windowMinutes) ? { windowMinutes } : {}),
-  };
+// A program can add identifiers between releases. Bound both the names and the number kept.
+const isLimitName = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value);
+const MAX_WINDOW_MINUTES = 366 * 1440;
+
+/** A zoned instant in this century. Date.parse alone rolls an impossible day into the next month. */
+function isReset(value: unknown, at: number): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^20\d{2}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))$/.test(
+      value,
+    )
+  )
+    return false;
+  const reset = Date.parse(value);
+  if (!Number.isFinite(reset) || reset <= at) return false;
+  // A distant reset would block all later reports. Compare only with a clock in the same century.
+  if (at >= Date.UTC(2000, 0, 1) && reset - at > MAX_WINDOW_MINUTES * 60_000) return false;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day);
 }
 
 /**
- * The stored limits with a report folded in: a window reported replaces the stored one of its id,
- * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ * Read only the fields a window can carry. A new report takes its time from the command and its
+ * unit from the percentage field. A saved window has only the time the engine actually kept.
  */
-function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+function windowOf(
+  value: unknown,
+  at: number,
+  source: "report" | "stored",
+): StoredWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const given = value as Payload;
+  const { id, usedPercent, resetsAt, windowMinutes } = given;
+  if (!isLimitName(id)) return undefined;
+  if (usedPercent !== undefined && (!finite(usedPercent) || usedPercent < 0 || usedPercent > 100))
+    return undefined;
+  if (
+    windowMinutes !== undefined &&
+    (!finite(windowMinutes) ||
+      !Number.isInteger(windowMinutes) ||
+      windowMinutes <= 0 ||
+      windowMinutes > MAX_WINDOW_MINUTES)
+  )
+    return undefined;
+  if (resetsAt !== undefined && !isReset(resetsAt, at)) return undefined;
+  const recordedAt = source === "report" ? at : given.recordedAt;
+  const denominator =
+    source === "report" ? given.denominator : (given.reading as Payload | undefined)?.denominator;
+  if (denominator !== undefined && (!finite(denominator) || denominator <= 0)) return undefined;
+  const window: StoredWindow = { id };
+  if (usedPercent !== undefined) window.usedPercent = usedPercent;
+  if (resetsAt !== undefined) window.resetsAt = resetsAt;
+  else if (source === "stored" && isReset(given.lastKnownReset, at)) {
+    window.lastKnownReset = given.lastKnownReset;
+  }
+  if (windowMinutes !== undefined) window.windowMinutes = windowMinutes;
+  if (finite(recordedAt) && Number.isSafeInteger(recordedAt) && recordedAt >= 0) {
+    window.recordedAt = recordedAt;
+    if (usedPercent !== undefined) {
+      window.reading = { value: usedPercent, unit: "percent" };
+      if (denominator !== undefined) window.reading.denominator = denominator;
+    }
+  }
+  return window;
+}
+
+/** Older rows can carry a subscription time but no individual times. Never backfill them. */
+function storedLimits(json: string, at: number): StoredLimits {
+  const saved = JSON.parse(json) as Payload;
+  const windows: StoredWindow[] = [];
+  if (Array.isArray(saved.windows)) {
+    for (const value of saved.windows) {
+      if (windows.length === MAX_SUBSCRIPTION_WINDOWS) break;
+      const window = windowOf(value, at, "stored");
+      if (window !== undefined) windows.push(window);
+    }
+  }
+  const plan = isLimitName(saved.plan) ? saved.plan : undefined;
+  return { windows, ...(plan === undefined ? {} : { plan }) };
+}
+
+function mergeLimits(
+  stored: StoredLimits | null,
+  reported: Payload,
+  at: number,
+): StoredLimits | null {
   const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
+  const plan = isLimitName(reported.plan) ? reported.plan : stored?.plan;
   const listed = Array.isArray(reported.windows) ? reported.windows : [];
-  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
-  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
+  // The first explicit empty report still tells us the program answered. Filtering an old row
+  // on read, on its own, is never a reason to write it or advance the subscription time.
+  const firstEmpty =
+    stored === null &&
+    Array.isArray(reported.windows) &&
+    listed.length === 0 &&
+    reported.plan === undefined;
+  let changed = firstEmpty || plan !== stored?.plan;
+  for (const value of listed) {
+    const next = windowOf(value, at, "report");
+    if (next === undefined) continue;
+    const prior = windows.get(next.id);
+    if (prior === undefined) {
+      if (windows.size === MAX_SUBSCRIPTION_WINDOWS) continue;
+    } else {
+      const boundary = prior.resetsAt ?? prior.lastKnownReset;
+      const reset = next.resetsAt === undefined ? undefined : Date.parse(next.resetsAt);
+      if (boundary !== undefined) {
+        if (reset === undefined) next.lastKnownReset = boundary;
+        else if (reset < Date.parse(boundary)) continue;
+      }
+      // The ordering boundary is not the reset of a reading whose reset was unknown.
+      const priorReset = prior.resetsAt === undefined ? undefined : Date.parse(prior.resetsAt);
+      if (
+        prior.recordedAt !== undefined &&
+        prior.usedPercent === next.usedPercent &&
+        prior.windowMinutes === next.windowMinutes &&
+        priorReset === reset &&
+        prior.reading?.denominator === next.reading?.denominator
+      )
+        continue;
+    }
+    windows.set(next.id, next);
+    changed = true;
+  }
+  if (!changed) return null;
   const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
 }
@@ -405,7 +523,18 @@ function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimi
 export interface SubscriptionOptions {
   /** The engine's own home: no subscription's home may be it or inside it. */
   engineHome?: string;
+  /**
+   * Whether a birth time equal to the change time is the folder's own (`birthTimesOwn`); read from
+   * this system by default.
+   */
+  birthTimesOwn?: boolean;
 }
+
+/**
+ * The agents whose program takes a folder of its own for its settings and sign-in, so a second
+ * subscription can be added for it. Any other runs only on its default subscription.
+ */
+const OWN_HOMES: readonly BotAgent[] = ["claude", "codex"];
 
 /** Refuses an agent this engine doesn't offer; one it knows and doesn't offer yet says so. */
 function checkAgent(agent: unknown): asserts agent is BotAgent {
@@ -421,12 +550,14 @@ function checkAgent(agent: unknown): asserts agent is BotAgent {
  * folder. Every check is on that resolved folder, which is what is stored.
  */
 export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
-  const { engineHome } = options;
+  const { engineHome, birthTimesOwn } = options;
   return {
     "subscription.add": (state, command, newId) =>
       decide(() => {
         const { agent, home } = command.payload;
         checkAgent(agent);
+        if (!OWN_HOMES.includes(agent))
+          throw new Refusal(`${AGENT_NAMES[agent]} has one subscription on each computer.`);
         const name = nameOf(command.payload.name);
         const all = state.subscriptions();
         checkFreeName(all, agent as BotAgent, name);
@@ -439,7 +570,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           } catch {
             throw new Refusal("Its folder couldn't be made.");
           }
-          const { folder, identity } = resolvedFolder(made);
+          const { folder, identity, found } = resolvedFolder(made, birthTimesOwn);
           if (folder !== made) throw new Refusal("Its folder couldn't be made.");
           const subscription = {
             id,
@@ -448,7 +579,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
             home: folder,
             homeIdentity: identity,
             homeMade: true,
-            madeIdentity: identity,
+            madeIdentity: madeIdentityOf(found),
             createdAt: command.at,
           };
           return {
@@ -459,7 +590,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
           throw new Refusal("The home is the full path of a folder.");
         }
-        const { folder, identity } = resolvedFolder(home);
+        const { folder, identity } = resolvedFolder(home, birthTimesOwn);
         if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
           throw new Refusal("The home cannot be in the app's own folder.");
         }
@@ -491,14 +622,15 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 
     /**
      * The person says the folder at its home is still theirs: the stored path, resolved and checked
-     * as an added one is, and its identity now replaces the one kept. The only command that changes
-     * a kept identity.
+     * as an added one is, and its identity now replaces the one kept, unless it is beyond doubt the
+     * same folder (`sameFolder`), whatever was written in it: then the one kept stays. The only
+     * command that changes a kept identity.
      */
     "subscription.home.confirm": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
         const home = found.home!;
-        const { folder, identity } = resolvedFolder(home);
+        const { folder, identity: read, found: now } = resolvedFolder(home, birthTimesOwn);
         if (folder !== home) throw new Refusal("That path leads to another folder now.");
         // Its own folder is in the engine's home, at the one path the engine gives it.
         const own = found.homeMade && engineHome !== undefined;
@@ -512,6 +644,8 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (others.some((each) => each.agent === found.agent && each.home === folder)) {
           throw new Refusal("Another subscription of that agent has that home.");
         }
+        const kept = found.homeIdentity;
+        const identity = kept !== null && sameFolder(kept, now) ? kept : read;
         const payload = { subscriptionId: found.id, identity };
         // Another folder in its place: a retry asked for in the one before is not run in this one.
         const retries =
@@ -616,9 +750,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       }
       if (typeof reported !== "object" || reported === null) return NOTHING;
       const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
-      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
-      const limits = mergeLimits(before, reported as Payload);
-      if (stored === JSON.stringify(limits)) return NOTHING;
+      const before = stored === null ? null : storedLimits(stored, command.at);
+      const limits = mergeLimits(before, reported as Payload, command.at);
+      if (limits === null) return NOTHING;
       const payload = { subscriptionId, limits };
       return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
     },
@@ -746,9 +880,14 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       identity,
       id,
     );
-    // Another folder confirmed in its place, whether or not a check found it first: the models
-    // the one before offered go. The same folder confirmed again keeps them.
-    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
+    // The new folder can be another account. Its first reset need not be later than the
+    // previous account's. Confirming the same folder again keeps both models and readings.
+    if (before !== undefined && before.home_identity !== identity) {
+      clearModels(db, id);
+      db.prepare(
+        "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
+      ).run(id);
+    }
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(

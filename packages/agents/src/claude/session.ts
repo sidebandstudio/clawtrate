@@ -6,6 +6,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type {
   EffortLevel,
+  HookInput,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKRateLimitInfo,
@@ -36,14 +37,21 @@ import { cleanText } from "../text.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
-import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
+import {
+  allowedWithTicket,
+  CLAUDE_ENGINE_TICKETS,
+  queryOptions,
+  refusedOption,
+  ticketHookOutput,
+  TOOL_SERVER_NAME,
+  type QueryLike,
+  type RunQuery,
+} from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
-/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
-const REFUSED_OPTION = /option '--(model|effort)\b/;
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
 /**
@@ -110,6 +118,8 @@ export interface SessionDeps {
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
   readonly clock: Clock;
+  /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
+  readonly engineTickets?: boolean;
 }
 
 export class ClaudeSession implements AgentSession {
@@ -145,10 +155,13 @@ export class ClaudeSession implements AgentSession {
   #offers: Offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
   /** The list last reported, as JSON. */
   #reported: string | null = null;
+  #toolsReported: string | null = null;
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
   /** By agent session, the tool servers said not to have started: each is said once. */
   readonly #failedServers = new Map<string, Set<string>>();
+  /** The agent sessions whose server under the engine's tool server's name was said to be up. */
+  readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
 
@@ -156,13 +169,16 @@ export class ClaudeSession implements AgentSession {
     this.#input = input;
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#asks = new Asks(
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
       engineServer(input),
+      input.rules,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -318,13 +334,27 @@ export class ClaudeSession implements AgentSession {
     const chosen = { ...fresh, ...this.#inForce };
     const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
     const options = queryOptions(input, this.#deps.executable, {
-      canUseTool: (toolName, toolInput, options) =>
-        this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
+      canUseTool: async (toolName, toolInput, options) => {
+        const turnId = this.#turn?.id ?? null;
+        const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
+        const tickets = (this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer;
+        return tickets
+          ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
+          : answer;
+      },
       beforeTool: (hookInput) => this.#asks.beforeTool(this.#turn?.id ?? null, hookInput),
+      ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
+        ? {
+            ticketTool: async (hookInput: HookInput) =>
+              ticketHookOutput(input.toolServer, this.#turn?.id ?? null, hookInput),
+          }
+        : {}),
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#answering = null;
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });
@@ -382,6 +412,7 @@ export class ClaudeSession implements AgentSession {
         });
       }
       this.#toolServers(message.session_id, servers);
+      this.#tools(message.tools, servers);
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
       this.#offers.skills = listed(message.skills) ?? [];
@@ -450,12 +481,39 @@ export class ClaudeSession implements AgentSession {
     this.#emit({ type: "commands", commands });
   }
 
+  /** Reports the tools the first frame lists and its tool servers, when they differ from the last report. */
+  #tools(given: unknown, servers: readonly ToolServer[]) {
+    // A frame that lists none says nothing of them.
+    if (!Array.isArray(given)) return;
+    const engine = engineServer(this.#input)?.name;
+    const own = (name: string) => engine !== undefined && name.startsWith(`mcp__${engine}__`);
+    const names = given.filter((name) => typeof name === "string");
+    const tools = [
+      ...new Set([
+        ...names.filter((name) => !own(name)),
+        ...servers.flatMap(({ name }) => (name === engine ? [] : [`mcp__${name}`])),
+      ]),
+    ];
+    const shown = JSON.stringify(tools);
+    if (shown === this.#toolsReported) return;
+    this.#toolsReported = shown;
+    this.#emit({ type: "tools", tools });
+  }
+
   /**
    * Says each tool server the first frame gives as `failed`, once per name in an agent session; not
    * one that needs a sign-in or is still starting. A resumed session says its own like any other:
-   * the engine's record keeps a name from being said twice for one session.
+   * the engine's record keeps a name from being said twice for one session. For a session given
+   * the engine's tool server, says once an agent session that the server under its name is
+   * connected: the engine knows whether that server is its own.
    */
   #toolServers(sessionId: string, servers: readonly ToolServer[]) {
+    const engine = engineServer(this.#input)?.name;
+    const up = servers.some(({ name, status }) => name === engine && status === "connected");
+    if (up && !this.#engineToolsSaid.has(sessionId)) {
+      this.#engineToolsSaid.add(sessionId);
+      this.#emit({ type: "notice", notice: { kind: "engine_tools_ready" } });
+    }
     const said = this.#failedServers.get(sessionId) ?? new Set<string>();
     this.#failedServers.set(sessionId, said);
     for (const { name, status } of servers) {
@@ -583,7 +641,7 @@ export class ClaudeSession implements AgentSession {
     }
     this.#prompts.end();
     if (turn) {
-      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
+      const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
         turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },

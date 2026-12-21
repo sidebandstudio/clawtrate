@@ -5,8 +5,17 @@
 // engine and a gateway are unchanged. The connection is the engine's as its client folds it.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
+const AWAY = "Can't reach this bot's computer right now.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -138,14 +147,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByText(READ_ONLY)).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
       await expect(send(page)).toBeDisabled();
-      await expect(send(page)).toHaveAccessibleDescription(HOLD);
-      await expect(field(page)).toHaveAccessibleDescription(HOLD);
+      await expect(
+        page.getByTestId("composer").getByText(AWAY).filter({ visible: true }),
+      ).toBeVisible();
+      await expect(send(page)).toHaveAccessibleDescription(AWAY);
+      await expect(field(page)).toHaveAccessibleDescription(AWAY);
       await expect(field(page)).not.toHaveAttribute("placeholder", /reconnect/i);
-      // Editing goes on while it reconnects.
-      await field(page).press("End");
+      // Editing goes on while it reconnects. End stops at the first line if the
+      // chosen typeface wraps the draft, so place the caret after the last word.
+      await field(page).evaluate((input: HTMLTextAreaElement) =>
+        input.setSelectionRange(input.value.length, input.value.length),
+      );
       await page.keyboard.type(", please");
       await expect(field(page)).toHaveValue(`${DRAFT}, please`);
       await picture(page, `reconnect-composer-dark-${size.name}.png`);
+    });
+
+    test("F-287: an approval waits for the machine without calling the chat read-only", async ({
+      page,
+    }) => {
+      await onEngine(page, "run-waiting");
+      const card = page.getByTestId("approval-card");
+      const allow = card.getByRole("button", { name: "Allow", exact: true });
+      const deny = card.getByRole("button", { name: "Deny" });
+      await expect(allow).toBeEnabled();
+      const from = (await commands(page)).length;
+      await drop(page);
+      await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
+      await expect(page.getByTestId("read-only-wait")).toHaveCount(0);
+      await expect(allow).toBeDisabled();
+      await expect(deny).toBeDisabled();
+      await expect(page.getByText(AWAY, { exact: true }).filter({ visible: true })).toHaveCount(1);
+      await picture(page, `reconnect-approval-dark-${size.name}.png`);
+      // ⌘J still brings the person to the request, which waits with its decisions held.
+      await page.locator("body").focus();
+      await page.keyboard.press("ControlOrMeta+j");
+      expect(await card.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      await card.press("ControlOrMeta+Enter");
+      await welcomeBack(page);
+      await caughtUp(page);
+      await expect(allow).toBeEnabled();
+      await expect(deny).toBeEnabled();
+      await expect(page.getByText(AWAY)).toHaveCount(0);
+      expect(await sentSince(page, from)).toEqual([]);
     });
 
     test("F-287: a stop notice's Try again is disabled while held, and writes nothing", async ({
@@ -211,6 +255,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.locator(".status-strip")).toContainText("catching up");
     await expect(send(page)).toBeDisabled();
     await expect(send(page)).toHaveAccessibleDescription(HOLD);
+    await expect(page.getByText(AWAY)).toHaveCount(0);
     await field(page).press("Enter");
     expect(await sentSince(page, from)).toEqual([]);
     // Caught up: Send as usual, the strip no longer catching up, and nothing sent by itself.
@@ -239,11 +284,11 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
 
   const row = (page: Page) => page.getByTestId("shelf-row");
 
-  test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
+  test("F-287: a queued message's Tell it now, Edit and Cancel write nothing while held", async ({
     page,
   }) => {
     const sent = await heldPress(page, "run-queued", async () => {
-      for (const name of ["Send now", "Edit", "Cancel"]) {
+      for (const name of ["Tell it now", "Edit", "Cancel"]) {
         const button = row(page).getByRole("button", { name });
         await expect(button).toHaveCount(1);
         await expect(button).toHaveAttribute("aria-disabled", "true");
@@ -340,7 +385,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
     await expect(page.getByText(READ_ONLY)).toHaveCount(0);
     await expect(send(page)).toBeDisabled();
-    await expect(send(page)).toHaveAccessibleDescription(HOLD);
+    await expect(send(page)).toHaveAccessibleDescription(AWAY);
   }
 
   /** Back and caught up: nothing went since `from`, and one press sends once. */
@@ -363,8 +408,8 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     const from = (await commands(page)).length;
     await drop(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await heldAsLeft(page);
     await thenOnePress(page, from);
   });
@@ -376,7 +421,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await fullDraft(page);
     const from = (await commands(page)).length;
     await drop(page);
-    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
     await expect(page.getByTestId("routines-view")).toBeVisible();
     await page
       .getByTestId("bot-list")
@@ -417,7 +462,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await drop(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await expect(field(page)).toHaveCount(0);
   });
@@ -442,11 +487,11 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       ]);
     await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
     await drop(page);
-    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
     await expect(page.getByTestId("routines-view")).toBeVisible();
     // Settings > Updates: restarting asks first, the file still counted though no composer shows.
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Updates", exact: true }).click();
     await settings.getByRole("button", { name: "Restart to Update" }).click();
     const confirm = page
@@ -459,7 +504,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     );
     await ask.getByRole("button", { name: "Cancel" }).click();
     await expect(ask).toHaveCount(0);
-    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.getByRole("button", { name: "Back to chats" }).click();
     await expect(settings).toHaveCount(0);
     await page
       .getByTestId("bot-list")

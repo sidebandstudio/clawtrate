@@ -177,13 +177,18 @@ test.describe("from a failed routine run", () => {
       // Another bot selected, then Routines, the routine and its failed run.
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Pip\b/ })
+        .getByRole("button", { name: /^Pip(,|$)/ })
         .click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       const view = page.getByTestId("routines-view");
       await view
         .getByRole("button", { name: /Nightly backup check/ })
         .first()
+        .click();
+      // With admin the row opens its editor; its runs are one press on.
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
         .click();
       await view.getByTestId("run-row").first().click();
       await view.getByRole("button", { name: "Get help" }).click();

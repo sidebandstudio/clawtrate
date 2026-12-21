@@ -17,6 +17,31 @@ export const STARTED_TASK_ADDRESS = "clawtrate:task/";
 export const STARTED_TASK_ID_MAX_CHARS = 128;
 
 /**
+ * Where a call of the engine's tool carries its ticket (`ToolServer.ticket`): the key in the
+ * request's `_meta`, or, from a program that can only change a call's arguments, the argument the
+ * engine takes out before the tool reads them. The engine's handler takes a ticket once, as proof
+ * that this call is the work item the ticket was made for.
+ */
+export const ENGINE_TICKET = "clawtrate/ticket";
+export const ENGINE_TICKET_ARGUMENT = "clawtrate_ticket";
+/**
+ * Where the engine's answer to a call carries its receipt, in the result's `_meta`, for an adapter
+ * that can only tell a call as the engine answered it, once done (`WorkItemEvent.engineReceipt`).
+ */
+export const ENGINE_RECEIPT = "clawtrate/receipt";
+/** A ticket or a receipt: the engine's own random words, never longer than this. */
+export const ENGINE_PROOF_MAX_CHARS = 64;
+
+/** A ticket or receipt as a request or a result carries it in its `_meta`; undefined for none. */
+export function proofIn(meta: unknown, key: string): string | undefined {
+  if (typeof meta !== "object" || meta === null) return undefined;
+  const value = (meta as Record<string, unknown>)[key];
+  return typeof value === "string" && value !== "" && value.length <= ENGINE_PROOF_MAX_CHARS
+    ? value
+    : undefined;
+}
+
+/**
  * The task a call's result says it started: the one `resource_link` among `links` whose address
  * is `STARTED_TASK_ADDRESS` and an id; undefined for none or several. Read only from a call of the
  * engine's own tool server: another server can say anything.
@@ -67,6 +92,15 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "start_task",
   // Reads a task the engine lets this bot read; it changes nothing.
   "read_task",
+  // Hands the running turn what the person's brief may be written from; it changes nothing else.
+  "start_brief",
+  // Writes the person's brief as the bot's own reply in its own task.
+  "publish_brief",
+  // Save to, remove from and correct in place the bot's own memory, its task's notes or the
+  // person's profile.
+  "remember",
+  "forget",
+  "replace_memory",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
@@ -77,7 +111,9 @@ export const FREE_TASKS_A_TURN = 1;
  * how many of its calls the running turn has made, let through or asked, this one included.
  */
 export const runsWithNoCard = (tool: string, count = 0): boolean =>
-  OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN);
+  // The engine asks in the task before the first computer action, even for a bot that never asks.
+  tool === "computer" ||
+  (OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN));
 
 /** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
 export function ordinal(n: number): string {

@@ -10,6 +10,11 @@ import {
   MAX_CHAT_FILE_BYTES,
   type ChatFile,
 } from "@clawtrate/core";
+import { isKind, LIBRARY_KINDS } from "../../../../packages/ui/src/work/library.ts";
+
+/** A page the bot published with `render_page`: it runs in the chat (`InteractivePage.tsx`). */
+export const isInteractivePage = (file: ChatFile): file is ChatFile & { artifactId: string } =>
+  file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
 
 /** Where Save is: before it, reading, the sheet open, its outcome, or why it stopped. */
 export type BotFilePhase =
@@ -96,4 +101,18 @@ export function botFileView(
     case "ready":
       return { state: "ready", note: null, action: "save", busy: false };
   }
+}
+
+/**
+ * A format's word on its chip in a document's row: the Library filter's own (PDF, Word,
+ * Markdown), else its ending. The desktop's `formatWord` also reads the file's type, through the
+ * reader's kinds, which the iPhone app doesn't load.
+ */
+export function formatWord(file: ChatFile): string {
+  const known = LIBRARY_KINDS.find(
+    (kind) => kind.id !== "all" && kind.id !== "pinned" && isKind(file.name, kind.id),
+  );
+  if (known) return known.label;
+  const dot = file.name.lastIndexOf(".");
+  return dot > 0 ? file.name.slice(dot + 1).toUpperCase() : "File";
 }

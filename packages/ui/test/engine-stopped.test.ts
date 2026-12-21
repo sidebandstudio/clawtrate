@@ -29,8 +29,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const sent: BridgeCommand[] = [];
 const bridge = {
   info: { kind: "desktop", version: "1.0.0", engine: true },
@@ -73,6 +71,30 @@ beforeEach(() => {
 afterEach(() => void vi.useRealTimers());
 
 describe("this Mac's engine starting with nothing loaded", () => {
+  it("F-730: waits for the retry to fail, scrubs its reason and forgets it after a connection", async () => {
+    const failed: ConnectionState = { ...starting, status: "disconnected" };
+    let renderer!: Renderer;
+    await act(() => void (renderer = create(screen(failed))));
+    const details = () => renderer.root.findAllByType("details");
+    const retry = renderer.root.findAllByType("button")[0]!;
+    await act(() => (retry.props.onClick as () => void)());
+    expect(sent).toEqual([{ type: "retry" }]);
+    expect(details()).toHaveLength(0);
+
+    // The host can finish the attempt before the window draws "connecting".
+    const next = { ...failed, target: failed.target + 1 };
+    const home = ["", "Users", "example"].join("/");
+    const error = { code: "STOPPED", message: `Could not open ${home}/data.`, hint: null };
+    await act(() => renderer.update(screen({ ...next, error })));
+    expect(details()[0]!.findAllByType("p")[0]!.props.children).toBe("Could not open ~/data.");
+    await act(() => renderer.update(screen(next)));
+    expect(details()[0]!.findAllByType("p")[0]!.props.children).toBe("No reason was reported.");
+    await act(() => renderer.update(screen({ ...next, status: "connected" })));
+    await act(() => renderer.update(screen(failed)));
+    expect(details()).toHaveLength(0);
+    await act(() => renderer.unmount());
+  });
+
   it("says it is starting for five minutes, then that it stopped responding, with Restart engine", async () => {
     let renderer!: Renderer;
     await act(() => void (renderer = create(screen(starting))));
@@ -87,7 +109,7 @@ describe("this Mac's engine starting with nothing loaded", () => {
     expect(buttons.map((button) => button.props.children)).toEqual(["Restart engine"]);
     const title = renderer.root.findAllByType("h2")[0]!;
     expect(title.props.role).toBe("status");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 
   it("Restart engine restarts it at once and starts a new wait, back to starting", async () => {
@@ -104,7 +126,7 @@ describe("this Mac's engine starting with nothing loaded", () => {
     expect(shown(renderer)).toBe("starting");
     await advance(1);
     expect(shown(renderer)).toBe("stopped");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 
   it("is never said once the engine answers", async () => {
@@ -114,6 +136,6 @@ describe("this Mac's engine starting with nothing loaded", () => {
     await act(() => renderer.update(screen({ ...starting, status: "connected" })));
     await advance(GIVE_UP_MS);
     expect(shown(renderer)).not.toBe("stopped");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 });

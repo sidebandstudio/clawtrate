@@ -21,9 +21,12 @@ import {
 import {
   engineState,
   defaultRef,
+  ENGINE_AGENT_NAMES,
   firstEffort,
   firstModel,
   GATEWAY_CHOICE,
+  PLAN_SERVICES,
+  providerName,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -50,9 +53,27 @@ export const firstLook = (simulator?: true) => (simulator ? STARTER : randomLook
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
-/** On the engine, `on` its machine. */
-export const noAccountsOn = (on: string) =>
-  `Set up Claude Code or Codex on ${on} from Clawtrate on your computer.`;
+/**
+ * On the engine, where no plan on `on`, its machine, can answer: sign in to the services of the
+ * agents found there ("Claude or ChatGPT"), or set one up where none was found.
+ */
+export function noAccountsOn(on: string, accounts: AccountsState): string {
+  const found = sharedAccounts(accounts).filter((each) => each.status !== "not-found");
+  const names = [
+    ...new Set(
+      found.map(
+        (each) =>
+          PLAN_SERVICES[each.provider] ??
+          ENGINE_AGENT_NAMES[each.provider] ??
+          providerName(each.provider),
+      ),
+    ),
+  ];
+  if (names.length === 0) return `Set up an agent on ${on} first, in Clawtrate on your computer.`;
+  const last = names.pop()!;
+  const either = names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+  return `Sign in to ${either} on ${on} first, in Clawtrate on your computer.`;
+}
 export const READ_ACCOUNTS_AGAIN = "Read again";
 export const READING_ACCOUNTS = "Reading…";
 
@@ -64,6 +85,8 @@ export type NewBotDraft = {
   /** Null until New bot opens and gives it `firstLook`. */
   picture: AvatarChoice | null;
   account: string | null;
+  /** Unset: it asks before changes. */
+  permissions?: "full" | "ask";
 };
 
 export const freshNewBot = (): NewBotDraft => ({

@@ -9,7 +9,8 @@
 import { MAX_SEARCH_QUERY_CHARS, type BridgeCommand } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { waitForScreen as settle, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -66,7 +67,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -87,8 +97,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const SECRET = "device-token-7f3a9c2e";
 const ASK = "Is the disk full?";
 const REPLY = "Clear the transcode cache in the grotto.";
@@ -98,9 +106,8 @@ beforeEach(() => {
   native.focused = [];
   native.reduceMotion = false;
   native.fades = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /**
  * An engine with Otto's task "Disk almost full", where you asked and Otto answered, and Pip's "Plan
@@ -187,13 +194,6 @@ const type = (renderer: ReactTestRenderer, text: string) =>
   act(async () => one(renderer, "search-field").props.onChangeText(text));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 
 describe("the search screen on the engine", () => {
   it("opens with its field named Search, the keyboard up, and a centered hint", async () => {
@@ -209,17 +209,18 @@ describe("the search screen on the engine", () => {
       autoComplete: "off",
       keyboardAppearance: "dark",
     });
-    // The scope bar is a tab list: All, Messages, Bots, All chosen first.
-    const tabs = renderer.root.findAll(
-      (node) => isHost(node) && node.props.accessibilityRole === "tab",
-    );
-    expect(tabs.map((tab) => [tab.props.accessibilityLabel, tab.props.accessibilityState])).toEqual(
-      [
-        ["All", { selected: true }],
-        ["Messages", { selected: false }],
-        ["Bots", { selected: false }],
-      ],
-    );
+    // The scopes are a segmented control: All, Messages, Bots, All chosen first.
+    const scopes = renderer.root.findByType("Picker" as never);
+    expect(scopes.props.selection).toBe("all");
+    expect(
+      scopes
+        .findAllByType("Text" as never)
+        .map((each) => [each.props.children, each.props.modifiers]),
+    ).toEqual([
+      ["All", [{ modifier: "tag", args: ["all"] }]],
+      ["Messages", [{ modifier: "tag", args: ["messages"] }]],
+      ["Bots", [{ modifier: "tag", args: ["bots"] }]],
+    ]);
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
     const hint = one(renderer, "search-empty");
@@ -286,7 +287,9 @@ describe("the search screen on the engine", () => {
 
   it("Bots asks the engine nothing, and shows only bots", async () => {
     const { renderer, searches } = await searchOn();
-    await press(one(renderer, "search-scope-bots"));
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("bots"),
+    );
     await type(renderer, "o");
     await act(() => sleep(PAUSE_MS + 50));
     expect(searches()).toEqual([]);

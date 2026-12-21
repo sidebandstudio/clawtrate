@@ -4,6 +4,7 @@
 // decided on was cut and has not been read whole.
 
 import {
+  allowedActionOf,
   decisionRefusal,
   type ApprovalCard as Approval,
   type ApprovalDecision,
@@ -30,7 +31,10 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
-import { engineMachine } from "../format.ts";
+import { availableMac, engineMachine, machineName } from "../format.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { alwaysAllowedLine } from "../bots/rule-words.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -150,8 +154,8 @@ function FullRequest({
       onToggle={(event) => onToggle?.((event.currentTarget as HTMLDetailsElement).open)}
     >
       <summary>
-        <span className="when-closed">Show full request</span>
-        <span className="when-open">Hide full request</span>
+        <span className="when-closed">{view.engine ? "Details" : "Show full request"}</span>
+        <span className="when-open">{view.engine ? "Hide details" : "Hide full request"}</span>
         <ChevronIcon className="chevron" />
       </summary>
       <div className="request-inset" data-whole={whole ? "true" : undefined}>
@@ -192,6 +196,22 @@ function FullRequest({
   );
 }
 
+function macResult(card: Approval, machine: string): string | null {
+  if (card.action?.computer !== "consent") return null;
+  const { macAccess, reinstallFor } = card.action;
+  // Allow can precede installation or the final Mac check. Neither has succeeded yet.
+  if (card.status === "allowed" && macAccess === "checking") return null;
+  if (reinstallFor !== undefined) {
+    if (card.status === "denied") return "Computer use stopped.";
+    if (card.status !== "allowed" || macAccess !== "granted") return null;
+    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still use it in every task.`;
+  }
+  if (card.status !== "allowed") return "Mac access closed";
+  return card.decision === "allow-always"
+    ? "Mac access allowed"
+    : "Mac access allowed for this task";
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
@@ -230,6 +250,98 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       }
     },
   };
+
+  if (card.action?.computer) {
+    const mac = availableMac(env.connection);
+    const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
+    const consent = card.action.computer === "consent";
+    const install = consent && card.action.installClawtrate === true && mac !== undefined;
+    const reinstallFor = card.action.reinstallFor;
+    const machine = mac ?? machineName(env.connection);
+    if (card.status !== "pending") {
+      const result = macResult(card, machine);
+      if (!result) return null;
+      return (
+        <p
+          className="request-ended"
+          id={domId}
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {result}
+        </p>
+      );
+    }
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state="pending"
+        id={domId}
+        ref={section}
+        data-testid="approval-card"
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h2 className="request-title mac-title" id={`${domId}-title`}>
+            {remote && consent
+              ? card.plugin?.title?.replace(/this Mac$/, () => remote)
+              : card.plugin?.title}
+          </h2>
+          {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}
+        </header>
+        {install && (
+          <InfoCard id={`${domId}-install`}>
+            Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
+          </InfoCard>
+        )}
+        {reinstallFor !== undefined && (
+          <p className="request-summary mac-away">
+            {reinstallFor} can already use {machine}. Allow installs Clawtrate on it again.
+          </p>
+        )}
+        {remote && !consent && (
+          <p className="request-summary mac-away">
+            Use Screen Sharing if you’re away from {remote}.
+          </p>
+        )}
+        {mac && <ComputerActions card={card} remote={remote} install={install} />}
+      </section>
+    );
+  }
+
+  const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
+  if (card.status === "allowed" && view.engine && allowed) {
+    const bot = env.bot;
+    return (
+      <p
+        className="request-always"
+        data-testid="approval-card"
+        data-state="allowed"
+        id={domId}
+        role="status"
+        tabIndex={-1}
+        ref={(node) => {
+          resolvedLine.current = node;
+        }}
+      >
+        {alwaysAllowedLine(bot?.name ?? "The bot", allowed)}{" "}
+        {bot && (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => requestBotSettings(bot.id, "rules")}
+          >
+            Rules
+          </button>
+        )}
+      </p>
+    );
+  }
 
   if (card.status !== "pending") {
     const outcome = resolvedView(card, env.bots, env.bot, run, on);
@@ -284,6 +396,78 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
+function ComputerActions({
+  card,
+  remote,
+  install,
+}: {
+  card: Approval;
+  remote: string | undefined;
+  install: boolean;
+}) {
+  const env = useCardEnv();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const disabled = busy || !env.connected;
+  const send = async (decision: ApprovalDecision) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await env.invoke({
+        type: "resolveApproval",
+        key: env.taskKey,
+        approvalId: card.id,
+        ...(install && decision !== "deny" && { installClawtrate: true as const }),
+        decision,
+        expiresInDays: null,
+        shownDigest: null,
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const consent = card.action?.computer === "consent";
+  const reinstall = install && card.action?.reinstallFor !== undefined;
+  return (
+    <>
+      <div className="request-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={disabled}
+          onClick={() => void send("allow-once")}
+        >
+          {reinstall
+            ? "Allow"
+            : consent
+              ? "Allow for this task"
+              : remote
+                ? `Open Settings on ${remote}`
+                : "Open System Settings"}
+        </button>
+        {consent && (
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => void send(reinstall ? "deny" : "allow-always")}
+          >
+            {reinstall ? "Stop" : "Always allow"}
+          </button>
+        )}
+      </div>
+      {failed && (
+        <p className="request-ended" role="alert">
+          This request couldn't go through.
+        </p>
+      )}
+    </>
+  );
+}
+
 function PendingApproval({
   card,
   view,
@@ -318,7 +502,8 @@ function PendingApproval({
   const sendable = sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
-  const mayDecide = env.connection.canApprove;
+  const away = env.connection.engine === true && !env.connected;
+  const mayDecide = env.connection.canApprove && !away;
   const readOnly = env.connected && !mayDecide;
 
   const daysValue = days.trim() === "" ? null : Number(days);
@@ -397,10 +582,11 @@ function PendingApproval({
       className="button"
       data-size="sm"
       data-decision="deny"
+      disabled={away}
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
-      {denySending ? "Sending…" : "Deny"}
+      {denySending ? "Sending…" : view.engine ? "Don't allow" : "Deny"}
     </button>
   );
 
@@ -438,7 +624,7 @@ function PendingApproval({
         type="button"
         className="button"
         data-variant="primary"
-        disabled={checking}
+        disabled={away || checking}
         onClick={checkAgain}
       >
         {checking ? "Checking…" : "Check again"}
@@ -449,12 +635,18 @@ function PendingApproval({
           type="button"
           className="button"
           data-variant="primary"
+          disabled={away}
           onClick={() => decide(chosen)}
         >
           Try again
         </button>
         {chosen === "allow-always" && sendable.has("allow-once") && (
-          <button type="button" className="button" onClick={() => decide("allow-once")}>
+          <button
+            type="button"
+            className="button"
+            disabled={away}
+            onClick={() => decide("allow-once")}
+          >
             Allow once instead
           </button>
         )}
@@ -467,6 +659,7 @@ function PendingApproval({
       className="button"
       data-variant="primary"
       data-decision="allow-once"
+      disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => decide("allow-once")}
     >
@@ -478,11 +671,13 @@ function PendingApproval({
       ref={alwaysButton}
       type="button"
       className="button"
-      aria-expanded={formOpen}
+      aria-expanded={view.engine ? undefined : formOpen}
+      data-decision="allow-always"
+      disabled={away}
       aria-disabled={sending || undefined}
-      onClick={() => !sending && openForm()}
+      onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      Always allow…
+      {view.engine ? "Always allow" : "Always allow…"}
     </button>
   );
 
@@ -497,6 +692,7 @@ function PendingApproval({
       data-kind="approval"
       data-state="pending"
       data-pending="true"
+      data-cut={(card.decisionCut && !(whole && fullOpen)) || undefined}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -506,22 +702,28 @@ function PendingApproval({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">{view.title}</h3>
-        <span className="tag" data-tone="warn">
-          Needs approval
-        </span>
-      </header>
-      <p className="request-summary">
-        {view.summary.lead}
-        {view.summary.code && (
-          <code className="request-code" title={view.summary.codeFull ?? undefined}>
-            {view.summary.code}
-          </code>
+        <h2 className="request-title">{view.title}</h2>
+        {/* The title says it already; the call is behind Details. */}
+        {!view.engine && (
+          <span className="tag" data-tone="warn">
+            Needs approval
+          </span>
         )}
-        {view.summary.middle}
-        {view.summary.machine && <b>{view.summary.machine}</b>}
-        {view.summary.code ? "." : ""}
-      </p>
+      </header>
+      {!view.engine && (
+        <p className="request-summary">
+          {view.summary.lead}
+          {view.summary.code && (
+            <code className="request-code" title={view.summary.codeFull ?? undefined}>
+              {view.summary.code}
+            </code>
+          )}
+          {view.summary.middle}
+          {view.summary.machine && <b>{view.summary.machine}</b>}
+          {view.summary.code && view.summary.lead ? "." : ""}
+        </p>
+      )}
+      {view.reason && <p className="request-reason">{view.reason}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -571,7 +773,7 @@ function PendingApproval({
                   type="button"
                   className="unfold"
                   aria-expanded={false}
-                  disabled={reading === "loading"}
+                  disabled={away || reading === "loading"}
                   onClick={readWhole}
                 >
                   {reading === "loading" ? "Reading…" : "Read the whole request"}
@@ -645,7 +847,7 @@ function PendingApproval({
                     type="button"
                     className="button"
                     data-variant="primary"
-                    disabled={daysInvalid}
+                    disabled={away || daysInvalid}
                     aria-disabled={sending || undefined}
                     onClick={() => decide("allow-always")}
                   >

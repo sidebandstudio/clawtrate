@@ -491,6 +491,7 @@ test.describe("bot edit 1440 dark: sidebar renames that land late", () => {
     page,
   }) => {
     await openFixture(page, RAIL, "dark");
+    await page.locator(".show-all").click();
     await renameInRow(page, "Otto");
     await field(page).fill("Otto Prime");
     await field(page).press("Enter");
@@ -630,7 +631,7 @@ test.describe("the Work drawer and Escape", () => {
         "tab",
         "About this task's model",
         "Model: dev-1",
-        "Effort: Medium",
+        "How hard it thinks: Medium",
       ],
     ],
     ["read", ["About changing Otto's name", "tab", "About this task's model"]],
@@ -638,7 +639,11 @@ test.describe("the Work drawer and Escape", () => {
     test(`Escape closes the nearest thing open: from each control of the drawer's top and Details, the drawer, after the card of an i that focus opened (${access})`, async ({
       page,
     }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&access=${access}&taskmodel=set`, "dark");
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&access=${access}&taskmodel=set&tab=details`,
+        "dark",
+      );
       const shell = page.locator(".shell");
       if ((await shell.getAttribute("data-panel")) === "open") await page.keyboard.press("Escape");
       const reached: string[] = [];
@@ -670,7 +675,11 @@ test.describe("the Work drawer and Escape", () => {
   test("a card opened by pressing its i is closed by the first Escape, the drawer by the next", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=read&taskmodel=set`, "dark");
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=read&taskmodel=set&tab=details`,
+      "dark",
+    );
     const shell = page.locator(".shell");
     if ((await shell.getAttribute("data-panel")) === "open") await page.keyboard.press("Escape");
     await openDrawer(page);

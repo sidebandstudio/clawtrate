@@ -79,6 +79,14 @@ export const ArrowUpIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Dictate: a microphone on its stand. */
+export const MicIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" />
+    <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25" />
+  </Icon>
+);
+
 export const SearchIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="7.1" cy="7.1" r="4.35" />
@@ -183,6 +191,13 @@ export const RefreshIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Two arrows that turn back on each other: something that repeats. */
+export const RepeatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 7.25v-.5a2.5 2.5 0 0 1 2.5-2.5h7.5M10.75 2.25l2 2-2 2M13.25 8.75v.5a2.5 2.5 0 0 1-2.5 2.5h-7.5M5.25 13.75l-2-2 2-2" />
+  </Icon>
+);
+
 export const FolderIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.25 4.25c0-.55.45-1 1-1h3l1.5 1.5h5c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1h-9.5c-.55 0-1-.45-1-1v-7.5Z" />
@@ -255,6 +270,13 @@ export const RestoreIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Undo: an arrow that turns back on itself. */
+export const UndoIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6 3.5 2.75 6.75 6 10M3 6.75h6.75a3.25 3.25 0 0 1 0 6.5H8.5" />
+  </Icon>
+);
+
 export const TrashIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.75 4.25h10.5M6.25 4.25V3a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75v1.25M4 4.25l.6 8.1a1.5 1.5 0 0 0 1.5 1.4h3.8a1.5 1.5 0 0 0 1.5-1.4l.6-8.1" />
@@ -324,6 +346,13 @@ export const MachineIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const PhoneIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.25" y="1.75" width="7.5" height="12.5" rx="2" />
+    <path d="M7.25 11.5h1.5" />
+  </Icon>
+);
+
 export const KeyboardIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="1.75" y="4" width="12.5" height="8" rx="1.75" />
@@ -353,8 +382,89 @@ export const ReplyIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Usage: three bars of different heights. */
+export const UsageIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3.5 13V8.5M8 13V3M12.5 13V6" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
+  </Icon>
+);
+
+/** Settings › Appearance: a painter's palette. */
+export const PaletteIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c1.05 0 1.4-.9.85-1.75-.8-1.2.05-2.6 1.45-2.6h1.8c1.35 0 2.15-.9 2.15-2.4C14.25 4.3 11.25 1.75 8 1.75Z" />
+    <circle cx="4.9" cy="8.9" r=".55" fill="currentColor" />
+    <circle cx="5.9" cy="5.75" r=".55" fill="currentColor" />
+    <circle cx="9" cy="4.85" r=".55" fill="currentColor" />
+    <circle cx="11.45" cy="6.85" r=".55" fill="currentColor" />
+  </Icon>
+);
+
+export const SunIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="8" r="2.75" />
+    <path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
+  </Icon>
+);
+
+export const MoonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M13.75 9.6A6 6 0 1 1 6.4 2.25a4.75 4.75 0 0 0 7.35 7.35Z" />
+  </Icon>
+);
+
+/** A saved theme's mark. */
+export const BookmarkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z" />
+  </Icon>
+);
+
+/** Bring a file in: an arrow up out of a tray. */
+export const UploadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 10.25v-7.5M4.75 6 8 2.75 11.25 6M3 13.25h10" />
+  </Icon>
+);
+
+/** Call: a short waveform. */
+export const WaveIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.5 7v2M5 5v6M7.75 3v10M10.5 5.5v5M13.25 7v2" />
+  </Icon>
+);
+
+/** Hang up: a handset turned down. */
+export const HangUpIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.2 9.6c-.4-.9-.2-1.6.6-2.2C4.3 6.3 6.1 5.75 8 5.75s3.7.55 5.2 1.65c.8.6 1 1.3.6 2.2l-.35.75c-.25.55-.8.8-1.35.65l-1.6-.45a1 1 0 0 1-.72-.85l-.13-1.05a6 6 0 0 0-3.3 0l-.13 1.05a1 1 0 0 1-.72.85l-1.6.45c-.55.15-1.1-.1-1.35-.65Z" />
+  </Icon>
+);
+
+/** Good call: a thumb up. */
+export const ThumbUpIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 7.25v6H3a.75.75 0 0 1-.75-.75V8a.75.75 0 0 1 .75-.75Zm0 0 2.6-4.5a1.4 1.4 0 0 1 2.2 1.5l-.6 2.25h2.9a1.5 1.5 0 0 1 1.45 1.85l-1 4.1a1.5 1.5 0 0 1-1.45 1.15H5" />
+  </Icon>
+);
+
+/** Bad call: a thumb down. */
+export const ThumbDownIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M11 8.75v-6h2a.75.75 0 0 1 .75.75V8a.75.75 0 0 1-.75.75Zm0 0-2.6 4.5a1.4 1.4 0 0 1-2.2-1.5l.6-2.25H3.9a1.5 1.5 0 0 1-1.45-1.85l1-4.1A1.5 1.5 0 0 1 4.9 2.4H11" />
+  </Icon>
+);
+
+/** A call's transcript: captions in a frame. */
+export const CaptionsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2.25" />
+    <path d="M4.5 8.75h3.25M9.5 8.75h2M4.5 6.5h1.75M8 6.5h3.5" />
   </Icon>
 );

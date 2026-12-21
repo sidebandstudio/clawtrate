@@ -134,17 +134,18 @@ const rowsOf = (page: Page) =>
       rows.map((each) => [...each.children].map((one) => one.textContent ?? "")),
     );
 
-/** The document's own table, its rows' cells: each one's span, lines and the rows of a table in it. */
+/** The document's own table on its sheet, its rows' cells: each one's span, lines and the rows of a table in it. */
 const outerOf = (page: Page) =>
   doc(page).evaluate((element) =>
-    [...element.querySelectorAll(":scope > .table-wrap > table > tbody > tr")].map((tr) =>
-      [...(tr as HTMLTableRowElement).cells].map((cell) => ({
-        span: cell.colSpan,
-        lines: [...cell.querySelectorAll(":scope > p")].map((p) => p.textContent ?? ""),
-        table: [...cell.querySelectorAll(":scope > .table-wrap > table > tbody > tr")].map((sub) =>
-          [...(sub as HTMLTableRowElement).cells].map((one) => one.textContent ?? ""),
-        ),
-      })),
+    [...element.querySelectorAll(":scope .docx-sheet > .table-wrap > table > tbody > tr")].map(
+      (tr) =>
+        [...(tr as HTMLTableRowElement).cells].map((cell) => ({
+          span: cell.colSpan,
+          lines: [...cell.querySelectorAll(":scope > p")].map((p) => p.textContent ?? ""),
+          table: [...cell.querySelectorAll(":scope > .table-wrap > table > tbody > tr")].map(
+            (sub) => [...(sub as HTMLTableRowElement).cells].map((one) => one.textContent ?? ""),
+          ),
+        })),
     ),
   );
 

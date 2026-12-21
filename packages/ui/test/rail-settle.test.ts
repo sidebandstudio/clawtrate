@@ -1,0 +1,245 @@
+// Settle on the desktop: a task settles with one press of the circle at its row's left, the notice
+// says so with Undo, Undo puts it back, and the Settled group reopens it. Underneath it is the
+// engine's archive and restore.
+// Runs the real Rail and useSelection over a real in-process engine.
+import { createElement, useEffect } from "react";
+import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
+import { refusedActiveRun } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import {
+  SETTLED_WORDS,
+  SETTLE_BUSY,
+  settleNote,
+  settleWords,
+  stopAndSettleQuestion,
+  TASK_FAILED,
+  TASK_MENU_WORDS,
+  TASK_SAID,
+} from "../src/task-menu.ts";
+import {
+  act,
+  byClass,
+  create,
+  drawRail,
+  pressBot,
+  setUpRailWorld,
+  storage,
+  taskBlock,
+  textOf,
+  waitUntil,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
+
+setUpRailWorld();
+
+describe("F-769: the desktop's settle words", () => {
+  it("say Settle and Reopen for the engine's archive and restore", () => {
+    expect(settleWords({ status: "done" })).toBe("Settle");
+    expect(settleNote({ status: "done" })).toBe("Find it again under Settled.");
+    for (const status of ["running", "waiting", "queued"] as const) {
+      expect(settleWords({ status })).toBe("Stop and settle…");
+      expect(settleNote({ status })).toBe("Ends anything running in this task.");
+    }
+    // On a working task the circle says only why, with no name: nothing failed.
+    expect(SETTLE_BUSY).toBe("This task is still working. Stop it first.");
+    expect(TASK_MENU_WORDS.restore).toBe("Reopen");
+    expect(stopAndSettleQuestion("Disk space", "Otto")).toEqual({
+      title: "Stop and settle “Disk space”?",
+      body: ["Otto is still working on this task. Settling it will stop this run."],
+      confirm: "Stop and settle",
+    });
+    expect(TASK_SAID.archived("Disk space")).toBe("Settled “Disk space”");
+    expect(TASK_SAID.restored("Disk space")).toBe("Reopened Disk space.");
+    expect(TASK_SAID.stoppedByArchive).toBe("Settled. A run that had just started was stopped.");
+    expect(TASK_FAILED.archive("Disk space")).toBe("settle Disk space");
+    expect(TASK_FAILED.restore("Disk space")).toBe("reopen Disk space");
+    expect(SETTLED_WORDS.group).toBe("Settled");
+    expect(SETTLED_WORDS.list("Otto")).toBe("Otto's settled tasks");
+    expect(SETTLED_WORDS.row("Disk space")).toBe("Reopen Disk space");
+    expect(SETTLED_WORDS.none).toBe("Use the circle beside a task to settle it.");
+    expect(SETTLED_WORDS.control("Disk space")).toBe("Settle Disk space");
+    expect(TASK_MENU_WORDS.delete).toBe("Delete…");
+    expect(TASK_SAID.deleted("Disk space")).toBe("Deleted Disk space.");
+  });
+});
+
+const ROW = { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 30 }) };
+const rows = (tree: Renderer) => taskBlock(tree)!.findAllByProps({ "data-testid": "task" });
+const rowOf = (tree: Renderer, key: string) =>
+  taskBlock(tree)!.findAllByProps({ "data-testid": "task", "data-key": key });
+const circleOf = (tree: Renderer, title: string) =>
+  taskBlock(tree)!.findAllByProps({
+    "data-testid": "task-settle",
+    "aria-label": `Settle ${title}`,
+  });
+const notice = (tree: Renderer): Instance | undefined =>
+  tree.root.findAllByProps({ "data-testid": "rail-notice" })[0];
+const press = (node: Instance, event: unknown = {}) =>
+  act(async () => {
+    (node.props.onClick as (event: unknown) => void)(event);
+  });
+
+it("keeps the confirmation that replaces a rail notice when Undo is pressed", async () => {
+  function Example() {
+    const { show, notice, dismiss } = useActionRunner(() => {});
+    useEffect(() => {
+      show({
+        text: "Scene on",
+        tone: "info",
+        action: { label: "Undo", onSelect: () => show({ text: "Colors only", tone: "info" }) },
+      });
+    }, [show]);
+    return notice && createElement(RailNoticeLine, { notice, dismiss });
+  }
+  let tree!: Renderer;
+  await act(() => {
+    tree = create(createElement(Example));
+  });
+  try {
+    await press(notice(tree)!.findAllByProps({ children: "Undo" })[0]!);
+    expect(notice(tree)).toBeDefined();
+    expect(textOf(notice(tree)!)).toBe("Colors only");
+    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss notice" })[0]!);
+    expect(notice(tree)).toBeUndefined();
+  } finally {
+    await act(() => tree.unmount());
+  }
+});
+
+describe("F-769: Settle in the rail's task block", () => {
+  it("settles with one press, says so with Undo, puts it back, and Settled reopens it", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Read."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const keys: string[] = [];
+    for (const label of ["Check the logs", "Read the report"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(
+        me.client,
+        (state) =>
+          state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "done") ?? false,
+      );
+    }
+    const [logs] = keys as [string, string];
+
+    const tree = await drawRail(me);
+    await pressBot(tree, ottoId);
+    expect(rows(tree)).toHaveLength(2);
+    // Every task but Main has its circle; Main has none.
+    expect(taskBlock(tree)!.findAllByProps({ "data-testid": "task-settle" })).toHaveLength(2);
+    expect(circleOf(tree, "Check the logs")).toHaveLength(1);
+
+    // One press settles it: the row leaves, and the notice says so with Undo.
+    await press(circleOf(tree, "Check the logs")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, logs).length === 0, "the settled row to leave");
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(notice(tree)!.props.role).toBe("status");
+    const undo = notice(tree)!
+      .findAllByProps({ type: "button" })
+      .find((button) => textOf(button) === "Undo")!;
+    expect(undo).toBeDefined();
+    expect(me.client.state.tasksByBot[ottoId]?.some((t) => t.key === logs)).toBe(false);
+
+    // Undo puts it back, and the notice goes.
+    await press(undo);
+    await waitUntil(() => rowOf(tree, logs).length === 1, "Undo to put the task back");
+    expect(notice(tree)).toBeUndefined();
+
+    // Settled again, it is counted in the closed Settled group.
+    await press(circleOf(tree, "Check the logs")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, logs).length === 0, "the row to leave again");
+    const toggle = () => byClass(taskBlock(tree)!, "task task-more archived-toggle")[0]!;
+    expect(toggle().props["aria-expanded"]).toBe(false);
+    await waitUntil(() => textOf(toggle()) === "Settled1", "Settled to count the task");
+
+    // Opened, a press on its row reopens it and opens its conversation.
+    await press(toggle());
+    await waitUntil(
+      () => taskBlock(tree)!.findAllByProps({ "data-testid": "archived-task" }).length === 1,
+      "the settled row to show",
+    );
+    const settled = taskBlock(tree)!.findAllByProps({ "data-testid": "archived-task" })[0]!;
+    expect(settled.props["aria-label"]).toBe("Reopen Check the logs");
+    await press(settled);
+    await waitUntil(() => rowOf(tree, logs).length === 1, "Reopen to bring it back");
+    await waitUntil(
+      () => rowOf(tree, logs)[0]!.props["aria-current"] === "true",
+      "the reopened task to be open",
+    );
+    expect(me.client.state.bots.find((b) => b.id === ottoId)?.archivedTasks).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+  it("F-770: a task that starts working as the circle's settle goes out is refused by its kind: the ordinary notice, nothing stopped", async () => {
+    storage.clear();
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    // The second turn holds until the test lets it go: the task is working when its settle arrives.
+    const { address } = await engine(
+      [
+        [{ type: "say", pieces: ["Checked."] }],
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Done."] },
+        ],
+      ],
+      { agent: { clock: { sleep: () => waiting } } },
+    );
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const { key } = await me.apply({
+      type: "createTask",
+      botId: ottoId,
+      text: "Check the logs",
+      label: "Check the logs",
+    });
+    const working = (status: string) => (state: typeof me.client.state) =>
+      state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === status) ?? false;
+    await until(me.client, working("done"));
+
+    const tree = await drawRail(me);
+    await pressBot(tree, ottoId);
+    // The row was drawn idle; the task starts working while its settle is on the way, so the
+    // engine itself refuses it, with its kind.
+    const apply = me.apply.bind(me);
+    let refused: unknown = null;
+    me.apply = (async (command: Parameters<typeof me.apply>[0]) => {
+      if (command.type !== "archiveTask") return apply(command);
+      await apply({ type: "sendMessage", key, text: "Again.", mode: "auto", attachmentIds: [] });
+      await until(me.client, (state) => !working("done")(state));
+      return apply(command).catch((error: unknown) => {
+        refused = error;
+        throw error;
+      });
+    }) as typeof me.apply;
+    await press(circleOf(tree, "Check the logs")[0]!, { currentTarget: ROW });
+    await waitUntil(() => notice(tree) !== undefined, "the notice");
+    expect(refusedActiveRun(refused)).toBe(true);
+    // The same ordinary notice as a task already known to be working: the line alone, a status,
+    // no Undo, no name; the row stays, and the run goes on.
+    expect(textOf(notice(tree)!)).toContain(SETTLE_BUSY);
+    expect(textOf(notice(tree)!)).not.toContain("Couldn't");
+    expect(notice(tree)!.props.role).toBe("status");
+    expect(
+      notice(tree)!
+        .findAllByProps({ type: "button" })
+        .map((button) => textOf(button)),
+    ).not.toContain("Undo");
+    expect(rowOf(tree, key)).toHaveLength(1);
+    expect(working("done")(me.client.state)).toBe(false);
+
+    release();
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+});

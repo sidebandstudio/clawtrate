@@ -9,6 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { NARRATED, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startSteeringEngine, type RecordEvent, type SteeringEngine } from "./steering-engine.ts";
 import { seedBot } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 /** The scripted reply to a message that asks for nothing. */
 const HELLO = "Hello from the scripted bot.";
@@ -16,7 +17,7 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const field = (page: Page) => page.getByTestId("composer-input");
 const shelf = (page: Page) => page.getByTestId("shelf-row");
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
 /** The person's message of these words, as the transcript shows it. */
 const mine = (page: Page, text: string) =>
@@ -51,7 +52,7 @@ async function newBot(page: Page, bot: string): Promise<void> {
 /** Words typed and sent with Enter, the composer on Steer, once the composer has taken them. */
 async function steer(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
-  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }
@@ -65,7 +66,7 @@ async function send(page: Page, text: string): Promise<void> {
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
@@ -109,8 +110,10 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
 
   const text = "Only the north bed.";
   await steer(page, text);
-  // Given to the running turn: captioned Steer in the conversation, nothing on the shelf.
-  await expect(caption(page, text)).toHaveText("Steer");
+  // Given to the running turn: the person's message in the conversation, with no caption, and
+  // nothing on the shelf.
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(shelf(page)).toHaveCount(0);
   // The agent has it while the approval still waits: the steer answered nothing.
   await engine.steered(text);
@@ -122,8 +125,9 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
   await expect(said(page, "The gate is open.")).toHaveCount(1);
   await expect(said(page, STEER_ME)).toHaveCount(1);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Tarragon finished" })).toBeVisible();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   // It ran no turn of its own.
   await expect(said(page, HELLO)).toHaveCount(0);
   expect(engine.turns).toEqual(["Open the gate, then steer me"]);
@@ -157,7 +161,7 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
   ).toEqual([turnId]);
 });
 
-test("F-096: a message steered into a working turn is captioned Steer, and still is after a reload", async ({
+test("F-096: a message steered into a working turn is the person's message, with no caption, and still is after a reload", async ({
   page,
 }) => {
   await newBot(page, "Chamomile");
@@ -167,17 +171,20 @@ test("F-096: a message steered into a working turn is captioned Steer, and still
 
   const text = "Include the videos.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Chamomile finished" })).toBeVisible();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   // The first message, which started the turn, is not a steer.
   await expect(caption(page, "Steer me")).toHaveCount(0);
 
   await page.reload();
   await botRow(page, "Chamomile").click();
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(caption(page, "Steer me")).toHaveCount(0);
 
   // By the engine's record: the message is a steer of the turn "Steer me" started, given to the
@@ -210,8 +217,10 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await expect(page.getByRole("button", { name: "Stop Yarrow" })).toBeVisible();
   const text = "Start with the oldest.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
-  await expect(page.getByRole("status").filter({ hasText: "Yarrow finished" })).toBeVisible();
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
+  await expect(said(page, NARRATED.last)).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   /** The bot's bubbles and the action cards, in the order the conversation draws them. */
   const parts = () =>
     transcript(page)
@@ -233,7 +242,8 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await expect.poll(parts).toEqual(ended);
   await page.reload();
   await botRow(page, "Yarrow").click();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect.poll(parts).toEqual(ended);
 });
 
@@ -250,7 +260,9 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
 
   const text = "Only the notes folder.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  // Not given to the agent yet: not part of the reply, and it says so (#3735).
+  await expect(caption(page, text)).toHaveText("Telling it now…");
   await stop.click();
   // The engine has the Stop before the agent's program is up: the turn's state on screen is the
   // engine's own, stopping once its record holds the stop.
@@ -262,7 +274,7 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
   // it and left it Not sent.)
   await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Rue finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
   await expect(shelf(page)).toHaveCount(0);

@@ -12,7 +12,7 @@ const PHONE = SIZES.find((size) => size.phone)!;
 
 /** A bot's row in the rail, by its name ("Otto, working, 14 tasks, unread"). */
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
@@ -28,35 +28,57 @@ test.describe("the title pill", () => {
 test.describe("the rail", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("a bot with several tasks unfolds while open, shows six, then all fourteen", async ({
+  test("F-792: Show N more lists older tasks and the open task stays visible when folded", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const otto = bot(page, "Otto");
-    await expect(otto).toHaveAttribute("aria-expanded", "true");
+    await expect(otto).toHaveAttribute("aria-current", "true");
+    await expect(otto).not.toHaveAttribute("aria-expanded");
     await expect(otto).toHaveAccessibleName(
       "Otto, working, 14 tasks, unread, home server operations",
     );
-    const tasks = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
-    await expect(tasks).toHaveCount(6);
-    await page.getByRole("button", { name: "Show all 14" }).click();
-    await expect(tasks).toHaveCount(14);
-    await page.getByRole("button", { name: "Show fewer" }).click();
-    await expect(tasks).toHaveCount(6);
+    const list = page.getByRole("list", { name: "Otto's tasks" });
+    await expect(list.locator("xpath=ancestor::li[1]")).toHaveClass("bot-group");
+    const rows = list.locator('[data-testid="task"], [data-testid="main-task"]');
+    await expect(rows).toHaveCount(4);
+    await page.getByRole("button", { name: "Show 11 more" }).click();
+    await expect(rows).toHaveCount(15);
+    await expect(list.getByTestId("main-task")).toHaveAccessibleName("Main");
+    const oldest = rows.last();
+    const key = await oldest.getAttribute("data-key");
+    await oldest.click();
+    await list.getByRole("button", { name: "Show less" }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(rows.first()).toHaveAccessibleName("Main");
+    await expect(rows.last()).toHaveAttribute("data-key", key!);
+    await page.getByRole("button", { name: "Otto's chats" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute("data-key", key!);
+    await expect(rows).toHaveAttribute("aria-current", "true");
+    await otto.click();
+    await expect(rows).toHaveCount(4);
   });
 
-  test("folding the open bot keeps the selection and the summary", async ({ page }) => {
+  test("F-796: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
+    page,
+  }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-    // The fold, not the row: the row opens the bot's main conversation.
-    await bot(page, "Otto").hover();
-    await page.getByRole("button", { name: "Hide Otto's tasks" }).click();
-    await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "false");
+    const toggle = page.getByRole("button", { name: "Pip's chats" });
+    await expect(toggle).toHaveAttribute("title", "Show Pip's chats");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Hide Pip's chats");
     await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      "Disk almost full on the media box",
-    );
-    await expect(bot(page, "Otto").locator(".presence[data-state='working']")).toBeVisible();
-    await expect(bot(page, "Otto").locator(".unread-dot")).toBeVisible();
+    await expect(page.getByTestId("task-list")).toHaveCount(2);
+    await bot(page, "Marlow").click();
+    await expect(page.getByRole("list", { name: "Otto's tasks" })).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Fold all bots" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "Show all chats" }).click();
+    await expect(page.getByTestId("task-list")).toHaveCount(5);
   });
 
   test("a task chosen in the rail stays open when a newer task of its bot appears", async ({
@@ -64,7 +86,8 @@ test.describe("the rail", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Pip").click();
-    // Pip's row opens its main conversation, and the person chooses its newest task.
+    // Pip has had no task open: its row opens its main conversation, and the person chooses its
+    // newest task.
     await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Plan the week").click();
     // Another task of Pip's starts, newer than every other.
@@ -91,7 +114,7 @@ test.describe("the rail", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
   });
 
-  test("a bot's row opens its main conversation, not the task it last had open; Main is not a row", async ({
+  test("F-767: a bot's row opens it where it was left; Main in its tasks opens its main conversation", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -100,22 +123,24 @@ test.describe("the rail", () => {
     await expect(pill).toHaveAccessibleName("Pip. Show details.");
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Birthday dinner").click();
     await expect(pill).toHaveAccessibleName("Pip, Birthday dinner. Show details.");
-    // Marlow has only its main conversation: a plain row, current, with no task under it.
+    // Marlow has only its main conversation: its tasks are Main, current.
     await bot(page, "Marlow").click();
-    await expect(bot(page, "Marlow")).not.toHaveAttribute("aria-expanded");
     await expect(bot(page, "Marlow")).toHaveAttribute("aria-current", "true");
     await expect(bot(page, "Marlow")).toHaveAccessibleName(/^Marlow, editing$/);
-    await expect(page.getByTestId("task").filter({ hasText: /^Main$/ })).toHaveCount(0);
+    const marlow = page.getByRole("list", { name: "Marlow's tasks" });
+    await expect(marlow.getByTestId("main-task")).toHaveAttribute("aria-current", "true");
+    await expect(marlow.getByTestId("task")).toHaveCount(0);
     await expect(pill).toHaveAccessibleName("Marlow. Show details.");
     await expect(page.getByRole("heading", { level: 1, name: "Marlow" })).toBeAttached();
-    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Pip's tasks" })).toHaveCount(0);
-    // Back to Pip: its main conversation, not Birthday dinner.
+    // Back to Pip: Birthday dinner, where it was left; Main opens its main conversation.
     await bot(page, "Pip").click();
+    await expect(pill).toHaveAccessibleName("Pip, Birthday dinner. Show details.");
+    await page.getByRole("list", { name: "Pip's tasks" }).getByTestId("main-task").click();
     await expect(pill).toHaveAccessibleName("Pip. Show details.");
   });
 
-  test("the open bot's row goes back to its main conversation from one of its tasks", async ({
+  test("F-767: from the keyboard, Left goes from a task to its bot and Right to Main without switching tasks", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -123,23 +148,18 @@ test.describe("the rail", () => {
     await expect(pill).toHaveAccessibleName(
       "Otto, Disk almost full on the media box. Show details.",
     );
-    await expect(bot(page, "Otto")).not.toHaveAttribute("aria-current");
-    await bot(page, "Otto").click();
-    await expect(pill).toHaveAccessibleName("Otto. Show details.");
-    await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
-    // The row never folds the bot: its tasks stay listed under it.
-    await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task")).toHaveCount(
-      6,
-    );
-    // From the keyboard: Left from a task row goes to the bot, and Enter opens its main conversation.
-    await page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task").nth(1).click();
-    await expect(pill).not.toHaveAccessibleName("Otto. Show details.");
-    await page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task").nth(1).focus();
+    const tasks = page.getByRole("list", { name: "Otto's tasks" });
+    await tasks.getByTestId("task").nth(2).focus();
     await page.keyboard.press("ArrowLeft");
     await expect(bot(page, "Otto")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(pill).toHaveAccessibleName("Otto. Show details.");
+    await page.keyboard.press("ArrowRight");
+    await expect(tasks.getByTestId("main-task")).toBeFocused();
+    await expect(tasks.locator('[aria-current="true"]')).toHaveText(
+      /Disk almost full on the media box/,
+    );
+    await expect(pill).toHaveAccessibleName(
+      "Otto, Disk almost full on the media box. Show details.",
+    );
   });
 
   test("a bot with no main conversation yet opens an empty one, and nothing is made", async ({
@@ -149,7 +169,9 @@ test.describe("the rail", () => {
     await bot(page, "Juniper").click();
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
     await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
     // No session is made for it, and its tasks are as they were.
     await expect(
       page.getByRole("list", { name: "Juniper's tasks" }).getByTestId("task"),
@@ -173,7 +195,9 @@ test.describe("the rail", () => {
     await expect(
       page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toHaveCount(0);
   });
 
   test("F-676: a starter's job changed in Settings takes its line away at once", async ({
@@ -199,7 +223,9 @@ test.describe("the rail", () => {
     await field.press("Enter");
     await expect(page.getByTestId("bot-job")).toContainText("Plans my week.");
     await expect(ask).toHaveCount(0);
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
   });
 
   test("F-676: a starter's job is read again on the next connection after its reads failed", async ({
@@ -221,7 +247,9 @@ test.describe("the rail", () => {
           ).clawtrateFixture.sent.filter((command) => command.type === "readBotJob").length,
       );
     await expect.poll(reads, { timeout: 15_000 }).toBe(10);
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
     await page.evaluate(() =>
       (
         window as unknown as {
@@ -239,21 +267,23 @@ test.describe("the rail", () => {
     ).toBeVisible();
   });
 
-  test("arrow keys move through the rail, Right unfolds and Left folds", async ({ page }) => {
+  test("arrow keys move through the rail, Right opens a bot's tasks and Left goes back to it", async ({
+    page,
+  }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Juniper").focus();
     await page.keyboard.press("ArrowRight");
-    await expect(bot(page, "Juniper")).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("ArrowDown");
-    await expect(
-      page.getByRole("list", { name: "Juniper's tasks" }).getByTestId("task").first(),
-    ).toBeFocused();
+    const juniper = page.getByRole("list", { name: "Juniper's tasks" });
+    await expect(bot(page, "Juniper")).toBeFocused();
+    await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(juniper.getByTestId("main-task")).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(bot(page, "Juniper")).toBeFocused();
     await page.keyboard.press("ArrowLeft");
-    await expect(bot(page, "Juniper")).toHaveAttribute("aria-expanded", "false");
-    await page.keyboard.press("End");
-    await expect(bot(page, "Quartermaster")).toBeFocused();
+    await expect(juniper).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(bot(page, "Marlow")).toBeFocused();
     // Recent activity first: Otto's run is the newest.
     await page.keyboard.press("Home");
     await expect(bot(page, "Otto")).toBeFocused();
@@ -262,41 +292,48 @@ test.describe("the rail", () => {
   test("a truncated task title shows in full on keyboard focus", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const long = page.getByTestId("task").filter({ hasText: "Rotate the logs" });
+    // Keyboard focus: a key is the person's last act. Focus with no key before it shows no tip.
+    await long.focus();
+    await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
+    await long.blur();
+    await page.keyboard.press("Shift");
     await long.focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",
     );
+    // By key, not by pointer: a pointer left on Show all rests on the row that takes its place,
+    // whose title is cut, so that row's hover tip opens whenever the browser updates hover.
+    await page.locator(".show-all").press("Enter");
+    // By key, Show all moves focus to the first row it shows, a frame later.
+    await expect(page.getByTestId("task").filter({ hasText: "Certificate renewal" })).toBeFocused();
     await page.getByTestId("task").filter({ hasText: "Router firmware" }).focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
   });
 
-  test("the gateway menu opens from the keyboard and sets the theme", async ({ page }) => {
+  test("the gateway menu opens from the keyboard and holds no theme: that is in Settings", async ({
+    page,
+  }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-    // The address asks for light, so Light is the checked theme.
     const trigger = page
       .getByRole("button", { name: /, connected\. Open the gateway menu\.$/ })
       .last();
     for (const key of ["ArrowUp", "ArrowDown"]) {
       await trigger.focus();
       await page.keyboard.press(key);
-      await expect(page.getByRole("menuitemradio", { name: "Light" })).toBeFocused();
+      await expect(page.getByRole("menu").getByRole("menuitem").first()).toBeFocused();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
     }
-    await page.keyboard.press("Enter");
-    await page.getByRole("menuitemradio", { name: "Dark" }).click();
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
+    await page
+      .getByRole("radiogroup", { name: "Appearance" })
+      .getByRole("radio", { name: "Dark" })
+      .click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     // Dark is also what an empty store gives, so the save itself is checked.
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.theme"))).toBe("dark");
-    await page.goto(`/?scene=main&${OTTO_DISK}`);
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page
-      .getByRole("button", { name: /Open the gateway menu\.$/ })
-      .last()
-      .click();
-    await page.getByRole("menuitemradio", { name: "Match the system" }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
-    expect(await page.evaluate(() => localStorage.getItem("clawtrate.theme"))).toBe("system");
   });
 
   test("draws a stored Light before the bundle runs, even on a dark system", async ({
@@ -340,7 +377,7 @@ test.describe("the rail", () => {
     await context.close();
   });
 
-  test("opens dark with no theme chosen, even on a light system, and says Dark is the default", async ({
+  test("opens dark with no theme chosen, even on a light system, and Settings says Dark", async ({
     page,
     browser,
   }) => {
@@ -361,15 +398,12 @@ test.describe("the rail", () => {
     await page.locator(".app").waitFor();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     expect(await scheme(page)).toBe("dark");
-    await page
-      .getByRole("button", { name: /Open the gateway menu\.$/ })
-      .last()
-      .click();
-    const dark = page.getByRole("menuitemradio", { name: "Dark" });
-    await expect(dark).toHaveAttribute("aria-checked", "true");
-    await expect(dark).toHaveAccessibleDescription("The default");
-    // Match the system follows this light system; Light is light anywhere.
-    await page.getByRole("menuitemradio", { name: "Match the system" }).click();
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
+    const themes = page.getByRole("radiogroup", { name: "Appearance" });
+    await expect(themes.getByRole("radio", { name: "Dark" })).toBeChecked();
+    // System follows this light system; Light is light anywhere.
+    await themes.getByRole("radio", { name: "System" }).click();
     await expect.poll(() => scheme(page)).toBe("light");
   });
 
@@ -386,14 +420,15 @@ test.describe("the rail", () => {
 });
 
 test.describe("the Work pane", () => {
-  test("docks from a 1240px window and is a modal drawer below it", async ({ page }) => {
+  test("F-773: docks from a 1240px window and is a modal drawer below it", async ({ page }) => {
     await page.setViewportSize({ width: 1240, height: 800 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
     const work = page.getByTestId("work-panel");
     await expect(work).toBeVisible();
     await expect(work).not.toHaveAttribute("role", "dialog");
     const width = (await page.locator(".conversation").boundingBox())!.width;
-    expect(width).toBeGreaterThanOrEqual(600);
+    // Docked from a main pane of 960 px: the 392 px pane leaves the conversation 568 px.
+    expect(width).toBeGreaterThanOrEqual(568);
 
     await page.locator(".transcript").focus();
     await page.setViewportSize({ width: 1239, height: 800 });
@@ -415,6 +450,47 @@ test.describe("the Work pane", () => {
     await expect(page.locator(".rail")).not.toHaveAttribute("inert", "");
   });
 
+  test("F-773: Back on the bot's Settings page returns to the tab its gear was pressed on, after the pane was closed and opened again", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+    const work = page.getByTestId("work-panel");
+    await work.getByRole("tab", { name: "Details" }).click();
+    await work.getByRole("button", { name: "Bot settings" }).click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(work.getByRole("tab", { name: "Details" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  test("F-773: Back on the bot's Settings page opened from outside the pane returns to Library, whatever tab the pane was on", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=write&budget=reached&panel=open`,
+      "light",
+    );
+    const work = page.getByTestId("work-panel");
+    await work.getByRole("tab", { name: "Details" }).click();
+    // "Raise budget" above the composer opens the bot's settings.
+    await page.getByTestId("raise-from-composer").click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(work.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   test("Escape closes the drawer and gives focus back to the toggle", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 800 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "light");
@@ -429,14 +505,19 @@ test.describe("the Work pane", () => {
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
-    await page.getByRole("tab", { name: "Details" }).focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "Details" }).click();
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("tabpanel")).toContainText("No files yet");
-    await page.keyboard.press("End");
-    await expect(page.getByRole("tab", { name: "Settings" })).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Library" })).toBeFocused();
   });
 
   // The reader is mid-transcript, above the follow threshold, with the text at
@@ -671,7 +752,9 @@ test.describe("the status strip", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Waiting for the gateway");
+    await expect(page.locator(".main-pane").getByRole("heading", { level: 2 })).toHaveText(
+      "Waiting for the gateway",
+    );
     await expect(page.locator(".skeleton")).toHaveCount(0);
   });
 
@@ -885,6 +968,7 @@ test.describe("a failed history", () => {
     ]);
     await unload(page, [BACKUP, CERT]);
     await otto(page, "Weekly backup check");
+    await page.locator(".show-all").click();
     await otto(page, "Certificate renewal warning");
     await expect(page.locator(".title-pill-task")).toHaveText("Certificate renewal warning");
     await expect(page.getByText(SLOTS)).toBeVisible();
@@ -1130,20 +1214,23 @@ test.describe("a failed history", () => {
 test.describe("the phone", () => {
   test.use(contextFor(PHONE, "light"));
 
-  test("tapping a bot opens its main conversation; Back shows its tasks; a task opens; Back returns", async ({
+  test("F-767: tapping a bot shows its tasks under its name; a task, or the open bot again, opens; Back returns", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await page.getByRole("button", { name: "Back to bots" }).click();
     await bot(page, "Pip").tap();
-    await expect(page.locator(".conversation")).toBeVisible();
-    await expect(page.locator(".title-pill")).toHaveAccessibleName("Pip. Show details.");
-    await page.getByRole("button", { name: "Back to bots" }).tap();
-    await expect(bot(page, "Pip")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".conversation")).toBeHidden();
+    await expect(bot(page, "Pip")).toHaveAttribute("aria-current", "true");
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Birthday dinner").tap();
     await expect(page.getByRole("heading", { level: 1, name: "Birthday dinner" })).toBeVisible();
     await page.getByRole("button", { name: "Back to bots" }).tap();
-    await expect(bot(page, "Pip")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("list", { name: "Pip's tasks" })).toBeVisible();
+    // The open bot, tapped again, opens where it was left.
+    await bot(page, "Pip").tap();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(
+      "Pip, Birthday dinner. Show details.",
+    );
   });
 
   test("Work is a full-width sheet", async ({ page }) => {
@@ -1294,30 +1381,31 @@ test.describe("a task row's time", () => {
   test("each row shows its latest activity, aligned, without growing the row", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const rows = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
-    await expect(rows).toHaveCount(6);
+    await page.locator(".show-all").click();
+    await expect(rows).toHaveCount(14);
     const measured = await rows.evaluateAll((buttons) =>
-      buttons.map((button) => ({
-        height: button.getBoundingClientRect().height,
-        time: button.querySelector(".task-time")?.textContent ?? "",
-        size: getComputedStyle(button.querySelector(".task-time")!).fontSize,
-        right: button.querySelector(".task-time")!.getBoundingClientRect().right,
-        description: button.getAttribute("aria-description") ?? "",
-      })),
+      buttons
+        .filter((row) => row.querySelector(".task-time"))
+        .map((button) => ({
+          height: button.getBoundingClientRect().height,
+          time: button.querySelector(".task-time")?.textContent ?? "",
+          size: getComputedStyle(button.querySelector(".task-time")!).fontSize,
+          right: button.querySelector(".task-time")!.getBoundingClientRect().right,
+          description: button.getAttribute("aria-description") ?? "",
+        })),
     );
-    expect(measured.map((row) => row.time)).toEqual([
-      "now",
-      "5:36 PM",
-      "2:34 PM",
-      "Yesterday",
-      "Sat",
-      "Fri",
+    expect(measured.slice(0, 4).map((row) => row.time)).toEqual(["4m", "1d", "2d", "3d"]);
+    expect(measured.slice(0, 4).map((row) => row.description)).toEqual([
+      "Last activity 5:36 PM",
+      "Last activity Yesterday",
+      "Last activity Sat",
+      "Last activity Fri",
     ]);
     for (const row of measured) {
-      expect(row.height).toBe(34);
+      expect(row.height).toBeCloseTo(32, 1);
       expect(row.size).toBe("12px");
-      // Rows with a mark (running, unread) and without one share the time's edge.
       expect(Math.abs(row.right - measured[0]!.right)).toBeLessThan(0.5);
-      expect(row.description).toBe(`Last activity ${row.time}`);
+      expect(row.description).toMatch(/^Last activity .+/);
     }
   });
 });

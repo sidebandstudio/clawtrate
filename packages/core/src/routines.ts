@@ -64,6 +64,43 @@ export const RETRY_MS = 30_000;
 /** Reads in a row an event may invalidate before the newest is published anyway. */
 const MAX_REREADS = 3;
 
+/**
+ * What a brief may read, all of it from the engine's own record: `overnight`, the bots' work since
+ * the last brief; `questions`, questions bots asked that wait on the person; `routines`, routines
+ * due; `tasks`, tasks that need the person (waiting on an approval, or whose latest run failed).
+ */
+export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
+export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
+/** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
+export type BriefDelivery = { chat: true; phone: boolean };
+/**
+ * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
+ * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
+ * `no-subscription`, its bot has no subscription chosen on this machine.
+ */
+export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription"] as const;
+export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/**
+ * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
+ * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
+ * sentence; any other, how the turn it started failed, as the engine names the turn's failure.
+ */
+export const ROUTINE_FAILURES = [
+  "busy",
+  "not-started",
+  "usage-limit",
+  "not-found",
+  "not-signed-in",
+  "process-ended",
+  "engine-restarted",
+  "model-refused",
+  "home-changed",
+  "auth-required",
+  "choice-needed",
+  "other",
+] as const;
+export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
+
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
   /** `cron`: the expression as written. */
@@ -86,6 +123,8 @@ export type RoutineSchedule = {
 };
 
 export type Routine = {
+  /** Last change recorded by the engine, for Undo. */
+  change?: string;
   id: string;
   botId: string;
   name: string;
@@ -110,18 +149,38 @@ export type Routine = {
   /** When the last run ended: its start plus its duration, when the gateway gives both. */
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
+  /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
+  lastSkip?: RoutineSkip;
+  /** On the engine, when its last run failed: why, by kind. Absent elsewhere and on a gateway. */
+  lastFailure?: RoutineFailure;
+  /**
+   * On the engine, for a last run missed or not started: when it was due (its slot), where
+   * `lastRunAt` is when the engine recorded it, after it was running again. Absent elsewhere.
+   */
+  lastDueAt?: number;
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
    * `lastStatus: "error"` with the engine's sentence.
    */
   lastTurn?: "running" | "done" | "stopped";
+  /** The task of the turn waiting for an answer, even across later skipped runs. */
+  waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
   /** On the engine: paused because it came over with its bot, until the person turns it on. */
   pausedReason?: "imported";
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
+  /**
+   * On an engine that keeps briefs: `brief`, a routine whose runs write the person a brief in its
+   * bot's chat. Absent on every other routine, as are `reads` and `deliver`.
+   */
+  purpose?: "brief";
+  /** A brief's: what it may read, each kind once. */
+  reads?: BriefRead[];
+  /** A brief's: where it goes. */
+  deliver?: BriefDelivery;
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;
@@ -171,6 +230,8 @@ export type RoutineRun = {
   runId: string | null;
   runAt: number;
   status: "ok" | "error" | "skipped" | "other";
+  /** On the engine, for a skipped run: why. */
+  skip?: RoutineSkip;
   completion: "succeeded" | "failed" | "unknown" | null;
   error: string | null;
   summary: string | null;
@@ -189,6 +250,7 @@ export type RoutineRun = {
    * `status: "error"` with the engine's sentence.
    */
   turn?: "running" | "done" | "stopped";
+  waiting?: true;
 };
 
 const CRON_REQUEST_RUN_ID =
@@ -220,6 +282,9 @@ export type RunConversation =
       /** The message was longer than `MAX_RUN_MESSAGE_CHARS` and is cut. */
       messageCut: boolean;
       items: TranscriptItem[];
+      /** On the engine, only the turn the routine's message started. */
+      waiting?: boolean;
+      actions?: string[];
       omitted: number;
     }
   | { status: "none"; reason: "no-session" | "not-kept" | "too-long"; error: string | null };
@@ -232,6 +297,12 @@ export type BotRoutines = { routines: Routine[]; omitted: number };
 
 /** A routine's runs as shown, and where the gateway's next older page starts, null when it has none. */
 export type RoutineRuns = { runs: RoutineRun[]; nextOffset: number | null };
+
+/** A run in History: with its routine's name and bot, as the engine had them when it was read. */
+export type RoutineHistoryRun = RoutineRun & { name: string; botId: string };
+
+/** Every routine's runs, or one bot's, newest first, and where the next older page starts. */
+export type RoutineHistory = { runs: RoutineHistoryRun[]; nextOffset: number | null };
 
 /** The calendar's recorded runs for its dates, and whether older ones in them were left unread. */
 export type CalendarRuns = { runs: RoutineRun[]; partial: boolean };
@@ -581,11 +652,37 @@ export type RoutineFields = {
 };
 
 export type NewRoutine = RoutineFields & { botId: string };
+
+/**
+ * A brief routine to make (`createBriefRoutine`): its bot, name, message, schedule (its days, time
+ * and time zone, a `cron` with its zone), where its runs go, what it reads and where it delivers.
+ */
+export type NewBriefRoutine = Omit<NewRoutine, "delivery"> & {
+  reads: BriefRead[];
+  deliver: BriefDelivery;
+  /**
+   * The bot's own task its briefs go to ("This chat"), for a routine whose runs stay in one task;
+   * absent, its first run makes one. Sent only to an engine that takes it (`briefRoutines`).
+   */
+  taskId?: string;
+};
+
+/**
+ * What an edit of a brief routine writes (`updateBriefRoutine`): only the fields given, each as
+ * given; the engine keeps the rest. A routine's bot is never changed by an edit.
+ */
+export type BriefRoutineEdit = Partial<
+  Pick<NewBriefRoutine, "name" | "text" | "schedule" | "reads" | "deliver">
+>;
 export type RoutineRevision = RoutineFields & { updatedAt: number | null };
 
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
-  | { status: "saved"; routine: Routine }
+  /**
+   * The change this write made, as its Undo must name it, or null if it changed nothing.
+   * Absent on a gateway or an engine without the corresponding guard.
+   */
+  | { status: "saved"; routine: Routine; change?: string | null }
   /**
    * Nothing was sent: this connection has no admin access, no connection, no
    * confirmed gateway identity yet, or the viewer that asked has gone away.
@@ -645,7 +742,29 @@ export type RoutineRunNow =
   | { status: "unknown"; error: string };
 
 export type RoutineRemove =
-  | { status: "removed" }
+  /**
+   * `restorable`: the engine keeps it for an hour, so Undo can put it back (`restoreRoutine`).
+   * Absent where it is gone at once: a gateway, or an engine from before it kept them.
+   */
+  | {
+      status: "removed";
+      restorable?: true;
+      /** With `restorable`: the id of this delete, which its Undo names (`restoreRoutine.ifChange`). */
+      change?: string;
+    }
+  | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
+  | { status: "refused"; error: string }
+  | { status: "unknown"; error: string };
+
+/** Undo of a delete (`restoreRoutine`): put back, gone for good, or not something this end can do. */
+export type RoutineRestore =
+  | { status: "restored" }
+  /** No longer kept: purged an hour after it was deleted. */
+  | { status: "gone" }
+  /** A gateway, or an engine that doesn't know the command: nothing can be put back here. */
+  | { status: "unsupported" }
+  /** Changed since the delete it undoes (put back and deleted again): nothing was done. */
+  | { status: "conflict" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };

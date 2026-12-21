@@ -1,0 +1,11 @@
+- status
+- region "Subscriptions":
+  - button "Back to settings"
+  - heading "Subscriptions" [level=3]
+  - list:
+    - listitem:
+      - button "Your Claude plan, Claude Code · Max · 1 bot, Signed in. Open.": Your Claude plan Claude Code · Max · 1 bot Signed in
+    - listitem:
+      - button "Your ChatGPT plan, Codex · Plus · 1 bot, Signed in. Open.": Your ChatGPT plan Codex · Plus · 1 bot Signed in
+  - status
+- status

@@ -1,0 +1,17 @@
+- status
+- main "Routines":
+  - button "Back to bots"
+  - heading "Routines" [level=1]
+  - button "New routine"
+  - region "Create your first routine":
+    - heading "Create your first routine" [level=2]
+    - paragraph: Give a bot a task and choose when it repeats. Start with a template or write your own.
+    - button "Use the Reading roundup template":
+      - strong: Reading roundup
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

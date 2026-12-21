@@ -58,6 +58,7 @@ import {
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { lookingAgents } from "./machine-box.ts";
 import { command } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 /** Made up: the secure address the person types, which only names the code's host. */
 const ADDRESS = "server.example.com";
@@ -209,15 +210,15 @@ async function freshPage(browser: Browser) {
 
 /** Settings › Machines › the machine of `kind`'s page, from wherever Settings is. */
 async function machinePage(page: Page, kind: "here" | "code") {
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await expect(async () => {
-    if (await settings.isVisible()) await page.keyboard.press("Escape");
+    if (await settings.first().isVisible()) await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0, { timeout: 500 });
   }).toPass();
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(settings).toBeVisible();
+  await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator(`[data-machine="${kind}"] .mh-open`).click();
@@ -551,7 +552,7 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
     expect(twinA.client.state.connection.status).toBe("connected");
 
     // On the other computer: this app is a device there, "This device", with no Remove.
-    const appDevice = computers.paired()!.device;
+    const appDevice = computers.devicesOn()!.self!;
     settings = await machinePage(page, "code");
     const there = pairedOn(settings);
     await expect(there.getByTestId("paired-device")).toHaveCount(2);

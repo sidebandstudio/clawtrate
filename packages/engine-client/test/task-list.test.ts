@@ -2,8 +2,11 @@
 // engine in this process.
 import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { EngineRefusal } from "../src/requests.ts";
+import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
   me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
@@ -83,6 +86,7 @@ describe("the task list on the engine", () => {
     expect(row(me, botId, key)).toBeDefined();
     expect(await me.apply({ ...archive, stop: true })).toEqual({ stoppedRun: false });
     expect(row(me, botId, key)).toBeUndefined();
+    expect(me.client.state.bots.find((each) => each.id === botId)?.archivedTasks).toBe(1);
 
     const { tasks, more } = await me.apply({ type: "listArchived", botId });
     expect(more).toBe(false);
@@ -100,6 +104,7 @@ describe("the task list on the engine", () => {
 
     await me.apply({ type: "restoreTask", key, stamp: stamp(me.client) });
     expect(row(me, botId, key)?.title).toBe("Beds");
+    expect(me.client.state.bots.find((each) => each.id === botId)?.archivedTasks).toBeUndefined();
     expect((await me.apply({ type: "listArchived", botId })).tasks).toEqual([]);
   });
 
@@ -311,4 +316,56 @@ describe("the task list on the engine", () => {
     expect(found.hits.map((hit) => hit.sessionKey)).toEqual([kept]);
     expect(found.archivedExcluded).toBe(1);
   });
+});
+
+describe("F-770: an archive the engine refuses", () => {
+  /** `archiveTask` on a client whose engine refuses `task.archive` with `refusal`. */
+  const archive = (refusal: EngineRefusal) => {
+    const client = {
+      state: { connection: { gatewayId: "engine-1", target: 1 } },
+      command: () => Promise.reject(refusal),
+    } as unknown as EngineClient;
+    const command = { type: "archiveTask", key: "t1", stop: false, stamp: stamp(client) } as const;
+    return TASK_LIST_COMMANDS.archiveTask(command, { client } as never);
+  };
+
+  it("is a working task's by its kind, whatever its words", async () => {
+    for (const words of ["That task has a turn running.", "Some newer sentence."]) {
+      await expect(
+        archive(new EngineRefusal(words, undefined, undefined, "active-run")),
+      ).rejects.toBeInstanceOf(ActiveRunError);
+    }
+  });
+
+  it("fallback for an engine that sends no kind: a working task's by one of its two sentences", async () => {
+    for (const words of ["That task has a turn running.", "That task has a question open."]) {
+      await expect(archive(new EngineRefusal(words))).rejects.toBeInstanceOf(ActiveRunError);
+    }
+  });
+
+  it("is the engine's own refusal with neither", async () => {
+    const refusal = new EngineRefusal("That task does not exist.");
+    await expect(archive(refusal)).rejects.toBe(refusal);
+  });
+});
+
+it("#3612: editing the end of a task title keeps credential-shaped words byte for byte", async () => {
+  const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  const typed = `Read…${SECRET.slice(-4)} reviews`;
+  const { key } = await me.apply({ type: "createTask", botId, text: "Garden", label: typed });
+  await settled(me, botId, [key]);
+  const label = row(me, botId, key)!.title + " Friday";
+  await me.apply({ type: "renameTask", key, label, stamp: stamp(me.client) });
+  const expected = typed + " Friday";
+  const search = await me.apply({ type: "searchMessages", query: "Garden", botId });
+  expect.soft(search.titles[key] === expected).toBe(true);
+  await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+  const archived = await me.apply({ type: "listArchived", botId });
+  expect.soft(archived.tasks[0]?.title === expected).toBe(true);
+  const stored = (await me.client.read("tasks.archived", { botId })) as {
+    tasks: { title: string }[];
+  };
+  expect(Buffer.from(stored.tasks[0]!.title).equals(Buffer.from(expected))).toBe(true);
 });

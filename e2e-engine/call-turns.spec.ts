@@ -1,0 +1,475 @@
+// Calls on the scripted engine, both through the owner's commands and from the composer.
+// The owner, listener, voice and agent use only this check's data. No device audio is involved.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type NameTaskInput,
+  type ScriptStep,
+  type TurnInput,
+} from "../packages/agents/src/index.ts";
+import {
+  createEngineClient,
+  type EngineClient,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
+import { startEngine } from "../packages/engine/src/index.ts";
+import { SPOKEN_NOTE } from "../packages/engine/src/situation.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+
+const SECRET = "owner-secret-e2e-call-turns-made-up-3d9b";
+const BOT = "Brannock";
+const ASKED = "What's on today?";
+const REPLY = "You have two meetings today, at ten and at three.";
+const SUBJECT = "Today's meetings";
+
+/** An engine of this check's own with a scripted agent of every kind, its owner connected. */
+async function callEngine(holdFailure?: Promise<void>) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "call-turns-engine-")));
+  const path = join(dir, "path");
+  mkdirSync(path);
+  const given: TurnInput[] = [];
+  const named: NameTaskInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    look: async () => ({ found: true, signedIn: true }),
+    async nameTask(input) {
+      named.push(input);
+      return SUBJECT;
+    },
+    async openSession(input) {
+      // The call's reply first; any turn after it, a plain "Noted."
+      const turns: ScriptStep[][] = [REPLY, "Noted.", "Noted.", "Noted."].map((words) => [
+        { type: "say" as const, pieces: [words] },
+      ]);
+      if (holdFailure)
+        turns[0] = [
+          { type: "pause", ms: 1 },
+          { type: "end", outcome: "failed", failure: { kind: "other" } },
+        ];
+      const session = await new ScriptedAgent({
+        turns,
+        ...(holdFailure && { clock: { sleep: () => holdFailure } }),
+      }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          given.push(turn);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const stops: (() => Promise<unknown>)[] = [];
+  const engine = await startEngine({
+    home: join(dir, "engine"),
+    ownerSecret: SECRET,
+    agents: new Map(AGENTS.map((kind) => [kind, adapter])),
+    env: { PATH: path },
+  });
+  stops.push(() => engine.close());
+  const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+  const owner = createEngineClient({ credential: SECRET, open }) as EngineClient;
+  stops.unshift(async () => owner.stop());
+  await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  await expect.poll(() => owner.state.connection.status).toBe("connected");
+  return {
+    owner,
+    given,
+    named,
+    /** The page, served by a web host on this engine as its owner's own app. */
+    async openAsOwner(page: Page, holdStart = false) {
+      const runtime = (await startHostRuntime({
+        // Only a desktop window can hide while still following the task for its badge.
+        kind: holdFailure ? "desktop" : "web",
+        displayName: "Clawtrate Web",
+        version: "0.2.0",
+        engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
+      })) as EngineHostRuntime;
+      stops.unshift(() => runtime.stop());
+      // Hold only delivery to the page. The engine and host have already accepted the start.
+      const answer = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      let started = false;
+      if (holdStart) {
+        const session = runtime.session.bind(runtime);
+        runtime.session = (...args) => {
+          const view = session(...args);
+          const apply = view.apply.bind(view);
+          view.apply = async (command) => {
+            const result = await apply(command);
+            if (command.type === "startCall") {
+              started = true;
+              await answer.promise;
+            }
+            if (started && command.type === "closeSession") closed.resolve();
+            return result;
+          };
+          return view;
+        };
+      }
+      const token = createAccessToken();
+      const host = startWebHost({
+        runtime,
+        staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+        host: "127.0.0.1",
+        port: 0,
+        accessToken: token,
+      });
+      stops.unshift(() => host.close());
+      await new Promise((listening) => host.server.once("listening", listening));
+      const { port } = host.server.address() as AddressInfo;
+      await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+      return {
+        release: answer.resolve,
+        closed: closed.promise,
+        started: () => started,
+        detach: () => runtime.detach(),
+        reconnect: () =>
+          runtime.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId }),
+      };
+    },
+    async remove() {
+      for (const stop of stops) await stop().catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("#3340: words said on a call run a turn told they were spoken, fold under the call's row, and the call keeps what was heard and its subject", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const { owner } = engine;
+    const made = await owner.command("bot.create", {
+      name: BOT,
+      job: "Keeps the day's plan.",
+      agent: "codex",
+    });
+    const botId = made.made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+    const taskId = (await owner.command("task.create", { botId, title: "Today" })).made[0]!;
+    const callId = (await owner.command("call.start", { taskId, speech: "local" })).made[0]!;
+    await owner.command("message.send", { taskId, text: ASKED, call: { id: callId } });
+
+    // The turn ran, its agent told the words were spoken and the reply will be read aloud.
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: ASKED });
+    expect(engine.given[0]!.context).toContain(SPOKEN_NOTE);
+
+    // The app folds the exchange under the call's row: the call is on, and its words are not in
+    // the chat as messages.
+    await engine.openAsOwner(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+      .click();
+    await page
+      .getByRole("list", { name: `${BOT}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: "Today" })
+      .click();
+    const transcript = page.getByTestId("transcript");
+    const row = transcript.getByTestId("call-row");
+    await expect(row).toHaveCount(1, { timeout: 20_000 });
+    await expect(row).toContainText(`On a call with ${BOT}`);
+    await expect(transcript.locator(".call-line").filter({ hasText: REPLY })).toHaveCount(1, {
+      timeout: 20_000,
+    });
+    await expect(transcript.locator(".turn").filter({ hasText: ASKED })).toHaveCount(0);
+    await expect(transcript.locator(".turn").filter({ hasText: REPLY })).toHaveCount(0);
+
+    // The person hung up partway through the reply: what they heard is kept, the reply stays
+    // whole, the call is incomplete, and its subject is asked of the bot's agent.
+    owner.follow(taskId);
+    const replyOf = () =>
+      owner
+        .record(taskId)
+        ?.messages.find((message) => message.role === "bot" && message.text === REPLY);
+    await expect.poll(() => replyOf()?.id, { timeout: 20_000 }).toBeDefined();
+    const reply = replyOf()!;
+    await owner.command("call.heard", { callId, messageId: reply!.id, upTo: 18 });
+    await owner.command("call.end", { callId });
+    await expect.poll(() => engine.named.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.named[0]!.text).toContain(ASKED);
+    expect(engine.named[0]!.text).toContain(REPLY);
+    // The task as the engine serves it, read past its last message: the reply with what was heard
+    // of it, and the call with its subject, incomplete.
+    const served = async () => {
+      const later = (await owner.command("message.send", {
+        taskId,
+        text: "Thanks, in writing",
+      })) as { made: string[] };
+      return later.made[0]!;
+    };
+    const typed = await served();
+    const read = async () =>
+      (await owner.read("task.history", { taskId, before: typed })) as {
+        messages: { id: string; text: string; heardUpTo?: number }[];
+        calls: { subject: string | null; incomplete: boolean }[];
+      };
+    await expect
+      .poll(async () => (await read()).calls[0] ?? null, { timeout: 20_000 })
+      .toMatchObject({ subject: SUBJECT, incomplete: true });
+    const kept = (await read()).messages.find((message) => message.id === reply.id);
+    expect(kept).toMatchObject({ text: REPLY, heardUpTo: 18 });
+    // The page shows the ended call as one row with its subject and length; opened, who said what,
+    // the reply up to where it was heard, and the call's facts. What was typed after it stays a
+    // message in the chat.
+    await expect(row).toContainText(`Call with ${BOT}`, { timeout: 20_000 });
+    await expect(row.getByTestId("call-row-subject")).toHaveText(` · ${SUBJECT}`, {
+      timeout: 20_000,
+    });
+    await expect(row.getByTestId("call-row-time")).toHaveText(/^\d+:\d\d$/);
+    await expect(transcript.locator(".turn").filter({ hasText: "Thanks, in writing" })).toHaveCount(
+      1,
+    );
+    await row.locator(".call-row-toggle").click();
+    const body = row.getByTestId("call-row-body");
+    await expect(body).toBeVisible();
+    const lines = body.locator(".call-line");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText("You");
+    await expect(lines.nth(0)).toContainText(ASKED);
+    await expect(lines.nth(1)).toContainText(BOT);
+    await expect(lines.nth(1)).toContainText(REPLY.slice(0, 18).trimEnd());
+    await expect(lines.nth(1)).not.toContainText(REPLY);
+    await expect(lines.nth(1).getByTestId("call-line-cut")).toHaveText(" · cut off");
+    await expect(body).toContainText("System voice");
+    await expect(body).toContainText("Audio not saved");
+    await expect(body).toContainText("Transcript kept in this task");
+    await expect(body).toContainText("Incomplete: the call ended mid-sentence");
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3535: a call made from the screen on scripted listening and voice: Call, say something, hear the reply, hang up", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const { owner } = engine;
+    const made = await owner.command("bot.create", {
+      name: BOT,
+      job: "Keeps the day's plan.",
+      agent: "codex",
+    });
+    const botId = made.made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+    const taskId = (await owner.command("task.create", { botId, title: "Today" })).made[0]!;
+    // The page gets the core's scripted listener and voice: no microphone, recognizer or voice.
+    await page.addInitScript(() => {
+      Object.assign(window, { clawtrateScriptedCall: "on" });
+    });
+    await engine.openAsOwner(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+      .click();
+    await page
+      .getByRole("list", { name: `${BOT}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: "Today" })
+      .click();
+    const composer = page.getByTestId("composer");
+    const call = composer.getByTestId("call");
+    await expect(call).toHaveAttribute("title", `Call ${BOT}`, { timeout: 20_000 });
+    await call.click();
+    const state = page.getByTestId("call-state");
+    await expect(state).toContainText("Listening", { timeout: 20_000 });
+    await expect(page.getByTestId("call-hears")).toHaveText(`Mic on · only ${BOT} hears you`);
+    // Said on the scripted listener: it goes to the engine as the task's message, in the call.
+    const said = await page.evaluate(
+      (words) =>
+        (
+          window as unknown as { clawtrateScriptedCall: { speech: { say(t: string): boolean } } }
+        ).clawtrateScriptedCall.speech.say(words),
+      ASKED,
+    );
+    expect(said).toBe(true);
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: ASKED });
+    expect(engine.given[0]!.context).toContain(SPOKEN_NOTE);
+    // The reply is read aloud by the scripted voice, whole, then the call listens again.
+    await expect(state).toContainText("Speaking", { timeout: 20_000 });
+    const spoken = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { clawtrateScriptedCall: { voice: { spoken: string[] } } })
+            .clawtrateScriptedCall.voice.spoken,
+      );
+    expect(await spoken()).toEqual([REPLY]);
+    await expect(state).toContainText("Listening", { timeout: 20_000 });
+    // A reply to a typed message during this call stays in the chat and out of the voice.
+    await composer.getByTestId("composer-input").fill("Also save the agenda");
+    await composer.getByTestId("send").click();
+    await expect(page.getByTestId("transcript").getByText("Noted.", { exact: true })).toBeVisible();
+    expect(await spoken()).toEqual([REPLY]);
+    expect(engine.given[1]!.context).not.toContain(SPOKEN_NOTE);
+    await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
+    await expect(composer.getByTestId("call-line")).toHaveText(
+      "Call ended. The microphone is off.",
+    );
+    // The engine ended the call, whole, and its row is in the chat with what was said.
+    owner.follow(taskId);
+    await expect
+      .poll(() => owner.record(taskId)?.calls?.[0]?.ended ?? null, { timeout: 20_000 })
+      .toBe("hung-up");
+    expect(owner.record(taskId)!.calls![0]!.incomplete).toBe(false);
+    const row = page.getByTestId("transcript").getByTestId("call-row");
+    await expect(row).toContainText(`Call with ${BOT}`, { timeout: 20_000 });
+    await row.locator(".call-row-toggle").click();
+    const lines = row.locator(".call-line");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText(ASKED);
+    await expect(lines.nth(1)).toContainText(REPLY);
+    await expect(row.getByTestId("call-line-cut")).toHaveCount(0);
+  } finally {
+    await engine.remove();
+  }
+});
+
+for (const exit of ["reconnect", "task switch", "reload", "renderer loss"] as const) {
+  for (const pending of [false, true]) {
+    test(`#3535: ${exit} releases the device's call ${pending ? "with the start answer delayed" : "while listening"}`, async ({
+      page,
+    }) => {
+      const engine = await callEngine();
+      try {
+        const { owner } = engine;
+        const botId = (
+          await owner.command("bot.create", {
+            name: BOT,
+            job: "Keeps the day's plan.",
+            agent: "codex",
+          })
+        ).made[0]!;
+        await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+        const task = async (title: string) =>
+          (await owner.command("task.create", { botId, title })).made[0]!;
+        const today = await task("Today");
+        const tomorrow = await task("Tomorrow");
+        owner.follow(today);
+        const record = () => owner.record(today)?.calls?.[0];
+        await page.addInitScript((abrupt) => {
+          Object.assign(window, { clawtrateScriptedCall: "on" });
+          if (abrupt)
+            window.addEventListener("pagehide", (event) => event.stopImmediatePropagation(), true);
+        }, exit === "renderer loss");
+        const host = await engine.openAsOwner(page, pending);
+        await page
+          .getByTestId("bot-list")
+          .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+          .click();
+        const choose = (title: string) =>
+          page
+            .getByRole("list", { name: `${BOT}'s tasks` })
+            .getByTestId("task")
+            .filter({ hasText: title })
+            .click();
+        await choose("Today");
+        await page.getByTestId("composer").getByTestId("call").click();
+        if (pending) await expect.poll(host.started).toBe(true);
+        else await expect(page.getByTestId("call-state")).toContainText("Listening");
+        await expect.poll(() => record()?.ended).toBe(null);
+        const id = record()!.id;
+        if (exit === "reconnect") {
+          // This observer keeps the device connected so the engine's drop timer cannot end it.
+          host.detach();
+          await expect(page.getByTestId(pending ? "call-calling" : "call-strip")).toHaveCount(0);
+          expect(record()?.ended).toBeNull();
+          await host.reconnect();
+        } else if (exit === "task switch") {
+          await choose("Tomorrow");
+          if (pending) await host.closed;
+        } else if (exit === "reload") await page.reload();
+        else await page.close();
+        host.release();
+        await expect.poll(() => record()?.ended).toBe("hung-up");
+        expect(record()?.id).toBe(id);
+        const next = await owner.command("call.start", { taskId: tomorrow, speech: "local" });
+        expect(next.made).toHaveLength(1);
+      } finally {
+        await engine.remove();
+      }
+    });
+  }
+}
+
+test("#3535: a hidden call leaves my words off the badge while the bot works, then counts a failure", async ({
+  page,
+}) => {
+  const reply = Promise.withResolvers<void>();
+  const engine = await callEngine(reply.promise);
+  try {
+    const { owner } = engine;
+    const botId = (
+      await owner.command("bot.create", {
+        name: BOT,
+        job: "Keeps the day's plan.",
+        agent: "codex",
+      })
+    ).made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+    await owner.command("task.create", { botId, title: "Today" });
+    await page.addInitScript(() => {
+      Object.assign(window, {
+        clawtrateScriptedCall: "on",
+        clawtrateTestBadge: (count: number) => Object.assign(window, { badge: count }),
+      });
+    });
+    await engine.openAsOwner(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+      .click();
+    const task = page
+      .getByRole("list", { name: `${BOT}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: "Today" });
+    await task.click();
+    await page.getByTestId("composer").getByTestId("call").click();
+    await expect(page.getByTestId("call-state")).toContainText("Listening");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const badge = () => page.evaluate(() => (window as unknown as { badge: number }).badge);
+    await expect.poll(badge).toBe(0);
+    expect(
+      await page.evaluate(
+        (words) =>
+          (
+            window as unknown as { clawtrateScriptedCall: { speech: { say(t: string): boolean } } }
+          ).clawtrateScriptedCall.speech.say(words),
+        ASKED,
+      ),
+    ).toBe(true);
+    await expect.poll(() => engine.given.length).toBe(1);
+    await expect(page.getByTestId("call-state")).toContainText("working");
+    await expect(task).toHaveAttribute("data-status", "running");
+    expect.soft(await badge()).toBe(0);
+    reply.resolve();
+    await expect(task).toHaveAttribute("data-status", "failed");
+    await expect.poll(badge).toBe(1);
+    await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    expect(await badge()).toBe(1);
+  } finally {
+    reply.resolve();
+    await engine.remove();
+  }
+});

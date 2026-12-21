@@ -103,6 +103,31 @@ describe("a bot's files on the engine", () => {
     expect(changed.outcome).toBe("changed");
   });
 
+  it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
+
+    expect((await me.apply({ type: "readTurnContext", botId })).placeholder).toBe("[task name]");
+    const main = me.client.state.tasksByBot[botId]!.find((task) => task.isMain)!;
+    await me.apply({ type: "renameTask", key: main.key, label: "Garden", stamp: stamp(me.client) });
+
+    const context = await me.apply({ type: "readTurnContext", botId });
+    expect(context.parts.map((part) => part.kind)).toEqual([
+      "job",
+      "frame",
+      "memory",
+      "frame",
+      "situation",
+    ]);
+    expect(context.parts[2]).toMatchObject({ scope: "bot", file: "MEMORY.md" });
+    expect(context.parts[2]!.text).toContain("Tomatoes by the wall.");
+    expect(context.loads.map((file) => file.name)).toEqual(["AGENTS.md"]);
+    expect(context.note).toMatch(/^<clawtrate-note>\nToday is /);
+    expect(await me.apply({ type: "readTurnContext", botId })).toEqual(context);
+  });
+
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
@@ -404,6 +429,7 @@ describe("F-026, F-038, F-039: a name or label changed elsewhere, on the engine"
       stamp: stamp(me.client),
     });
     await until(them.client, () => nameOf(them, botId) === "Dot");
+    await until(me.client, () => nameOf(me, botId) === "Dot");
     await expect(them.apply({ ...rename, name: "Eve", seen: "Bea" })).rejects.toThrow(
       renamedElsewhere("Bea", "Dot"),
     );

@@ -31,9 +31,6 @@ export const MAX_CLAUDE_CODE_UNDO_CHARS = 4_096;
 /** The plan names the program is known to report; any other is kept as no name. */
 export const CLAUDE_PLANS = ["pro", "max", "team", "enterprise"] as const;
 export type ClaudePlanName = (typeof CLAUDE_PLANS)[number];
-/** A plan's short name as kept: one the program is known to report, else none. */
-const planName = (value: unknown): ClaudePlanName | null =>
-  CLAUDE_PLANS.find((each) => each === value) ?? null;
 
 /**
  * What the host found of Claude Code on the gateway's Mac. `plan`: signed in to a Claude plan;
@@ -45,7 +42,13 @@ const planName = (value: unknown): ClaudePlanName | null =>
  * `unavailable`: no desktop host (the phone, the web), or a page or a connection that changed.
  */
 export type ClaudeCodeStatus =
-  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "elsewhere" | "unavailable";
+  | "plan"
+  | "other"
+  | "signed-out"
+  | "not-found"
+  | "unknown"
+  | "elsewhere"
+  | "unavailable";
 
 /**
  * What a press of the plan's card showed (F-681): the card's mode, checked on this Mac (`local`)
@@ -67,56 +70,6 @@ export type ClaudeCodeCheck = {
    */
   shown?: ClaudeCodeShown;
 };
-
-/** `claude --version`: its first `x.y.z`, or null. */
-export function readClaudeVersion(stdout: string): string | null {
-  return /\b(\d{1,4}\.\d{1,4}\.\d{1,6})\b/.exec(stdout.slice(0, 256))?.[1] ?? null;
-}
-
-/**
- * `claude auth status --json`: only whether it is signed in, how, and the plan's short name. Every
- * other field (an address, an organisation, anything else) is left unread. Signed in through
- * claude.ai is the plan; signed in any other way is `other`; an answer that isn't this shape is
- * `unknown`.
- */
-export function readClaudeAuthStatus(stdout: string): {
-  status: "plan" | "other" | "signed-out" | "unknown";
-  plan: ClaudePlanName | null;
-} {
-  let answer: RawRecord | null;
-  try {
-    answer = asRecord(JSON.parse(stdout));
-  } catch {
-    return { status: "unknown", plan: null };
-  }
-  if (answer?.loggedIn === false) return { status: "signed-out", plan: null };
-  if (answer?.loggedIn !== true) return { status: "unknown", plan: null };
-  if (answer.authMethod !== "claude.ai") return { status: "other", plan: null };
-  return { status: "plan", plan: planName(answer.subscriptionType) };
-}
-
-/** A check's answer, as it crosses the bridge: one of the statuses, the rest only when sound. */
-export function checkedClaudeCode(value: unknown): ClaudeCodeCheck {
-  const raw = asRecord(value);
-  const statuses: ClaudeCodeStatus[] = [
-    "plan",
-    "other",
-    "signed-out",
-    "not-found",
-    "unknown",
-    "elsewhere",
-    "unavailable",
-  ];
-  const status = statuses.find((each) => each === raw?.status) ?? "unknown";
-  const version = typeof raw?.version === "string" ? readClaudeVersion(raw.version) : null;
-  const shown = shownOf(raw?.shown);
-  return {
-    status,
-    version,
-    plan: status === "plan" ? planName(raw?.plan) : null,
-    ...(shown && status !== "unavailable" ? { shown } : {}),
-  };
-}
 
 /** A press's `ClaudeCodeShown` as it crosses the bridge, or null when it isn't one. */
 export function shownOf(value: unknown): ClaudeCodeShown | null {
@@ -412,19 +365,6 @@ export type ClaudeCodeMade = {
  * own reads, right before the first write, for the host to find the plan again.
  */
 export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
-
-/**
- * How Sign in's wait ended, on the desktop host (#1657): `found`, its check found the plan;
- * `changed`, it found Claude Code signed in another way or gone; `unfinished`, the sign-in ended
- * with no plan, or the time ran out; `cancelled`, Cancel; `stopped`, the page or the gateway went,
- * or the app quit; `not-started`, its check right before the start didn't find Claude Code signed
- * out, so nothing started. The page draws what its own check says after it, never this alone.
- */
-/**
- * Set up (#1657): whether the card offers to install Claude Code at all. Off, the card keeps its
- * words and Claude Code's own setup page, and the host starts nothing.
- */
-export const CLAUDE_CODE_SET_UP = true;
 
 /**
  * Why an install the app saw end left no Claude Code, as far as the app can know it, shown in plain

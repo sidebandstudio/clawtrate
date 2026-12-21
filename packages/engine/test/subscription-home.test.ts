@@ -3,6 +3,7 @@
 // Anything in it keeps it whole; a folder the person gave, and an agent's own default, are never
 // touched; and what became of it stays readable once the subscription is gone.
 import { randomUUID } from "node:crypto";
+import type * as nodeFs from "node:fs";
 import {
   chmodSync,
   existsSync,
@@ -13,10 +14,11 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   COMMAND_SCOPES,
@@ -24,8 +26,37 @@ import {
   type EngineRecord,
   type Payload,
 } from "../src/index.ts";
-import { SUBSCRIPTIONS_FOLDER, subscriptionEffectHandlers } from "../src/subscriptions/home.ts";
+import {
+  birthTimesOwn,
+  identityOf,
+  sameFolder,
+  SUBSCRIPTIONS_FOLDER,
+  subscriptionEffectHandlers,
+} from "../src/subscriptions/home.ts";
 import { BEFORE_MADE_HOME, recordPath, testRecord } from "./helpers.ts";
+
+/** Folders under `under` are read as on a file system that keeps no birth time: Node gives 0. */
+const noBirth = vi.hoisted(() => ({ under: undefined as string | undefined }));
+vi.mock("node:fs", async (actual) => {
+  const real = await actual<typeof nodeFs>();
+  const blind = <T extends (...args: never[]) => unknown>(stat: T): T =>
+    ((...args: Parameters<T>) => {
+      const found = stat(...args) as { birthtimeNs?: bigint; birthtimeMs?: number } | undefined;
+      const path = String(args[0]);
+      if (found === undefined || noBirth.under === undefined || !path.startsWith(noBirth.under))
+        return found;
+      if (typeof found.birthtimeNs === "bigint") found.birthtimeNs = 0n;
+      if (typeof found.birthtimeMs === "number") found.birthtimeMs = 0;
+      return found;
+    }) as T;
+  const lstatSync = blind(real.lstatSync);
+  const statSync = blind(real.statSync);
+  return { ...real, default: { ...real, lstatSync, statSync }, lstatSync, statSync };
+});
+const readWithNoBirth = (folder: string) => {
+  noBirth.under = folder;
+  onTestFinished(() => void (noBirth.under = undefined));
+};
 
 const commit = (record: EngineRecord, kind: string, payload: Payload) =>
   record.commit({ id: randomUUID(), kind, payload, at: 5000 });
@@ -34,9 +65,10 @@ const madeId = (result: ReturnType<typeof commit>) => result.receipt.made[0] as 
 
 /**
  * A record whose subscriptions live in an engine home of their own, and its worker, which runs a
- * removal's cleanup; `beforeCheck` runs where a sign-in under way would be ended.
+ * removal's cleanup; `beforeCheck` runs where a sign-in under way would be ended, and answers
+ * false for one whose program would not end.
  */
-function engine(beforeCheck: (id: string) => void = () => {}) {
+function engine(beforeCheck: (id: string) => boolean | void = () => {}) {
   const engineHome = realpathSync(tempDir("engine-home-"));
   const path = recordPath();
   const record = testRecord(path, {
@@ -48,7 +80,7 @@ function engine(beforeCheck: (id: string) => void = () => {}) {
     handlers: subscriptionEffectHandlers(engineHome, {
       endSignIn: async (id) => {
         ended.push(id);
-        beforeCheck(id);
+        return beforeCheck(id) !== false;
       },
     }),
   });
@@ -256,6 +288,38 @@ describe("removing a subscription whose folder the engine made", () => {
     },
   );
 
+  it("says it didn't check the folder when a sign-in's program won't end, and leaves it", async () => {
+    const e = engine(() => false);
+    const { id, home } = e.add();
+    await e.remove(id);
+    expect(e.ended).toEqual([id]);
+    expect(e.removal(id)).toMatchObject({ outcome: "unchecked", reason: "unreachable" });
+    expect(existsSync(home)).toBe(true);
+  });
+
+  for (const when of ["it was made", "it is removed"] as const) {
+    it(`keeps it, empty, where the system gives no birth time when ${when}: it can't be proven the one made`, async () => {
+      const e = engine();
+      if (when === "it was made") readWithNoBirth(e.engineHome);
+      const { id, home } = e.add();
+      if (when === "it is removed") readWithNoBirth(e.engineHome);
+      await e.remove(id);
+      expect(e.removal(id)).toMatchObject({ outcome: "kept", reason: "not-the-folder" });
+      expect(existsSync(home)).toBe(true);
+    });
+  }
+
+  it("keeps it, empty, when its identity was kept with no birth time", async () => {
+    const e = engine();
+    const { id, home } = e.add();
+    const [handler] = Object.values(subscriptionEffectHandlers(e.engineHome));
+    const report = await handler!({
+      payload: { subscriptionId: id, home, made: `${statSync(home, { bigint: true }).ino}:0` },
+    } as never);
+    expect(report!.payload).toMatchObject({ end: "kept", reason: "not-the-folder" });
+    expect(existsSync(home)).toBe(true);
+  });
+
   it("ends a sign-in under way first; a file it leaves keeps the folder", async () => {
     let home = "";
     const e = engine(() => writeFileSync(join(home, "auth.json"), "sample"));
@@ -280,6 +344,192 @@ describe("removing a subscription whose folder the engine made", () => {
     } as never);
     expect(refusal(commit(e.record, report!.kind, report!.payload))).toBeNull();
     expect(e.removal(id)).toMatchObject({ outcome: "deleted" });
+  });
+});
+
+describe("which folder this is: its inode and its birth time", () => {
+  const read = (ino: bigint, birthtimeNs: bigint, ctimeNs: bigint) =>
+    ({ ino, birthtimeNs, ctimeNs }) as BigIntStats;
+
+  it("keeps a birth time equal to the change time only where it is known to be the folder's own", () => {
+    expect(identityOf(read(5n, 10n, 10n), true)).toBe("5:10");
+    expect(identityOf(read(5n, 10n, 10n), false)).toBe("5:0");
+    for (const own of [true, false]) {
+      expect(identityOf(read(5n, 10n, 12n), own), String(own)).toBe("5:10");
+      expect(identityOf(read(5n, 0n, 12n), own), String(own)).toBe("5:0");
+    }
+  });
+
+  it("knows birth times are a folder's own on a Mac, and on Linux once /proc shows one apart from its change time", () => {
+    const proc = (birthtimeNs: bigint, ctimeNs: bigint) => () => ({ birthtimeNs, ctimeNs });
+    const unread = () => {
+      throw new Error("ENOENT");
+    };
+    expect(birthTimesOwn("darwin", unread)).toBe(true);
+    // Read with statx: none kept for /proc, so 0 against its change time.
+    expect(birthTimesOwn("linux", proc(0n, 5n))).toBe(true);
+    expect(birthTimesOwn("linux", proc(3n, 5n))).toBe(true);
+    // The change time in its place, as where statx can't be used: nothing is proven.
+    expect(birthTimesOwn("linux", proc(5n, 5n))).toBe(false);
+    expect(birthTimesOwn("linux", unread)).toBe(false);
+    for (const platform of ["win32", "freebsd"] as const) {
+      expect(birthTimesOwn(platform, proc(0n, 5n)), platform).toBe(false);
+    }
+  });
+
+  it("is the same folder only on the same inode and a birth time known and the same", () => {
+    expect(sameFolder("5:10", read(5n, 10n, 99n))).toBe(true);
+    // Kept with its device in front, as one once was.
+    expect(sameFolder("7:5:10", read(5n, 10n, 99n))).toBe(true);
+    expect(sameFolder("5:10", read(5n, 11n, 99n))).toBe(false);
+    expect(sameFolder("6:10", read(5n, 10n, 99n))).toBe(false);
+    // No birth time, kept or read: nothing proves it the same.
+    expect(sameFolder("5:0", read(5n, 10n, 99n))).toBe(false);
+    expect(sameFolder("5:0", read(5n, 0n, 99n))).toBe(false);
+    expect(sameFolder("5:10", read(5n, 0n, 99n))).toBe(false);
+  });
+});
+
+describe("confirming the same folder again", () => {
+  /**
+   * A record whose folders' birth times are their own unless `own` is false (as on a Mac, or on
+   * Linux with statx), or as this system's are with `system`, which a restart opens again.
+   */
+  function confirming(own: boolean | "system" = true) {
+    const engineHome = realpathSync(tempDir("engine-home-"));
+    const path = recordPath();
+    const open = () =>
+      testRecord(path, {
+        newId: randomUUID,
+        deciders: subscriptionDeciders({
+          engineHome,
+          ...(own === "system" ? {} : { birthTimesOwn: own }),
+        }),
+      });
+    let record = open();
+    /** Models seen for it, as a look saves them. */
+    const seeModels = (id: string) => {
+      const models = [{ id: "alpha-model", name: "Alpha" }];
+      const result = commit(record, "subscription.models", { subscriptionId: id, models });
+      expect(refusal(result)).toBeNull();
+    };
+    /** A subscription on `home`, or on its own folder given none, with models seen. */
+    const add = (home?: string) => {
+      const result = commit(record, "subscription.add", { agent: "codex", name: "Work", home });
+      expect(refusal(result)).toBeNull();
+      const id = madeId(result);
+      seeModels(id);
+      return { id, home: record.view((state) => state.subscription(id))!.home! };
+    };
+    const confirm = (id: string) => {
+      const result = commit(record, "subscription.home.confirm", { subscriptionId: id });
+      expect(refusal(result)).toBeNull();
+      return result.events.map((event) => event.kind);
+    };
+    const kept = (id: string) => ({
+      identity: record.view((state) => state.subscription(id))!.homeIdentity,
+      models: record.view((state) => state.subscriptionState(id)?.models ?? null),
+    });
+    const raw = (sql: string, ...values: string[]) => {
+      const db = new DatabaseSync(path);
+      try {
+        db.prepare(sql).run(...values);
+      } finally {
+        db.close();
+      }
+    };
+    const restart = () => {
+      record.close();
+      record = open();
+    };
+    return { add, seeModels, confirm, kept, raw, restart };
+  }
+  /** Its inode and birth time as the system gives them. */
+  const real = (home: string) => {
+    const found = statSync(home, { bigint: true });
+    return `${found.ino}:${found.birthtimeNs}`;
+  };
+  const folders = [
+    ["its own folder", () => undefined],
+    ["a folder the person gave", () => realpathSync(tempDir("given-"))],
+  ] as const;
+
+  for (const [what, folder] of folders) {
+    it(`keeps its identity and its models after files are written in ${what}, a restart included`, () => {
+      const c = confirming();
+      const { id, home } = c.add(folder());
+      expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+      const before = c.kept(id);
+      expect(before.identity).toBe(real(home));
+      expect(before.models).toContain("alpha-model");
+
+      writeFileSync(join(home, "auth.json"), "sample");
+      expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+      expect(c.kept(id)).toEqual(before);
+      c.restart();
+      mkdirSync(join(home, "sessions"));
+      expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+      expect(c.kept(id)).toEqual(before);
+    });
+
+    it(`reads ${what} kept with the same inode and another birth time, or none, as another folder`, () => {
+      const c = confirming();
+      const { id, home } = c.add(folder());
+      const [ino, birth] = real(home).split(":");
+      for (const other of [`${ino}:${BigInt(birth!) + 1n}`, `${ino}:0`]) {
+        c.raw("UPDATE subscriptions SET home_identity = ? WHERE id = ?", other, id);
+        c.restart();
+        c.confirm(id);
+        expect(c.kept(id), other).toEqual({ identity: real(home), models: null });
+        c.seeModels(id);
+      }
+    });
+  }
+
+  // Real folders on Linux, read as the engine reads them there, where a new folder's birth time is
+  // often its change time until something is written in it.
+  for (const [what, folder] of folders) {
+    it.runIf(process.platform === "linux")(
+      `on Linux, keeps the identity and models of ${what} after files are written in it, a restart included`,
+      () => {
+        expect(birthTimesOwn()).toBe(true);
+        const c = confirming("system");
+        const { id, home } = c.add(folder());
+        const before = c.kept(id);
+        expect(before.identity).toBe(real(home));
+        writeFileSync(join(home, "auth.json"), "sample");
+        expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+        expect(c.kept(id)).toEqual(before);
+        c.restart();
+        mkdirSync(join(home, "sessions"));
+        expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+        expect(c.kept(id)).toEqual(before);
+        expect(before.models).toContain("alpha-model");
+      },
+    );
+  }
+
+  it("keeps an identity kept with its device in front when it is the same folder", () => {
+    const c = confirming();
+    const { id, home } = c.add(realpathSync(tempDir("given-")));
+    c.raw("UPDATE subscriptions SET home_identity = ? WHERE id = ?", `7:${real(home)}`, id);
+    c.restart();
+    expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+    expect(c.kept(id)).toMatchObject({ identity: `7:${real(home)}` });
+    expect(c.kept(id).models).toContain("alpha-model");
+  });
+
+  it("where the system keeps no birth time, keeps the inode alone, as it did, whatever is written in it", () => {
+    const c = confirming();
+    const given = realpathSync(tempDir("given-"));
+    readWithNoBirth(given);
+    const { id } = c.add(given);
+    const before = c.kept(id);
+    expect(before.identity).toBe(`${statSync(given, { bigint: true }).ino}:0`);
+    writeFileSync(join(given, "auth.json"), "sample");
+    c.restart();
+    expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+    expect(c.kept(id)).toEqual(before);
   });
 });
 

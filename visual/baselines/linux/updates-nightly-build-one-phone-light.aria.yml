@@ -1,13 +1,11 @@
-- dialog "Settings":
-  - region "Updates":
-    - button "Close settings"
-    - button "Back to settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - paragraph: This build can't install updates itself.
-    - group "Update status":
-      - text: Clawtrate 0.1.0-beta.20261115.1 Not checked yet.
-      - button "Check for Updates"
-    - group: Build details
-    - button "Credits and licenses"
-    - status: Not checked yet. This build can't install updates itself.
+- region "Updates":
+  - button "Back to settings"
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - paragraph: This build can't install updates itself.
+  - group "Update status":
+    - text: Clawtrate 0.1.0-beta.20261115.1 Not checked yet.
+    - button "Check for Updates"
+  - group: Build details
+  - button "Credits and licenses"
+  - status: Not checked yet. This build can't install updates itself.

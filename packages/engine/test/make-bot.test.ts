@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { listMemory } from "../src/memory/index.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -24,7 +25,7 @@ import {
   type StoredEvent,
   type ToolEndpoint,
 } from "../src/index.ts";
-import { BEFORE_BOT_MAKES, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_BOT_MAKES, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -33,7 +34,10 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-const NOT_MAIN = "You can make a bot only from your main conversation.";
+/** Ada's refusal outside its main chat, which its failed card shows the person too. */
+const NOT_MAIN =
+  "Ada makes new bots only from its main chat. To get there, choose Ada in the sidebar, " +
+  "above its tasks, or Ada's row on Home on the iPhone, then ask there.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
@@ -273,7 +277,10 @@ describe("make_bot", () => {
     const other = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
     await e.say(other);
     expect(await e.call(other, "make_bot", ask)).toEqual(refused(NOT_MAIN));
-    const started = await e.call(other, "start_task", { message: "Make me a bot." });
+    const started = await e.call(other, "start_task", {
+      handoff: "background",
+      message: "Make me a bot.",
+    });
     const own = await e.runningTask(started.text);
     expect(await e.call(own, "make_bot", ask)).toEqual(refused(NOT_MAIN));
     await e.finish();
@@ -500,9 +507,10 @@ describe("a made bot's model choice", () => {
 });
 
 describe("bot.make.undo", () => {
-  it("removes exactly that bot into the removed bots' place and marks its line, once", async () => {
+  it("#3616: Undo removes a granted bot once, marks its line and leaves it off on restore", async () => {
     const e = await engine();
     const { id, makeId } = await e.make("ada", "Scout");
+    testConnection(e.record, id);
     const main = e.mainOf("ada");
     const peer = await owner(e.server.port);
     peer.send({ t: "command", id: "undo-1", kind: "bot.make.undo", payload: { makeId } });
@@ -522,6 +530,10 @@ describe("bot.make.undo", () => {
     const before = e.record.shell();
     expect(e.undo(makeId)).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
     expect(e.record.shell()).toEqual(before);
+    e.commit("bot.restore", { botId: id });
+    await e.finish();
+    expect(e.bot(id)?.status).toBe("ready");
+    expect(e.record.shell().connections?.[0]?.grants).toEqual([]);
     expect(e.undo("no-such-make")).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
   });
 
@@ -571,6 +583,16 @@ describe("bot.make.undo", () => {
       const write = botCallers({ record: e.record, botsRoot: e.root })["bot.file.write"];
       const wrote = write?.({ botId: id, name: "SOUL.md", text: "Other.", hash });
       expect(wrote).toMatchObject({ value: { hash: expect.any(String) } });
+    });
+    // A client's change to one of its memory items.
+    await used("Remembered", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id).items;
+      const change = botCallers(place)["bot.memory.item"];
+      expect(change?.({ botId: id, id: item!.id, text: "Likes green tea." })).toMatchObject({
+        value: {},
+      });
     });
     // A check-in or a task a client makes for it, and a client's change to one of its tasks.
     await used("Checked", (id) =>

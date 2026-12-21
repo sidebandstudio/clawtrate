@@ -18,6 +18,19 @@
 .search-layer::backdrop {
   background: transparent;
 }
+/* A task's row dragged from here: Search fades out of the way and lets the pointer through, so the
+   chat behind takes the drop. Let go where nothing takes it, it comes back the same way. */
+.search-layer {
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.search-layer[data-aside] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Shown afresh once a drag has moved it, it doesn't play its opening motion again. */
+.search-layer[data-dragged] :is(.s-palette, .s-scrim) {
+  animation: none;
+}
 
 .s-scrim {
   position: absolute;
@@ -56,9 +69,15 @@
 :root[data-motion="reduce"] :is(.s-palette, .s-scrim) {
   animation: none;
 }
+:root[data-motion="reduce"] .search-layer {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   :is(.s-palette, .s-scrim) {
     animation: none;
+  }
+  .search-layer {
+    transition: none;
   }
 }
 
@@ -211,6 +230,21 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Rule 7: the task's title is cut first; past the whole row, the time, then the sender. */
+.s-first:has(.s-meta) {
+  display: flex;
+}
+.s-title,
+.s-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.s-meta {
+  flex: none;
+  max-width: 100%;
+  white-space: pre;
 }
 .s-time {
   color: var(--text-faint);
@@ -374,11 +408,37 @@
     font-size: 17px;
     line-height: 22px;
   }
-  .s-row-hint {
-    display: none !important;
+  .s-row:not([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+    display: none;
   }
   .s-action {
     min-height: 44px;
     padding-left: 54px;
   }
+}
+
+.s-row:is([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+  display: inline;
+  color: var(--text-muted);
+}
+.s-row[data-kind="theme"] {
+  /* Leave the list's inset around the row even when scrolling rounds to a whole pixel. */
+  scroll-margin-block: 4px;
+}
+.s-row[data-kind="theme"] .s-lead {
+  width: auto;
+}
+.s-colors {
+  display: flex;
+  gap: 3px;
+}
+.s-colors i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.s-row[data-kind="theme"] .s-first {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

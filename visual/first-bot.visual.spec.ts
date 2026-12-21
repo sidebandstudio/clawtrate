@@ -1,7 +1,8 @@
 // First-bot setup's starter bots (F-676) on the engine, dark, at 1440 and phone width: ticked
 // starters count in Create and are made after the first bot, each with its job and no first
 // message; each shows its progress, and one that fails offers Try again without stopping the next;
-// a connection that can't manage bots is offered none. The fixture is made the engine's as its
+// a connection that can't manage bots is offered none. The first bot takes a job as New bot does,
+// or none (F-627, #2913). The fixture is made the engine's as its
 // client folds it (visual/bots-helpers.ts); the fixture answers each Create, and the starters it
 // holds or fails are named in the address (`starter=`).
 import { test, type Page } from "@playwright/test";
@@ -10,6 +11,22 @@ import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
+const JOB = "Keeps my reading list and tells me what to read next.";
+
+/** What the page sent to make bots and to ask one to set up, in order. */
+const madeAndAsked = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return clawtrateFixture.sent.flatMap((command): Record<string, string | null>[] =>
+      command.type === "createBot"
+        ? [{ made: command.name, job: command.job ?? null }]
+        : command.type === "sendSetupMessage"
+          ? [{ asked: command.text }]
+          : [],
+    );
+  });
 
 /** First-bot setup on the engine, with Codex's plan chosen as the first bot's account. */
 async function setup(page: Page, query = "") {
@@ -96,6 +113,75 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("composer-input")).toBeFocused();
     });
 
+    test("F-627: a first bot given a job is made with it, and opens on New bot's first message", async ({
+      page,
+    }) => {
+      const dialog = await setup(page);
+      const job = dialog.getByRole("textbox", { name: "What is it for?" });
+      await expect(job).toHaveAttribute(
+        "placeholder",
+        "For example: keeps my reading list and tells me what to read next",
+      );
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeVisible();
+      await job.fill(JOB);
+      const create = dialog.getByRole("button", { name: "Create and set up" });
+      await expect(create).toBeVisible();
+      // At desktop width the whole dialog fits a 1440×900 window, its last starter and Create
+      // whole, with nothing to scroll.
+      if (size.name === "1440") {
+        const body = dialog.locator(".b-body");
+        expect(await body.evaluate((each) => each.scrollHeight - each.clientHeight)).toBe(0);
+        await expect(dialog.locator('[data-starter="keeper"]')).toBeInViewport({ ratio: 1 });
+        await expect(create).toBeInViewport({ ratio: 1 });
+      }
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-job-dark-${size.name}.png`);
+      await create.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('.msg[data-role="user"]')).toHaveText(
+        "Set yourself up for the job you were made for.",
+      );
+      expect(await madeAndAsked(page)).toEqual([
+        { made: "Juniper", job: JOB },
+        { asked: "Set yourself up for the job you were made for." },
+      ]);
+      await expect(page.getByTestId("setup-line")).toHaveCount(0);
+      await expect(page.getByTestId("job-line")).toHaveCount(0);
+    });
+
+    test("F-627: a first bot made without a job asks nothing, and a job set in Settings is offered once, above the composer", async ({
+      page,
+    }) => {
+      const dialog = await setup(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText("Send a message to start")).toBeVisible();
+      expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: null }]);
+      await expect(page.getByTestId("job-line")).toHaveCount(0);
+      await expect(page.getByTestId("setup-line")).toHaveCount(0);
+
+      // The job set in Settings, in the first conversation still.
+      await page.keyboard.press("ControlOrMeta+\\");
+      await page.getByRole("button", { name: "Bot settings" }).click();
+      const row = page.getByTestId("bot-job");
+      await row.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
+      const field = page.getByRole("textbox", { name: "What Juniper is for" });
+      await field.fill(JOB);
+      await field.press("Enter");
+      await expect(row).toContainText(JOB);
+      await expect(row.getByRole("button", { name: "Ask Juniper to set up" })).toHaveCount(0);
+      await expect(row.getByRole("button", { name: "Not now" })).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+\\");
+      await expect(page.getByTestId("work-panel")).toBeHidden();
+      const line = page.getByTestId("setup-line");
+      await expect(line).toContainText("Juniper hasn't been asked to set itself up yet.");
+      await expect(page.getByRole("button", { name: "Ask Juniper to set up" })).toHaveCount(1);
+      await expect(line.getByRole("button", { name: "Not now" })).toBeVisible();
+      expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: null }]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-offer-dark-${size.name}.png`);
+    });
+
     test("F-676: a connection without admin access is offered no starter bots", async ({
       page,
     }) => {
@@ -111,6 +197,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       await expect(dialog.getByRole("group", { name: "Add starter bots too" })).toHaveCount(0);
+    });
+  });
+}
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.name === "phone")) {
+  test.describe(`first job, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#3631: switching jobs in setup preserves the name and sends only the chosen job", async ({
+      page,
+    }) => {
+      const dialog = await setup(page);
+      const jobs = dialog.getByRole("combobox", { name: "Choose a job" });
+      const field = dialog.getByRole("textbox", { name: "What is it for?" });
+      await jobs.selectOption("Research");
+      await expect(field).toHaveValue(/original sources/);
+      await jobs.selectOption("Daily brief");
+      const job = await field.inputValue();
+      expect(job).toContain("Ask before setting up a recurring brief");
+      expect(await madeAndAsked(page)).toEqual([]);
+      await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Juniper");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-job-daily-brief-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create and set up" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect
+        .poll(() => madeAndAsked(page))
+        .toEqual([
+          { made: "Juniper", job },
+          { asked: "Set yourself up for the job you were made for." },
+        ]);
     });
   });
 }

@@ -1383,6 +1383,33 @@ describe("F-423 F-090 reasoning, the run line and the status line", () => {
       },
     ]);
   });
+  it("F-090: a run line leaves out the time the run waited on the person's answers", () => {
+    const base = { startedAt: 0, endedAt: 93_000, reportedStartAt: 0 };
+    const calls = [call("read", { path: "a" })];
+    const card = (since: number | null, answeredAt?: number) => ({
+      id: `c${since}`,
+      kind: "approval" as const,
+      since,
+      reason: "answered" as const,
+      ...(answeredAt === undefined ? {} : { answeredAt }),
+    });
+    // 60s of waits: two that overlap count their shared span once.
+    const closedCards = [card(10_000, 40_000), card(30_000, 50_000), card(60_000, 80_000)];
+    expect(runLineOf({ ...base, state: "completed", closedCards }, calls)?.label).toBe(
+      "Worked for 33s",
+    );
+    expect(runLineOf({ ...base, state: "stopped", closedCards }, calls)?.label).toBe(
+      "Stopped after 33s",
+    );
+    expect(runLineOf({ ...base, state: "failed", closedCards }, calls)?.label).toBe(
+      "Couldn't finish after 33s",
+    );
+    // A wait with an end or a start not recorded leaves the duration as it was.
+    const unknown = [card(10_000), card(null, 50_000)];
+    expect(runLineOf({ ...base, state: "completed", closedCards: unknown }, calls)?.label).toBe(
+      "Worked for 1m 33s",
+    );
+  });
   it("a run line counts actions and the failed ones, and only for an ended run with actions", () => {
     const base = { startedAt: 0, endedAt: 72_000, reportedStartAt: 0 };
     const calls = [
@@ -1396,7 +1423,7 @@ describe("F-423 F-090 reasoning, the run line and the status line", () => {
       "Stopped after 40s · 1 action",
     );
     expect(runLineOf({ ...base, state: "failed", endedAt: 12_000 }, calls.slice(0, 1))?.text).toBe(
-      "Failed after 12s · 1 action",
+      "Couldn't finish after 12s · 1 action",
     );
     expect(runLineOf({ ...base, state: "completed", endedAt: null }, calls.slice(0, 1))?.text).toBe(
       "Worked · 1 action",

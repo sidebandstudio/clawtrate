@@ -9,7 +9,9 @@ export const makeBot = defineTool({
     "and permissions, on the subscription the person chose for new bots or else your own, and " +
     "has its own main conversation. Use it only when the person has asked you for a new bot " +
     "and has given or agreed what its job is. It works only in your main conversation, in " +
-    "answer to the person's own message, once a turn; a bot made " +
+    "answer to the person's own message, once a turn. Asked anywhere else, don't call it: tell " +
+    "the person you can make a bot only from your main chat, which they open by choosing your " +
+    "name in the sidebar or your row on Home on the iPhone. A bot made " +
     `by bots goes at most ${MAX_MADE_CHAIN} deep. The task shows a line saying you made it, and ` +
     "the person can undo it until someone uses the new bot. Returns the new bot's name and id " +
     "once it is made, or why it was refused.",
@@ -31,8 +33,12 @@ export const makeBot = defineTool({
         event.payload.botId === id &&
         typeof event.payload.status === "string",
     );
-    if (settled === undefined) return `The bot ${id} is being made.`;
+    // The bot's name as the record made it.
+    const recorded = context.record.shell().bots.find((bot) => bot.id === id)?.name;
+    const titled = (text: string) => (recorded === undefined ? text : { text, title: recorded });
+    if (settled === undefined) return titled(`The bot ${id} is being made.`);
     if (settled.payload.status !== "ready") return refuse(`The bot ${id} could not be made.`);
-    return `Made ${(settled.payload.bot as { name: string }).name}, id ${id}.`;
+    const madeName = (settled.payload.bot as { name: string }).name;
+    return { text: `Made ${madeName}, id ${id}.`, title: madeName };
   },
 });

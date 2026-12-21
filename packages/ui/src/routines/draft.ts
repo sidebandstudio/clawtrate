@@ -21,7 +21,6 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
-import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -30,15 +29,38 @@ const DAY = 24 * HOUR;
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
 
-export type WhenKind = "daily" | "weekdays" | "days" | "every" | "once";
+export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
+/** How the form says a schedule repeats: Weekly is one day of the week, Choose days any of them. */
 export const SCHEDULE_KINDS: Array<[WhenKind, string]> = [
   ["daily", "Every day"],
   ["weekdays", "Weekdays"],
-  ["days", "Some days of the week"],
+  ["weekly", "Weekly"],
+  ["days", "Choose days"],
   ["every", "Every few hours or minutes"],
   ["once", "Once"],
 ];
+
+/** The kinds that run at one time of day, on some days. */
+export const AT_A_TIME: ReadonlySet<WhenKind> = new Set(["daily", "weekdays", "weekly", "days"]);
+
+/**
+ * The draft moved to another kind: Weekly keeps one of its days, the first of the week; Choose days
+ * starts from the days the kind before it ran on.
+ */
+export function withKind(draft: Draft, when: WhenKind): Draft {
+  const week = [1, 2, 3, 4, 5, 6, 0];
+  const first = week.find((day) => draft.days.includes(day)) ?? 1;
+  const days =
+    when === "weekly"
+      ? [first]
+      : when === "days" && draft.when === "weekdays"
+        ? [1, 2, 3, 4, 5]
+        : when === "days" && draft.when === "daily"
+          ? week
+          : draft.days;
+  return { ...draft, when, days, cron: "" };
+}
 
 export const WEEK_DAYS: Array<[number, string]> = [
   [1, "Mon"],
@@ -243,8 +265,10 @@ function readDraft(routine: Routine, now: number): Draft {
           ? "daily"
           : days.join() === "1,2,3,4,5"
             ? "weekdays"
-            : "days";
-      return { ...base, when, time, days: when === "days" ? days : base.days };
+            : days.length === 1
+              ? "weekly"
+              : "days";
+      return { ...base, when, time, days: when === "days" || when === "weekly" ? days : base.days };
     }
   }
   return { ...base, locked: schedule };
@@ -315,7 +339,11 @@ export function scheduleOf(draft: Draft): RoutineSchedule {
   if (draft.when === "once") return schedule({ kind: "at", at: isoAt(draft.date, draft.time, tz) });
   const [hour, minute] = draft.time.split(":").map(Number);
   const days =
-    draft.when === "daily" ? "*" : draft.when === "weekdays" ? "1-5" : sorted(draft.days).join(",");
+    draft.when === "daily"
+      ? "*"
+      : draft.when === "weekdays"
+        ? "1-5"
+        : sorted(draft.when === "weekly" ? draft.days.slice(0, 1) : draft.days).join(",");
   return schedule({ expr: `${minute ?? 0} ${hour ?? 0} * * ${days}`, tz });
 }
 
@@ -409,12 +437,7 @@ function validDate(date: string): boolean {
 }
 
 /** What stops a save, before any request is made (section 9). */
-export function problems(
-  draft: Draft,
-  now: number,
-  /** The machine the routine runs on, as words name it. */
-  on: string,
-): Problems {
+export function problems(draft: Draft, now: number): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
@@ -428,8 +451,8 @@ export function problems(
       if ((shortestGap(draft.cron, zoneOf(draft), now) ?? Infinity) < MIN_GAP_MINUTES)
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
-    } catch (error) {
-      out.cron = `${atStart(on)} can't read this: ${(error as Error).message}`;
+    } catch {
+      out.cron = "This schedule can't be read. Try five parts, like 0 9 * * 1.";
     }
     return out;
   }
@@ -443,7 +466,8 @@ export function problems(
       out.when = "Enter a whole number.";
     else if (minutes < MIN_GAP_MINUTES) out.when = FLOOR;
   }
-  if (draft.when === "days" && draft.days.length === 0) out.when = "Choose at least one day.";
+  if ((draft.when === "days" || draft.when === "weekly") && draft.days.length === 0)
+    out.when = draft.when === "weekly" ? "Choose a day." : "Choose at least one day.";
   if (draft.when === "once") {
     if (!validDate(draft.date)) out.when = "Choose a date.";
     else if (!VALID_TIME.test(draft.time)) out.when = "Choose a time.";
@@ -551,7 +575,8 @@ export function schedulePreview(
   const lead = words.written
     ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
-  if (next.length === 0) return { text: `${lead}.`, hasNext: false };
+  if (next.length === 0 || schedule.kind === "at")
+    return { text: `${lead}.`, hasNext: next.length > 0 };
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);
@@ -573,4 +598,38 @@ export function schedulePreview(
     text: `${lead}. Next: ${first}${rest ? `, then ${rest}` : ""}.`,
     hasNext: true,
   };
+}
+
+/**
+ * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
+ * 8:00 AM"), with the time here beside it when the routine keeps another zone. With no next run,
+ * what it does in words, as `schedulePreview` says it.
+ */
+export function nextRunLine(
+  draft: Draft,
+  now: number,
+  on: string,
+): { text: string; hasNext: boolean } {
+  const tz = zoneOf(draft);
+  const viewer = viewerZone();
+  const schedule = scheduleOf(draft);
+  const [next] = nextRuns(draft, now);
+  if (next === undefined) return schedulePreview(draft, now, on);
+  const zone = schedule.kind === "every" ? viewer : tz;
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  })
+    .format(next)
+    .replace(",", "");
+  const clock = (place: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: place,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(next);
+  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
+  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
 }

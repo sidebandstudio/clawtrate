@@ -1,7 +1,7 @@
 // What a chat's waiting messages do (conversation.md, section 15, "The shelf"; F-061, F-280,
-// F-281, F-421): Queued, Send now, a steer into the run, and Cancel, with Edit on the engine;
-// Held, Edit and Cancel; Not sent, Send and Remove; Couldn't start, Try again and Delete
-// (presentation/outbox.ts). Each is
+// F-281, F-421): Sends when it's done, Tell it now, a steer into the run, and Cancel, with Edit
+// on the engine; Held, Edit and Cancel; Not sent, Send and Remove; Couldn't start, Try again and
+// Delete (presentation/outbox.ts). Each is
 // core's command, and acts only where the chat is: on the gateway it was opened on
 // (`useOpenedOn`), with the chat still on screen and in front, once per press; one that sends or
 // takes a message back, also once the list came from that gateway (`sendWait`) and with write
@@ -20,6 +20,7 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -179,12 +180,21 @@ export function useShelf(chat: {
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);
     busy.current.add(messageId);
+    const resend = command === "retryMessage" || command === "sendQueuedNow";
     void (
       command === "takeBackMessage"
         ? edit(messageId)
         : send({ type: command, key: now.taskKey, messageId })
     )
-      .catch((error: unknown) => note(messageId, refusalWords(error, redact)))
+      .then(() => {
+        if (resend && mounted.current)
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      })
+      .catch((error: unknown) => {
+        note(messageId, refusalWords(error, redact));
+        if (resend && mounted.current)
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      })
       .finally(() => busy.current.delete(messageId));
   };
 

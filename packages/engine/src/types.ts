@@ -1,7 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { BriefView } from "./briefs/state.ts";
+import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
+import type { ConnectionView } from "./connections/record.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -9,10 +12,12 @@ import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
 import type {
   AgentRequest,
+  Call,
   HandoffStop,
   LinkState,
   Message,
   Payload,
+  RefusalKind,
   StoredEvent,
   Task,
   Turn,
@@ -43,6 +48,8 @@ export type {
 
 /** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
 export interface Command {
+  /** Authenticated device, supplied by the server outside the client payload. */
+  deviceId?: string;
   id: string;
   kind: string;
   payload: Payload;
@@ -92,11 +99,35 @@ export interface Receipt {
   made: string[];
   /** For a refusal of one of the ids the command sent, that id; null otherwise. */
   refusedFor: string | null;
+  /** For a refusal a client acts on, what it is about (`RefusalKind`); null otherwise. */
+  refusedKind: RefusalKind | null;
 }
 
 /** What a decider may read. */
+/** An attempt to start a turn's work: see the `turn_attempts` table. */
+export interface TurnAttempt {
+  turnId: string;
+  generation: number;
+  phase: "queued" | "claimed" | "sending" | "accepted" | "ended";
+  recoveredAt: number | null;
+  startedAt: number | null;
+  subscriptionId: string | null;
+  model: string | null;
+  folder: string | null;
+}
+
 export interface StateView
-  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  extends
+    BotView,
+    BriefView,
+    MakeView,
+    CheckInView,
+    CallView,
+    ConnectionView,
+    ImportView,
+    SubscriptionView,
+    SettingsView {
+  readonly engineId: string;
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
@@ -152,6 +183,10 @@ export interface StateView
   callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
+  /** A whole job handed to a task, and which call still needs a receipt, if any. */
+  delegation(
+    turnId: string,
+  ): { taskId: string; firstTurnId: string; missingItemId: string | null } | undefined;
   /** The started task whose first turn this is, if a tool started one with it. */
   handoffTo(turnId: string): Handoff | undefined;
   /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
@@ -165,13 +200,43 @@ export interface StateView
   personWrote(id: string): boolean;
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
+  /**
+   * The replies that came back to the task with no turn of their own and that no turn has given
+   * the agent's program yet, before the message at `ordinal`, oldest first.
+   */
+  lateReplies(taskId: string, ordinal: number): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The turn's latest attempt to start its work; undefined before its first began. */
+  attempt(turnId: string): TurnAttempt | undefined;
+  /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
+  firstAttempt(turnId: string): TurnAttempt | undefined;
+  /**
+   * The attempts a restart put back for the turn at `since` or later, counted after its last one
+   * the agent answered on: restarts with nothing to show between them.
+   */
+  recoveriesSince(turnId: string, since: number): number;
+  /**
+   * What the turn put out so far: its last item's ordinal among its items, its last action still
+   * running (not its thinking), and its last reply's ordinal in the task; each undefined for none.
+   */
+  turnOutput(turnId: string): {
+    lastItem: number | undefined;
+    unfinishedItem: number | undefined;
+    lastMessage: number | undefined;
+  };
+  /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
+  turnStart(turnId: string): "pending" | "running" | undefined;
+  canUseMac(botId: string, taskId: string): boolean;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
+  /** The first file the task's bot handed over in it with these bytes, by their hash. */
+  handedFile(taskId: string, hash: string): string | undefined;
+  /** The delivery most recently handed or linked at this path in the task. */
+  handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /**
@@ -198,6 +263,13 @@ export interface Handoff {
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;
+  /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
+  replyBack: boolean;
+  /**
+   * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
+   * and its wait ended before the reply came.
+   */
+  replyLate: boolean;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */
@@ -210,12 +282,15 @@ export interface UntoldUnlink {
 export type Decision =
   /**
    * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
-   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
-   * that gives one fails its commit, and nothing of it is written.
+   * `import.settle` and `call.settle`, the start id whose receipt is written now as settled.
+   * Any other kind that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
-  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
-  | { refused: string; refusedFor?: string };
+  /**
+   * `refusedFor`: when it is refused for one of the ids the command sent, that id. `refusedKind`:
+   * when it is a refusal a client acts on, what it is about.
+   */
+  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
@@ -224,7 +299,7 @@ export type Decider = (state: StateView, command: Command, newId: () => string) 
 export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
 
 export interface CommitResult {
-  /** False when the command id was already decided; the result is the earlier one. */
+  /** False for an earlier decision or a conflict with an account or grant command id. */
   committed: boolean;
   receipt: Receipt;
   events: StoredEvent[];
@@ -240,6 +315,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
+  calls: Call[];
 }
 
 export interface FollowCursor {
@@ -257,4 +334,5 @@ export type Reader = (
 ) => { value: unknown } | { refused: string };
 
 export type FollowResult =
-  { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };
+  | { mode: "events"; events: StoredEvent[] }
+  | { mode: "snapshot"; snapshot: Snapshot };

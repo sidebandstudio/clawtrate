@@ -190,6 +190,27 @@
   transform: none;
 }
 
+/* An app offer's release notes can push Update engine below a short window. */
+.update-panel:has(.engine-update) {
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  scroll-padding-block: 16px;
+}
+
+.update-panel:has(.engine-scene) {
+  --panel-width: min(456px, calc(100vw - 24px));
+}
+
+/* The single update fills the pane. A panel sharing space with an app offer keeps
+   the usual row alignment, as does the card in Settings. */
+.update-panel .engine-update[data-scene]:only-child .settings-card-text {
+  text-align: center;
+}
+
+.update-panel .engine-update[data-scene]:only-child .settings-actions {
+  justify-content: center;
+}
+
 @starting-style {
   .update-panel:popover-open {
     opacity: 0;
@@ -233,6 +254,16 @@
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+.update-panel .engine-update {
+  padding: 0;
+}
+
+.update-panel-foot + .engine-update {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 /* The one-pane form: a round button the size of the rail's others. */
@@ -292,6 +323,18 @@
    and the round update button lead the rail's top band, before its buttons. */
 @container app (max-width: 687px) {
   .titlebar {
+    display: none;
+  }
+
+  /* The Mac app keeps an empty title row for its window controls to sit in and to drag the window
+     by. The controls keep their size in screen points at any zoom, so the row stays 40 points
+     tall: 40 CSS px divided by the page's zoom, which the desktop renderer sets as --window-zoom. */
+  [data-host="desktop"][data-platform="darwin"] .titlebar {
+    display: flex;
+    height: calc(40px / var(--window-zoom, 1));
+  }
+
+  [data-host="desktop"][data-platform="darwin"] .titlebar > * {
     display: none;
   }
 

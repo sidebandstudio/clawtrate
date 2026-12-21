@@ -137,6 +137,11 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_bot_picture: { creature: "owl", colour: "teal" },
   start_task: { message: "Tidy the notes." },
   read_task: { task_id: "task-2" },
+  start_brief: {},
+  publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
+  remember: { scope: "personal", text: "Starts an internship in June." },
+  forget: { scope: "bot", item: "Prefers tea." },
+  replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */
@@ -177,6 +182,14 @@ async function decided(
 }
 
 describe("in ask, Claude Code's permission callback", () => {
+  it("F-721 leaves computer consent to the engine only on its own server", async () => {
+    const input = { action: "screenshot" };
+    expect(await decided(asking(), named("computer"), input)).toBe("allowed");
+    expect(await decided(asking(), named("computer", "notes"), input)).toMatchObject({
+      kind: "approval",
+    });
+  });
+
   it("runs each kept tool of the engine's server with no request", async () => {
     expect([...OWN_TOOLS].sort()).toEqual(Object.keys(KEPT_INPUTS).sort());
     const stand = asking();
@@ -443,6 +456,15 @@ describe("in ask, the Codex adapter", () => {
     toolServer = true,
     card?: EngineToolCard,
   ) => (await playedTurns([[[request, result]]], toolServer, card))[0]!;
+
+  it("F-721 leaves computer consent to the engine only on its own server", async () => {
+    const input = { action: "screenshot" };
+    const accepted = { action: "accept", content: {}, _meta: null };
+    expect(await played(elicitation("computer", input), accepted)).toEqual([]);
+    expect(await played(elicitation("computer", input, "notes"), DECLINED)).toMatchObject([
+      { kind: "approval" },
+    ]);
+  });
 
   it("approves each kept tool of the engine's server with no request", async () => {
     for (const [tool, input] of Object.entries(KEPT_INPUTS)) {

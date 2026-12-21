@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 
 /** Every keyboard shortcut the window has, written for the Mac (conversation.md, section 15). */
 export const SHORTCUTS: Array<[keys: string, does: string]> = [
-  ["↵", "Send, steer or hold, as the mode word says"],
+  ["↵", "Send now, after or wait, as the mode word says"],
   ["⇧↵", "New line"],
-  ["⌥↵", "Queue after this turn"],
+  ["⌥↵", "Send when it's done"],
   ["⇧⌘↵", "Start as new task"],
   ["⌘↵", "Send from anywhere in the window"],
   ["⌘.", "Stop"],
@@ -14,16 +14,19 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⌘L", "Add the selected text to the message"],
   ["⌘F", "Find in this conversation"],
   ["⌘K", "Search bots, tasks, messages and more"],
+  ["⇧⌘Y", "Change theme"],
   ["⇧⌘F", "Search bots in the sidebar"],
   ["⌘T", "New task for the open bot; ⌥T in a browser"],
   ["⌘1–9", "Open the bot in that place"],
-  ["⌥↑ ⌥↓", "The bot above or below"],
+  ["⌥↑ ⌥↓", "Switch bots outside text fields"],
   ["⌃Tab", "The next bot; ⇧⌃Tab, the one before"],
+  ["Shift+F10", "Open the menu for a bot or task"],
   ["⌘[ ⌘]", "Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux"],
   ["⌘B", "Fold the sidebar to its pictures, and back"],
   ["⌘\\", "Show or hide the work panel"],
   ["⌘N", "New bot"],
   ["⌘,", "Settings"],
+  ["⇧⌘E", "Edit the theme in use"],
   ["⌘/", "Show these shortcuts"],
 ];
 
@@ -57,7 +60,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onClose();
       }}
     >
-      <p className="shortcuts-title">Keyboard shortcuts</p>
+      <h2 className="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
         {SHORTCUTS.map(([keys, does]) => (
           <div key={keys}>

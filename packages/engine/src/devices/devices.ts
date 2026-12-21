@@ -144,18 +144,20 @@ export interface Devices {
   revoke(id: string, machine?: boolean): boolean;
   /** The id of the machine's session `token` was for, once that session has ended. */
   machineEnded(token: string): string | undefined;
+  name(id: string): string | undefined;
   rename(id: string, name: string): boolean;
   /**
    * Keeps `address` (or none) as the live session's push address, with what the device chose
    * about its notifications and the key for its briefs; false for no such session.
    */
   setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
-  /** The live sessions that keep a push address, with it, their choices and their key. */
+  /** The live sessions that keep a push address, with it, their choices, their key and scopes. */
   pushTargets(): {
     id: string;
     address: string;
     choices: PushChoices | null;
     key: PushKey | null;
+    scopes: Scope[];
   }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
@@ -369,6 +371,7 @@ export function createDevices(options: DevicesOptions): Devices {
       return true;
     },
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
+    name: (id) => sessions.get(id)?.name,
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -394,8 +397,8 @@ export function createDevices(options: DevicesOptions): Devices {
       return true;
     },
     pushTargets: () =>
-      live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key }) =>
-        address === null ? [] : [{ id, address, choices, key }],
+      live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key, scopes }) =>
+        address === null ? [] : [{ id, address, choices, key, scopes }],
       ),
     dropPush(id, address) {
       const session = sessions.get(id);
@@ -439,6 +442,8 @@ export function createDevices(options: DevicesOptions): Devices {
 /** Who sent a call: a device session's id, or none for the owner, and the host it came in by. */
 export interface Caller {
   deviceId: string | undefined;
+  /** The name from this authenticated pairing, never from the call's payload. */
+  deviceName?: string;
   host: string;
 }
 

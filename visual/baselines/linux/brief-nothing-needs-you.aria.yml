@@ -1,0 +1,16 @@
+- article "Sunday brief":
+  - text: Marlow · Sunday, Nov 15 · 1:40 PM
+  - heading "Sunday brief" [level=2]
+  - paragraph:
+    - text: "Read 2 bots' work since the last brief: 2 tasks."
+    - button "About what it read"
+  - region "Needs you":
+    - heading "Needs you" [level=3]
+    - paragraph: Nothing needs you.
+  - region "Overnight":
+    - heading "Overnight" [level=3]
+    - list:
+      - listitem:
+        - button "Otto cleared 38 GB of old transcodes from the media box."
+      - listitem:
+        - button "Pip planned next week's dinners around what is in the fridge."

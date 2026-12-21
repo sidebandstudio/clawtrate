@@ -1,0 +1,64 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main's chats" [expanded]
+          - button "main, primary bot": main
+          - button "New task with main"
+          - list "main's tasks":
+            - listitem:
+              - button "Main"
+  - status
+  - button "Routines"
+  - button "Otto's Mac mini, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on Otto's Mac mini.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 2 in Hermes
+  - paragraph: Copies them here. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- dialog "Bring your bots over":
+  - heading "Bring your bots over" [level=2]
+  - button "Close"
+  - paragraph: Bringing bots over copies them here. Nothing changes where they are now.
+  - list:
+    - listitem:
+      - paragraph: OpenClaw
+      - paragraph: Couldn't read OpenClaw on Otto's Mac mini. Press Try again.
+      - button "Try again"
+    - listitem:
+      - paragraph: Hermes
+      - paragraph: 2 bots on Otto's Mac mini
+      - button "Bring over"
+  - paragraph: Sign-ins and keys never come over.
+- status

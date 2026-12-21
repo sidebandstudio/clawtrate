@@ -62,6 +62,8 @@ export const CARD_SCENES = [
   "approval-messaged",
   "approval-readonly",
   "approval-plugin",
+  "approval-action",
+  "approval-action-reason",
   "approval-allowed-once",
   "approval-always-allowlist",
   "approval-always-routine",
@@ -680,6 +682,34 @@ function build(
       return { b: waitingApproval(now) };
     case "approval-plugin":
       return { b: waitingApproval(now, {}, pluginRecord as never) };
+    case "approval-action":
+    case "approval-action-reason": {
+      // An engine approval whose call the engine recorded. Claude Code asks with the command
+      // itself; Codex with its reason over it, which the action keeps too.
+      const command =
+        name === "approval-action"
+          ? "rm -rf ~/Downloads/old-receipts"
+          : "curl -O https://example.com/receipts.zip";
+      const reason =
+        name === "approval-action" ? undefined : "Needs network access to fetch the receipts.";
+      return {
+        b: waitingApproval(now, {}, pluginRecord as never).update((a) => ({
+          ...a,
+          approvals: a.approvals.map((card) => ({
+            ...card,
+            plugin: {
+              title: reason ? `${reason}\n${command}` : command,
+              description: null,
+              detail: null,
+              severity: null,
+              pluginId: null,
+              toolName: null,
+            },
+            action: { kind: "command" as const, command, ...(reason ? { reason } : {}) },
+          })),
+        })),
+      };
+    }
     case "approval-allowed-once":
       return {
         b: waitingApproval(now).update(settle(resolution("allowed", "allow-once", ago(1)))),

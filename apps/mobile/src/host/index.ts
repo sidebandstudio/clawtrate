@@ -5,7 +5,10 @@ import type { KeyValueStore, WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
-import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
+import {
+  getIosPushNotificationServiceEnvironmentAsync,
+  nativeApplicationVersion,
+} from "expo-application";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
 import {
   addNotificationResponseReceivedListener,
@@ -14,6 +17,8 @@ import {
   getLastNotificationResponse,
   getPermissionsAsync,
   requestPermissionsAsync,
+  scheduleNotificationAsync,
+  setNotificationCategoryAsync,
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
@@ -23,9 +28,22 @@ import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
+import { READS_STORE } from "../reads-store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
-import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import { pushSender, tapOf, type PushHost, type PushSystem, type Taps } from "./push.ts";
+import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
+import {
+  apnsEnvironment,
+  APPROVAL_ACTIONS,
+  APPROVAL_CATEGORY,
+  noticeAnswerOf,
+  pushSender,
+  tapOf,
+  type Briefs,
+  type NoticeAnswers,
+  type PushHost,
+  type PushSystem,
+  type Taps,
+} from "./push.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -36,7 +54,7 @@ export const SetupCodeScanner = requireNativeView<
   }
 >("ClawtrateCamera");
 
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = nativeApplicationVersion ?? "0.2.0";
 /** This device's name in Settings, where no engine session names it. */
 export const DEVICE_NAME = "Clawtrate iPhone";
 
@@ -65,6 +83,8 @@ export type IosHost = {
   push: PushHost | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
+  /** Approvals answered from their notifications' actions (`host/push.ts`). */
+  answers: NoticeAnswers;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -112,7 +132,7 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 }
 
 /** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
-const iosPushSystem: PushSystem = {
+const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
     (
@@ -121,24 +141,32 @@ const iosPushSystem: PushSystem = {
       })
     ).status,
   registration: async () => {
-    const environment = await getIosPushNotificationServiceEnvironmentAsync();
-    if (environment === null) return null;
+    const entitlement = await getIosPushNotificationServiceEnvironmentAsync();
     const { data } = await getDevicePushTokenAsync();
-    return { apnsToken: String(data), environment };
+    return { apnsToken: String(data), environment: apnsEnvironment(entitlement, device) };
   },
-};
+});
 
-// A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
-const tapIn = (response: NotificationResponse | null) => {
+// A remote notification's own keys are in its trigger's payload, where `data` holds only a `body`
+// key; those of a note the app posted itself are its `data`.
+const payloadIn = (response: NotificationResponse | null) => {
   const trigger = response?.notification.request.trigger;
-  return tapOf(trigger && "payload" in trigger ? trigger.payload : null);
+  return trigger && "payload" in trigger
+    ? trigger.payload
+    : response?.notification.request.content.data;
 };
+const answerIn = (response: NotificationResponse | null) =>
+  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response));
+const tapIn = (response: NotificationResponse | null) =>
+  answerIn(response) ? null : tapOf(payloadIn(response));
 
 const iosTaps: Taps = {
   launched: () => {
-    const tap = tapIn(getLastNotificationResponse());
+    const response = getLastNotificationResponse();
+    // An answer that launched the app is the answers' own, read after the first screen.
+    if (answerIn(response)) return null;
     clearLastNotificationResponse();
-    return tap;
+    return tapIn(response);
   },
   listen: (listener) => {
     const subscription = addNotificationResponseReceivedListener((response) => {
@@ -149,6 +177,35 @@ const iosTaps: Taps = {
     });
     return () => subscription.remove();
   },
+};
+
+const iosAnswers: NoticeAnswers = {
+  launched: () => {
+    const answer = answerIn(getLastNotificationResponse());
+    if (answer) clearLastNotificationResponse();
+    return answer;
+  },
+  listen: (listener) => {
+    const subscription = addNotificationResponseReceivedListener((response) => {
+      const answer = answerIn(response);
+      if (!answer) return;
+      listener(answer);
+      clearLastNotificationResponse();
+    });
+    return () => subscription.remove();
+  },
+  couldNot: async ({ engineId, botId, taskId }, words) => {
+    await scheduleNotificationAsync({
+      content: { title: "Clawtrate", body: words, data: { engineId, botId, taskId } },
+      trigger: null,
+    });
+  },
+};
+
+// Expo's bundler writes each `EXPO_PUBLIC_` setting the build was given into the app, where this
+// exact spelling reads it.
+declare const process: {
+  env: { EXPO_PUBLIC_CLAWTRATE_PUSH_URL?: string; EXPO_PUBLIC_CLAWTRATE_BRIEFS?: string };
 };
 
 export function createIosHost(): IosHost {
@@ -164,17 +221,30 @@ export function createIosHost(): IosHost {
   previews.sweep();
   // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
-  const pickers = createPickers(camera);
+  const pickers = createPickers(camera, requireNativeModule<NativePaste>("ClawtratePaste"));
   pickers.sweep();
   const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
+  if (sender !== null)
+    void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
   return {
-    push: sender === null ? null : { sender, system: iosPushSystem },
+    push:
+      sender === null
+        ? null
+        : {
+            sender,
+            system: iosPushSystem(fetch),
+            briefs:
+              process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
+                ? requireNativeModule<Briefs>("ClawtrateBriefs")
+                : null,
+          },
     taps: iosTaps,
+    answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
-    engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
+    engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),
     keychain: createKeychainStore(SecureStore, accessible),
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),

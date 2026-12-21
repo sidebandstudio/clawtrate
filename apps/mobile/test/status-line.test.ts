@@ -1,7 +1,7 @@
 // The status line on iPhone while a bot works (#55): rendered, the real chat over a real engine in
 // this process, its agent's turn going on one step at a time as the test says
 // (fixtures/engine-chat.ts); and the line alone, with the app's state, Reduce Motion and the native
-// driver's loops in the test's hands. The avatar is a host element that keeps its props. Every
+// thread's loops in the test's hands. The avatar is a host element that keeps its props. Every
 // name and text is invented.
 
 import {
@@ -50,7 +50,7 @@ const native = vi.hoisted(() => ({
   /** The views drawn, by the handle iOS gives each, and where VoiceOver was sent. */
   views: new Map<number, { props: Record<string, unknown> }>(),
   focused: [] as number[],
-  /** The native driver's loops running now. */
+  /** The UI thread's loops running now. */
   loops: 0,
   scrolledTo: [] as Array<{ y: number; animated: boolean }>,
   /** How many times the chat scrolled to its end. */
@@ -98,17 +98,28 @@ vi.mock("react-native", async () => {
     Animated: {
       ...motion.Animated,
       View: "Animated.View",
-      add: () => ({}),
-      multiply: () => ({}),
-      loop: () => ({
-        start: () => (native.loops += 1),
-        stop: () => (native.loops -= 1),
-      }),
     },
   };
 });
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load()),
+  withRepeat: (animation: number) => {
+    native.loops += 1;
+    return animation;
+  },
+  cancelAnimation: () => (native.loops -= 1),
+}));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -128,8 +139,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };

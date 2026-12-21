@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -19,6 +20,9 @@ const FIRST = "scene=first-bot&access=admin&accounts=none";
 const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+  opencode: "npm install -g opencode-ai@1",
+  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
+  copilot: "npm install -g @github/copilot@1",
 };
 
 const row = (
@@ -191,10 +195,10 @@ test.describe("The engine's first run at 1440", () => {
       for (let index = 0; index < 5; index += 1) list.append(list.children[0]!.cloneNode(true));
     });
     await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
-    // Halfway down: more of the page is below, so the row is held at the window's bottom.
+    // A third of the way down: more of the page is below, so the row is held at the window's bottom.
     const scrolled = await shown.evaluate((page) => {
       const below = page.scrollHeight - page.clientHeight;
-      page.scrollTop = Math.round(below / 2);
+      page.scrollTop = Math.round(below / 3);
       return [page.scrollTop, below];
     });
     expect(scrolled[0]).toBeGreaterThan(0);
@@ -219,7 +223,8 @@ test.describe("The engine's first run at 1440", () => {
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Couldn't check Claude Code.");
     await claude.getByRole("button", { name: "Check again" }).click();
-    expect(await calls(page)).toEqual([{ type: "refreshAccounts" }]);
+    // A press looks afresh, however recent the last look.
+    expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
   });
 
   test("nothing here yet: the first Set up is white, beside Set up both", async ({ page }) => {
@@ -760,9 +765,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
       await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings
-        .getByRole("button", { name: /^Machines/ })
+        .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
       await settings.locator('[data-machine="here"] .mh-open').click();

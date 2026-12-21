@@ -6,6 +6,7 @@ import {
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
+  MAX_REQUESTS_TOLD,
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
   noticesBetween,
@@ -286,6 +287,23 @@ describe("who is looking (section 2)", () => {
     expect(shown.map((each) => each.botId)).toEqual(["pip"]);
   });
 
+  it("#3535: the live call's completion stays quiet, but questions, failures and other tasks still notify", () => {
+    for (const focused of [true, false]) {
+      const shown = noticesBetween(before, after, {
+        onScreenBot: null,
+        focused,
+        off: [],
+        calling: A,
+      });
+      const view = { ...VIEW, focused, calling: A };
+      expect(
+        between(running(), task(A, { status: "waiting", waitingFor: "question" }), view),
+      ).toHaveLength(1);
+      expect(between(running(), task(A, { status: "failed" }), view)).toHaveLength(1);
+      expect(shown.map((each) => each.taskKey)).toEqual([B]);
+    }
+  });
+
   it("F-204 a window in the background silences nothing, the bot on screen included", () => {
     const shown = noticesBetween(before, after, { onScreenBot: "marlow", focused: false, off: [] });
     expect(shown.map((each) => each.botId)).toEqual(["marlow", "pip"]);
@@ -365,6 +383,92 @@ describe("one notification per event (section 2)", () => {
     expect(shown.map((each) => each.event)).toEqual(["approval"]);
     fire();
     expect(shown.map((each) => each.event)).toEqual(["approval", "finished"]);
+  });
+
+  it("#3783: one request is told of once, even asked again after its task moved away and back", () => {
+    const { shown, notifier } = harness();
+    const asking = (requestId: string) => ({
+      status: "waiting" as const,
+      waitingFor: "question" as const,
+      asking: { requestId, kind: "question" as const, prompt: "Which?", createdAt: 1 },
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    // A message queued meanwhile ran and ended: the same question waits again.
+    notifier.update(state(one(A, task(A, { status: "queued" }))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    expect(shown.map((each) => [each.event, each.requestId])).toEqual([["question", "q1"]]);
+    // Another question asked in its place, with no move between, is news of its own.
+    notifier.update(state(one(A, task(A, asking("q2")))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "q2"]);
+    // A notice chooses its task and its card, and carries nothing that answers it.
+    expect(Object.keys(shown[0]!).sort()).toEqual([
+      "body",
+      "botId",
+      "card",
+      "event",
+      "gatewayId",
+      "requestId",
+      "sessionId",
+      "taskKey",
+      "title",
+    ]);
+  });
+
+  it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string, kind: "question" | "approval") =>
+      task(A, {
+        status: "waiting",
+        waitingFor: kind,
+        asking: { requestId, kind, prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("a2", "approval"))), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2"]);
+    // The same request, asked anew in the same task, is told of again only with a new id.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q3", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2", "q3"]);
+  });
+
+  it("#3783: the requests told of are each engine's own, and at most MAX_REQUESTS_TOLD are kept", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string) =>
+      task(A, {
+        status: "waiting",
+        waitingFor: "question",
+        asking: { requestId, kind: "question", prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    // Another engine, at another address, with the same task key and request id: its own.
+    const other = { gatewayId: "b".repeat(64), url: "ws://127.0.0.1:18791" };
+    notifier.update(state(one(A, running()), other), true);
+    notifier.update(state(one(A, waits("q1")), other), true);
+    expect(shown.map((each) => [each.gatewayId, each.requestId])).toEqual([
+      [GATEWAY, "q1"],
+      [other.gatewayId, "q1"],
+    ]);
+    // Back on the first engine, q1 was told of there.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown).toHaveLength(2);
+    // Past the bound the oldest goes: q1 is told of again once that many others were.
+    for (let n = 0; n < MAX_REQUESTS_TOLD; n += 1) {
+      notifier.update(state(one(A, running())), true);
+      notifier.update(state(one(A, waits(`many-${n}`))), true);
+    }
+    expect(shown).toHaveLength(2 + MAX_REQUESTS_TOLD);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown.at(-1)?.requestId).toBe("q1");
   });
 
   it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {
@@ -1034,5 +1138,67 @@ describe("a task's own setting (section 8)", () => {
       ),
     ).toBe(false);
     expect(notifyTaskListed(target, state(now.tasksByBot, { gatewayId: null }))).toBe(false);
+  });
+});
+
+describe("notifications on this device (F-788)", () => {
+  const choice = (key: string, on: boolean): TaskNotifyChoice => ({
+    gatewayId: GATEWAY,
+    taskKey: key,
+    sessionId: `s-${key}`,
+    on,
+  });
+
+  it("F-788 off silences every event for every bot and task, including tasks set to On", () => {
+    const before = state({
+      marlow: [running(A), running("agent:marlow:c")],
+      pip: [running(B), running("agent:pip:d")],
+    });
+    const after = state({
+      marlow: [
+        task(A, { status: "done" }),
+        task("agent:marlow:c", { status: "waiting", waitingFor: "question" }),
+      ],
+      pip: [
+        task(B, { status: "waiting", waitingFor: "approval" }),
+        task("agent:pip:d", { status: "failed" }),
+      ],
+    });
+    expect(
+      noticesBetween(before, after, {
+        ...VIEW,
+        enabled: false,
+        tasks: [choice(A, true), choice(B, true)],
+      }),
+    ).toEqual([]);
+  });
+
+  it("F-788 turning off suppresses held Finished. notices, replays nothing on re-enable, and resumes on the next move", () => {
+    let view: NoticeView = { ...VIEW, enabled: true };
+    const shown: TaskNotice[] = [];
+    const timers: (() => void)[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => timers.push(run),
+      clearTimer: () => {},
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    // Turned off while Finished. waits its settle window: dropped.
+    view = { ...VIEW, enabled: false };
+    for (const run of timers.splice(0)) run();
+    expect(shown).toEqual([]);
+    // Events while off are silenced and not replayed when turned back on.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "approval" }))), true);
+    expect(shown).toEqual([]);
+    view = { ...VIEW, enabled: true };
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "approval" }))), true);
+    expect(shown).toEqual([]);
+    // Next live move notifies again.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
+    expect(shown.map((each) => each.event)).toEqual(["question"]);
   });
 });

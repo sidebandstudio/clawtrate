@@ -1,22 +1,26 @@
-// Settings and a bot's Settings tab on the engine against approved baselines, dark, at 1440 and
+// Settings and a bot's Settings tab on the engine against approved baselines, at 1440 and
 // at phone width: what only a gateway answers is gone, a row the engine doesn't answer yet is one
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
+  type Bot,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   SIZES,
-  THEMES,
   type Theme,
+  THEMES,
 } from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -73,8 +77,8 @@ async function onEngine(page: Page, bound = false, listed = false) {
         error: null,
         accounts,
         models: [
-          ["codex", "default", "Codex's default", listed],
-          ["claude", "default", "Claude Code's default", false],
+          ["codex", "default", "Codex picks", listed],
+          ["claude", "default", "Claude Code picks", false],
           ...(listed
             ? [
                 ["codex", "gpt-5.5", "GPT-5.5", true],
@@ -147,14 +151,58 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
   }, permissions);
 }
 
+/**
+ * Otto's record says which bots may not message it; a `setBotClosedTo` the fixture takes is the
+ * record's from then on. The ids of the other bots the sidebar lists, in its order.
+ */
+async function botMessagesOtto(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    type Command = { type: string; closedTo?: unknown };
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          invoke(command: Command): Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      }
+    ).clawtrateFixture;
+    const shown = window as unknown as { asked: Command[] };
+    shown.asked = [];
+    let others: string[] = [];
+    fixture.setState((state) => {
+      // The gateway's own bot stays out of view while others exist (F-562), as in the sidebar.
+      others = state.bots
+        .filter((each) => each.id !== "otto" && !each.isDefault)
+        .map((each) => each.id);
+      return state;
+    });
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotClosedTo") return invoke(command);
+      shown.asked.push(command);
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((each) => {
+          if (each.id !== "otto") return each;
+          const { closedTo: _was, ...open } = each;
+          return command.closedTo === null
+            ? open
+            : { ...open, closedTo: command.closedTo as NonNullable<Bot["closedTo"]> };
+        }),
+      }));
+    };
+    return others;
+  });
+}
+
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
 
 async function inSettings(page: Page, theme: Theme, ...path: string[]) {
   await openFixture(page, ADMIN, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   for (const each of path)
     await settings
       .getByRole("button", { name: new RegExp(`^${each}`) })
@@ -165,24 +213,57 @@ async function inSettings(page: Page, theme: Theme, ...path: string[]) {
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of THEMES) {
+    test.describe(`General on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
+        page,
+      }) => {
+        const settings = await inSettings(page, theme, "General");
+        await expect(settings.getByTestId("turn-limit")).toBeVisible();
+        await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
+        for (const gone of ["Other chats", "Bot voice", "Skills"])
+          await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(
+            0,
+          );
+        await picture(page, `settings-engine-general-${theme}-${size.name}.png`);
+      });
+    });
+  }
+
   test.describe(`Settings on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
+    test("F-228: Appearance holds light or dark and Your messages, and the machine menu neither", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "General");
-      await expect(settings.getByTestId("turn-limit")).toBeVisible();
-      await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
-      for (const gone of ["Other chats", "Bot voice", "Skills"])
-        await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(0);
-      await picture(page, `settings-engine-general-dark-${size.name}.png`);
+      const settings = await openSettings(page, "Appearance");
+      const light = page.getByRole("radiogroup", { name: "Appearance" }).getByRole("radio", {
+        name: "Light",
+      });
+      await expect(light).toBeVisible();
+      await light.click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await escapeSettings(page);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "This Mac, running." }).click();
+      await expect(
+        page.getByRole("menu").getByRole("menuitem", { name: "Settings" }),
+      ).toBeVisible();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+      await expect(
+        page.getByRole("radiogroup", { name: "Appearance" }).getByRole("radio", { name: "Light" }),
+      ).toBeChecked();
     });
 
     // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
     // machines-settings.visual.spec.ts; here only This Mac's Details.
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
-      const settings = await openSettings(page, "Machines");
+      const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await settings
@@ -194,8 +275,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-details-dark-${size.name}.png`);
     });
 
-    test("Providers: an agent that couldn't be checked, with Check again", async ({ page }) => {
-      const settings = await openSettings(page, "Providers");
+    test("Subscriptions: an agent that couldn't be checked, with Check again", async ({ page }) => {
+      const settings = await openSettings(page, "Subscriptions");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -223,10 +304,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
     });
 
-    test("Providers: Check again keeps focus while it looks, then gives it to the row", async ({
+    test("Subscriptions: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Providers");
+      const settings = await openSettings(page, "Subscriptions");
       // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
@@ -280,8 +361,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-account="codex:codex"]')).toBeFocused();
     });
 
-    test("Usage: the limits alone, each subscription beside its agent's logo", async ({ page }) => {
-      const settings = await openSettings(page, "Usage");
+    test("#3706: Your plan: the limits alone, each plan's card beside its agent's logo", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "Your plan");
       // The engine's subscriptions, as its client folds their limits.
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
@@ -297,12 +380,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               providers: [
                 {
                   provider: "claude",
+                  account: "claude:claude",
                   displayName: "Claude Code",
                   windows: [{ label: "5-hour", usedPercent: 32, resetAt }],
                   error: null,
                 },
                 {
                   provider: "codex",
+                  account: "codex:codex",
                   displayName: "Codex",
                   windows: [{ label: "Weekly", usedPercent: 64, resetAt }],
                   error: null,
@@ -314,14 +399,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
       await expect(settings.getByText(/Budgets|By bot/)).toHaveCount(0);
-      for (const [name, logo] of [
-        ["Claude Code · 5-hour", "claude-code"],
-        ["Codex · Weekly", "codex"],
-      ] as const) {
-        const row = settings.getByTestId("limit").filter({ hasText: name });
-        await expect(row.locator(`.agent-tile[data-logo="${logo}"] svg`)).toBeVisible();
-        await expect(row.locator(".c-limit-which")).toHaveText(name);
-      }
+      // One card, for the one plan the engine lists; Claude Code's limits belong to no plan here.
+      const card = settings.getByTestId("limit");
+      await expect(card).toHaveCount(1);
+      await expect(card).toHaveAttribute("data-account", "codex:codex");
+      await expect(card.locator('.agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(card.locator(".c-limit-which")).toHaveText("Your ChatGPT plan");
+      await expect(card.locator(".c-limit-big")).toHaveText("64%");
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
     });
 
@@ -332,7 +416,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     // Where the keyboard goes as Settings moves between its sections (#2720): each move puts it on
-    // the place it always has, and it never stops on Close on the way. Every element that takes
+    // the place it always has, and it never stops on Back to chats on the way. Every element that takes
     // focus is recorded.
     test("moving between sections from the keyboard, Back, and Escape: the keyboard goes where it always has, never by Close (#2720)", async ({
       page,
@@ -345,8 +429,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+      const settings = settingsPage(page);
+      // It opens on Your plan: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on Your plan in the list.
+      await expect(
+        size.phone
+          ? settings.locator(".b-nav-item[aria-current]").first()
+          : settings.locator("#b-section-title"),
+      ).toBeFocused();
       const moves = () =>
         page.evaluate(() => {
           const w = window as unknown as { moves: string[] };
@@ -364,7 +454,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           );
         });
       });
-      const sections = await settings.locator(".b-nav-item").allTextContents();
+      // Your iPhone is a way into Computers, not a section: its own check is #3737's.
+      const sections = await settings
+        .locator(".b-nav-item:not([data-testid='settings-your-phone'])")
+        .allTextContents();
       expect(sections.length).toBeGreaterThan(3);
       for (const name of sections) {
         const item = settings.locator(".b-nav-item").filter({ hasText: name }).first();
@@ -386,10 +479,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const title = (await heading.textContent())!.trim();
         expect(await moves()).toEqual([`H3 ${title}`]);
       }
+      if (size.phone) {
+        // At phone width Escape does what Back does: to the list first, with the keyboard on the
+        // section it came from (#2849).
+        await page.keyboard.press("Escape");
+        await expect(settings.locator(".b-nav-item[aria-current]").first()).toBeFocused();
+      }
       await page.keyboard.press("Escape");
       await expect(settings).toHaveCount(0);
       await expect(opener).toBeFocused();
       expect(await moves()).not.toContain("Close");
+    });
+
+    // Escape and Back are one: a page goes back to its section, at every width (#2921); at phone
+    // width a section to the list, and the list to the chats; wide, the section to the chats (#2849).
+    test("Escape from a page one level down goes back one level at a time, at every width (#2849, #2921)", async ({
+      page,
+    }) => {
+      await openFixture(page, ADMIN);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      const heading = settings.locator("#b-section-title");
+      await settings.getByRole("button", { name: "Updates", exact: true }).click();
+      await settings.getByRole("button", { name: /^Credits and licenses/ }).click();
+      await expect(heading).toHaveText("Credits and licenses");
+      await page.keyboard.press("Escape");
+      await expect(heading).toHaveText("Updates");
+      // As Back does: the keyboard on the row that opened the page.
+      await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
+      await page.keyboard.press("Escape");
+      if (size.phone) {
+        await expect(heading).toBeHidden();
+        const updates = settings.locator(".b-nav-item[aria-current]").first();
+        await expect(updates).toHaveText("Updates");
+        await expect(updates).toBeFocused();
+        await page.keyboard.press("Escape");
+      }
+      await expect(settings).toHaveCount(0);
     });
 
     test("a bot's Settings tab: no binding waited for, no Runs on or Usage", async ({ page }) => {
@@ -410,13 +537,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="subscription"]');
-      // The agent alone while it reports no plan.
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
       // The agent's own, with no plan reported: Default.
-      await expect(name).toHaveText("Codex · Default");
+      await expect(name).toHaveText("Your ChatGPT plan · Default");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Codex · Default. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Your ChatGPT plan · Default. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -443,7 +569,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       }, long);
-      await expect(name).toHaveText(`Codex · ${long}`);
+      await expect(name).toHaveText(`Your ChatGPT plan · ${long}`);
       expect(
         await name.evaluate((each) => {
           const box = each.getBoundingClientRect();
@@ -455,8 +581,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       // An agent that marks no default: no detail under it.
-      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toHaveText(
-        "Codex's default",
+      await expect(menu.getByRole("menuitemradio", { name: "Codex picks" })).toHaveText(
+        "Codex picks",
       );
       await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
@@ -468,17 +594,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, PANE);
       await onEngine(page, true, true);
       const tab = page.getByTestId("bot-settings");
-      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName(
+        "How hard it thinks: Medium",
+      );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
       // Closed, the agent's default alone; open, the model it runs today under it.
-      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
       await expect(tab.getByTestId("model-select")).not.toContainText("today");
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
-        "Codex's defaultGPT-5.5 today",
+        "Codex picksGPT-5.5 today",
         "GPT-5.5",
         "GPT-5.5 mini",
       ]);
@@ -499,7 +627,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }, NO_FAST_MODE);
       await tab.getByRole("switch", { name: "Fast mode" }).click();
       await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
-        "Codex's default doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+        "Codex picks: no fast mode. To use fast mode, choose a model that offers it.",
       );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
       await expect(tab).not.toContainText("Couldn't change fast mode");
@@ -509,8 +637,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Settings on the engine, light, at ${size.name}`, () => {
     test.use(contextFor(size, "light"));
 
-    test("Providers: each through its program, beside that program's logo", async ({ page }) => {
-      const settings = await inSettings(page, "light", "Providers");
+    test("Subscriptions: each through its program, beside that program's logo", async ({
+      page,
+    }) => {
+      const settings = await inSettings(page, "light", "Subscriptions");
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
@@ -524,7 +654,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
-        "Codex · Default",
+        "Your ChatGPT plan · Default",
       );
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
@@ -533,6 +663,109 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   for (const theme of THEMES) {
+    if (theme === "dark")
+      test.describe(`Mac access at ${size.name}`, () => {
+        test.use(contextFor(size, theme));
+        test.beforeEach(async ({ page }) => {
+          await openFixture(page, PANE, theme);
+          await onEngine(page, true);
+          const tab = page.getByTestId("bot-settings");
+          const toggle = tab.getByRole("switch", { name: "Can use this Mac" });
+          await expect(toggle).toHaveCount(0);
+          await page.evaluate(() => {
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { setState(change: (s: ClawtrateState) => ClawtrateState): void };
+            };
+            fixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+              bots: state.bots.map((bot) =>
+                bot.id === "otto" ? { ...bot, canUseMac: true } : bot,
+              ),
+            }));
+          });
+        });
+        const changes = (page: Page) =>
+          page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: { sent: { type: string }[] };
+            };
+            return clawtrateFixture.sent.filter((command) => command.type === "setBotComputer");
+          });
+        const off = expect.objectContaining({ type: "setBotComputer", botId: "otto", on: false });
+        test("F-721 only a Mac with computer use offers a switch on the bot page", async ({
+          page,
+        }) => {
+          const toggle = page.getByRole("switch", { name: "Can use this Mac" });
+          await expect(toggle).toBeChecked();
+          await toggle.scrollIntoViewIfNeeded();
+          await picture(page, `mac-switch-dark-${size.name}.png`);
+          await toggle.press("Space");
+          await expect.poll(() => changes(page)).toEqual([off]);
+        });
+        test("#3348: a paired manager can turn a bot’s access off on the named Mac", async ({
+          page,
+        }) => {
+          const tab = page.getByTestId("bot-settings");
+          await pairedMac(page, "older");
+          await expect(tab.getByTestId("bot-computer")).toHaveCount(0);
+          await pairedMac(page);
+          const remote = tab.getByRole("switch", { name: "Can use Studio Mac" });
+          await expect(remote).toBeChecked();
+          await remote.scrollIntoViewIfNeeded();
+          await picture(page, `mac-paired-switch-dark-${size.name}.png`);
+          await remote.press("Space");
+          await expect.poll(() => changes(page)).toEqual([off]);
+        });
+      });
+
+    test.describe(`Messages from other bots on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#3550: every bot, every bot except those switched off, or no bot, each written to the bot's record", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        const others = await botMessagesOtto(page);
+        const tab = page.getByTestId("bot-settings");
+        const choice = tab.getByRole("combobox", { name: "Messages from other bots" });
+        const line = tab.getByTestId("bot-messages-line");
+        const switches = tab.getByTestId("bot-messages-bot").getByRole("switch");
+        const asked = () =>
+          page.evaluate(() =>
+            (window as unknown as { asked: { closedTo: unknown }[] }).asked.map(
+              (command) => command.closedTo,
+            ),
+          );
+        await expect(choice).toHaveValue("every");
+        await expect(line).toHaveText("Any of your other bots can message Otto.");
+        await expect(switches).toHaveCount(0);
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-every-engine-${theme}-${size.name}.png`);
+
+        // Every bot except…: each bot on; switching one off leaves it out.
+        await choice.selectOption("except");
+        await expect(choice).toHaveValue("except");
+        await expect(line).toHaveText("Bots switched off can't message Otto.");
+        await expect(switches).toHaveCount(others.length);
+        await expect(tab.getByRole("switch", { name: "main", exact: true })).toHaveCount(0);
+        await expect(switches.first()).toBeChecked();
+        await switches.first().click();
+        await expect(switches.first()).not.toBeChecked();
+        await expect(switches.nth(1)).toBeChecked();
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-except-engine-${theme}-${size.name}.png`);
+
+        await choice.selectOption("none");
+        await expect(line).toHaveText("No other bot can message Otto.");
+        await expect(switches).toHaveCount(0);
+        await choice.selectOption("every");
+        await expect(choice).toHaveValue("every");
+        expect(await asked()).toEqual([[others[0]], "all", null]);
+      });
+    });
+
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 

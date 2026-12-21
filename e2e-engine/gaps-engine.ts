@@ -27,10 +27,12 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type RequestAction,
   type ScriptStep,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { briefWords } from "./brief-words.ts";
 
 /** The command the agent offers by name at every turn, so "/" lists it. */
 export const STATUS_COMMAND: AgentCommand = {
@@ -38,6 +40,14 @@ export const STATUS_COMMAND: AgentCommand = {
   kind: "command",
   description: "Show the session's status",
 };
+
+/** What the standing approval asks to run, exactly as the agent would run it. */
+export const SPRINKLER = {
+  kind: "command",
+  command: "sprinkler --zone back",
+  reason: "The back beds are dry.",
+  exact: true,
+} as const satisfies RequestAction;
 
 /** The job the made bot is given, as the person chose it. */
 export const MADE_JOB = "Keeps the allotment's watering log.";
@@ -48,7 +58,15 @@ const approval = (
   id: string,
   prompt: string,
   options: { id: string; label: string }[],
-): ScriptStep => ({ type: "ask", id, kind: "approval", prompt, options });
+  action?: RequestAction,
+): ScriptStep => ({
+  type: "ask",
+  id,
+  kind: "approval",
+  prompt,
+  options,
+  ...(action && { action }),
+});
 
 const tool = (id: string, name: string, input: Record<string, unknown>): ScriptStep => ({
   type: "tool",
@@ -65,7 +83,7 @@ export function gapScript(text: string): ScriptStep[] {
   const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
   if (both !== null)
     return [
-      tool("start-1", "start_task", { message: both[1]!, title: both[1]! }),
+      tool("start-1", "start_task", { handoff: "background", message: both[1]!, title: both[1]! }),
       tool("message-1", "message_bot", { bot: both[2]!, message: both[3]!.trim() }),
       say(`I started a task and messaged ${both[2]}.`),
     ];
@@ -87,11 +105,16 @@ export function gapScript(text: string): ScriptStep[] {
     ];
   if (/\bstanding approval\b/i.test(text))
     return [
-      approval("sprinkler", "Run the sprinkler?", [
-        { id: "accept", label: "Yes" },
-        { id: "acceptForSession", label: "Yes, and don't ask again this session" },
-        { id: "decline", label: "No" },
-      ]),
+      approval(
+        "sprinkler",
+        "Run the sprinkler?",
+        [
+          { id: "accept", label: "Yes" },
+          { id: "acceptForSession", label: "Yes, and don't ask again this session" },
+          { id: "decline", label: "No" },
+        ],
+        SPRINKLER,
+      ),
       say("The sprinkler ran."),
     ];
   if (/\bpick a trail\b/i.test(text))
@@ -107,6 +130,12 @@ export function gapScript(text: string): ScriptStep[] {
         ],
       },
       say("Mapped the trail you chose."),
+    ];
+  // Asked outside the bot's main conversation, where the engine refuses it.
+  if (/\bnew bot from this task\b/i.test(text))
+    return [
+      tool("make-here", "make_bot", { name: "Bittern", job: MADE_JOB }),
+      say("I can make a new bot only from my main chat."),
     ];
   if (/\bmake a bot\b/i.test(text))
     return [
@@ -192,6 +221,7 @@ function relayScript(turn: TurnInput): ScriptStep[] | undefined {
     return [
       tool("route", "ask_question", { question: NEEDED.question, options: [...NEEDED.options] }),
       say(NEEDED.waiting),
+      ...(text.includes("keep working") ? [{ type: "pause" as const, ms: 1 }] : []),
     ];
   // A late answer, as the engine sends it (packages/engine/src/turns/commands.ts, answerAsMessage).
   const late = /^Answer to "(.+)": (.+)$/.exec(text);
@@ -425,16 +455,18 @@ export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<
       const server = input.toolServer;
       const token = server?.bearerToken ?? "";
       if (relay !== null && server !== undefined) relay.route(token, server.url);
+      // The engine's tickets go with the calls the relay passes on, so it marks them its own.
       const opened =
         relay === null || server === undefined
           ? input
-          : { ...input, toolServer: { url: relay.url, bearerToken: token } };
+          : { ...input, toolServer: { ...server, url: relay.url } };
       const session = await new ScriptedAgent({ turns: script, clock }).openSession(opened);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          const steps = (relay === null ? undefined : relayScript(turn)) ?? gapScript(turn.text);
+          const steps =
+            (relay === null ? undefined : relayScript(turn)) ?? gapScript(briefWords(turn));
           // The scripted agent reads the turn's script a step at a time, so a step added to it
           // while a call runs is played after that call.
           const now: ScriptStep[] = [{ type: "commands", commands: [STATUS_COMMAND] }, ...steps];

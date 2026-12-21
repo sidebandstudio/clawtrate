@@ -7,17 +7,28 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  E2E_ENGINE_TEST_PATHS,
   ENGINE_PACKAGE_PATHS,
   globMatcher,
   KNOWN,
   MOBILE_PATHS,
+  NO_E2E_ENGINE_PATHS,
+  NO_TYPECHECK_PATHS,
+  NO_VISUAL_PATHS,
+  OLDER_CLIENT_PATHS,
   plan,
+  siteOnly,
   SWITCHES,
+  TESTED_DOCS,
+  unitJobs,
   verdict,
+  visualLight,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
+import { testProjects } from "../tools/typecheck.ts";
+import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -25,7 +36,8 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Job = { needs?: string | string[]; if?: string; name?: string; steps: { run?: string }[] };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
+const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+const workflow = yaml.load(ci) as {
   on: Record<string, unknown>;
   jobs: Record<string, Job>;
 };
@@ -35,6 +47,7 @@ const ALL: Plan = {
   lint: true,
   typecheck: true,
   test: true,
+  older: true,
   "e2e-engine": true,
   macos: true,
   visual: true,
@@ -42,9 +55,22 @@ const ALL: Plan = {
   windows: true,
   keychain: false,
 };
+const DOCS_ONLY: Plan = {
+  ...ALL,
+  code: false,
+  typecheck: false,
+  test: false,
+  older: false,
+  "e2e-engine": false,
+  macos: false,
+  visual: false,
+  engine: false,
+  windows: false,
+};
 const UNIT_ONLY: Plan = {
   ...ALL,
   code: false,
+  older: false,
   "e2e-engine": false,
   macos: false,
   visual: false,
@@ -52,13 +78,16 @@ const UNIT_ONLY: Plan = {
   windows: false,
 };
 const pr = (files: string[], rest: Partial<Run> = {}) =>
-  plan({ event: "pull_request", files, hasMacTwin: () => false, ...rest }).plan;
+  plan({ event: "pull_request", files, ...rest }).plan;
+const repoFiles = tracked();
 
 describe("the plan", () => {
-  it("runs only the unit tests, lint and typecheck for documentation", () => {
-    expect(pr(["docs/parity.md", "README.md", ".github/pull_request_template.md"])).toEqual(
-      UNIT_ONLY,
+  it("runs only lint for plain documentation, and adds unit tests for docs that tests read", () => {
+    expect(pr(["AGENTS.md", "docs/README.md", ".github/pull_request_template.md"])).toEqual(
+      DOCS_ONLY,
     );
+    expect(pr(["docs/decisions.md"])).toEqual({ ...DOCS_ONLY, test: true });
+    expect(pr(["README.md"])).toEqual({ ...DOCS_ONLY, test: true });
   });
 
   it("runs no desktop job for the iPhone app alone", () => {
@@ -71,6 +100,7 @@ describe("the plan", () => {
     const engineOnly = {
       ...UNIT_ONLY,
       code: true,
+      older: true,
       "e2e-engine": true,
       engine: true,
       windows: true,
@@ -93,40 +123,177 @@ describe("the plan", () => {
     }
   });
 
+  it("runs the Mac checks when the connection test or a native fixture changes alone", () => {
+    for (const file of [
+      "apps/desktop/test/computer-link.test.ts",
+      "apps/desktop/test/mac/link-channel.c",
+      "apps/desktop/test/mac/link-policy.m",
+      "apps/desktop/test/mac/paired-frame.m",
+      "apps/desktop/test/mac/retire-host.m",
+      "apps/desktop/test/mac/retire-host.ts",
+    ])
+      expect(pr([file]).macos, file).toBe(true);
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
-    const desktop = { ...ALL, macos: false, engine: false };
-    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
-    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
-    // The macos job packages the app, so its code brings that in too.
-    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
-    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });
-    // A suite the Windows job doesn't run leaves it out.
-    expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
-      ...desktop,
-      windows: false,
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
+    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(unitAndWindows);
+    // The macos job packages the app and e2e-engine runs the web host's engine helpers, so src/engine brings both in.
+    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({
+      ...unitAndWindows,
+      "e2e-engine": true,
+      macos: true,
     });
+    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({
+      ...unitAndWindows,
+      "e2e-engine": true,
+      macos: true,
+    });
+    // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
+    expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
+  it("#2761: a website change runs its browser checks without starting the app suite", () => {
+    for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
+      expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
+      expect(siteOnly([path, "docs/guide.md", "test/site-seo.test.ts"])).toBe(true);
+      expect(siteOnly([path, "packages/ui/src/App.tsx"])).toBe(false);
+    }
+    expect(siteOnly(["site/install.sh"])).toBe(false);
+    expect(siteOnly(["visual/fixture.ts"])).toBe(false);
+    expect(siteOnly(null)).toBe(false);
+    expect(siteOnly(undefined)).toBe(false);
+    expect(siteOnly([])).toBe(false);
+    expect(workflow.jobs["visual-linux"]).toMatchObject({
+      strategy: {
+        matrix: {
+          shard: expect.stringContaining("needs.changes.outputs.site-only == 'true' && '[1]'"),
+        },
+      },
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          run: "pnpm visual --reporter=list,github",
+          env: expect.objectContaining({
+            CLAWTRATE_VISUAL_SITE_ONLY: "${{ needs.changes.outputs.site-only }}",
+          }),
+        }),
+      ]),
+    });
+  });
+
+  it("#2761: every visual check that opens a website file runs in the website job", () => {
+    const readers = repoFiles.filter(
+      (file) =>
+        file.startsWith("visual/") &&
+        file.endsWith(".ts") &&
+        readFileSync(join(ROOT, file), "utf8").includes("../site/"),
+    );
+    expect(readers).toContain("visual/site-examples.visual.spec.ts");
+    for (const reader of readers) expect(reader).toMatch(/^visual\/site-[^/]+\.visual\.spec\.ts$/);
+  });
+
+  it("skips unaffected browser and typecheck jobs for the installer, workflows, packaging, main, visual, e2e-engine and tools", () => {
+    expect(pr(["site/install.sh"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+      engine: true,
+    });
+    expect(pr([".github/workflows/site.yml"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+    });
+    expect(pr(["visual/credits.visual.spec.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      visual: true,
+    });
+    expect(pr(["visual/baselines/linux/shell-dark-1440.aria.yml"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+      visual: true,
+    });
+    expect(pr(["e2e-engine/tasks.spec.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      "e2e-engine": true,
+    });
+    expect(pr(["apps/desktop/src/main/index.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      "e2e-engine": true,
+      macos: true,
+      windows: true,
+    });
+    expect(pr(["apps/desktop/packaging/build.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      macos: true,
+      windows: true,
+      engine: true,
+    });
+    expect(pr(["packages/push-sender/src/handler.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["tools/credits/src/generate.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["test/parity.test.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["test/run-temp.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      older: true,
+      "e2e-engine": true,
+      macos: true,
+      windows: true,
+    });
+  });
+
+  it("#2761: package unit tests avoid both browser suites and shared changes still run them", () => {
+    const file = "packages/core/test/turn-limit.test.ts";
+    expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true });
+    expect(pr(["packages/core/test/other/file.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    expect(pr(["packages/ui/test/docx-fixtures.ts"]).visual).toBe(true);
+    expect(pr(["packages/ui/test/docx-fixtures.ts"])["e2e-engine"]).toBe(true);
+    expect(pr([file, "packages/ui/src/Shell.tsx"])).toEqual(pr(["packages/ui/src/Shell.tsx"]));
+    expect(pr(["packages/engine/test/windows-attachments.test.ts"]).windows).toBe(true);
+    expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
+  });
+
+  it("#2761: package unit tests run only the jobs that use them", () => {
+    const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    const source = "packages/engine/src/wire/frames.ts";
+    expect(pr([...tests, source])).toEqual(pr([source]));
   });
 
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
+      older: false,
       macos: false,
       windows: false,
       engine: false,
     });
     expect(pr(["packages/ui/src/notify.ts"])).toEqual({
       ...ALL,
+      older: false,
       macos: false,
       engine: false,
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);
     expect(pr([".github/workflows/ci.yml"])).toEqual(ALL);
-  });
-
-  it("brings in the macos job for a Linux picture with a macOS twin", () => {
-    const twin = (name: string) => name === "shell/dark.png";
-    expect(pr(["visual/baselines/linux/shell/dark.png"], { hasMacTwin: twin }).macos).toBe(true);
-    expect(pr(["visual/baselines/linux/bots/dark.png"], { hasMacTwin: twin }).macos).toBe(false);
   });
 
   it("runs everything for a path it does not know, or files it could not list", () => {
@@ -140,8 +307,13 @@ describe("the plan", () => {
     expect(plan({ event: "merge_group", files: null }).plan).toEqual(ALL);
   });
 
-  it("runs everything on a push to main", () => {
+  it("uses the pushed files on main and runs everything daily or without a known diff", () => {
+    const files = ["apps/mobile/src/a.ts"];
+    expect(plan({ event: "push", files }).plan).toEqual(pr(files));
+    expect(plan({ event: "push", files: ["docs/README.md"] }).plan).toEqual(DOCS_ONLY);
+    expect(plan({ event: "push", files: null }).plan).toEqual(ALL);
     expect(plan({ event: "push" }).plan).toEqual(ALL);
+    expect(plan({ event: "schedule" }).plan).toEqual(ALL);
   });
 
   it("runs what a run by hand's inputs choose", () => {
@@ -156,7 +328,7 @@ describe("the plan", () => {
   });
 
   it("knows every path at the top of the repository", () => {
-    const top = new Set(tracked().map((file) => file.split("/")[0]!));
+    const top = new Set(repoFiles.map((file) => file.split("/")[0]!));
     expect([...top].filter((name) => !KNOWN.includes(name))).toEqual([]);
   });
 
@@ -171,13 +343,142 @@ describe("the plan", () => {
 });
 
 describe("what the skipped jobs run", () => {
+  const tests = repoFiles.filter(unitTestFile);
+
+  it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
+    const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
+    expect(phone.shards).toEqual([1, 2, 3]);
+    const matches = phone.paths.map(globMatcher);
+    const selected = (file: string) => matches.some((match) => match(file));
+    for (const file of [
+      "apps/mobile/test/new.test.ts",
+      "test/parity.test.ts",
+      "apps/desktop/test/auth-status-callers.test.ts",
+      "apps/desktop/test/device-pair-list-callers.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+    ])
+      expect(selected(file), file).toBe(true);
+
+    for (const match of matches) expect(tests.some(match)).toBe(true);
+    const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const imports = reached(omitted, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+  });
+
+  it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
+    const files = [
+      "packages/ui/src/Composer.tsx",
+      "packages/ui/src/styles/app.css",
+      "packages/ui/test/chat-blocks.test.ts",
+      "e2e-engine/tasks.spec.ts",
+      "visual/messages.visual.spec.ts",
+      "visual/baselines/linux/messages-thread-dark-1440.aria.yml",
+      "docs/development/releases.md",
+    ];
+    const run = { event: "pull_request" as const, files };
+    const units = unitJobs(run);
+    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    const host = "apps/desktop/src/host/google.ts";
+    expect(unitJobs({ ...run, files: [host] })).toEqual(units);
+    expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
+    expect(unitJobs({ event: "merge_group", files })).toEqual(units);
+    expect(plan(run).plan).toMatchObject({ typecheck: true, visual: true, "e2e-engine": true });
+    const matches = units.paths.map(globMatcher);
+    const selected = (file: string) => matches.some((match) => match(file));
+    for (const match of matches) expect(tests.some(match)).toBe(true);
+    // Some checks read styles, docs or the source tree from disk without an import.
+    for (const file of [
+      "apps/mobile/test/design.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "packages/ui/test/colour-literals.test.ts",
+      "packages/engine/test/google.test.ts",
+      "packages/engine/test/google-tools.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
+      "test/parity.test.ts",
+      ...TESTED_DOCS.values(),
+    ])
+      expect(selected(file), file).toBe(true);
+    const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const inputs = reached(omitted, { packages: true });
+    expect(
+      [...inputs].filter((file) =>
+        /^(?:apps\/(?:desktop|mobile)|packages\/ui|visual|e2e-engine)\//.test(file),
+      ),
+    ).toEqual([]);
+  });
+
+  it("#2761: guide changes share a single job and keep their readers in a phone change", () => {
+    const files = [
+      "docs/development/releases.md",
+      "docs/development/packaging.md",
+      "docs/decisions.md",
+    ];
+    const docs = unitJobs({ event: "merge_group", files });
+    expect(docs.shards).toEqual([1]);
+    expect(docs.paths.filter((file) => file.includes("candidate-runbook"))).toHaveLength(1);
+    expect(docs.paths).toContain("apps/desktop/test/documented-bounds.test.ts");
+    const phone = unitJobs({
+      event: "pull_request",
+      files: [...files, "apps/mobile/test/new.test.ts"],
+    });
+    expect(phone.paths).toEqual(expect.arrayContaining(docs.paths));
+  });
+
+  it("#2761: mixed changes, settings, main and unknown diffs keep the full unit run", () => {
+    const phone = "apps/mobile/src/old.ts";
+    const all = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] };
+    for (const files of [
+      null,
+      [phone, "packages/core/src/state.ts"],
+      ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
+      ["packages/ui/src/Composer.tsx", "visual/fixture.ts"],
+      ["packages/ui/tsconfig.test.json"],
+      ["packages/ui/src/app.css", "apps/desktop/package.json"],
+      ["apps/desktop/src/main/index.ts", "packages/engine/src/start.ts"],
+      ["apps/desktop/test/main.test.ts", "apps/mobile/package.json"],
+      ["apps/mobile/package.json"],
+      ["apps/mobile/src/config.json"],
+      ["apps/mobile/new.ts"],
+      ["new/package.ts"],
+    ])
+      expect(unitJobs({ event: "pull_request", files })).toEqual(all);
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      for (const file of [phone, "packages/ui/src/Composer.tsx"])
+        expect(unitJobs({ event, files: [file] })).toEqual(all);
+  });
+
+  it("#2761: every input of the released-client checks schedules the compatibility job", () => {
+    const imports = reached(
+      [
+        "vitest.older-clients.config.ts",
+        "test/run-temp.ts",
+        "packages/engine/test/older-clients.connected.ts",
+      ],
+      { packages: true },
+    );
+    const inputs = [
+      ...imports,
+      "packages/engine/test/older-clients-prepare.sh",
+      "packages/engine/test/older-releases.json",
+      "packages/engine/test/older-client.mjs",
+      "packages/core/package.json",
+      "pnpm-lock.yaml",
+    ];
+    expect(inputs.filter((file) => !pr([file]).older)).toEqual([]);
+    for (const path of OLDER_CLIENT_PATHS)
+      expect(repoFiles.some(globMatcher(path)), path).toBe(true);
+  });
+
   const inside = (globs: string[], files: Set<string>) => {
     const tests = globs.map(globMatcher);
     return [...files].filter((file) => tests.some((test) => test(file)));
   };
   const engineOrMobile = [...ENGINE_PACKAGE_PATHS, ...MOBILE_PATHS];
 
-  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, and no iPhone code", () => {
+  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS", () => {
     const visual = reached(
       [
         "playwright.visual.config.ts",
@@ -190,11 +491,39 @@ describe("what the skipped jobs run", () => {
     expect(
       inside(engineOrMobile, visual).filter((file) => !listed.some((test) => test(file))),
     ).toEqual([]);
-    for (const path of VISUAL_ENGINE_PATHS) expect(tracked(path).length, `${path} exists`).toBe(1);
+    expect(inside(NO_VISUAL_PATHS, visual)).toEqual([]);
+    for (const path of VISUAL_ENGINE_PATHS) expect(repoFiles, `${path} exists`).toContain(path);
+  });
+
+  it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_TEST_PATHS", () => {
+    const e2eEngine = reached(
+      [
+        "playwright.engine.config.ts",
+        ...tracked("e2e-engine/*.ts"),
+        "apps/desktop/src/web-host/main.ts",
+        ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
+      ],
+      { packages: true },
+    );
+    const allowed = E2E_ENGINE_TEST_PATHS.map(globMatcher);
+    expect(
+      inside(NO_E2E_ENGINE_PATHS, e2eEngine).filter((file) => !allowed.some((test) => test(file))),
+    ).toEqual([]);
+  });
+
+  it("#3776: pnpm typecheck covers tests, iPhone fixtures and browser specs", async () => {
+    await testProjects(ROOT, tracked("*.test.ts", "*.spec.ts", "apps/mobile/test/*.ts"));
+  });
+
+  it("NO_TYPECHECK_PATHS matches no tracked TypeScript file", () => {
+    const tsFiles = new Set(tracked("*.ts", "*.tsx", "**/*.ts", "**/*.tsx"));
+    expect(inside(NO_TYPECHECK_PATHS, tsFiles)).toEqual([]);
   });
 
   it("the engine's suite and the Windows job import no iPhone code", () => {
-    const windows = workflow.jobs.windows!.steps.map((step) => step.run ?? "").join("\n");
+    const windows = [...workflow.jobs.windows!.steps, ...workflow.jobs["windows-package"]!.steps]
+      .map((step) => step.run ?? "")
+      .join("\n");
     const tests = [...new Set(windows.match(/[\w./-]+\.test\.ts/g) ?? [])];
     // The scripts the Windows job runs besides vitest, each by what it starts.
     const scripts = [...new Set(windows.match(/pnpm [\w:-]+/g) ?? [])].sort();
@@ -207,7 +536,6 @@ describe("what the skipped jobs run", () => {
     ]);
     const app = [
       "apps/desktop/src/main/index.ts",
-      "apps/desktop/src/setup/settings-parse.ts",
       "apps/desktop/src/engine/utility.ts",
       "apps/desktop/src/preload/index.ts",
       ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
@@ -223,7 +551,12 @@ describe("what the skipped jobs run", () => {
       ...tracked("e2e-engine/*.ts"),
       "apps/desktop/src/web-host/main.ts",
     ];
-    expect(inside(MOBILE_PATHS, reached(entries, { packages: true }))).toEqual([]);
+    const imports = reached(entries, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(unit.filter((file) => pr([file]).windows)).toEqual(
+      unit.filter((file) => imports.has(file)),
+    );
   });
 });
 
@@ -239,6 +572,83 @@ describe("ci.yml", () => {
     }
   });
 
+  it("#2761: lint checks the whole tree on both a cache hit and a clean install", () => {
+    const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+    const steps = workflow.jobs.lint!.steps;
+    const lint = steps.findIndex((step) => step.run === scripts.lint);
+    expect(steps[lint]).toEqual({ run: "node tools/lint.ts" });
+    const miss = "steps.tools.outputs.cache-hit != 'true'";
+    expect(steps[lint - 1]).toEqual({
+      if: miss,
+      run: "pnpm install --filter . --frozen-lockfile --ignore-scripts",
+    });
+    expect(steps[lint - 2]).toMatchObject({ if: miss, uses: expect.stringMatching(/^pnpm\//) });
+    expect(steps[lint - 3]).toMatchObject({
+      id: "tools",
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      with: { path: "node_modules", key: expect.stringContaining("pnpm-lock.yaml") },
+    });
+    expect(steps[lint + 1]).toMatchObject({
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && " + miss,
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      with: { path: "node_modules", key: "${{ steps.tools.outputs.cache-primary-key }}" },
+    });
+  });
+
+  it("#2761: only pull requests reuse compiler work, and every run checks every project", () => {
+    const steps = workflow.jobs.typecheck!.steps;
+    const check = steps.findIndex((step) => step.run === "pnpm typecheck");
+    expect(steps[check]).toEqual({ run: "pnpm typecheck" });
+    const path = "node_modules/.cache/tsgo";
+    const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
+    expect(steps[check - 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      if: "github.event_name == 'pull_request'",
+      with: {
+        path,
+        key: prefix + "${{ github.event.pull_request.base.sha }}",
+        "restore-keys": prefix,
+      },
+    });
+    expect(steps[check + 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+      with: { path, key: prefix + "${{ github.sha }}" },
+    });
+  });
+
+  it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes!.steps[0]).toMatchObject({
+      with: {
+        "fetch-depth": 2,
+        "sparse-checkout": "/.github/scripts/\n/package.json\n",
+        "sparse-checkout-cone-mode": false,
+      },
+    });
+    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+  });
+
+  it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
+    const light = "visual/baselines/linux/settings-light-phone.aria.yml";
+    const dark = "visual/baselines/linux/settings-dark-phone.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      const mode = (files: string[] | null, present = true) =>
+        visualLight({ event, files }, () => present);
+      expect(mode([dark])).toBe("");
+      expect(mode([light])).toBe("");
+      expect(mode([light, dark], false)).toBe("");
+      expect(mode(null)).toBe("");
+      expect(mode([dark, light])).toBe("twinless");
+      expect(mode([dark], false)).toBe("twinless");
+      expect(mode(["packages/ui/src/example.ts"])).toBe("twinless");
+    }
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(visualLight({ event, files: [light, dark] })).toBe("");
+    expect(ci).toContain("visual-light: ${{ steps.plan.outputs.visual-light }}");
+    expect(ci).toContain("CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}");
+    expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
+  });
+
   it("ends in one check that needs every other job", () => {
     const check = workflow.jobs.check!;
     expect(check.name).toBe("check");
@@ -251,35 +661,54 @@ describe("ci.yml", () => {
     expect(check.steps.at(-1)!.run).toBe("node .github/scripts/ci-plan.ts verdict");
   });
 
-  it("runs the engine's suite on its own and the gateway's in a workflow of its own", () => {
+  it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
-    expect(runs("e2e-engine")).toContain("pnpm e2e:engine --shard=${{ matrix.shard }}/6");
-    expect(runs("test")).toContain("pnpm test ${ENV_UNIT_TESTS//,/ }");
-    expect(runs("test")).toContain("pnpm test --shard=$(( ${{ matrix.shard }} - 1 ))/7");
+    expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
+    expect(workflow.jobs.test).toMatchObject({
+      strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
+          env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
+        }),
+      ]),
+    });
+    expect(runs("test").join("\n")).not.toContain("openclaw@");
+    expect(runs("test").join("\n")).not.toContain("install-browser.sh");
     expect(Object.keys(workflow.on).sort()).toEqual([
       "merge_group",
       "pull_request",
       "push",
+      "schedule",
       "workflow_dispatch",
     ]);
-    expect(workflow.on.push).toEqual({ branches: ["main", "clawtrate-engine-v2"] });
+    expect(workflow.on.push).toEqual({ branches: ["main"] });
+    expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
   });
 
-  it("runs every OpenClaw- or Chromium-dependent unit test on shard 1", () => {
-    const testJob = workflow.jobs.test as Job & { env?: Record<string, string> };
-    const envTests = new Set(
-      (testJob.env?.ENV_UNIT_TESTS ?? "")
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter(Boolean),
-    );
+  it("#2761: each browser job selects its files before Playwright loads the tests", () => {
+    for (const [job, command] of [
+      ["e2e-engine", "pnpm e2e:engine"],
+      ["visual-linux", "pnpm visual --reporter=list,github"],
+    ] as const) {
+      expect(workflow.jobs[job]!.steps).toContainEqual(
+        expect.objectContaining({
+          run: command,
+          env: expect.objectContaining({
+            CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/${{ strategy.job-total }}",
+          }),
+        }),
+      );
+    }
+  });
+
+  it("no unit test needs OpenClaw or launches Playwright Chromium", () => {
     const unitFiles = tracked(
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
       "test/**/*.test.ts",
-      "plugins/*/test/**/*.test.ts",
     );
     const needsEnv = unitFiles.filter((file) => {
       if (file === "test/no-machine-openclaw.test.ts" || file === "test/ci-plan.test.ts")
@@ -287,11 +716,10 @@ describe("ci.yml", () => {
       const source = readFileSync(join(ROOT, file), "utf8");
       return (
         /\b(OPENCLAW_PACKAGE_DIR|CLAWTRATE_PINNED_OPENCLAW)\b/.test(source) ||
-        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source)) ||
-        /toHaveScreenshot\(/.test(source)
+        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source))
       );
     });
-    expect(needsEnv.filter((file) => !envTests.has(file))).toEqual([]);
+    expect(needsEnv).toEqual([]);
   });
 });
 
@@ -313,9 +741,12 @@ describe("the check's verdict", () => {
 
   it("passes when each job succeeded or was skipped as planned", () => {
     expect(verdict(needs({})).passed).toBe(true);
-    const skipped = verdict(needs({ macos: "false" }, { macos: "skipped" }));
+    const skipped = verdict(
+      needs({ macos: "false" }, { macos: "skipped", "macos-package": "skipped" }),
+    );
     expect(skipped.passed).toBe(true);
     expect(skipped.lines).toContain("ok   macos: skipped, not needed");
+    expect(skipped.lines).toContain("ok   macos-package: skipped, not needed");
   });
 
   it("fails on a failed or cancelled job, or one skipped that the plan needed", () => {
@@ -324,6 +755,15 @@ describe("the check's verdict", () => {
     const skipped = verdict(needs({}, { "visual-linux": "skipped" }));
     expect(skipped.passed).toBe(false);
     expect(skipped.lines).toContain("FAIL visual-linux: skipped, though the plan needed it");
+  });
+
+  it("#2761: a missing or malformed plan output cannot excuse a skipped job", () => {
+    const missing = needs({}, { "older-clients": "skipped" });
+    delete missing.changes.outputs.older;
+    expect(verdict(missing).passed).toBe(false);
+    expect(verdict(needs({ visual: "" }, { "visual-linux": "skipped" })).passed).toBe(false);
+    expect(verdict(needs({ windows: "unknown" }, { windows: "skipped" })).passed).toBe(false);
+    expect(verdict(needs({ older: "false" }, { "older-clients": "skipped" })).passed).toBe(true);
   });
 
   it("fails when the plan did not finish, or a job is unknown or missing", () => {

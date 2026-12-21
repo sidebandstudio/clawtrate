@@ -5,7 +5,16 @@
 // desktop app on another machine's engine (`?other=`); every name and address is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
 const HOLD = "You can send when this chat finishes syncing.";
@@ -244,7 +253,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         })),
       );
       await expect(strip).toContainText("Can't reach studio");
-      await expect(strip).toContainText("Check that the machine is online.");
+      await expect(strip).toContainText("Check that the computer is online.");
       await expect(strip.getByRole("button")).toHaveText(["Try again"]);
       await expect(page.getByTestId("saved-wait")).toHaveCount(0);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();
@@ -318,6 +327,19 @@ test.describe("The reader's place through the restore", () => {
     await expect(page.getByText("All four are ready for review.")).not.toBeInViewport();
   });
 
+  test("#3090: a chat of hundreds of messages read far back opens at that message, which stays as the older ones are drawn", async ({
+    page,
+  }) => {
+    await reopen(page, true, 0, 0, "&long=1000", { index: 500, offset: -20 });
+    const item = await keptId(page, 500);
+    const kept = await where(page, item);
+    expect(kept.inView).toBe(true);
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+    await settle(page);
+    const drawn = await where(page, item);
+    expect(Math.abs(drawn.top - kept.top)).toBeLessThanOrEqual(4);
+  });
+
   test("F-104: a chat read at its end opens there, and follows what comes live", async ({
     page,
   }) => {
@@ -373,11 +395,15 @@ test.describe("The draft through the restore", () => {
   test("F-003: New stays in its place, dimmed, until the machine is live", async ({ page }) => {
     await reopen(page);
     const plus = page.getByTestId("plus");
-    const search = page.getByTestId("plus").locator("..").getByRole("button", { name: "Search" });
+    // Its neighbour in the bots' heading.
+    const search = page
+      .getByTestId("plus")
+      .locator("..")
+      .getByRole("button", { name: /^Sort bots/ });
     await expect(plus).toBeDisabled();
     const [plusAt, searchAt] = [await plus.boundingBox(), await search.boundingBox()];
     await plus.click({ force: true });
-    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByTestId("new-bot")).toHaveCount(0);
     for (const step of ["connected", "listed", "current"] as const) await answer(page, step);
     await expect(plus).toBeEnabled();
     expect(await plus.boundingBox()).toEqual(plusAt);

@@ -2,7 +2,7 @@
 // F-092 F-102 F-299 F-301 F-419 F-433), by the desktop's rules and in its words
 // (packages/ui/src/live.ts, LiveTurn.tsx): the stop's note, with what the gateway reported stopped
 // with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
-// "Incomplete" under a reply a failure cut off; and the run line after everything the
+// "Couldn't finish" under a reply a failure cut off; and the run line after everything the
 // run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
@@ -66,6 +66,8 @@ export type TurnErrorRow = {
   notes: string;
   /** Try again: offered, on its way, or not offered (no message to send, or no write here). */
   tryAgain: "offered" | "busy" | null;
+  /** Try again is the main button: the card asks for no change before it (#3774). */
+  tryAgainLeads: boolean;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
   /** The gateway's own words, behind "Details" in place of Raw. */
@@ -85,7 +87,7 @@ export type RunLineRow = {
   runId: string;
   /** "Worked for 1m 12s · 14 actions", with "· 2 shown" when some aren't kept here. */
   head: string;
-  /** "1 failed", in the danger colour. */
+  /** "1 failed", in the line's own colour: a failure the run recovered from is no alarm. */
   failed: string | null;
   /** "1 unavailable · 1 stopped", in the muted colour. */
   problems: string;
@@ -98,16 +100,21 @@ export type RunLineRow = {
 };
 
 export type EndingRow =
-  StopNoteRow | TurnErrorRow | RunLineRow | { kind: "no-reply"; id: string; text: string };
+  | StopNoteRow
+  | TurnErrorRow
+  | RunLineRow
+  | { kind: "no-reply"; id: string; text: string };
 
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
 export const ENDING_WORDS = {
   notUndone: "Completed actions are not undone.",
+  /** On the engine, a run the engine stopped as it restarted. */
+  restarted: (bot: string) => `${bot} stopped when Clawtrate restarted.`,
   mayStillRun: "The gateway may still run messages it already accepted.",
   /** On the engine. */
   mayStillRunHere: "Messages it already took may still run.",
   omitted: "Some actions are no longer shown. Other bots' work may continue.",
-  incomplete: "Incomplete",
+  incomplete: "Couldn't finish",
   repeated: "This happened on the previous attempt too. Sending again is unlikely to help.",
   otherGatewayFilesGone:
     "This message went to a different gateway. Its files are no longer available to retry.",
@@ -162,7 +169,7 @@ function stopNote(
     runId: run.id,
     mark,
     lead,
-    text: [`${lead} ${rest}`, ...lines].join("\n"),
+    text: [rest === "" ? lead : `${lead} ${rest}`, ...lines].join("\n"),
     lines: lines.join("\n"),
   });
   const W = ENDING_WORDS;
@@ -175,12 +182,13 @@ function stopNote(
   if (ending.kind === "finished-before-stop")
     return note("done", "Finished before Stop took effect.", "The turn completed normally.");
   if (ending.kind !== "stopped") return null;
+  if (run.restarted) return note("stopped", W.restarted(bot), "");
   const after = ending.after ? `Stopped after ${ending.after}` : "Stopped";
   const said =
     ending.timeouts !== null
       ? [
-          `Stopped after ${ending.timeouts} tool calls in a row timed out.`,
-          `The machine ${bot} works on may not be responding. ${W.notUndone}`,
+          `Stopped: ${ending.timeouts} steps in a row got no answer.`,
+          `The computer ${bot} works on may not be responding. ${W.notUndone}`,
         ]
       : ending.followUp
         ? [
@@ -277,6 +285,7 @@ function turnError(
     reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
+    tryAgainLeads: said.retryLeads,
     requestId,
     details,
     raw: requestId !== null || raw !== undefined || details !== null,

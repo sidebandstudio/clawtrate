@@ -1,0 +1,30 @@
+- region "Studio":
+  - status: Current theme
+  - strong: Midnight Gold
+  - 'img "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"'
+  - button "Stop animation"
+  - heading "Studio" [level=4]
+  - button "Undo new theme": Undo
+  - group "Theme action":
+    - button "Refine" [pressed]
+    - button "New"
+  - log "Theme conversation":
+    - paragraph: midnight blue with soft gold accents
+    - paragraph:
+      - text: Created and saved Midnight Gold.
+      - button "View in chat"
+    - group: Sonnet · High effort
+  - textbox "Describe a theme":
+    - /placeholder: Refine Midnight Gold…
+  - button "Attach image": Add reference
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Quality High
+  - button "Faster, set quality to Low": Faster
+  - slider "Quality": "2"
+  - button "More detail, set quality to Max": More detail
+  - button "Surprise me"
+  - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme" [checked]
+  - text: Wallpaper, chat and sidebars
+  - button "Adjust"

@@ -9,6 +9,7 @@
 // here: they open in the picture viewer, from the conversation.
 
 import { MAX_HANDED_FILES, type FileReaderContext } from "./files.ts";
+import type { ChatDocument } from "./types.ts";
 import { cleanFileName } from "./file-names.ts";
 
 /** One file the gateway lists for the task: its id for `readChatFile`, and its place. */
@@ -19,6 +20,8 @@ export type HandedFileEntry = {
   sizeBytes: number | null;
   /** The place of its message in the task's history: larger is newer. */
   seq: number;
+  /** The document it is one format of, when the engine recorded it so (`ChatFile.document`). */
+  document?: ChatDocument;
 };
 
 /** The task's handed-over files, newest first, at most `MAX_HANDED_FILES`; `total` counts all. */

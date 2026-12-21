@@ -6,6 +6,7 @@ import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/inde
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
+import { loadRecording } from "../recordings.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -39,6 +40,7 @@ describe("the Codex adapter", () => {
     expect(play.events.of("message").at(-1)).toMatchObject({
       text: "fixture simple ok",
       streaming: false,
+      phase: "final_answer",
     });
     await play.events.until(closed);
     play.player.finish();
@@ -220,6 +222,20 @@ describe("the Codex adapter", () => {
     play.player.finish();
   });
 
+  it("F-721: a file change's approval names the files its item is changing", async () => {
+    const play = playCodex("file_change_declined");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Write hello to notes.txt."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    expect(request.action).toEqual({
+      kind: "file_change",
+      paths: [expect.stringMatching(/\/notes\.txt$/)],
+    });
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
   it("reports each file a patch made, changed, removed or moved, one outside the folder too", async () => {
     // Hand-made: no recording has a patch that does all of these.
     const play = playCodex("file_changes");
@@ -296,6 +312,52 @@ describe("the Codex adapter", () => {
     ]);
   });
 
+  it("#3609: Codex quotas keep distinct windows both at open and during a turn", async () => {
+    const original = loadRecording("limits_at_open/codex_transcript.ndjson");
+    const limitId = "other-quota";
+    const update = (usedPercent: number) => ({
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId,
+            limitName: "Private label",
+            primary: { usedPercent, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            planType: null,
+          },
+        },
+      },
+    });
+    let updates = 0;
+    const entries = original.entries.flatMap((each) => {
+      if (each.type !== "emit_inbound" || each.label !== "account/rateLimits/updated")
+        return [each];
+      return ++updates <= 2 ? [each, update(5 * updates)] : [each];
+    });
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    const reports = play.events.of("limits").map((event) => event.limits);
+    expect(reports).toHaveLength(3);
+    const opening = reports[0]!.windows;
+    expect(opening).toHaveLength(3);
+    expect(opening).toContainEqual(expect.objectContaining({ id: "primary", usedPercent: 20 }));
+    expect(opening).toContainEqual(expect.objectContaining({ id: "secondary", usedPercent: 40 }));
+    const other = opening.find((window) => window.usedPercent === 5)!;
+    expect(other.id).toMatch(/^[a-z0-9_]{1,64}$/);
+    expect(other.id).not.toBe("primary");
+    expect(other.id).not.toBe("secondary");
+    expect(reports[1]?.windows).toMatchObject([{ id: "primary", usedPercent: 30 }]);
+    expect(reports[2]?.windows).toMatchObject([{ id: other.id, usedPercent: 10 }]);
+    expect(JSON.stringify(reports)).not.toContain(limitId);
+    expect(JSON.stringify(reports)).not.toContain("Private label");
+  });
+
   it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {
     // Hand-made: the first update arrives before the conversation is started.
     const play = playCodex("limits_at_open");
@@ -350,6 +412,10 @@ describe("the Codex adapter", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
+    // #3548: each tool server of this conversation, once, as a rule names it.
+    expect(play.events.of("tools")).toEqual([
+      { type: "tools", tools: ["mcp__clawtrate", "mcp__docs"] },
+    ]);
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
@@ -436,6 +502,7 @@ describe("the Codex adapter", () => {
       canResumeAfterRestart: true,
       permissionModes: ["read-only", "ask", "full-access"],
       hasSpeedOption: true,
+      engineReceipts: true,
     });
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),

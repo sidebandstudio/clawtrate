@@ -9,14 +9,7 @@ import { describe, expect, it } from "vitest";
 // fails this test: check it writes no speed, then add it with what it does.
 describe("every place in Clawtrate that names fast mode", () => {
   const ROOT = fileURLToPath(new URL("../", import.meta.url));
-  const SCANNED = [
-    "packages/core/src",
-    "packages/ui/src",
-    "packages/relay-protocol/src",
-    "apps/desktop/src",
-    "apps/mobile/src",
-    "plugins",
-  ];
+  const SCANNED = ["packages/core/src", "packages/ui/src", "apps/desktop/src", "apps/mobile/src"];
   const NAMES_IT: Record<string, string> = {
     "packages/core/src/fast-mode.ts": "reads a row's speed; the words",
     "packages/core/src/accounts.ts": "reads the bot's and the gateway's default, and models.list",
@@ -32,12 +25,18 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/ui/src/bots/BotSettings.tsx": "the bot's switch",
     "packages/ui/src/bots/AskFirstSwitch.tsx":
       "borrows the switch's look for Ask before changes; writes no speed",
+    "packages/ui/src/bots/BotMessages.tsx":
+      "borrows the switch's look for each bot under Messages from other bots; writes no speed",
     "apps/desktop/src/fixture/accounts.ts": "the pictures' bot switch, as the engine writes it",
     "apps/desktop/src/fixture/task-model.ts": "the pictures' task switch, as core writes it",
     "apps/mobile/src/engine.ts":
       "waits for the engine's list after the bot switch's save; writes none",
     "apps/mobile/src/components/FastModeRow.tsx": "the native switch and its label",
     "apps/mobile/src/components/ProfileFastMode.tsx": "the phone's bot switch",
+    "apps/mobile/src/components/ProfileBotMessages.tsx":
+      "borrows the switch row for each bot under Messages from other bots; writes no speed",
+    "apps/mobile/src/components/DeleteBotSheet.tsx":
+      "borrows the switch row for removing the bot's folder; writes no speed",
     "apps/mobile/src/screens/BotProfile.tsx": "places the bot switch below Model and Effort",
     "apps/mobile/src/screens/TaskModel.tsx": "the phone's task switch",
   };

@@ -6,7 +6,6 @@ export type HostModeFlags = {
   "dev-gateway"?: boolean;
   "no-access-token"?: boolean;
   "read-only"?: boolean;
-  "setup-look"?: boolean;
   private?: boolean;
   "data-dir"?: string;
 };
@@ -20,7 +19,7 @@ export function hostMode(
   env: Record<string, string | undefined>,
 ): "engine" | "gateway" {
   const gatewayOnly = (
-    ["dev-gateway", "no-access-token", "read-only", "setup-look", "private", "data-dir"] as const
+    ["dev-gateway", "no-access-token", "read-only", "private", "data-dir"] as const
   )
     .filter((flag) => flags[flag] !== undefined && flags[flag] !== false)
     .map((flag) => `--${flag}`);

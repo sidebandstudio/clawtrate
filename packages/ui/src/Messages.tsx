@@ -17,20 +17,27 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
+import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
+import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { ShelfRow } from "./Composer.tsx";
+import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -50,6 +57,7 @@ import {
   reactionName,
   reactionRefused,
   reactionSaid,
+  questionQuoteWords,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -77,24 +85,56 @@ type MessageEnv = {
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
+// The toolbar and the speaker's name do not depend on the stream of text in this chat.
+// Only quotes and the open thread need the whole transcript.
+type MessageControls = Omit<MessageEnv, "transcript" | "connected"> & {
+  reactions: Transcript["reactions"];
+};
+const ControlsContext = createContext<MessageControls | null>(null);
+const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
 
 export function MessageProvider({ env, children }: { env: MessageEnv; children: ReactNode }) {
-  return <MessageContext.Provider value={env}>{children}</MessageContext.Provider>;
+  const {
+    taskKey,
+    botName,
+    canWrite,
+    openThread,
+    announce,
+    transcript: { reactions },
+  } = env;
+  const controls = useMemo(
+    () => ({ taskKey, botName, canWrite, openThread, announce, reactions }),
+    [taskKey, botName, canWrite, openThread, announce, reactions],
+  );
+  // Most chats have no threads. Leave their links asleep as each token arrives.
+  const threads = threadsOf(env.transcript);
+  return (
+    <MessageContext.Provider value={env}>
+      <ControlsContext.Provider value={controls}>
+        <RepliesContext.Provider value={threads.size ? threads : null}>
+          {children}
+        </RepliesContext.Provider>
+      </ControlsContext.Provider>
+    </MessageContext.Provider>
+  );
 }
 
 const useMessages = () => useContext(MessageContext);
 
+/** The transcript a message is drawn in; null outside one. */
+export const useMessageTranscript = () => useContext(MessageContext)?.transcript ?? null;
+
 /** The task a message is drawn in, and what may be done there; null outside a transcript. */
-export const useMessageEnv = useMessages;
+export const useMessageEnv = () => useContext(ControlsContext);
 
 /** The conversation's one polite live region, where a message is drawn in one; else null. */
-export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
+export const useConversationAnnounce = () => useMessageEnv()?.announce ?? null;
 
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.
  */
-export function MessageUnit({
+export const MessageUnit = memo(function MessageUnit({
   message,
   children,
 }: {
@@ -106,6 +146,9 @@ export function MessageUnit({
   const [arrived] = useState(
     () => message?.role === "assistant" && arrivesWhole(message.messageId),
   );
+  // The transcript is one Tab stop (TaskTranscript): what a message offers takes Tab only while
+  // focus is on that message.
+  const [inside, setInside] = useState(false);
   if (!message) return <>{children}</>;
   return (
     <div
@@ -114,14 +157,18 @@ export function MessageUnit({
       data-testid="message"
       data-arrived={arrived || undefined}
       ref={ref}
+      onFocus={() => setInside(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setInside(false);
+      }}
     >
       {children}
-      <Reactions message={message} />
-      <RepliesLink message={message} />
-      <MessageActions message={message} unitRef={ref} />
+      <Reactions message={message} inside={inside} />
+      <RepliesLink message={message} inside={inside} />
+      <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
   );
-}
+});
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
 const CONTROLS = "a[href], button, input, select, summary, textarea";
@@ -185,6 +232,25 @@ const meets = (area: Area, other: Area, by = 0) =>
   area.right + by > other.left &&
   area.left - by < other.right;
 
+// Include a view on either side for controls outside their message's box.
+// Reading a rectangle for every button in the chat forces even offscreen
+// messages to lay out as the pointer passes over each reply.
+function* nearMessages(scroller: HTMLElement, shown: Area, selector: string) {
+  const column = scroller.querySelector(".transcript-inner");
+  if (!column) {
+    yield* scroller.querySelectorAll(selector);
+    return;
+  }
+  const extra = Math.max(TOUCH_REACH, shown.bottom - shown.top);
+  const rows = column.children;
+  for (let i = rowAtEdge(rows, shown.top - extra); i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.getBoundingClientRect().top > shown.bottom + extra) break;
+    if (row.matches(selector)) yield row;
+    yield* row.querySelectorAll(selector);
+  }
+}
+
 /**
  * What takes a touch where a transcript shows while a bar shows, the bar's own buttons apart: the
  * touch area of each control there that takes the pointer, and what is drawn over the transcript:
@@ -193,7 +259,9 @@ const meets = (area: Area, other: Area, by = 0) =>
 function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area[] {
   const conversation = scroller.closest(".conversation") ?? scroller;
   const taken: Area[] = [];
-  for (const each of conversation.querySelectorAll(CONTROLS)) {
+  const selector = `${CONTROLS}, iframe`;
+  const outside = conversation.querySelectorAll(`:is(${selector}):not(.transcript *)`);
+  for (const each of [...outside, ...nearMessages(scroller, shown, selector)]) {
     if (toolbar.contains(each) || each.closest("details:not([open]) > :not(summary)")) continue;
     const box = each.getBoundingClientRect();
     // Only a control whose touch area can reach where the transcript shows has its style read.
@@ -210,6 +278,20 @@ function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area
 }
 
 type Placement = { top: number; left: number };
+
+// A paragraph or heading can leave space beside its last line. Lists, tables and code own
+// their whole box, including the space between their words.
+function replyAreas(bubble: HTMLElement): DOMRect[] {
+  const range = document.createRange();
+  const areas: DOMRect[] = [];
+  for (const block of (bubble.querySelector(".md") ?? bubble).children) {
+    if (/^(P|H[1-6])$/.test(block.tagName)) {
+      range.selectNodeContents(block);
+      for (const line of range.getClientRects()) areas.push(line);
+    } else areas.push(block.getBoundingClientRect());
+  }
+  return areas;
+}
 
 /** Find the closest free origin along the preferred column or the edges of the blocked areas. */
 function nearestFree(
@@ -260,18 +342,21 @@ function nearestFree(
 export function MessageActions({
   message,
   unitRef,
+  inside,
 }: {
   message: MessageRef;
   unitRef: RefObject<HTMLDivElement | null>;
+  inside: boolean;
 }) {
   const turnRef = unitRef;
   const role = message.role;
-  const env = useMessages();
+  const env = useMessageEnv();
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
+  const [hovered, setHovered] = useState(false);
   /** A finger opened the bar, which keeps its buttons where a touch reaches them. */
   const touched = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
@@ -286,62 +371,90 @@ export function MessageActions({
     const turn = turnRef.current;
     const toolbar = bar.current;
     if (!turn || !toolbar) return;
+    const turnBox = turn.getBoundingClientRect();
+    // A message with a byline, as a brief's name and time over its title: at the right end of
+    // that row, which keeps room for them (brief.css), wherever the row is scrolled.
+    const byline = turn.querySelector<HTMLElement>("[data-byline]");
+    if (byline) {
+      const row = byline.getBoundingClientRect();
+      setPlace({
+        top: row.top + (row.height - toolbar.offsetHeight) / 2 - turnBox.top,
+        left: row.right - turnBox.left - toolbar.offsetWidth,
+      });
+      return;
+    }
     const bubbles = turn.querySelectorAll<HTMLElement>(".msg > .bubble");
     const bubble = bubbles[bubbles.length - 1];
     if (!bubble) return;
-    const turnBox = turn.getBoundingClientRect();
     const box = bubble.getBoundingClientRect();
+    const words = role === "user" ? [] : replyAreas(bubble);
+    // A bot's bubble fills the column, even when its words leave room beside them.
+    const end = words.reduce((right, area) => Math.max(right, area.right), box.left);
+    const edge = end > box.left ? Math.min(end, box.right) : box.right;
     const width = toolbar.offsetWidth;
     const height = toolbar.offsetHeight;
-    // A finger's bar goes where its touch areas show, past the fade under the header and the
-    // strip and within what a pinch zoom leaves on the screen, and where they cover no other
-    // touch area: beside the bubble where there is room, moved up or down only as far as it must;
-    // else at the outer corner, above the bubble, below it, below what is under it, or over the
-    // top of what shows of it. Keep a 2 px margin at the edges of what shows and at what else
-    // takes a touch, separate from the reach of the buttons' touch areas: the browser gives a
-    // touch within a pixel of an edge to what lies past it.
-    const scroller = touched.current ? turn.closest<HTMLElement>(".transcript") : null;
+    // A mouse on a touch screen still gets the larger hit areas. Leave another 2 px because
+    // the browser can give a touch within a pixel of an edge to what lies past it.
+    const scroller =
+      touched.current || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
     const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
     const last = shown ? shown.bottom - reach - 2 - height - turnBox.top : Infinity;
-    const left =
-      role === "user" ? box.left - turnBox.left - width - 6 : box.right - turnBox.left + 6;
-    // Within the column: where there is no room beside it, it sits above the bubble's outer corner.
+    const left = role === "user" ? box.left - turnBox.left - width - 6 : edge - turnBox.left + 6;
     const max = turnBox.width - width;
     const leftmost = shown ? Math.max(0, shown.left + reach + 2 - turnBox.left) : 0;
-    const rightmost = shown ? Math.min(max, shown.right - reach - 2 - width - turnBox.left) : max;
+    const screenRight = shown ? shown.right - reach - 2 - width - turnBox.left : max;
+    const rightmost = Math.min(max, screenRight);
     const room = left >= leftmost && left <= rightmost;
     const top = box.top - turnBox.top;
     const corner = Math.max(
       leftmost,
-      Math.min(
-        rightmost,
-        role === "user" ? box.left - turnBox.left : box.right - turnBox.left - width,
-      ),
+      Math.min(rightmost, role === "user" ? box.left - turnBox.left : edge - turnBox.left - width),
     );
-    const blocked =
+    // A reply can carry controls outside its bubble, including a page's Expand and Restart.
+    const block = (area: Area, margin: number) => ({
+      top: area.top - turnBox.top - height - margin,
+      right: area.right - turnBox.left + margin,
+      bottom: area.bottom - turnBox.top + margin,
+      left: area.left - turnBox.left - width - margin,
+    });
+    const controls =
       scroller && shown
-        ? takenIn(scroller, shown, toolbar).map((area) => ({
-            top: area.top - turnBox.top - height - reach - 2,
-            right: area.right - turnBox.left + reach + 2,
-            bottom: area.bottom - turnBox.top + reach + 2,
-            left: area.left - turnBox.left - width - reach - 2,
-          }))
+        ? takenIn(scroller, shown, toolbar).map((area) => block(area, reach + 2))
         : [];
+    const blocked = [...controls];
+    // The messages after this one, which room left under it moves down.
+    const after: Area[] = [];
+    if (role !== "user" && scroller && shown) {
+      for (const each of nearMessages(scroller, shown, ".msg > .bubble, .bot-files")) {
+        const bounds = each.getBoundingClientRect();
+        if (!meets(bounds, shown)) continue;
+        if (each === bubble && words.length) {
+          for (const line of words) if (meets(line, shown)) blocked.push(block(line, 0));
+        } else blocked.push(block(bounds, 0));
+        if (
+          !turn.contains(each) &&
+          turn.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING
+        )
+          after.push(blocked.at(-1)!);
+      }
+    }
     const nudged = Math.min(last, Math.max(first, top));
     const above = top - height - 4;
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
     // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (shown)
+    if (touched.current && shown)
       for (const each of turn.querySelectorAll(CONTROLS)) {
         const at = each.getBoundingClientRect();
         if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
           continue;
         under = Math.max(under, touchArea(each).bottom);
       }
-    const lowest = under - turnBox.top + reach + (scroller ? 2 : 0);
+    const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
+    const kept = Number.parseFloat(turn.style.paddingBottom) || 0;
+    const below = { top: Math.max(lowest, turnBox.height - kept), left: corner };
     const places = [
       ...(room
         ? [
@@ -349,28 +462,53 @@ export function MessageActions({
             { top: nudged, left },
           ]
         : []),
+      // A bot's reply spans the column, so above it is the message before: below it, past its
+      // reactions, beside the line of its actions. Flush with the message, so a mouse moving down
+      // to the bar never leaves it.
+      ...(role === "user" ? [] : [below]),
       { top: above, left: corner },
       { top: box.bottom - turnBox.top + 4, left: corner },
       { top: lowest, left: corner },
       { top: nudged, left: corner },
     ];
     const shows = ({ top }: Placement) => top >= first && top <= last;
-    const fits = (place: Placement) =>
-      shows(place) &&
-      blocked.every(
+    const clear = (place: Placement, areas: Area[]) =>
+      areas.every(
         ({ top, right, bottom, left }) =>
           place.top <= top || place.top >= bottom || place.left <= left || place.left >= right,
       );
+    const fits = (place: Placement) => shows(place) && clear(place, blocked);
+    const free = places.find(fits);
+    // A short reply with the next message right under it, as a progress bubble on a phone: room
+    // under it for the bar, while the bar shows, moves the next message out of its way.
+    const pushed = after.filter((area) => !clear(below, [area]));
+    if (
+      !free &&
+      pushed.length &&
+      shows(below) &&
+      clear(
+        below,
+        blocked.filter((area) => !after.includes(area)),
+      )
+    ) {
+      turn.style.paddingBottom = `${kept + Math.max(...pushed.map((area) => below.top - area.top))}px`;
+      setPlace(below);
+      return;
+    }
+    // On a narrow screen the gap beside a wrapped line can include the column's padding.
+    const right = role === "user" ? rightmost : screenRight;
     setPlace(
-      places.find(fits) ??
-        nearestFree(places[0]!, leftmost, rightmost, first, last, blocked) ??
-        places.find(shows) ??
-        places[0]!,
+      free ??
+        nearestFree(places[0]!, leftmost, right, first, last, blocked) ??
+        // Even when words fill the view, a control must still take the pointer.
+        (role === "user"
+          ? (places.find(shows) ?? places[0]!)
+          : (nearestFree(places[0]!, leftmost, right, first, last, controls) ?? below)),
     );
   }, [turnRef, role]);
 
-  // What places the bar again, below, asks for one placement in the next frame, however many of
-  // them ask in this one: each placement walks every control in the conversation.
+  // Placing the bar measures nearby controls. Coalesce requests from the
+  // observers below so they measure those controls just once per frame.
   const frame = useRef<number | null>(null);
   const placeSoon = useCallback(() => {
     if (frame.current !== null) return;
@@ -390,7 +528,9 @@ export function MessageActions({
   // A bar is placed again while it shows when its width changes, as when write access comes or
   // goes, and when its message's size does, as when reactions come under the bubble. It shows
   // while the stylesheet lets it take the pointer.
+  const showing = hovered || inside || held || menu !== null;
   useEffect(() => {
+    if (!showing) return;
     const toolbar = bar.current;
     const turn = turnRef.current;
     if (!toolbar) return;
@@ -399,8 +539,11 @@ export function MessageActions({
     });
     observer.observe(toolbar);
     if (turn) observer.observe(turn);
-    return () => observer.disconnect();
-  }, [turnRef, placeSoon]);
+    return () => {
+      observer.disconnect();
+      turn?.style.removeProperty("padding-bottom");
+    };
+  }, [showing, turnRef, placeSoon]);
 
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
@@ -443,8 +586,10 @@ export function MessageActions({
     const hovering = (event: PointerEvent) =>
       event.pointerType === "mouse" || (event.pointerType === "pen" && event.buttons === 0);
     const onEnter = (event: PointerEvent) => {
+      if (!hovering(event)) return;
       measure();
-      if (hovering(event)) turn.dataset.hover = "true";
+      turn.dataset.hover = "true";
+      setHovered(true);
     };
     // A tap takes the hover away; the mouse moving on over the message brings it back.
     const onHover = (event: PointerEvent) => {
@@ -452,7 +597,9 @@ export function MessageActions({
     };
     // A finger lifting is no mouse leaving: a mouse still over the message keeps the actions.
     const onLeave = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") delete turn.dataset.hover;
+      if (event.pointerType === "touch") return;
+      delete turn.dataset.hover;
+      setHovered(false);
     };
     turn.addEventListener("pointerenter", onEnter);
     turn.addEventListener("pointermove", onHover);
@@ -469,10 +616,13 @@ export function MessageActions({
       if (timer) clearTimeout(timer);
       timer = null;
     };
+    // Holding a reading line across a reflow can round the scroll offset by
+    // a fraction of a pixel without the message moving under the finger.
+    const moved = () => Math.abs(turn.getBoundingClientRect().top - start.top) >= 1;
     const open = () => {
       stop();
       // The transcript can scroll before its scroll event comes: a message that moved opens nothing.
-      if (turn.getBoundingClientRect().top !== start.top) return;
+      if (moved()) return;
       touched.current = true;
       measure();
       setHeld(true);
@@ -498,7 +648,7 @@ export function MessageActions({
     };
     // The message moving under the finger, as when the transcript scrolls, ends the wait.
     const onScroll = () => {
-      if (turn.getBoundingClientRect().top !== start.top) stop();
+      if (moved()) stop();
     };
     // Chromium's own long press, its contextmenu, can come while this one waits: it opens the
     // actions at once, and Chromium's menu, which would cover them, stays shut. A right-click
@@ -512,6 +662,7 @@ export function MessageActions({
     const onDown = (event: PointerEvent) => {
       if (event.pointerType !== "touch") return;
       delete turn.dataset.hover;
+      setHovered(false);
       // A second finger is no touch and hold, nor the start of one.
       if (owner !== null || !event.isPrimary) return;
       if ((event.target as Element).closest(".msg-actions, button, a, summary")) return;
@@ -570,7 +721,8 @@ export function MessageActions({
     setCurrent(next);
     event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus();
   };
-  const tab = (name: string) => (order.indexOf(name) === at ? 0 : -1);
+  const tab = (name: string) => (inside && order.indexOf(name) === at ? 0 : -1);
+  const whose = role === "user" ? "your message" : `${env.botName}'s message`;
 
   const reactEntries: MenuEntry[] = REACTIONS.map(({ emoji, name }) => ({
     kind: "item",
@@ -578,9 +730,7 @@ export function MessageActions({
     onSelect: () => {
       setMenu(null);
       reactRef.current?.focus();
-      const mine = env.transcript.reactions?.[messageId]?.some(
-        (each) => each.emoji === emoji && each.mine,
-      );
+      const mine = env.reactions?.[messageId]?.some((each) => each.emoji === emoji && each.mine);
       void bridge
         .invoke({ type: "setReaction", key: env.taskKey, messageId, emoji, remove: mine === true })
         .then(
@@ -589,13 +739,13 @@ export function MessageActions({
         );
     },
   }));
-  const copy = async (text: string, what: string) => {
-    env.announce((await copyText(text)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
+  const copy = async (text: string, what: string, html?: string | null) => {
+    env.announce((await copyText(text, html)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = () =>
     wholeMessageText(message, reads).then(
-      (text) => copy(text, "text"),
+      (text) => copy(text, "text", htmlOfMarkdown(text)),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
@@ -625,7 +775,7 @@ export function MessageActions({
       ref={bar}
       className="msg-actions"
       role="toolbar"
-      aria-label="Message actions"
+      aria-label={`Actions for ${whose}`}
       data-side={role === "user" ? "user" : "bot"}
       data-open={held || menu !== null ? "true" : undefined}
       data-testid="message-actions"
@@ -638,7 +788,7 @@ export function MessageActions({
           ref={reactRef}
           type="button"
           className="icon-button"
-          aria-label="Add a reaction"
+          aria-label={`Add a reaction to ${whose}`}
           title="Add a reaction"
           aria-haspopup="menu"
           aria-expanded={menu === "react"}
@@ -655,7 +805,7 @@ export function MessageActions({
         <button
           type="button"
           className="icon-button"
-          aria-label="Reply in a thread"
+          aria-label={`Reply in a thread to ${whose}`}
           title="Reply in a thread"
           tabIndex={tab("reply")}
           onClick={(event) => env.openThread(messageId, event.currentTarget)}
@@ -667,7 +817,7 @@ export function MessageActions({
         ref={moreRef}
         type="button"
         className="icon-button"
-        aria-label="More"
+        aria-label={`More for ${whose}`}
         title="More"
         aria-haspopup="menu"
         aria-expanded={menu === "more"}
@@ -696,14 +846,14 @@ export function MessageActions({
 }
 
 /** The reactions on a message, as small emoji badges under it. */
-function Reactions({ message }: { message: MessageRef }) {
-  const env = useMessages();
+function Reactions({ message, inside }: { message: MessageRef; inside: boolean }) {
+  const env = useMessageEnv();
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
   // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
   const card = drawsDraftCard(message);
-  const list = (env.transcript.reactions?.[messageId] ?? []).filter(
+  const list = (env.reactions?.[messageId] ?? []).filter(
     (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
   );
   if (list.length === 0) return null;
@@ -724,6 +874,7 @@ function Reactions({ message }: { message: MessageRef }) {
             aria-pressed={reaction.mine}
             aria-label={reactionName(reaction, true)}
             title={reactionName(reaction, true)}
+            tabIndex={inside ? 0 : -1}
             data-testid="reaction"
             onClick={() =>
               void bridge
@@ -764,28 +915,48 @@ function Reactions({ message }: { message: MessageRef }) {
 const accepted = (message: OutgoingMessage) =>
   message.status === "sent" || message.status === "unconfirmed";
 
-/**
- * The replies to a message, in the order they were written: the rows history marks as replies to
- * it, and yours on their way. A bot's turn of several rows joins only by the bubbles whose own row
- * names the message. Only what the gateway has counts as a reply (`count`).
- */
-export function repliesTo(transcript: Transcript, messageId: string) {
-  const hidden = saidErrorRows(transcript);
+type Replies = {
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
-  const history: Array<{
+  history: Array<{
     key: string;
     role: "user" | "assistant";
     text: string;
     cut?: CutRef | undefined;
-  }> = [];
+  }>;
+  pending: OutgoingMessage[];
+  count: number;
+};
+
+// All the links under messages and the open thread read the same immutable snapshot.
+// Index it once, without keeping a chat alive after it closes.
+const repliesByTranscript = new WeakMap<Transcript, Map<string, Replies>>();
+
+function threadsOf(transcript: Transcript) {
+  const cached = repliesByTranscript.get(transcript);
+  if (cached) return cached;
+  const threads = new Map<string, Replies>();
+  const thread = (id: string) => {
+    let replies = threads.get(id);
+    if (!replies) {
+      replies = { history: [], pending: [], count: 0 };
+      threads.set(id, replies);
+    }
+    return replies;
+  };
+  const hidden = saidErrorRows(transcript);
   for (const item of transcript.items) {
     if (hidden.has(item.id)) continue;
-    if (item.role === "user" && item.replyTo?.id === messageId)
-      history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
+    if (item.role === "user" && item.replyTo)
+      thread(item.replyTo.id).history.push({
+        key: item.id,
+        role: "user",
+        text: itemText(item),
+        cut: userCut(item),
+      });
     if (item.role !== "assistant") continue;
     item.blocks.forEach((block, index) => {
-      if (block.kind === "text" && block.replyToId === messageId)
-        history.push({
+      if (block.kind === "text" && block.replyToId != null)
+        thread(block.replyToId).history.push({
           key: `${item.id}:${index}`,
           role: "assistant",
           text: block.text,
@@ -793,13 +964,18 @@ export function repliesTo(transcript: Transcript, messageId: string) {
         });
     });
   }
-  const pending = transcript.outbox.filter(
-    (message) =>
-      message.replyToId === messageId &&
-      message.status !== "cancelled" &&
-      message.status !== "handled",
-  );
-  return { history, pending, count: history.length + pending.filter(accepted).length };
+  for (const message of transcript.outbox)
+    if (message.replyToId != null && message.status !== "cancelled" && message.status !== "handled")
+      thread(message.replyToId).pending.push(message);
+  for (const replies of threads.values())
+    replies.count = replies.history.length + replies.pending.filter(accepted).length;
+  repliesByTranscript.set(transcript, threads);
+  return threads;
+}
+
+/** In writing order, only the bubbles that name this message. Only accepted sends count. */
+export function repliesTo(transcript: Transcript, messageId: string): Replies {
+  return threadsOf(transcript).get(messageId) ?? { history: [], pending: [], count: 0 };
 }
 
 /** "1 reply", "3 replies". */
@@ -839,12 +1015,36 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
   );
 }
 
+/**
+ * Above the person's answer to a bot's question: the question, as one muted line in a reply's
+ * place, cut with an ellipsis. Pressed, it shows the whole question; pressed again, one line.
+ */
+export function QuestionQuote({ item }: { item: TranscriptItem }) {
+  const [open, setOpen] = useState(false);
+  if (!item.answers) return null;
+  const { question } = item.answers;
+  return (
+    <button
+      type="button"
+      className="reply-quote"
+      data-side="user"
+      data-testid="question-quote"
+      data-open={open || undefined}
+      aria-expanded={open}
+      aria-label={questionQuoteWords(question)}
+      onClick={() => setOpen((was) => !was)}
+    >
+      <ReplyIcon />
+      <span>{question}</span>
+    </button>
+  );
+}
+
 /** Under a message that has replies: how many, opening its thread. */
-function RepliesLink({ message }: { message: MessageRef }) {
-  const env = useMessages();
-  if (!env) return null;
-  const { count } = repliesTo(env.transcript, message.messageId);
-  if (count === 0) return null;
+function RepliesLink({ message, inside }: { message: MessageRef; inside: boolean }) {
+  const env = useMessageEnv();
+  const count = useContext(RepliesContext)?.get(message.messageId)?.count;
+  if (!env || !count) return null;
   const messageId = message.messageId;
   return (
     <button
@@ -852,6 +1052,7 @@ function RepliesLink({ message }: { message: MessageRef }) {
       className="replies-link"
       data-side={message.role === "user" ? "user" : "bot"}
       data-testid="replies-link"
+      tabIndex={inside ? 0 : -1}
       onClick={(event) => env.openThread(messageId, event.currentTarget)}
     >
       {repliesWord(count)}
@@ -885,6 +1086,13 @@ export function reconcileReplyReceipts(
   return delivered;
 }
 
+// A refused send can put words back after the thread has closed and reopened.
+const threadListeners = new Set<() => void>();
+function onThreadDraft(listener: () => void) {
+  threadListeners.add(listener);
+  return () => threadListeners.delete(listener);
+}
+
 /**
  * A message and its replies, with a field to reply from. The gateway keeps no thread, so it is
  * assembled here from its own reply references and nothing else: the message, then each row
@@ -892,20 +1100,25 @@ export function reconcileReplyReceipts(
  * its way shows as the main composer shows it: held, queued, not sent, failed or sent, with the
  * same recovery.
  */
-export function ThreadView({ messageId, onClose }: { messageId: string; onClose: () => void }) {
+export function ThreadView({
+  draftKey,
+  messageId,
+  onClose,
+}: {
+  draftKey: string;
+  messageId: string;
+  onClose: () => void;
+}) {
   const env = useMessages();
   const bridge = useBridge();
-  // Each thread keeps its own words and error, so a send refused after another thread was opened
-  // comes back to the thread it was typed in, not the one on screen.
-  const [drafts, setDrafts] = useState<Record<string, { text: string; error: string | null }>>({});
-  const { text, error } = drafts[messageId] ?? { text: "", error: null };
-  const setText = (next: string | ((current: string) => string), id = messageId) =>
-    setDrafts((all) => {
-      const now = all[id] ?? { text: "", error: null };
-      return { ...all, [id]: { ...now, text: typeof next === "string" ? next : next(now.text) } };
-    });
-  const setError = (next: string | null, id = messageId) =>
-    setDrafts((all) => ({ ...all, [id]: { text: all[id]?.text ?? "", error: next } }));
+  const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
+  const setText = (next: string | ((current: string) => string)) => {
+    writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
+    threadListeners.forEach((listener) => listener());
+  };
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const error = errors[draftKey];
+  const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
   const field = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const writable = env?.canWrite;
@@ -930,6 +1143,56 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
     if (rootCut && reads && reads.get(rootCut.itemId) === undefined)
       void reads.read(rootCut.itemId).catch(() => {});
   }, [rootCut?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // At its end the thread follows what is added; scrolled up, the reader keeps their place.
+  const scroller = useRef<HTMLDivElement>(null);
+  const following = useRef(false);
+  const followTop = useRef<number | null>(null);
+  const toEnd = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    followTop.current = element.scrollTop;
+  }, []);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    following.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
+    followTop.current = following.current ? element.scrollTop : null;
+  }, [messageId]);
+  // The browser reports a scroll a frame late, so an update can arrive before it. A view moved up
+  // from where the end was put was scrolled away by the reader, and onScroll will stop following
+  // it: so does this, instead of pulling it back (#3489).
+  const follow = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    if (
+      followTop.current !== null &&
+      followTop.current - element.scrollTop >= 1 &&
+      element.scrollHeight - element.scrollTop - element.clientHeight >= 1
+    ) {
+      following.current = false;
+      followTop.current = null;
+      return;
+    }
+    toEnd();
+  }, [toEnd]);
+  useHoldPlace(scroller, following, followTop, follow);
+  const lastTop = useRef(0);
+  const onScroll = () => {
+    const element = scroller.current!;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    // Less than a pixel from where the end was put is rounding or a bounce: any more is the
+    // reader's, and stops following however near the end it leaves them. Only a scroll down
+    // that reaches the end follows it again, not the end coming to the reader (#3489).
+    const kept =
+      following.current && followTop.current !== null && followTop.current - element.scrollTop < 1;
+    const down = element.scrollTop > lastTop.current;
+    lastTop.current = element.scrollTop;
+    if (kept && distance > 1) return toEnd();
+    following.current = kept || (distance < 1 && down);
+    followTop.current = following.current ? element.scrollTop : null;
+  };
   if (!env) return null;
   const transcript = env.transcript;
   const root = messageOf(transcript, messageId);
@@ -943,6 +1206,9 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
     if (!body) return;
     setText("");
     setError(null);
+    // The reply sent goes to the end, wherever the reader was, and the end is followed from there.
+    following.current = true;
+    toEnd();
     try {
       const answer = await bridge.invoke({
         type: "sendMessage",
@@ -966,7 +1232,14 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
     return (
-      <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
+      <div
+        className="thread-msg"
+        data-role={item.role}
+        key={key}
+        // Not a transcript id, and with no trailing `:n`, which `itemIdentity` reads as a page place.
+        data-item={`${key}@thread`}
+        data-testid="thread-message"
+      >
         <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
         {role === "user" ? (
           <PersonText
@@ -1015,44 +1288,53 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
           <CloseIcon />
         </button>
       </div>
-      <div className="thread-body" tabIndex={0} role="region" aria-label="Messages in the thread">
-        {root ? (
-          line(root, "root")
-        ) : reference ? (
-          line(
-            { role: "reference", text: reference.text!, author: reference.sender ?? "A message" },
-            "root",
-          )
-        ) : (
-          <p className="raw-state">This message is no longer in the loaded history.</p>
-        )}
-        <p className="thread-count" data-testid="thread-count">
-          {count === 0 ? "No replies yet" : repliesWord(count)}
-        </p>
-        {history.map((reply) => line(reply, reply.key))}
-        {pending.map((message) =>
-          shelfMessages({ ...transcript, outbox: [message] }).length > 0 ? (
-            <ShelfRow
-              key={message.id}
-              message={message}
-              taskKey={env.taskKey}
-              stopping={stopping}
-              asking={asking}
-              act={act}
-              onTakenBack={(back) =>
-                setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))
-              }
-              onNotice={(notice) => setError(`${notice.title} ${notice.reason ?? ""}`.trim())}
-            />
+      <div
+        ref={scroller}
+        className="thread-body"
+        tabIndex={0}
+        role="region"
+        aria-label="Messages in the thread"
+        onScroll={onScroll}
+      >
+        <div>
+          {root ? (
+            line(root, "root")
+          ) : reference ? (
+            line(
+              { role: "reference", text: reference.text!, author: reference.sender ?? "A message" },
+              "root",
+            )
           ) : (
-            <OutgoingBubble
-              key={message.id}
-              message={message}
-              taskKey={env.taskKey}
-              connected={env.connected}
-            />
-          ),
-        )}
+            <p className="raw-state">This message is no longer in the loaded history.</p>
+          )}
+          <p className="thread-count" data-testid="thread-count">
+            {count === 0 ? "No replies yet" : repliesWord(count)}
+          </p>
+          {history.map((reply) => line(reply, reply.key))}
+          {pending.map((message) =>
+            shelfMessages({ ...transcript, outbox: [message] }).length > 0 ? (
+              <ShelfRow
+                key={message.id}
+                message={message}
+                taskKey={env.taskKey}
+                stopping={stopping}
+                asking={asking}
+                act={act}
+                onTakenBack={(back) =>
+                  setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))
+                }
+                onNotice={(notice) => setError(`${notice.title} ${notice.reason ?? ""}`.trim())}
+              />
+            ) : (
+              <OutgoingBubble
+                key={message.id}
+                message={message}
+                taskKey={env.taskKey}
+                connected={env.connected}
+              />
+            ),
+          )}
+        </div>
       </div>
       {env.canWrite && (
         <div className="thread-reply">

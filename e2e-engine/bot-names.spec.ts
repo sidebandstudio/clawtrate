@@ -28,7 +28,7 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await seedBot(URL, "Larch");
   await seedBot(URL, "Fennel");
   await page.goto(URL);
-  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Fennel\b/ });
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Fennel(,|$)/ });
 
   // The rail's rename.
   await row.click();
@@ -41,7 +41,7 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await rename.press("Escape");
   await expect(row).toBeVisible();
 
-  // New bot: Create, on the Account step, comes back to the name.
+  // New bot: Create, on the Runs on step, comes back to the name.
   await page.keyboard.press("ControlOrMeta+n");
   const dialog = page.getByTestId("new-bot");
   await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
@@ -50,7 +50,7 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Helps.");
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .getByRole("radio", { name: CODEX })
     .click();
   await dialog.getByTestId("create").click();

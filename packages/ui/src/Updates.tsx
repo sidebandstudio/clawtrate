@@ -1,9 +1,21 @@
-import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  repairFor,
+  sameStamp,
+  type DesktopUpdateSnapshot,
+  type GatewayStamp,
+  type UpdateInspectionFailure,
+  type UpdateTrack,
+} from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
+import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
+import { EngineScene } from "./EngineScene.tsx";
 import {
   downloadBlocked,
   handoffLocked,
@@ -15,7 +27,7 @@ import {
   inspectionFailureLine,
   cleanupLine,
 } from "./update-restart.ts";
-import { ChevronIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
 import "./styles/updates.css";
 
@@ -254,7 +266,8 @@ function FailureDetails({
 function focusResultOnRemoval(button: HTMLButtonElement | null) {
   if (button)
     return () => {
-      if (document.activeElement === button) button.closest<HTMLElement>(".update-result")?.focus();
+      if (document.activeElement === button)
+        button.closest<HTMLElement>(".update-result, .engine-update")?.focus();
     };
 }
 
@@ -335,7 +348,168 @@ function BuildDetails({
   );
 }
 
+/** The rail consumes a confirmed update immediately. A surface that was open when it arrived
+ * keeps that same result until closed, another update starts, or we change machines. */
+export function useEngineResult(open: boolean) {
+  const current = useClawtrateSelector(
+    ({ engineUpdate, connection }) => ({ ...gatewayStamp(connection), update: engineUpdate }),
+    shallowEqual,
+  );
+  const { update } = current;
+  const [seen, setSeen] = useState<(GatewayStamp & { to: string }) | null>(null);
+  if (!open || (update && (update.phase !== "updated" || update.atNextStart))) {
+    if (seen) setSeen(null);
+    return null;
+  }
+  if (update?.phase === "updated") {
+    if (current.gatewayId !== null && (seen?.to !== update.to || !sameStamp(seen, current)))
+      setSeen({ ...gatewayStamp(current), to: update.to });
+    return update.to;
+  }
+  if (seen && !sameStamp(seen, current)) {
+    setSeen(null);
+    return null;
+  }
+  return seen?.to ?? null;
+}
+
+/**
+ * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
+ * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ */
+export function EngineUpdate({
+  engine,
+  quiet = false,
+  visible = true,
+  result = null,
+}: {
+  engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
+  quiet?: boolean;
+  visible?: boolean;
+  result?: string | null;
+}) {
+  const state = useClawtrateState();
+  const bridge = useBridge();
+  const card: EngineCard | null =
+    result !== null
+      ? { title: `Engine updated to ${result}.`, actions: [] }
+      : engineCard(engine, state);
+  const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
+  const row = useRef<HTMLDivElement>(null);
+  // When the illustration replaces the focused button in a short window, keep the
+  // status below it in view. Leave anyone reading another part of the panel alone.
+  useLayoutEffect(() => {
+    if (visible && scene && row.current?.matches(":focus"))
+      row.current.scrollIntoView({ block: "nearest" });
+  }, [visible, scene]);
+  const version =
+    result ??
+    (state.engineUpdate?.phase === "rolled-back"
+      ? state.engineUpdate.version
+      : state.connection.serverVersion);
+  // The engine is asked first, and Update engine offered only once it answers.
+  const due = result === null && engineCheckDue(engine, state);
+  useEffect(() => {
+    if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
+  }, [due, bridge]);
+  if (!card) return null;
+  return (
+    <div
+      ref={row}
+      className="settings-card-row engine-update"
+      data-scene={visible && scene ? scene : undefined}
+      aria-busy={card.busy}
+      tabIndex={-1}
+      role="group"
+      aria-label="Engine update"
+    >
+      <div className="settings-card-text">
+        {visible && scene && <EngineScene phase={scene} version={version} />}
+        {/* What it says changes as the update goes, with the buttons outside what is read out. */}
+        <div className="settings-card-text" role="status">
+          <span className="settings-card-title">
+            {result !== null && <CheckIcon />}
+            {card.title}
+          </span>
+          {typeof card.line === "string" && <small>{card.line}</small>}
+          {typeof card.line === "object" && (
+            <small>
+              {card.line[0]}
+              <code>
+                <CommandText command="clawtrate-engine update" />
+              </code>
+              {card.line[1]}
+            </small>
+          )}
+        </div>
+        {card.actions.length > 0 && (
+          <div className="settings-actions">
+            {card.actions.map(({ label, send, filled }) => (
+              <button
+                ref={focusResultOnRemoval}
+                key={label}
+                type="button"
+                className="button"
+                data-variant={filled && !quiet ? "primary" : undefined}
+                onClick={(event) => {
+                  // A deferred update may wait a long time. Leave the panel up for an
+                  // immediate update so the person can follow it through the restart.
+                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                    event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+                  void bridge
+                    .invoke(
+                      send === "dismiss"
+                        ? { type: "dismissEngineUpdate" }
+                        : send === "now"
+                          ? { type: "updateEngine", now: true }
+                          : { type: "updateEngine" },
+                    )
+                    .catch(() => {});
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Engine updated to …" in the rail's notice once the engine came back on its new version. The
+ * state it came from is put away at once; the notice stays until it is closed.
+ */
+export function EngineUpdatedNotice() {
+  const { engineUpdate } = useClawtrateState();
+  const bridge = useBridge();
+  const to =
+    engineUpdate?.phase === "updated" && !engineUpdate.atNextStart ? engineUpdate.to : null;
+  const [shown, setShown] = useState<string | null>(null);
+  if (to !== null && to !== shown) setShown(to);
+  useEffect(() => {
+    if (to !== null) void bridge.invoke({ type: "dismissEngineUpdate" }).catch(() => {});
+  }, [to, bridge]);
+  if (shown === null) return null;
+  return (
+    <div className="rail-notice" data-tone="info" role="status" data-testid="engine-updated">
+      <span>Engine updated to {shown}.</span>
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Dismiss"
+        onClick={() => setShown(null)}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
 export function Updates({
+  engine,
   snapshot: s,
   pending,
   message,
@@ -354,6 +528,7 @@ export function Updates({
   last?: ReactNode;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const engineResult = useEngineResult(true);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
@@ -443,14 +618,10 @@ export function Updates({
       ? `The next check asks the ${names[s.selectedTrack]} source.`
       : null;
   const tracks = source && s.tracks.length === 2;
-  // The background-download switch; where it shows, "Downloads …" is its line, not the first row's.
+  // The background-download switch: wherever Download shows, so does it.
   const backgroundSwitch = !!source && !downloadBlocked(s.install);
   const shownAction = action && s.selectedTrack ? action : null;
   const filled = filledUpdate(shownAction) === "app";
-  const downloadsLine =
-    shownAction === "Download" && state.kind === "offered" && s.selectedTrack
-      ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
-      : null;
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
   // a ready download matched the source.
   const runningTrackFact =
@@ -462,7 +633,7 @@ export function Updates({
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
-    shownAction && shownAction !== "Restart to Update" && !downloadsLine
+    shownAction && shownAction !== "Restart to Update" && shownAction !== "Download"
       ? `Checks ${source} for a newer build.`
       : null;
   // A checked download, ready or not installable from here: never one that changed since.
@@ -476,15 +647,8 @@ export function Updates({
     ...(sourceFact ? [{ id: "update-source-fact", text: sourceFact }] : []),
     ...(checkedFact ? [{ text: checkedFact }] : []),
   ];
-  // What the action button is described by: the Downloads line, or else where it checks.
-  const describedBy =
-    shownAction === "Restart to Update"
-      ? undefined
-      : downloadsLine
-        ? "update-source"
-        : sourceFact
-          ? "update-source-fact"
-          : undefined;
+  // What the action button is described by: where it checks.
+  const describedBy = sourceFact ? "update-source-fact" : undefined;
   return (
     <div className="updates-section">
       {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
@@ -535,11 +699,6 @@ export function Updates({
             {notice && !pending && <small>{notice}</small>}
             {attempt && <small>{attempt}</small>}
             {message && <small>{message}</small>}
-            {downloadsLine && !backgroundSwitch && (
-              <small id="update-source" className="update-source">
-                {downloadsLine}
-              </small>
-            )}
           </div>
           {shownAction && (
             <button
@@ -562,6 +721,7 @@ export function Updates({
             </button>
           )}
         </div>
+        <EngineUpdate engine={engine} quiet={filled} result={engineResult} />
         {(tracks || saving || nextSource) && (
           <div className="settings-card-row update-track">
             <span className="settings-card-text">
@@ -612,11 +772,9 @@ export function Updates({
               <span className="settings-card-title" id="background-download-label">
                 Download updates in the background
               </span>
-              {downloadsLine && (
-                <small id="update-source" className="update-source">
-                  {downloadsLine}
-                </small>
-              )}
+              <small id="background-download-line">
+                Downloads each newer build as soon as it's found.
+              </small>
             </span>
             <button
               type="button"
@@ -624,6 +782,7 @@ export function Updates({
               role="switch"
               aria-checked={s.backgroundDownload === true}
               aria-labelledby="background-download-label"
+              aria-describedby="background-download-line"
               onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
             />
           </div>

@@ -144,7 +144,8 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "turn_started", turnId: "t1" },
       // With its fast mode's state as the tier, from its first frame.
       { type: "session", status: "ready", agentSessionId: id, tier: "off" },
-      // Its first frame lists no commands and no skills.
+      // Its first frame lists no tools, no commands and no skills.
+      { type: "tools", tools: [] },
       { type: "commands", commands: [] },
       // The model its first reply came from.
       {
@@ -158,6 +159,7 @@ describe("the Claude Code adapter, against recordings", () => {
         type: "message",
         turnId: "t1",
         id: "msg_01CM449j71BXKjsRZZpW2z64:0",
+        responseId: "msg_01CM449j71BXKjsRZZpW2z64",
         text: "fixture simple ok",
         streaming: false,
       },
@@ -416,6 +418,34 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message").at(-1)).toMatchObject({
       text: "steering fixture observed",
     });
+  });
+
+  it("#3828: Claude Code reports busy on overloaded or status 529, never from the words", async () => {
+    for (const [error, status, kind] of [
+      ["overloaded", null, "busy"],
+      ["server_error", 529, "busy"],
+      ["server_error", 500, "other"],
+    ] as const) {
+      const played = play(
+        edited("usage_limit", (frame) => {
+          if (frame.type === "assistant") return { ...frame, error };
+          if (frame.type === "result")
+            return { ...frame, api_error_status: status, result: "Overloaded" };
+          return frame;
+        }),
+      );
+      const watched = await open(played);
+      await watched.session.startTurn({
+        turnId: "t1",
+        text: prompts(played.recording)[0]!,
+        files: [],
+      });
+      expect(await watched.ended("t1")).toMatchObject({
+        outcome: "failed",
+        failure: { kind, message: "Overloaded" },
+      });
+      played.player.finish();
+    }
   });
 
   it("ends a turn that hit a usage limit with that kind", async () => {

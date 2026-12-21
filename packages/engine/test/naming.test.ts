@@ -19,7 +19,7 @@ import { manualClock, owner, serve } from "./socket.ts";
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const ENV = { PATH: "/usr/bin" };
 
-type NameTask = (input: NameTaskInput) => Promise<string>;
+type NameTask = (input: NameTaskInput) => Promise<string | undefined>;
 
 /**
  * A record with a turn runner, a namer and their worker; each turn says "Sure, on it." With
@@ -425,6 +425,65 @@ describe("the automatic name call", () => {
   });
 });
 
+describe("a task that opens with nothing to name yet", () => {
+  /** An agent that names a task only once the person has asked about the login page. */
+  const namesLogin = () => {
+    const asked: NameTaskInput[] = [];
+    const nameTask: NameTask = async (input) => {
+      asked.push(input);
+      return input.text.includes("login") ? "Login failure" : undefined;
+    };
+    return { asked, nameTask };
+  };
+
+  it("F-725: keeps its first-message name, then takes a name from the request that follows", async () => {
+    const name = namesLogin();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "hi there");
+    await worker.drain();
+    expect(titleOf(record, taskId)).toEqual({ title: "hi there", source: "first-message" });
+    await expect(again(taskId)).resolves.toEqual({ value: { status: "failed", reason: "empty" } });
+
+    send(record, taskId, "why does the login page fail after a deploy?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(3);
+    expect(name.asked[2]?.text).toContain("The person wrote:\nhi there");
+    expect(name.asked[2]?.text).toContain("The bot replied:\nSure, on it.");
+    expect(name.asked[2]?.text).toContain("The person wrote:\nwhy does the login page fail");
+    expect(titleOf(record, taskId)).toEqual({ title: "Login failure", source: "agent" });
+
+    send(record, taskId, "and the signup page?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(3);
+  });
+
+  it("F-725: never replaces a name the person typed", async () => {
+    const name = namesLogin();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "hi there");
+    await worker.drain();
+    command(record, "task.rename", { taskId, title: "Mine" });
+    send(record, taskId, "why does the login page fail after a deploy?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(1);
+    expect(titleOf(record, taskId)).toEqual({ title: "Mine", source: "person" });
+  });
+
+  it("F-725: asks again only up to the person's third message", async () => {
+    const name = namesLogin();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    for (const text of ["hi", "how are you?", "nice day", "why does the login page fail?"]) {
+      send(record, taskId, text);
+      await worker.drain();
+    }
+    expect(name.asked).toHaveLength(3);
+    expect(titleOf(record, taskId)).toEqual({ title: "hi", source: "first-message" });
+  });
+});
+
 describe("task.name.again", () => {
   it("of two presses with a name typed between, the later one wins over it", async () => {
     const name = heldNames();
@@ -616,5 +675,32 @@ describe("task.name.again", () => {
     expect(name.asked[1]?.text).not.toMatch(/taxes|April/);
     name.answer("Garden beds");
     await pressed;
+  });
+});
+
+describe("#3340: a name that is the namer's own word", () => {
+  it('#3340: names a task "noModel" or "stopped", as any other name', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      send(record, taskId, "what should this be called?");
+      await worker.drain();
+      expect(titleOf(record, taskId)).toEqual({ title: word, source: "agent" });
+    }
+  });
+
+  it('#3340: names a call "noModel" or "stopped", as any other subject', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      const callId = String(
+        command(record, "call.start", { taskId, speech: "local" }).receipt.made[0],
+      );
+      command(record, "message.send", { taskId, text: "Name this call", call: { id: callId } });
+      await worker.drain();
+      command(record, "call.end", { callId });
+      await worker.drain();
+      expect(record.snapshot(taskId).calls[0]?.subject).toBe(word);
+    }
   });
 });

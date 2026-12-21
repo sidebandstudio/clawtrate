@@ -61,6 +61,12 @@ for (const size of SHOWN) {
       page,
     }) => {
       const dialog = await openExport(page, "access=read&exportsave=ok");
+      await expect(dialog.getByTestId("export-save")).toHaveAttribute("data-variant", "primary");
+      for (const row of await dialog.getByTestId("export-files").getByRole("listitem").all()) {
+        const label = (await row.locator("label").boundingBox())!;
+        const info = (await row.getByRole("button").boundingBox())!;
+        expect(Math.abs(label.y + label.height / 2 - info.y - info.height / 2)).toBeLessThan(2);
+      }
       await expect(dialog.getByTestId("export-facts")).toContainText(
         "openai/gpt-5.5-mini · its account, Home, left out",
       );
@@ -93,6 +99,15 @@ for (const size of SHOWN) {
       page,
     }) => {
       const dialog = await openImport(page, "access=admin");
+      await expect(dialog.getByRole("button", { name: "Choose file…" })).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(dialog.getByRole("button", { name: "Cancel" })).not.toHaveAttribute(
+        "data-variant",
+        "quiet",
+      );
+      if (size.phone) expect((await dialog.boundingBox())!.height).toBeLessThan(size.height * 0.75);
       await expect(dialog.getByText("Drop a .clawtrate-bot.json file here")).toBeVisible();
       await expect(
         dialog.getByText("At most 5 MB. Reading it changes nothing on the gateway."),
@@ -122,6 +137,7 @@ for (const size of SHOWN) {
       const dialog = await openImport(page, "access=admin");
       await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
       await expect(dialog.getByRole("heading", { name: "Add Wren?" })).toBeVisible();
+      await expect(dialog.getByTestId("import-add")).toHaveAttribute("data-variant", "primary");
       await expect(dialog.getByTestId("import-name")).toHaveValue("Wren");
       // The file's job, as text, in the field the person can change.
       await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
@@ -135,7 +151,7 @@ for (const size of SHOWN) {
       await agents.getByRole("button", { name: "Show" }).click();
       await expect(rows).toContainText("Water on Tuesdays.");
       await rows.getByText("Settings · 3 to write").click();
-      await expect(rows).toContainText("Effort: low · Will be written");
+      await expect(rows).toContainText("How hard it thinks: low · Will be written");
       await expect(rows).toContainText(
         "Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.",
       );

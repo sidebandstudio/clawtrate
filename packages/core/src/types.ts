@@ -1,12 +1,13 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
-import { initialAccountsState, type AccountsState } from "./accounts.ts";
+import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
@@ -127,6 +128,38 @@ export type ConnectionState = {
   requestedScopes: string[];
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
+  replyQuotes?: boolean;
+  /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
+  pushKinds?: boolean;
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
+  /** The engine proves creates by receipt and guards edits and removals against later changes. */
+  routineGuards?: boolean;
+  /** This engine lets paired managers use its Mac. Reset on every welcome. */
+  macComputer?: boolean;
+  /** A read-only virtual display, available to a paired manager. */
+  virtualScreen?: boolean;
+  /**
+   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
+   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   */
+  calls?: boolean;
+  /**
+   * The engine keeps brief routines and the briefs they publish (its welcome's `briefs`): a brief
+   * routine can be made and edited. False on a gateway and on an engine from before briefs, which
+   * is sent nothing of one.
+   */
+  briefs?: boolean;
+  /**
+   * The engine's brief routines can name the chat their runs go to and honour `deliver.phone`, and
+   * a brief can be written with no routine behind it (its welcome's `briefRoutines`). False on a
+   * gateway and on an engine from before, which is sent no chat for a brief routine and ignores a
+   * brief's phone setting: nothing may rely on turning the phone off there.
+   */
+  briefRoutines?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -154,10 +187,9 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
@@ -175,6 +207,8 @@ export type ConnectionState = {
   sendLimits: SendLimits | null;
   /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
   engine?: true;
+  /** The host started this engine from its own build. A separately installed service has no mark. */
+  bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
@@ -285,6 +319,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -310,7 +345,21 @@ export type SendLimits = {
   files: number;
 };
 
+/**
+ * One action a bot does without asking, from an approval the person answered "Always allow": a
+ * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ */
+export type AllowedAction =
+  | { kind: "command"; command: string }
+  | { kind: "file_change"; path: string }
+  | { kind: "tool"; tool: string };
+
+/** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
+export type BotClosedTo = "all" | readonly string[];
+
 export type Bot = {
+  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  missingFolder?: string;
   id: string;
   name: string;
   emoji: string | null;
@@ -333,6 +382,32 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  /** On the engine, the other bots that may not message it; absent when every bot may. */
+  closedTo?: BotClosedTo;
+  canUseMac?: boolean;
+  /** On the engine, whether the person's profile goes into the bot's turns. */
+  usesProfile?: boolean;
+  /** On the engine, goes up each time its agent reports a new list of skills and commands. */
+  commandsRev?: number;
+  /**
+   * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
+   * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
+   * the shell is allowed, or "not-enforced", when its turns don't run).
+   */
+  rules?: {
+    deny: string[];
+    writeOnly?: string[];
+    status: { deny: Record<string, string>; writeOnly?: string };
+  };
+  /** On the engine, what the bot does without asking, as the person answered "Always allow". */
+  allowed?: AllowedAction[];
+  /**
+   * On the engine, the tools its agent's program last said a session has, by the program's names
+   * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
+   */
+  tools?: string[];
+  /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
+  archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -355,12 +430,32 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+};
+
 export type Task = {
   key: string;
   botId: string;
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -383,6 +478,12 @@ export type Task = {
   /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
@@ -415,6 +516,11 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The id of the bot the engine says started this task, even if it belongs to another bot
+   * or the starter has since been deleted. Absent on a gateway or when the row names no bot.
+   */
+  startedByBot?: string;
   /**
    * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
@@ -530,6 +636,11 @@ export type ChatPicture = {
    * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
    */
   lookedAt?: true;
+  /**
+   * The document this picture is one format of, as `ChatFile.document`: only the Library reads it;
+   * the conversation draws and opens the picture as any other.
+   */
+  document?: ChatDocument;
 };
 
 /**
@@ -542,6 +653,8 @@ export type ChatPicture = {
  */
 export type ChatFile = {
   artifactId: string | null;
+  /** The earlier file this one updates, when the engine names it. */
+  updates?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -549,7 +662,15 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it
@@ -572,6 +693,17 @@ export type SentThreadLink = {
   key: string;
   title: string;
   state: "open" | "archived" | "gone" | "unlinked";
+};
+
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
 };
 
 export type TranscriptItem = {
@@ -608,6 +740,7 @@ export type TranscriptItem = {
    * with its preview of it. A bot's turn carries none here: each of its bubbles has its own.
    */
   replyTo?: ReplyReference;
+  quotes?: ReplyQuote[];
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -669,6 +802,12 @@ export type TranscriptItem = {
    */
   steered?: boolean;
   /**
+   * On the engine, a person's steer of a running turn that its agent's program has not been given
+   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
+   * then.
+   */
+  steerWaiting?: true;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.
@@ -697,22 +836,150 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
   /**
    * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
    * its call id. History draws the calls up to it before the message, where the engine's record
    * places them. Absent when no call came first, or where the message began is not known.
    */
   followsCall?: string;
+  /**
+   * On the engine, the person's answer to a bot's question: that question, whose card the answer
+   * takes the place of. The item's words are the answer alone, as the engine kept it.
+   */
+  answers?: AnsweredQuestion;
+  /**
+   * On the engine, the call it was said in (`TaskCall.id`): a person's words spoken on a call, or
+   * a bot's reply to them. Absent on every other message.
+   */
+  callId?: string;
+  /**
+   * On the engine, a bot's reply spoken on a call whose playback was cut: how much of its words
+   * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
+   */
+  heardUpTo?: number;
+  /**
+   * On the engine, a bot's words on the way to its answer: the conversation draws them with the
+   * run's actions, not as its reply. Absent on the answer and on every message before the engine
+   * marked them.
+   */
+  progress?: true;
+  /**
+   * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
+   * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
+   * on every other message, and on an engine from before briefs.
+   */
+  routineBrief?: RoutineBrief;
 };
 
-/** An agent a bot can run on, as the engine names it: one this app offers. */
-export type EngineAgentKind = "claude" | "codex";
+/**
+ * A call with a task's bot, as the engine keeps it: what the person said was turned into text on
+ * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept. Its bot
+ * is the task's.
+ */
+export type TaskCall = {
+  id: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  /** How it ended: hung up by a person, or its device's connection dropped. Null while on. */
+  ended: "hung-up" | "disconnected" | null;
+  /** It ended mid-sentence: the person's last words or the bot's last reply were cut off. */
+  incomplete: boolean;
+  /**
+   * A few words about the call, from its bot once it ends; null until then, and when none came.
+   * Whoever shows it shows the call's first words meanwhile (`callSubjectFloor`).
+   */
+  subject: string | null;
+  /** Where its speech ran: on the person's device. */
+  speech: "local";
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  /** Good call or Bad call, once given. */
+  feedback: "good" | "bad" | null;
+};
 
 /**
- * Every agent kind the engine knows, offered or not yet. One known and not offered is never
- * listed, offered or run here; a record that names it shows its bot as unavailable.
+ * A brief's source, something the engine holds and checked when the brief was published: a task,
+ * message, question or file with the task it is in and that task's bot, or a routine due that day,
+ * which has no task. `unknown` stands in for a source this app can't read, of a kind added after
+ * it: it keeps its place in its row, so the row still says how many sources it rests on, and opens
+ * nothing.
  */
-export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+export type BriefSource =
+  | { kind: "task"; taskId: string; botId: string }
+  | { kind: "message"; messageId: string; taskId: string; botId: string }
+  /** A bot's question, by its turn and its id. */
+  | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
+  | { kind: "file"; fileId: string; taskId: string; botId: string }
+  /**
+   * A routine due that day (`Routine.id`), opened in Routines: its bot, and `at`, when it is due,
+   * which places it in the day.
+   */
+  | { kind: "routine"; routineId: string; botId: string; at: number }
+  | { kind: "unknown" };
+
+/**
+ * A question a row of needs you lets the person answer there: answered with `answerQuestion` on
+ * that question (the engine's `request.answer`), one write, as from its own task.
+ */
+export type BriefAnswer = { turnId: string; requestId: string; taskId: string };
+
+/** A row of a brief: one line, every source it rests on and, in needs you only, its answers. */
+export type BriefRow = { text: string; sources: BriefSource[]; answers: BriefAnswer[] };
+
+/** How many entries of one kind a brief's run was handed, of how many the record held then. */
+export type BriefCount = { handed: number; total: number };
+
+/**
+ * What a brief read, as the engine counted it when its run began, never from the bot's words:
+ * since when, how many bots were behind what it was handed, and each kind its routine read.
+ */
+export type BriefSummary = {
+  since: number;
+  bots: number;
+  /** Tasks with work since the last brief. */
+  overnight?: BriefCount;
+  /** Questions waiting on the person's answer. */
+  questions?: BriefCount;
+  /** Tasks waiting on the person's approval. */
+  approvals?: BriefCount;
+  /** Tasks whose latest run failed and still shows it. */
+  failed?: BriefCount;
+  /** Routines due later that day, in the brief's time zone. */
+  routines?: BriefCount;
+};
+
+/** A published brief: its routine, title, three sections in the order they are read, and summary. */
+export type RoutineBrief = {
+  /**
+   * The brief routine whose run published it (`Routine.id`); null for a brief its bot was asked for
+   * in an ordinary turn, which no routine is behind.
+   */
+  routineId: string | null;
+  title: string;
+  needsYou: BriefRow[];
+  today: BriefRow[];
+  overnight: BriefRow[];
+  read: BriefSummary;
+};
+
+/** The question a person's answer answers: its card's id and its words. */
+export type AnsweredQuestion = {
+  /** The question card's id (`QuestionCard.id`). */
+  id: string;
+  question: string;
+};
+
+/**
+ * An agent a bot can run on, as the engine names it: every kind the engine knows. Only the ones
+ * the engine offers are listed, offered or run; a record that names another shows its bot as
+ * unavailable.
+ */
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
@@ -724,10 +991,20 @@ export type EngineAgent = {
   state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
+  /**
+   * False for an agent that can't be held to ask first: a bot on it shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
+  /**
+   * The command a person runs to sign in, as text to show, only where the engine starts no
+   * sign-in for it: the person runs it in a terminal of their own.
+   */
+  signInCommand?: string;
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
@@ -743,6 +1020,11 @@ export type EngineAgent = {
    * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
    */
   lastSignInId?: string | null;
+  /**
+   * When the engine's last look at it ended, by the engine's clock; null before the first, absent
+   * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
+   */
+  lookedAt?: number | null;
 };
 
 /** Where bots are brought over from. */
@@ -756,6 +1038,56 @@ export type EngineImport = {
   chats: { done: number; total: number };
   messages: { done: number };
 };
+
+/**
+ * Why the engine's update was not made: one of the words of the engine's `update` (docs/engine-v2.md,
+ * "Brought up to date"); `not-supported`, its computer can't run an update outside the engine's
+ * service; `not-available`, an engine from before updates from the app; `not-allowed`, a connection
+ * without `manage`; `not-connected`, the press never reached the engine; `not-running`, the engine
+ * did not come back after the restart its update made.
+ */
+export type EngineUpdateFailure =
+  | "not-packaged"
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "no-file"
+  | "not-newer"
+  | "bad-download"
+  | "bad-package"
+  | "busy"
+  | "root"
+  | "not-supported"
+  | "not-available"
+  | "not-allowed"
+  | "not-connected"
+  | "not-running"
+  | "failed";
+
+/**
+ * The engine's own update from the app (`engine.update`), kept by the engine's client across the
+ * restart the update makes; absent until a check or an update, and once dismissed.
+ * - `checking`: the check is out; `available` or `current` is its answer.
+ * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
+ *   queued or waiting on the person.
+ * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
+ *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
+ *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
+ *   the one it ran, as the new one did not come up.
+ * - `failed`: the update was not made, for `reason`.
+ * `current` and `failed` with `asked` answer an update the person asked for, not a check.
+ */
+export type EngineUpdateState =
+  | { phase: "checking" }
+  | { phase: "available"; current: string; newest: string }
+  | { phase: "current"; current: string; asked?: true }
+  | { phase: "waiting" }
+  | { phase: "updating" }
+  | { phase: "restarting" }
+  | { phase: "updated"; from: string; to: string; atNextStart?: true }
+  | { phase: "rolled-back"; version: string }
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
 
 /**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
@@ -796,8 +1128,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
- * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
- * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
+ * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
+ * already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -807,10 +1140,15 @@ export type ImportResult = {
     botId: string | null;
     came: ImportCounts;
     left: ImportCounts;
-    paused: number;
+    /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
+    items?: ImportLeftItem[];
+    paused?: number;
     added?: number;
   }[];
 };
+
+/** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
+export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
@@ -827,6 +1165,96 @@ export type AgentInstallEnd =
         | "download-failed"
         | "cannot-start";
     };
+
+/** The longest question `askAgent` takes, as the engine bounds it. */
+export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
+/** The longest answer shape `askAgent` takes, as JSON. */
+export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
+
+/** One to four PNG previews. Leave room for the list and the image headers. */
+export const ASK_IMAGE_CHARS = 960 * 1024 - 512;
+export const ASK_IMAGE_COUNT = 4;
+export type LongWait = { firstReplyMs: number; totalMs: number };
+export type AskCapabilities = Record<
+  string,
+  { effort: true; images?: true; illustration?: true; long?: LongWait }
+>;
+
+/** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
+export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const valid = (ms: unknown): ms is number =>
+    typeof ms === "number" && Number.isInteger(ms) && ms >= 60_000 && ms <= 7_200_000;
+  const entries: [string, AskCapabilities[string]][] = [];
+  for (const [agent, offer] of Object.entries(value)) {
+    if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
+      continue;
+    const { long } = offer;
+    const images =
+      offer.images === true
+        ? {
+            images: true as const,
+            ...(agent === "codex" && long !== undefined && offer.illustration === true
+              ? { illustration: true as const }
+              : {}),
+          }
+        : {};
+    if (long === undefined) entries.push([agent, { effort: true, ...images }]);
+    else if (long && typeof long === "object" && !Array.isArray(long)) {
+      const { firstReplyMs, totalMs } = long;
+      if (valid(firstReplyMs) && valid(totalMs) && firstReplyMs <= totalMs)
+        entries.push([agent, { effort: true, ...images, long: { firstReplyMs, totalMs } }]);
+    }
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/** The subscriptions that can answer questions, with any lists specific to them from the shell. */
+export type AskableSubscriptions = {
+  subscriptions: string[];
+  ownModels?: Record<string, CatalogModel[]>;
+  asks?: AskCapabilities;
+};
+
+/** A reason the engine can give alongside its sentence when a question has no answer. */
+export type AskEndKind =
+  | "stopped"
+  | "busy"
+  | "engine-busy"
+  | "closing"
+  | "timed-out"
+  | "timed-out-first-reply"
+  | "answer-too-long"
+  | "wrong-shape"
+  | "declined"
+  | "incomplete"
+  | "program-limit"
+  | "no-answer"
+  | "failed"
+  | "signed-out"
+  | "usage-limit"
+  | "model-not-offered"
+  | "effort-not-offered"
+  | "unsupported"
+  | "no-models"
+  | "no-subscription"
+  | "cannot-answer"
+  | "home-changed"
+  | "image-access"
+  | "image-setup"
+  | "image-limit"
+  | "image-empty"
+  | "question-too-long"
+  | "bad-request";
+
+/**
+ * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
+ * that fits it), which is data to show or check and never an instruction; or the engine's plain
+ * words for why there is none.
+ */
+export type AgentAskEnd =
+  | { answer: unknown }
+  | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
@@ -854,6 +1282,16 @@ export type EngineLine =
   | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
+  /**
+   * `tools-shadowed`: the bot's program `agent` has another tool server under the engine's own
+   * tool server's name, so the bot can't use the engine's tools. Once an agent session.
+   */
+  | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
+   */
+  | { kind: "blocked"; what: string; rule: string }
   | {
       kind: "bot-made";
       botId: string;
@@ -869,6 +1307,18 @@ export type EngineLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
+   * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
       undone: boolean;
     };
 
@@ -961,6 +1411,12 @@ export type Transcript = TaskActivity & {
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
   /**
+   * On the engine, the task's calls its messages were said in, any started among them and the one
+   * on, oldest first, at most `MAX_TASK_CALLS`, the newest. Absent when there are none, and on an
+   * engine from before calls.
+   */
+  calls?: TaskCall[];
+  /**
    * On the engine, followed on this connection and its follow not answered yet: what it holds is
    * from before the connection came back. Absent once answered, and on a gateway.
    */
@@ -1004,8 +1460,25 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  name: string;
+  kind?: "here" | "code" | "ssh";
+  current: boolean;
+  connected: boolean;
+  gatewayId?: string | null;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -1049,6 +1522,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, its own update from the app (`EngineUpdateState`). */
+  engineUpdate?: EngineUpdateState;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

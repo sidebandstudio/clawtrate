@@ -1,44 +1,55 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Disk space watch, routine run": Disk space watch
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Nightly backup check, routine run, failed": Nightly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Show all 16"
-        - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-      - list "Marlow's tasks":
+      - list "Bot list":
         - listitem:
-          - button "Morning digest, routine run": Morning digest
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Disk space watch, routine run": Disk space watch
+            - listitem:
+              - button "Show 13 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -57,7 +68,7 @@
   - term: Schedule
   - definition: Weekdays at 8:00 AM
   - term: Time zone
-  - definition: New York America/New_York
+  - definition: New York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
   - region "Runs":
@@ -85,32 +96,31 @@
     - button "Show the new version"
     - button "Save mine anyway"
     - group:
+      - text: Routine name
+      - textbox "Routine name":
+        - /placeholder: Morning briefing
+        - text: Morning digest, short
       - text: Bot
-      - paragraph: Marlow. To run it on another bot, make a new routine.
-      - text: Name
-      - textbox "Name": Morning digest, short
-      - text: Instruction
-      - textbox "Instruction":
-        - /placeholder: "What should Marlow do each time? For example: Summarise yesterday's notes and list anything I need to answer."
+      - paragraph: Marlow
+      - text: Instructions
+      - textbox "Instructions":
+        - /placeholder: What should Marlow do each time?
         - text: Summarise the notes I added yesterday, and list anything I need to answer today.
-      - text: When
-      - radiogroup "When":
-        - listitem:
-          - radio "Every day"
-        - listitem:
-          - radio "Weekdays" [checked]
-        - listitem:
-          - radio "Some days of the week"
-        - listitem:
-          - radio "Every few hours or minutes"
-        - listitem:
-          - radio "Once"
-      - text: At
-      - textbox "At": 08:00
+      - text: Repeats
+      - combobox "Repeats":
+        - option "Every day"
+        - option "Weekdays" [selected]
+        - option "Weekly"
+        - option "Choose days"
+        - option "Every few hours or minutes"
+        - option "Once"
+      - text: Time New York
+      - textbox "Time": 08:00
+      - slider "Time of day": "480"
+      - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)"
-      - paragraph: "Runs weekdays at 8:00 AM, New York time. Next: Tue Nov 17, 8:00 AM, then Wed Nov 18, Thu Nov 19."
       - group: More
     - button "Cancel"
 - status

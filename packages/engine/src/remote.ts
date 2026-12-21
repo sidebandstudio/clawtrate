@@ -5,6 +5,7 @@
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
+import { ENGINE_PROOF_MAX_CHARS, TOOLS_MAX } from "@clawtrate/agents";
 import type {
   AgentAdapter,
   AgentCapabilities,
@@ -53,6 +54,8 @@ const NO_CAPABILITIES: AgentCapabilities = {
 const MODES: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
 /** The headers of a tool request that reach this engine's endpoint; its own token is added here. */
 const TOOL_HEADERS = ["content-type", "accept", "mcp-protocol-version"] as const;
+/** A session holds at most this many of the machine's tickets not yet used; the oldest go. */
+const TICKETS_WAITING = 64;
 /** At most this many events wait for a session's first listener. */
 const UNHEARD_EVENTS = 64;
 /** An id or a name a machine reports is at most this long, and a line or a description this. */
@@ -64,7 +67,7 @@ const MOST_COMMANDS = 512;
  * The record keeps what each of these says, whether a turn runs or not: a machine's link is heard
  * on at most this many of them a minute.
  */
-const OUTSIDE_A_TURN = new Set(["commands", "notice", "limits"]);
+const OUTSIDE_A_TURN = new Set(["commands", "tools", "notice", "limits"]);
 export const OUTSIDE_A_TURN_A_MINUTE = 30;
 
 const FAILURES = new Set([
@@ -72,6 +75,7 @@ const FAILURES = new Set([
   "not_found",
   "not_signed_in",
   "process_ended",
+  "busy",
   "other",
   "auth_required",
   "model_refused",
@@ -117,6 +121,11 @@ function fitsEvent(event: Members): boolean {
         isText(event.title) &&
         maybe(event.detail, isText) &&
         maybe(event.startedTaskId, isText) &&
+        maybe(event.engineReceipt, isText) &&
+        maybe(
+          event.blocked,
+          (blocked) => isObject(blocked) && isLine(blocked.what) && isLine(blocked.rule),
+        ) &&
         maybe(event.changes, (changes) =>
           listOf(
             changes,
@@ -145,6 +154,7 @@ function fitsEvent(event: Members): boolean {
         isObject(failure) &&
         FAILURES.has(failure.kind as string) &&
         ["message", "resetsAt", "choice"].every((key) => maybe(failure[key], isText)) &&
+        maybe(failure.requestLimit, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -159,12 +169,17 @@ function fitsEvent(event: Members): boolean {
             maybe(command.hint, isLine),
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
+    case "tools":
+      return (
+        Array.isArray(event.tools) && event.tools.length <= TOOLS_MAX && event.tools.every(isName)
+      );
     case "notice": {
       const { notice } = event;
       return (
         isObject(notice) &&
         ((notice.kind === "warning" && isLine(notice.text)) ||
-          (notice.kind === "tool_server_failed" && isName(notice.name)))
+          (notice.kind === "tool_server_failed" && isName(notice.name)) ||
+          notice.kind === "engine_tools_ready")
       );
     }
     case "limits":
@@ -198,6 +213,11 @@ interface Remote {
   readonly toolServer: ToolServer | undefined;
   /** Ends its tool calls in flight. */
   readonly calls: AbortController;
+  /**
+   * The machine's ticket for each call of the engine's tool its program is about to make, and this
+   * engine's own ticket made for the same work item, which replaces it in the call.
+   */
+  readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
 }
 
@@ -250,6 +270,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (remote === undefined || server === undefined) return answer(401);
     if (remote.turnId === undefined || turnId !== remote.turnId) return answer(403);
     if (!isText(text) || Buffer.byteLength(text) > MAX_TOOL_REQUEST_BYTES) return answer(413);
+    let given = text;
+    for (const [theirs, ours] of remote.tickets) {
+      if (!given.includes(theirs)) continue;
+      given = given.replaceAll(theirs, ours);
+      remote.tickets.delete(theirs);
+    }
     const sent: Record<string, string> = { authorization: `Bearer ${server.bearerToken}` };
     for (const name of TOOL_HEADERS) {
       const value = isObject(headers) ? headers[name] : undefined;
@@ -259,7 +285,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const response = await fetch(server.url, {
         method: "POST",
         headers: sent,
-        body: text,
+        body: given,
         signal: remote.calls.signal,
       });
       answer(response.status, response.headers.get("content-type"), await response.text());
@@ -279,6 +305,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       turnId: undefined,
       toolServer: input.toolServer,
       calls: new AbortController(),
+      tickets: new Map(),
       emit(event) {
         if (state.status === "closed") return;
         if (event.type === "session") {
@@ -298,13 +325,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (unheard.length < UNHEARD_EVENTS) unheard.push(event);
           return;
         }
-        if (event.type === "turn_ended" && event.turnId === remote.turnId)
+        if (event.type === "turn_ended" && event.turnId === remote.turnId) {
           remote.turnId = undefined;
+          remote.tickets.clear();
+        }
         for (const listener of [...listeners]) listener(event);
       },
     };
     link.sessions.set(sid, remote);
-    const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode } = input;
+    const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode, rules } =
+      input;
     try {
       await call(link, {
         kind: "open",
@@ -317,6 +347,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ...(mode !== undefined && { mode }),
         ...(fast !== undefined && { fast }),
         ...(permissionMode !== undefined && { permissionMode }),
+        // Held there by that machine's own program, as here: a bot never runs without its rules.
+        ...(rules !== undefined && { rules }),
         // The cards' words come from these there; the token stays here.
         ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
       });
@@ -397,6 +429,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (remote === undefined || !isObject(body.event) || !fitsEvent(body.event)) return;
               if (OUTSIDE_A_TURN.has(body.event.type as string) && !heardNow()) return;
               remote.emit(body.event as unknown as AgentEvent);
+              return;
+            }
+            case "ticket": {
+              // A ticket only for the turn its session runs now, as this engine's own makes one.
+              const { sid, ticket, turnId, itemId } = body;
+              const remote = isText(sid) ? link.sessions.get(sid) : undefined;
+              const make = remote?.toolServer?.ticket;
+              if (make === undefined || !isText(turnId) || turnId !== remote?.turnId) return;
+              if (!isText(ticket) || ticket.length < 16 || ticket.length > ENGINE_PROOF_MAX_CHARS)
+                return;
+              if (!isName(itemId)) return;
+              if (remote.tickets.size >= TICKETS_WAITING) {
+                remote.tickets.delete(remote.tickets.keys().next().value!);
+              }
+              remote.tickets.set(ticket, make(turnId, itemId));
               return;
             }
             case "tool":

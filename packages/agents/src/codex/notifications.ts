@@ -39,6 +39,8 @@ export function notificationEffect(
     readonly hide: (text: string) => string;
     /** The engine's tool server's name, when the session has it. */
     readonly engineServer?: string | undefined;
+    /** Gives back the engine's receipt on each done call of its tool. */
+    readonly receipts?: boolean;
   },
 ): NotificationEffect | null {
   if (method === "account/rateLimits/updated") {
@@ -81,7 +83,9 @@ export function notificationEffect(
       if (item.type === "fileChange") turn.changes.set(item.id, changedPaths(item.changes));
       if (!ours(turnId)) return null;
       const completed = method === "item/completed";
-      return { events: itemEvents(turn, item, completed, at.hide, at.engineServer) };
+      return {
+        events: itemEvents(turn, item, completed, at.hide, at.engineServer, at.receipts === true),
+      };
     }
     case "item/agentMessage/delta": {
       const { itemId, turnId, delta } = params as AgentMessageDeltaNotification;
@@ -107,14 +111,24 @@ function itemEvents(
   completed: boolean,
   hide: (text: string) => string,
   engineServer: string | undefined,
+  receipts: boolean,
 ): AgentEvent[] {
   if (item.type === "agentMessage") {
     const text = completed ? item.text : (turn.messages.get(item.id) ?? item.text);
     if (completed) turn.messages.delete(item.id);
     else turn.messages.set(item.id, text);
-    return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
+    return [
+      {
+        type: "message",
+        turnId: turn.id,
+        id: item.id,
+        text,
+        streaming: !completed,
+        ...(completed && item.phase && { phase: item.phase }),
+      },
+    ];
   }
-  const view = workItem(item, completed, hide, engineServer);
+  const view = workItem(item, completed, hide, engineServer, receipts);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
 }
 
@@ -127,14 +141,19 @@ function itemEvents(
 export const OWN_SETTING_WARNING = "Under-development features enabled";
 
 /**
- * A warning's words, or the name of a tool server Codex says failed to start; undefined for any
- * other status and for another conversation's. The vendored protocol has neither type: a warning is
- * read as `{ message }`, a status as `{ threadId?, name, status, error? }`.
+ * A warning's words, the name of a tool server Codex says failed to start, or that the server it
+ * has under the engine's tool server's name is ready; undefined for any other status and for
+ * another conversation's. The vendored protocol has neither type: a warning is read as
+ * `{ message }`, a status as `{ threadId?, name, status, error? }`.
  */
 function noticeOf(
   method: string,
   params: unknown,
-  at: { readonly threadId: string | null; readonly hide: (text: string) => string },
+  at: {
+    readonly threadId: string | null;
+    readonly hide: (text: string) => string;
+    readonly engineServer?: string | undefined;
+  },
 ): NoticeEvent["notice"] | undefined {
   if (typeof params !== "object" || params === null) return undefined;
   const { threadId, message, name, status } = params as Record<string, unknown>;
@@ -147,6 +166,9 @@ function noticeOf(
       !message.startsWith(OWN_SETTING_WARNING)
       ? { kind: "warning", text: at.hide(message) }
       : undefined;
+  }
+  if (status === "ready" && at.engineServer !== undefined && name === at.engineServer) {
+    return { kind: "engine_tools_ready" };
   }
   return status === "failed" && typeof name === "string" && name !== ""
     ? { kind: "tool_server_failed", name: at.hide(name) }

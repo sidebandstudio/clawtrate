@@ -1,37 +1,55 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { RefusedLinkState } from "@clawtrate/core";
+import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
 import {
+  ASK_END_KINDS,
+  isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AskEndKind,
   type ClientFrame,
   type Payload,
+  type RefusalKind,
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
 export const NOT_CONNECTED = "Not connected to the engine.";
+/** A command sent once under its own id while one under that id still waits: it never goes. */
+export const ALREADY_WAITING = "That is already waiting for the engine's answer.";
 
 /**
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
- * it `linkState` when that task is archived or gone.
+ * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
+ * is about (`RefusalKind` for a command or `AskEndKind` for a question).
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
   // Plain fields, not `declare`: the phone's bundler (Babel) refuses `declare` on a class field.
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
+  readonly kind: RefusalKind | AskEndKind | undefined;
 
-  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState) {
+  constructor(
+    reason: string,
+    taskId?: string,
+    linkState?: RefusedLinkState,
+    kind?: RefusalKind | AskEndKind,
+  ) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
     this.taskId = taskId;
     this.linkState = taskId === undefined ? undefined : linkState;
+    this.kind = kind;
   }
 }
+
+/** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
+const kindOf = (kind: unknown): RefusalKind | undefined =>
+  kind === "active-run" || kind === "group-unavailable" ? kind : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -45,17 +63,55 @@ export type Committed = { sequence: number; made: string[] };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
+type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards">;
+
+/** A command may already have taken effect. Never try it again where its fields would be ignored. */
+function canRepeat(
+  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+  now: Support,
+): boolean {
+  if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
+    return now.replyQuotes === true;
+  if (
+    (kind === "checkin.update" || kind === "checkin.remove") &&
+    payload.ifChange !== undefined &&
+    now.routineGuards !== true
+  )
+    return false;
+  if (kind !== "checkin.create" && kind !== "checkin.update") return true;
+  const { purpose, reads, deliver, taskId } = payload;
+  if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
+  if (now.briefs !== true) return false;
+  if (now.briefRoutines === true) return true;
+  if (taskId !== undefined) return false;
+  // Older engines can keep a delivery choice without honouring it. A retry must not lose
+  // the promise that this brief stays off the phone.
+  const quiet =
+    typeof deliver === "object" &&
+    deliver !== null &&
+    "phone" in deliver &&
+    deliver.phone === false;
+  return !quiet || sentWithBriefRoutines === false;
+}
+
 interface Pending {
   frame: Request;
+  /** The first welcome at send time. A change of address can reset the connection before retry. */
+  sentWithBriefRoutines?: boolean | undefined;
   /** Its id, and how many times it went out. */
   went: Went;
   /** A read sent once: never kept for a later connection, and never sent again. */
   once: boolean;
+  /**
+   * A command sent once under its caller's id (`addOnce`): never kept for a later connection and
+   * never sent again; once it went, any end of its connection leaves its outcome unknown.
+   */
+  oneShot?: true;
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
 
-export function createRequests(prefix: string) {
+export function createRequests(prefix: string, support: () => Support = () => ({})) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
@@ -65,7 +121,7 @@ export function createRequests(prefix: string) {
    */
   const fail = (keep: (entry: Pending) => boolean = () => false) => {
     for (const [id, entry] of pending) {
-      if (!entry.once && keep(entry)) continue;
+      if (!entry.once && entry.oneShot !== true && keep(entry)) continue;
       pending.delete(id);
       entry.reject(
         entry.once
@@ -96,9 +152,16 @@ export function createRequests(prefix: string) {
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
-        const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
-        const entry: Pending = { frame, went, once, resolve, reject };
+        const entry: Pending = {
+          frame,
+          went,
+          once,
+          resolve,
+          reject,
+          sentWithBriefRoutines: support().briefRoutines,
+        };
         pending.set(frame.id, entry);
         let taken: boolean;
         try {
@@ -117,10 +180,46 @@ export function createRequests(prefix: string) {
         }
       });
     },
-    /** On a new connection: everything still waiting goes (again). */
-    resend(send: (frame: Request) => void) {
+    /**
+     * A command that goes now, once, under its caller's own `id`: one the socket didn't take, or
+     * whose id still waits, fails at once and never goes. One that went is never sent again, here
+     * or on a later connection: any end of its connection before its answer, a silence, another
+     * engine or the end of the client, leaves its outcome unknown.
+     */
+    addOnce(
+      kind: string,
+      payload: Payload,
+      id: string,
+      send: ((frame: Request) => boolean) | null,
+    ) {
+      return new Promise<unknown>((resolve, reject) => {
+        if (send === null) return reject(new Error(NOT_CONNECTED));
+        if (pending.has(id)) return reject(new Error(ALREADY_WAITING));
+        const frame: Request = { t: "command", id, kind, payload };
+        const went: Went = { id, sends: 0 };
+        pending.set(id, { frame, went, once: false, oneShot: true, resolve, reject });
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+        }
+        if (taken) went.sends = 1;
+        else {
+          pending.delete(id);
+          reject(new Error(NOT_CONNECTED));
+        }
+      });
+    },
+    /** On a new connection, repeat only requests that still mean the same thing. */
+    resend(send: (frame: Request) => void, now: Support) {
       for (const entry of pending.values()) {
-        if (entry.once) continue;
+        if (entry.once || entry.oneShot === true) continue;
+        if (!canRepeat(entry, now)) {
+          pending.delete(entry.frame.id);
+          entry.reject(new OutcomeUnknownError());
+          continue;
+        }
         send(entry.frame);
         entry.went.sends += 1;
       }
@@ -149,7 +248,15 @@ export function createRequests(prefix: string) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
-        return entry.reject(new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason)));
+        const kind =
+          frame.t === "result"
+            ? kindOf(frame.kind)
+            : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
+              ? frame.kind
+              : ASK_END_KINDS.find((known) => known === frame.kind);
+        return entry.reject(
+          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
+        );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
       entry.resolve({ sequence: frame.sequence, made: frame.made });

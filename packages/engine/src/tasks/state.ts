@@ -10,10 +10,17 @@ import type {
   Task,
   WorkItem,
 } from "../types.ts";
+import {
+  ASKING_CALL_MAX_CHARS,
+  ASKING_MAX_PATHS,
+  ASKING_PROMPT_MAX_CHARS,
+  type RequestAction,
+  type ShellAsking,
+} from "../wire/frames.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
-/** A list row's preview of its last message is cut to this many characters. */
+/** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
 /** A search hit's excerpt: this many characters of the message, the match among them. */
 export const EXCERPT_CHARS = 120;
@@ -71,11 +78,76 @@ const shown = (row: string): string =>
      FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
      COALESCE(json_extract(${row}.file_json, '$.name'), ''))`;
 
+/** One line of an agent's words, cut at a word: what an `asking` carries of them. */
+const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
+
+/** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
+function askedAction(json: unknown): RequestAction | undefined {
+  if (json == null) return undefined;
+  const action = JSON.parse(String(json)) as RequestAction;
+  const paths = action.paths ?? [];
+  return {
+    kind: action.kind,
+    ...(action.computer === undefined ? {} : { computer: action.computer }),
+    ...(action.command === undefined
+      ? {}
+      : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
+    ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
+      ? {}
+      : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
+    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.exact === undefined ? {} : { exact: action.exact }),
+  };
+}
+
+/**
+ * Each task's open request, the one it waits on: as `refreshTask` picks it, the first of its
+ * running turn, else its first.
+ */
+function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
+  const picked = new Map<string, { row: Row; running: boolean }>();
+  // Each change refreshes the shell. Start with the waiting tasks so looking for one open
+  // request never scans the full history of answered requests in row order.
+  const rows = db
+    .prepare(
+      `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
+         requests.action_json, requests.created_at, turns.status AS turn_status
+       FROM tasks
+         CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
+         JOIN turns ON turns.id = requests.turn_id
+       WHERE tasks.status = 'waiting' AND tasks.archived_at IS NULL
+       ORDER BY requests.rowid`,
+    )
+    .all();
+  for (const row of rows) {
+    const taskId = String(row.task_id);
+    const running = row.turn_status === "running";
+    const held = picked.get(taskId);
+    if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
+  }
+  const asks = new Map<string, ShellAsking>();
+  for (const [taskId, { row }] of picked) {
+    const action = askedAction(row.action_json);
+    asks.set(taskId, {
+      requestId: String(row.id),
+      turnId: String(row.turn_id),
+      kind: row.kind === "approval" ? "approval" : "question",
+      prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
+      createdAt: Number(row.created_at),
+      ...(action === undefined ? {} : { action }),
+    });
+  }
+  return asks;
+}
+
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
+  const asks = openRequests(db);
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text
+      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+         CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
+         last.missed_run_json
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -86,11 +158,44 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-      preview:
-        row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      ...(row.missed_id != null &&
+        row.missed_run_json != null && {
+          missedRun: {
+            ...JSON.parse(String(row.missed_run_json)),
+            routineId: String(row.missed_id),
+          },
+        }),
+      ...(row.missed_id != null
+        ? { preview: String(row.last_text), previewPlain: true as const }
+        : {
+            preview:
+              row.last_text === null
+                ? ""
+                : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+          }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
+      ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
     }));
+}
+
+/** Each bot with how many archived tasks it has, omitted when none. */
+export function withArchivedTasks<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & { archivedTasks?: number })[] {
+  const counts = new Map(
+    db
+      .prepare(
+        "SELECT bot_id, COUNT(*) AS archived FROM tasks WHERE archived_at IS NOT NULL GROUP BY bot_id",
+      )
+      .all()
+      .map((row) => [String(row.bot_id), Number(row.archived)]),
+  );
+  return bots.map((bot) => {
+    const archived = counts.get(bot.id) ?? 0;
+    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+  });
 }
 
 /** What a person's command does to the task it touches. */
@@ -156,7 +261,17 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       "DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)",
     ).run(taskId);
-    for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
+    for (const table of [
+      "files",
+      "task_changes",
+      "items",
+      "requests",
+      "turns",
+      "messages",
+      "calls",
+      "brief_handoffs",
+      "skill_changes",
+    ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");

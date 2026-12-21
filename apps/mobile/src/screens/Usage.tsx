@@ -3,11 +3,20 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
+  type EngineAgent,
+  type GatewayAccount,
   type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { Gauge, Host, ProgressView } from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  gaugeStyle,
+  progressViewStyle,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
@@ -37,7 +46,13 @@ import {
   limitsErrorOn,
   limitsNone,
   limitWords,
+  noLimitsLine,
+  noPlanLimits,
   PERIODS,
+  planCard,
+  plansOf,
+  quietAgents,
+  ROUTINES_SHARE,
   silentLimit,
   sourceBars,
   sourcesNote,
@@ -84,23 +99,26 @@ function Note({ children, testID }: { children: string; testID?: string }) {
   );
 }
 
-function Bar({ width, limit, warning }: { width: number; limit?: boolean; warning?: boolean }) {
-  const { c } = useTheme();
+/** A limit is a capacity, as iOS draws one; a bot's share of the usage is progress along it. */
+export function Bar({
+  width,
+  limit,
+  warning,
+}: {
+  width: number;
+  limit?: boolean;
+  warning?: boolean;
+}) {
+  const { c, scheme } = useTheme();
+  const modifiers = [tint(warning ? c.warn : c["accent-line"]), accessibilityHidden(true)];
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ backgroundColor: c["bg-inset"], borderRadius: 6, height: limit ? 10 : 6 }}
-    >
-      <View
-        style={{
-          width: `${width}%`,
-          height: "100%",
-          borderRadius: 6,
-          backgroundColor: warning ? c.warn : c["accent-line"],
-        }}
-      />
-    </View>
+    <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+      {limit ? (
+        <Gauge value={width / 100} modifiers={[gaugeStyle("linearCapacity"), ...modifiers]} />
+      ) : (
+        <ProgressView value={width / 100} modifiers={[progressViewStyle("linear"), ...modifiers]} />
+      )}
+    </Host>
   );
 }
 
@@ -110,20 +128,89 @@ function entryKeys(providers: readonly ProviderLimit[]): string[] {
   return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
 }
 
-function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: string) => string }) {
-  const keys = entryKeys(limits.providers);
-  const windows = limits.providers.flatMap((provider, at) =>
+/**
+ * On the engine, a plan each, by its one name: its share used, large, when it resets and its bar,
+ * or that its service hasn't said; then the programs that never report, and that routines share
+ * the plans.
+ */
+function PlanList({
+  limits,
+  accounts,
+  agents,
+  now,
+}: {
+  limits: ProviderLimits;
+  accounts: readonly GatewayAccount[];
+  agents: readonly EngineAgent[];
+  now: number;
+}) {
+  const { redact } = useRuntime();
+  const plans = plansOf(accounts, limits);
+  const never = quietAgents(limits.providers, agents);
+  return (
+    <>
+      {plans.map(({ account, name: given, windows }) => {
+        const name = redact(given);
+        const card = planCard(name, windows, now);
+        return (
+          <View
+            key={account.id}
+            accessible
+            accessibilityLabel={card ? card.spoken : `${name}. ${noPlanLimits(account.provider)}`}
+            testID={`usage-plan-${account.id}`}
+            style={{ gap: S["space-2"], paddingVertical: S["space-2"] }}
+          >
+            <Note>{name}</Note>
+            {card ? (
+              <>
+                <Txt size={22} weight="strong">{`${card.percent} used`}</Txt>
+                {card.line && (
+                  <Txt size={S["text-lg"]} color="text-muted">
+                    {card.line}
+                  </Txt>
+                )}
+                <Bar width={card.width} limit warning={card.tone === "warn"} />
+              </>
+            ) : (
+              <Txt color="text-muted">{noPlanLimits(account.provider)}</Txt>
+            )}
+          </View>
+        );
+      })}
+      {plans.length === 0 && never.length === 0 && (
+        <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
+      )}
+      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
+      {plans.length > 0 && <Note testID="usage-routines-share">{ROUTINES_SHARE}</Note>}
+    </>
+  );
+}
+
+/** A gateway's limits: a row each window its providers report. */
+function LimitList({
+  limits,
+  clean,
+  now,
+}: {
+  limits: ProviderLimits;
+  clean: (text: string) => string;
+  now: number;
+}) {
+  const { providers } = limits;
+  const keys = entryKeys(providers);
+  const windows = providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
       id: `${keys[at]}:${index}`,
       ...limitWords(
         clean(provider.displayName),
         { ...window, label: clean(window.label) },
         limits.updatedAt,
+        now,
       ),
     })),
   );
   // Those that report none, and say no reason, in one line.
-  const silent = limits.providers
+  const silent = providers
     .filter((provider) => provider.windows.length === 0 && provider.error === null)
     .map((provider) => clean(provider.displayName));
   return (
@@ -164,7 +251,7 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
-      {limits.providers.map(
+      {providers.map(
         (provider, at) =>
           provider.windows.length === 0 &&
           provider.error !== null && (
@@ -325,7 +412,7 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents" | "accounts">;
   now: number;
   botId: string | null;
   botName?: string | undefined;
@@ -467,10 +554,20 @@ export function Usage({
         <>
           <Heading>Limits</Heading>
           {fresh?.limits?.status === "ready" ? (
-            <LimitList
-              limits={fresh.limits.value}
-              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
-            />
+            connection.engine ? (
+              <PlanList
+                limits={fresh.limits.value}
+                accounts={state.accounts.accounts}
+                agents={state.engineAgents ?? []}
+                now={now}
+              />
+            ) : (
+              <LimitList
+                limits={fresh.limits.value}
+                clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
+                now={now}
+              />
+            )
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>
               {on === undefined

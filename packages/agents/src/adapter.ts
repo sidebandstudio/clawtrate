@@ -1,6 +1,8 @@
 // What every agent adapter offers. Code above an adapter reads its capabilities and its events and
 // never asks which agent it is.
 
+import type { Blocked, BotRules } from "./rules.ts";
+
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
 
@@ -11,11 +13,33 @@ export interface AgentCapabilities {
   readonly canResumeAfterRestart: boolean;
   readonly permissionModes: readonly PermissionMode[];
   readonly hasSpeedOption: boolean;
+  /**
+   * A session runs on the model it was opened with and no other: a turn on another model needs
+   * the session opened anew, carrying on its conversation. Not given: a turn can change it.
+   */
+  readonly modelPerSession?: boolean;
+  /**
+   * The agent asks as its own settings say: a session takes no permission mode, and one given a
+   * mode is refused. Not given: `permissionModes` says which it takes.
+   */
+  readonly ownPermissions?: boolean;
+  /**
+   * The engine's answers to this agent's calls of its tools carry a receipt, which the adapter
+   * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
+   */
+  readonly engineReceipts?: boolean;
 }
 
 export interface ToolServer {
   readonly url: string;
   readonly bearerToken: string;
+  /**
+   * A ticket for one call of the engine's tool, made for the work item `itemId` of the turn
+   * `turnId` as the adapter reports it, to send with that call alone (`ENGINE_TICKET`). The engine
+   * takes it once, at its handler, and marks that item as its own call. None from an engine that
+   * marks no calls.
+   */
+  readonly ticket?: (turnId: string, itemId: string) => string;
 }
 
 export interface OpenSessionInput {
@@ -44,6 +68,11 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
+   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them.
+   */
+  readonly rules?: BotRules;
   /**
    * The folder of the files handed to this task's turns, which the agent reads without asking in
    * every mode: a plain file below it, reached with no link on the way. Nothing wider.
@@ -82,16 +111,81 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** Only an inline picture from the program. Paths, tool text and model messages are never answers. */
+export type Illustration =
+  | { photo: string }
+  | { kind: "image-access" | "image-setup" | "image-limit" | "image-empty" | "signed-out" };
+
+/** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
+export interface AskOnceInput {
+  /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
+  readonly onIllustrationIssue?: (line: string) => void;
+  /** Ordered base64 PNG previews checked by the engine, without file names. */
+  readonly images?: readonly string[];
+  /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
+  readonly prompt: string;
+  /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
+  readonly schema?: Readonly<Record<string, unknown>>;
+  /** The model the person chose: the call runs on it and on no other. */
+  readonly model: string;
+  /** A level the model lists. Omit it to leave the program's default in force. */
+  readonly effort?: string;
+  /** The environment the agent's program runs with: nothing else reaches it. */
+  readonly env: Readonly<Record<string, string>>;
+  /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
+  readonly home?: string;
+  /** The folder the program runs in: an empty one of the caller's, with nothing to read. */
+  readonly cwd: string;
+  /** The engine owns the first-reply clock. Preparation before launch does not count. */
+  readonly firstReplyMs?: number;
+  readonly onProgramStart?: () => void;
+  readonly onFirstOutput?: () => void;
+  /** How long the program has to answer; `ASK_DEADLINE_MS` when not given. */
+  readonly deadlineMs?: number;
+  /** Ends the program the call started and rejects. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * How one question ended: the program's answer as it gave it, untouched, which is data for the
+ * caller and never an instruction; or the program's own failure, as a turn's would be told.
+ */
+export type AskOnceAnswer =
+  | { readonly answer: string }
+  | {
+      readonly failure:
+        | TurnFailure
+        | { readonly kind: "program_limit" | "output_cut" | "answer_too_long" | "effort_refused" }
+        // Keep only the trimmed length of text previously treated as an answer. The engine
+        // uses it to keep the same refusal sentence and subscription marks for older clients.
+        | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
+    };
+
 export interface AgentAdapter {
   readonly kind: string;
+  /** Only programs that can report when a reply starts can use the long wait. */
+  readonly reportsFirstOutput?: boolean;
+  /** This question call takes previews without enabling any tools. */
+  readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
-   * that resolves with a name for a task on one line. Rejects when it gives none in time or its
-   * signal aborts; the error never carries the environment or what the program printed.
+   * that resolves with a name for a task on one line, or undefined when the program says the
+   * conversation has nothing to name yet. Rejects when it gives neither in time or its signal
+   * aborts; the error never carries the environment or what the program printed.
    */
-  nameTask?(input: NameTaskInput): Promise<string>;
+  nameTask?(input: NameTaskInput): Promise<string | undefined>;
+  /**
+   * One question asked of the agent's own program in one call, as `nameTask` asks: on the chosen
+   * model, with no tools of any kind (no files, commands, network or tool servers), nothing saved
+   * and no hooks, so it answers from the prompt alone. Resolves with its answer, or with the
+   * failure it reported; rejects when it gives neither in time, its signal aborts or it ends
+   * otherwise, and the error never carries the environment or what the program printed.
+   */
+  askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
+  /** A distinct opt-in call. The program must confirm a ChatGPT plan before seeing the brief. */
+  illustrate?(input: AskOnceInput): Promise<Illustration>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
@@ -152,7 +246,8 @@ export interface LookInput {
 export interface ProgramSeen {
   /** What the program says its version is, as it printed it. */
   readonly version?: string;
-  readonly signedIn: boolean;
+  /** Left out when nothing the program gave says. */
+  readonly signedIn?: boolean;
   /** The plan's short name, as the look shows it. */
   readonly plan?: string;
 }
@@ -168,10 +263,11 @@ export type AgentLook =
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
+   * `signedIn` is left out when nothing the program gave says whether it is signed in.
    */
   | {
       readonly found: true;
-      readonly signedIn: boolean;
+      readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
@@ -318,10 +414,19 @@ export interface MessageEvent {
   /** The whole text so far. */
   readonly text: string;
   readonly streaming: boolean;
+  /** When the program distinguishes progress from parts of its answer. */
+  readonly phase?: "commentary" | "partial_answer" | "final_answer";
+  /** When one response comes as several whole text blocks, their common id. */
+  readonly responseId?: string;
 }
 
 export type WorkItemKind =
-  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+  | "command"
+  | "file_change"
+  | "search"
+  | "tool_call"
+  | "thinking"
+  | "other";
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 
@@ -350,6 +455,14 @@ export interface WorkItemEvent {
   readonly changes?: readonly ChangedFile[];
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
+  /**
+   * On a call that is done, the receipt the engine's answer carried (`ENGINE_RECEIPT`), from an
+   * adapter whose agent can only tell a call of the engine's tool once it is done
+   * (`AgentCapabilities.engineReceipts`). The engine takes it once, to mark the item as its own.
+   */
+  readonly engineReceipt?: string;
+  /** On a failed call the bot's rules refused: what it would have done and the rule that refused it. */
+  readonly blocked?: Blocked;
 }
 
 export interface RequestOption {
@@ -360,6 +473,27 @@ export interface RequestOption {
 /** `dismissed`: the turn ended before the request was answered. */
 export type RequestStatus = "open" | "answered" | "dismissed";
 
+/**
+ * What an approval asks to do, taken from the call itself: a command and its text, a change and
+ * its files, a tool and its name, or more access. None where the call shows no such thing.
+ */
+export interface RequestAction {
+  readonly kind: "command" | "file_change" | "tool" | "access";
+  readonly command?: string;
+  readonly paths?: readonly string[];
+  readonly tool?: string;
+  /**
+   * Why the program says it asks, in its own words: Codex gives one with a command or a change,
+   * Claude Code a command's description.
+   */
+  readonly reason?: string;
+  /**
+   * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
+   * person may allow it for good (`allowedOf`). A path is the bot's folder's.
+   */
+  readonly exact?: true;
+}
+
 export interface RequestEvent {
   readonly type: "request";
   readonly turnId: string;
@@ -368,7 +502,11 @@ export interface RequestEvent {
   readonly prompt: string;
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
+  readonly action?: RequestAction;
 }
+
+/** The most usage windows kept for a subscription, including before a session has a listener. */
+export const MAX_SUBSCRIPTION_WINDOWS = 64;
 
 /** One window of a limit, with only what the program gave. */
 export interface LimitWindow {
@@ -414,14 +552,25 @@ export interface CommandsEvent {
   readonly commands: readonly AgentCommand[];
 }
 
+/**
+ * The tools a session of the program has, by the program's own names (`Bash`, `mcp__mail__send`,
+ * and `mcp__<server>` for each tool server it names), whole, when the session learns them; each
+ * report replaces the one before. The engine's own tool server is left out.
+ */
+export interface ToolsEvent {
+  readonly type: "tools";
+  readonly tools: readonly string[];
+}
+
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
+      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
       readonly message?: string;
     }
+  | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
@@ -446,15 +595,18 @@ export type TurnEndedEvent =
     };
 
 /**
- * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
- * a tool server of the session did not start. One said before anyone listened is given to the
- * first listener, at most `UNHEARD_NOTICES` of them.
+ * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
+ * tool server of the session did not start, or, for a session given the engine's `toolServer`,
+ * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
+ * server is the engine's is the engine's to know: it heard from the session, or it did not. One
+ * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
  */
 export interface NoticeEvent {
   readonly type: "notice";
   readonly notice:
     | { readonly kind: "warning"; readonly text: string }
-    | { readonly kind: "tool_server_failed"; readonly name: string };
+    | { readonly kind: "tool_server_failed"; readonly name: string }
+    | { readonly kind: "engine_tools_ready" };
 }
 
 /** At most this many notices are kept for a session's first listener. */
@@ -469,4 +621,5 @@ export type AgentEvent =
   | TurnEndedEvent
   | LimitsEvent
   | CommandsEvent
+  | ToolsEvent
   | NoticeEvent;

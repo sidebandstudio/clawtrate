@@ -11,7 +11,7 @@ import {
   openFixture,
   OTTO_DISK,
   paintedFinal,
-  picture,
+  settingsPage,
   SIZES,
 } from "./fixture.ts";
 
@@ -153,7 +153,8 @@ test.describe("the default conversation (7.11)", () => {
     await expect(command.getByRole("tab", { name: "Raw" })).toHaveCount(0);
     await expect(command.locator(".step-body")).not.toContainText("Command");
     // The record stays under the list.
-    await expect(line.locator(".run-record")).toContainText("run-1");
+    await expect(line.locator(".run-record")).toHaveAttribute("data-run-id", "run-1");
+    await expect(line.locator(".run-record")).toHaveText(/^scripted\/dev-1\s·Copy run id$/);
   });
 
   test("F-551: a focused action waiting for the person that is then refused leaves focus on the transcript while the run works", async ({
@@ -201,7 +202,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -299,7 +300,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-repeat", "&gatewaybot=off");
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
@@ -371,15 +372,6 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`quiet-run-line-open-${size.name}.png`);
     });
 
-    test(`F-529: what the bot is thinking, under the status line, at ${size.name}`, async ({
-      page,
-    }) => {
-      await open(page, "run-reasoning", "&thinking=show");
-      await expect(page.getByTestId("status-thought")).toBeVisible();
-      await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-thinking-${size.name}.png`);
-    });
-
     test(`F-551: the default view, the bot's words and its run line with no thinking, at ${size.name}`, async ({
       page,
     }) => {
@@ -387,16 +379,6 @@ for (const size of SIZES) {
       await expect(runLine(page)).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
-    });
-
-    test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
-      await open(page, "actions-failed", "&gatewaybot=off");
-      await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await settings.getByRole("button", { name: "General", exact: true }).click();
-      await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
-      await paintedFinal(page);
-      await picture(page, `quiet-advanced-${size.name}.png`);
     });
   });
 }

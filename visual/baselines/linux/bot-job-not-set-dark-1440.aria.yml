@@ -1,22 +1,43 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats" [expanded]
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+          - list "Marlow's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -26,8 +47,10 @@
   - region "Transcript":
     - heading "Marlow" [level=1]
     - text: Today 4:56 PM
-    - paragraph: Can you tighten the intro of the newsletter draft?
-    - paragraph: Tightened the intro and cut about 80 words.
+    - group "You":
+      - paragraph: Can you tighten the intro of the newsletter draft?
+    - group "Marlow":
+      - paragraph: Tightened the intro and cut about 80 words.
     - status
   - region "What Marlow is for":
     - paragraph: Marlow has no job yet.
@@ -39,27 +62,45 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
     - button "Marlow. Rename": Marlow
   - button "Change Marlow's label, editing": editing
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
-    - term: What it's for
-    - definition:
-      - textbox "What Marlow is for"
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Model Codex's default
-    - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
-    - button "Memory"
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - textbox "What Marlow is for":
+          - /placeholder: "For example: keeps my reading list and tells me what to read next"
+        - button "Save"
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+      - button "Rules None"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - 'button "Model: Codex picks"': Codex picks
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
+    - text: Messages from other bots Any of your other bots can message Marlow.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

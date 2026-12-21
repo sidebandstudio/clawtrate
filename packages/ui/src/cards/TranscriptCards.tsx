@@ -26,7 +26,8 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { scrollToMessage } from "../reading-line.ts";
+import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
   CardEnvContext,
@@ -55,7 +56,7 @@ import {
   sentVerb,
 } from "./model.ts";
 import { Announcer } from "./parts.tsx";
-import { cardDomId, codingCalls, placeCards, type CardRef } from "./placement.ts";
+import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
@@ -84,10 +85,13 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
+  onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
+  /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
+  onTarget?: () => void;
   children: ReactNode;
 }) {
   const state = useClawtrateState();
@@ -128,6 +132,9 @@ export function CardScope({
       transcript.questions,
     ],
   );
+  // On the engine, everything in the conversation is in time order: a card is never grouped under
+  // the message that started its run.
+  const inTime = useEngineMachine() !== undefined;
   const placement = useMemo(
     () =>
       placeCards(
@@ -141,8 +148,9 @@ export function CardScope({
         cards.selected,
         startedTasks,
         lateQuestions,
+        { inTime },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -213,7 +221,8 @@ export function CardScope({
   useLayoutEffect(() => {
     const runId = takeArrival(taskKey);
     arriving.current = runId === null ? null : { taskKey, runId };
-  }, [taskKey]);
+    if (runId !== null) onTarget?.();
+  }, [taskKey, onTarget]);
   useLayoutEffect(() => {
     const pending = arriving.current;
     if (!pending || pending.taskKey !== taskKey) return;
@@ -223,7 +232,7 @@ export function CardScope({
       );
       if (!element) return false;
       element.open = true;
-      element.scrollIntoView({ block: "center" });
+      scrollToMessage(element, "center");
       element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       return true;
     };
@@ -241,6 +250,7 @@ export function CardScope({
   useLayoutEffect(() => {
     const back = takeReturnPoint(taskKey);
     if (!back) return;
+    onTarget?.();
     let frame = 0;
     const restore = (tries: number) => {
       const element = document.getElementById(back.domId);
@@ -253,7 +263,7 @@ export function CardScope({
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         scroller.dispatchEvent(new Event("scroll"));
-      } else element.scrollIntoView({ block: "center" });
+      } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
         (each) => each.textContent?.startsWith("Open"),
       );
@@ -261,7 +271,7 @@ export function CardScope({
     };
     frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => restore(10))));
     return () => cancelAnimationFrame(frame);
-  }, [taskKey]);
+  }, [taskKey, onTarget]);
 
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
@@ -276,17 +286,19 @@ export function CardScope({
     return () => window.removeEventListener("keydown", onKey);
   }, [taskKey, openTask]);
 
+  const scope = useMemo(
+    () => ({
+      placement,
+      cards,
+      startedTasks,
+      lateQuestions,
+      sessionId: transcript.sessionId ?? null,
+      listed,
+    }),
+    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed],
+  );
   return (
-    <ScopeContext.Provider
-      value={{
-        placement,
-        cards,
-        startedTasks,
-        lateQuestions,
-        sessionId: transcript.sessionId ?? null,
-        listed,
-      }}
-    >
+    <ScopeContext.Provider value={scope}>
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -296,13 +308,21 @@ export function CardScope({
   );
 }
 
-/** Focus the card itself: a question at its first option, an approval as a region. */
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "nearest" });
+  scrollToMessage(element, "start");
+  // An approval's first decision, Allow, once the whole request shows; while it is cut, the
+  // request, so nobody allows what they haven't seen.
+  const decision =
+    ref.kind === "approval" && !element.matches("[data-cut]")
+      ? element.querySelector<HTMLElement>('.request-actions[data-row="main"] > button:enabled')
+      : null;
   const first =
-    ref.kind === "question" ? element.querySelector<HTMLElement>('.option[tabindex="0"]') : null;
+    decision ??
+    element.querySelector<HTMLElement>(
+      ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
+    );
   (first ?? element).focus({ preventScroll: true });
 }
 
@@ -323,7 +343,7 @@ export function useScopeCards(): Scope {
  */
 export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
-export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
+export { refKey };
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
   const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();

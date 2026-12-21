@@ -314,8 +314,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   // server has none, so the pane lists nothing and the offer stands.
   await expect.poll(() => server.requests).toEqual(["/stable", "/whats-new.json"]);
   await expect(page.getByTestId("whats-new")).toHaveCount(0);
-  await expect(page.locator("#update-source")).toHaveText(
-    "Downloads Clawtrate 1.1.0, only when you choose to.",
+  await expect(page.locator("#background-download-line")).toHaveText(
+    "Downloads each newer build as soon as it's found.",
   );
   const download = page.getByRole("button", { name: "Download", exact: true });
   const hold = join(desktopApp.profile, "hold-inspect");
@@ -489,7 +489,9 @@ for (const stage of ["check", "download"] as const) {
           .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
           .toBeGreaterThan(0);
         await page.keyboard.press("Escape");
+        // Settings opens on Providers each time: back to Updates, where the download goes on.
         await page.keyboard.press("ControlOrMeta+,");
+        await page.getByRole("button", { name: "Updates", exact: true }).click();
         await expect(page.getByRole("progressbar")).toBeVisible();
       }
       const before = stage === "check" ? ["/stable"] : ["/stable", filePath];
@@ -504,7 +506,6 @@ for (const stage of ["check", "download"] as const) {
       await expect(stable).toBeChecked();
       await expect(check).toHaveCount(0);
       await expect(download).toHaveCount(0);
-      await expect(page.locator("#update-source")).toHaveCount(0);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await nightly.press("ArrowLeft");
       await nightly.press("Space");
@@ -821,7 +822,7 @@ async function openNewBot(page: Page) {
   });
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Juniper\b/ })
+    .getByRole("button", { name: /^Juniper(,|$)/ })
     .click();
 }
 
@@ -917,7 +918,8 @@ if (hostedMac)
         await page.getByRole("button", { name: "Hide work panel" }).click();
       const row = page.getByTestId("bot").first();
       const rowBox = (await row.boundingBox())!;
-      await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+      // A right-click on the row, left of its hover menu control, which holds the row's right end.
+      await page.mouse.click(rowBox.x + rowBox.width - 40, rowBox.y + rowBox.height / 2, {
         button: "right",
       });
       const menu = page.getByRole("menu");

@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type SVGProps,
 } from "react";
@@ -122,6 +123,16 @@ export function Glyph({ state }: { state: string }) {
   return <span className="glyph" data-state={state} aria-hidden="true" />;
 }
 
+/**
+ * A press on an own-answer field's pill, beside its words, puts the caret in the field. The pill
+ * isn't the field's label, so the send button in it keeps a name of its own.
+ */
+export function focusField(event: MouseEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget) return;
+  event.preventDefault();
+  event.currentTarget.querySelector("textarea")?.focus();
+}
+
 // Announcements ---------------------------------------------------------------------
 
 const AnnounceContext = createContext<(text: string) => void>(() => undefined);
@@ -157,12 +168,14 @@ export const useAnnounce = () => useContext(AnnounceContext);
  * A copy button, named for exactly what it copies. It copies the text in
  * full, never a shortened view of it. On success the icon becomes a check for
  * 1.4 s; on failure a warning, and the text is selected for a manual copy.
+ * `words`: a quiet button whose face is its name, "Copy run id", for a value that isn't drawn.
  */
 export function CopyButton({
   what,
   text,
   selectTarget,
   note,
+  words = false,
 }: {
   what: string;
   text: string;
@@ -170,6 +183,8 @@ export function CopyButton({
   selectTarget?: () => Element | null;
   /** "what was received", when the text is what a cut result kept. */
   note?: string;
+  /** The face is the button's name in words, not the icon. */
+  words?: boolean;
 }) {
   const announce = useAnnounce();
   // A refused copy shows its warning as long as a copy shows its check.
@@ -193,13 +208,38 @@ export function CopyButton({
       announce(target ? RAW_WORDS.notCopiedSelected : RAW_WORDS.notCopied);
     }
   };
+  const state = copied ? "true" : refused ? "failed" : undefined;
+  if (words) {
+    const label = refused ? "Couldn't copy" : `Copy ${what}`;
+    return (
+      <button
+        type="button"
+        className="button copy-words"
+        data-variant="quiet"
+        data-size="sm"
+        aria-label={label}
+        title={label}
+        data-copied={state}
+        onClick={() => void onClick()}
+      >
+        {refused ? (
+          <span className="copy-face">
+            <span className="copy-face-was">{`Copy ${what}`}</span>
+            <WarningIcon className="copy-words-warning" />
+          </span>
+        ) : (
+          <CopyFace copied={copied}>{`Copy ${what}`}</CopyFace>
+        )}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
       className="copy"
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
-      data-copied={copied ? "true" : refused ? "failed" : undefined}
+      data-copied={state}
       onClick={() => void onClick()}
     >
       {refused ? (

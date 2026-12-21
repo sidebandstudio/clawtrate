@@ -12,7 +12,16 @@ import type {
 } from "../packages/core/src/index.ts";
 import { foundMachines } from "../packages/machines/src/found.ts";
 import type { Transport } from "../packages/machines/src/transport.ts";
-import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 import { reconnect } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
@@ -182,9 +191,9 @@ const calls = (page: Page) =>
 
 /** Another machine ›, then a name in the field. */
 async function addSheet(page: Page, name = "homelab") {
-  await page.getByRole("button", { name: /^Another machine/ }).click();
+  await page.getByRole("button", { name: /^Another computer/ }).click();
   const sheet = page.getByTestId("add-machine");
-  await expect(sheet.getByRole("heading", { name: "Add a machine" })).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
   await sheet.getByRole("textbox").fill(name);
   return sheet;
 }
@@ -266,7 +275,7 @@ const STOPS: [string, Record<string, unknown>, string][] = [
   [
     "no-package",
     { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
-    "This build of Clawtrate can't set up other machines.",
+    "This build of Clawtrate can't set up other computers.",
   ],
   [
     "keep-running-failed",
@@ -397,7 +406,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
         await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
@@ -416,7 +425,7 @@ for (const theme of ["dark", "light"] as const) {
         const shown = await open(page, [], theme);
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         // Another machine stays offered when nothing was found, and listing dialled nothing.
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("none"));
       });
@@ -754,9 +763,11 @@ test.describe("Where your bots live: the steps keep the list's place and size, d
       const steps = page.getByTestId("machine-run");
       await expect(steps.getByText("Step 2 of 4")).toBeVisible();
       const stepped = await where(steps);
-      // Nothing moved: the page fills the window, with no sheet's margin above it.
+      // Nothing moved, and no sheet's margin above it: the page starts at its own padding, or a
+      // little lower where it is short enough to be centred.
       expect(stepped).toEqual(listed);
-      expect(listed.welcome).toBe(32);
+      expect(listed.welcome).toBeGreaterThanOrEqual(32);
+      expect(listed.welcome).toBeLessThan(64);
     });
   });
 
@@ -939,5 +950,53 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
       await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
     });
+  });
+});
+
+// Settings opened during the first run comes first: the first run waits out of sight, as it was,
+// and is back where it was once Settings closes, never dismissed by it.
+test.describe("Where your bots live, with Settings opened over it, dark, at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("Settings shown, Machines used, then closed: the first run is back at Add a machine, the name kept", async ({
+    page,
+  }) => {
+    await open(page);
+    const sheet = await addSheet(page, "homelab");
+    const dialogs = await page.locator("dialog[open]").count();
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await expect(settings.first()).toBeVisible();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await settings
+      .getByRole("button", { name: /^Computers/ })
+      .first()
+      .click();
+    const title = page.getByTestId("settings").locator("#b-section-title");
+    await expect(title).toHaveText("Computers");
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
+    await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
+  });
+
+  test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+K");
+    const field = page.getByTestId("search-palette").getByRole("combobox", { name: "Search" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await expect(settingsPage(page).first()).toBeVisible();
   });
 });

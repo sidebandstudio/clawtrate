@@ -1,0 +1,427 @@
+.td-extended .td-adjust {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 11px;
+  min-height: 33px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--bg-selected);
+  color: var(--text);
+  cursor: pointer;
+}
+.td-adjust .icon {
+  width: 13px;
+  height: 13px;
+}
+.td-adjust:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.td-adjust:enabled:hover {
+  background: var(--bg-hover);
+}
+.td-adjust:focus-visible,
+.ap-adjust button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ap-adjust {
+  width: min(490px, 100% - 28px);
+  max-width: none;
+  max-height: min(92dvh, 830px);
+  overflow: hidden;
+  padding: 0;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  box-shadow: 0 26px 100px #0005;
+  font: inherit;
+  letter-spacing: normal;
+  text-align: left;
+}
+.ap-adjust[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ap-adjust::backdrop {
+  background: #05070b9c;
+}
+.ap-adjust-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.ap-adjust :is(header, footer) {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 13px 18px;
+}
+.ap-adjust h3 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+  font-weight: 580;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+}
+.ap-adjust button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 13px;
+  cursor: pointer;
+  color: var(--text);
+  border: 0;
+  border-radius: 11px;
+  background: var(--bg-selected);
+  font: inherit;
+  font-weight: 510;
+  font-size: 14px;
+}
+.ap-adjust button .icon {
+  width: 16px;
+  height: 16px;
+}
+.ap-adjust header button {
+  width: 33px;
+  min-height: 33px;
+  border-radius: 50%;
+  padding: 0;
+}
+.ap-adjust button:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.ap-adjust > .ap-dim {
+  padding: 6px 18px 12px;
+}
+.ap-adjust [role="alert"] {
+  margin: 0;
+  padding: 6px 18px 12px;
+  color: var(--danger);
+  font-size: 14px;
+}
+.ap-adjust footer {
+  border-top: 1px solid var(--border);
+}
+.ap-adjust footer button:first-child {
+  margin-right: auto;
+}
+.ap-adjust .ap-adjust-save {
+  background: var(--accent);
+  color: var(--accent-on);
+  font-weight: 600;
+}
+.ap-adjust-options {
+  padding: 8px 19px 12px;
+}
+.ap-adjust-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.ap-adjust-row [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  border-radius: 11px;
+  background: var(--bg-rail);
+  padding: 3px;
+}
+.ap-adjust-row button {
+  font-weight: 460;
+  padding: 6px 10px;
+  min-height: 32px;
+  color: var(--text-muted);
+  font-size: 13px;
+  background: transparent;
+  border-radius: 8px;
+}
+.ap-adjust-row button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-selected);
+  box-shadow:
+    0 1px 3px #0001,
+    inset 0 0 0 1px var(--border);
+}
+.ap-sample {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  overflow: hidden;
+  gap: clamp(5px, calc(var(--chat-gap) * 0.42), 12px);
+  justify-content: center;
+  min-height: 152px;
+  margin: 0 18px;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: var(--bg-pane);
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+.ap-sample-bot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.ap-sample-bot i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.ap-sample-sent,
+.ap-sample-reply {
+  width: fit-content;
+  max-width: 90%;
+  line-height: 1.32;
+}
+.ap-sample-sent {
+  align-self: flex-end;
+  background: var(--bubble-user);
+  color: var(--bubble-user-text);
+}
+.ap-sample-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 7px 5px 13px;
+  min-height: 35px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.ap-sample-box span {
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-on);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font: 600 15px system-ui;
+}
+@media (max-width: 495px) {
+  .ap-adjust :is(header, footer) {
+    padding: 12px;
+  }
+  .ap-adjust-options {
+    padding: 7px 13px;
+  }
+  .ap-adjust-row {
+    gap: 6px;
+  }
+  .ap-adjust-row button {
+    padding: 5px 8px;
+    min-height: 36px;
+  }
+  .ap-sample {
+    margin: 0 12px;
+    padding: 12px;
+  }
+  .ap-adjust footer button {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+}
+@media (max-width: 389px) {
+  .ap-adjust footer button:first-child span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .ap-adjust[open] {
+    animation: adjust-enter 0.19s cubic-bezier(0.22, 0.75, 0.2, 1);
+  }
+}
+@keyframes adjust-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ap-adjust button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* Scene or Interface. The preview stays above the choices, even in a short window. */
+.ap-adjust-tabs {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  margin: 0 18px 14px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--bg-rail);
+}
+.ap-adjust .ap-adjust-tabs button {
+  flex: 1;
+  font-weight: 460;
+  padding: 6px 10px;
+  min-height: 32px;
+  color: var(--text-muted);
+  font-size: 13px;
+  background: transparent;
+  border-radius: 8px;
+}
+.ap-adjust .ap-adjust-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-selected);
+  box-shadow:
+    0 1px 3px #0001,
+    inset 0 0 0 1px var(--border);
+}
+.ap-adjust .ap-sample:is([data-stage], [data-alive]) {
+  background: var(--scene-ink, var(--bg-pane));
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 14px 4px;
+  padding: 14px 19%;
+  min-height: 178px;
+  box-shadow:
+    0 -8px 0 6px var(--bg),
+    0 8px 12px color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.ap-sample[data-stage] strong {
+  font-size: 16px;
+  line-height: 1.2;
+}
+.ap-sample:is([data-stage], [data-alive]) .scene-side {
+  --wing: 23cqw;
+}
+/* Light and weather move only beside the sample's column, by the chat's rule: never under its
+   text. Its side padding is 19% of the dialog's width, and the frame is 30 px narrower than the
+   dialog (the sample's margins and border), so the column starts 19% of (100cqw + 30px) - 1px into
+   the frame. The edge keeps 16 px from it, and fades over 12 px, half the chat's: the sample's
+   margins are a fraction of the chat's. There is no header above the sample's text. */
+.ap-sample:is([data-stage], [data-alive]) .scene-motion {
+  --sample-side: 0.19;
+  --scene-clear: max(0px, var(--sample-side) * (100cqw + 30px) - 17px);
+  --scene-feather: 12px;
+  mask-image: linear-gradient(
+    var(--flow),
+    #000 calc(var(--scene-clear) - var(--scene-feather)),
+    transparent var(--scene-clear)
+  );
+}
+.ap-sample[data-stage] .scene-portrait {
+  display: block;
+  top: 0;
+  height: 114cqh;
+}
+.ap-sample[data-stage] .scene-ground {
+  display: block;
+  height: 92cqh;
+}
+/* The preview shows the picture no stronger than the chat will, so its check is the chat's. */
+.ap-sample[data-stage] .scene-horizon {
+  opacity: min(0.15, var(--scene-haze));
+}
+:root[data-scene-frame="full"] .ap-sample[data-stage] .scene-horizon {
+  opacity: calc(var(--scene-strength) * 0.74);
+}
+:root[data-scene-frame="full"] .ap-sample[data-stage] :is(.scene-portrait, .scene-ground) {
+  display: none;
+}
+.ap-adjust-select {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 134px;
+  border-radius: 10px;
+  background: var(--bg-rail);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.ap-adjust-select select {
+  appearance: none;
+  width: 100%;
+  padding: 9px 30px 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ap-adjust-select select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ap-adjust-select .icon {
+  position: absolute;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  transform: rotate(90deg);
+}
+.ap-adjust-crop {
+  padding: 9px 0 6px;
+  font-size: 13px;
+}
+.ap-adjust-crop summary {
+  padding-block: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ap-adjust-crop summary:focus-visible,
+.ap-adjust-crop input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ap-adjust-crop label {
+  display: grid;
+  grid-template-columns: 105px 1fr 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.ap-adjust-crop input {
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.ap-adjust-crop output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 650px) {
+  .ap-adjust .ap-sample:is([data-stage], [data-alive]) {
+    position: relative;
+    top: auto;
+  }
+}
+@media (max-width: 510px) {
+  .ap-adjust .ap-sample:is([data-stage], [data-alive]) {
+    padding: 12px 14%;
+  }
+  .ap-sample:is([data-stage], [data-alive]) .scene-motion {
+    --sample-side: 0.14;
+  }
+  .ap-adjust-row button {
+    padding-inline: 7px;
+  }
+}

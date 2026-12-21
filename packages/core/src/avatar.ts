@@ -621,7 +621,9 @@ function choiceText(chunk: PngChunk, keyword: number[]): string | null {
 
 /** What a PNG data URL from the gateway is: someone's own picture, a creature, or not a picture to show. */
 export type PictureRead =
-  { kind: "plain" } | { kind: "creature"; choice: AvatarChoice } | { kind: "invalid" };
+  | { kind: "plain" }
+  | { kind: "creature"; choice: AvatarChoice }
+  | { kind: "invalid" };
 
 /** A well-formed PNG data URL within the limit as its bytes and chunks, whatever tags it carries; or null. */
 function pngOf(url: string): { bytes: Uint8Array; chunks: PngChunk[] } | null {
@@ -709,7 +711,8 @@ export function pictureWithChoice(url: string, choice: AvatarChoice): string | n
 
 /** What a bot's avatar is: its chosen or default creature, or its own picture. */
 export type BotAvatar =
-  { kind: "creature"; choice: AvatarChoice; chosen: boolean } | { kind: "image"; url: string };
+  | { kind: "creature"; choice: AvatarChoice; chosen: boolean }
+  | { kind: "image"; url: string };
 
 const read = new Map<string, PictureRead>();
 
@@ -777,25 +780,42 @@ export type AvatarMotionName =
   | "blink-large"
   | "sway"
   | "bob"
-  | "lean"
   | "hop"
-  | "snap"
-  | "wave"
-  | "crawl"
   | "tilt"
   | "lure-sway"
-  | "conduct"
-  | "ping"
   | "glow"
-  | "tip";
+  | "tip"
+  | "typing"
+  | "reading"
+  | "patter-left"
+  | "patter-right"
+  | "antenna"
+  | "neck-lean"
+  | "screen-glow"
+  | "clack"
+  | "set-down"
+  | "hinge"
+  | "stow"
+  | "shut"
+  | "ask"
+  | "knock"
+  | "hello"
+  | "cheer-left"
+  | "cheer-right"
+  | "spark";
 
-/** One keyframe. Transforms are about the shape's `origin`, in grid units and degrees. */
+/**
+ * One keyframe. Transforms are about the shape's `origin`, in grid units and
+ * degrees. A value a keyframe leaves out runs on from the keyframes either
+ * side that give it, as in CSS.
+ */
 export type AvatarKeyframe = {
   /** 0 to 1 through the loop. */
   at: number;
   rotate?: number;
   translate?: [number, number];
-  scale?: number;
+  /** Both ways, or across and down. */
+  scale?: number | [number, number];
   opacity?: number;
   /** A claw's stroke dash, of a path length of 100. */
   dash?: [number, number];
@@ -803,19 +823,32 @@ export type AvatarKeyframe = {
 };
 
 export type AvatarMotion = {
-  /** One loop, in milliseconds. Every motion loops for as long as the state lasts. */
+  /** One loop, in milliseconds. A motion loops for as long as the state lasts, unless `once`. */
   duration: number;
-  /** A cubic Bézier, as CSS `cubic-bezier()` takes it. */
+  /**
+   * Plays one time when the shape appears, holding its first frame through
+   * its delay and its last frame after: the laptop set down, a hop.
+   */
+  once?: true;
+  /** A cubic Bézier, as CSS `cubic-bezier()` takes it; it may overshoot. */
   easing: [number, number, number, number];
   frames: AvatarKeyframe[];
 };
 
-const SMOOTH: [number, number, number, number] = [0.45, 0, 0.55, 1];
+type Easing = [number, number, number, number];
+const SMOOTH: Easing = [0.45, 0, 0.55, 1];
+const EASE_IN_OUT: Easing = [0.42, 0, 0.58, 1];
+const EASE_OUT: Easing = [0, 0, 0.58, 1];
+const IN: Easing = [0.18, 0.9, 0.25, 1];
+const OUT: Easing = [0.45, 0, 0.25, 1];
+const BOUNCE: Easing = [0.22, 1.35, 0.32, 1];
 const swing = (from: number, to: number) => [
   { at: 0, rotate: from },
   { at: 0.5, rotate: to },
   { at: 1, rotate: from },
 ];
+const turns = (rows: Array<[number, number]>): AvatarKeyframe[] =>
+  rows.map(([at, rotate]) => ({ at, rotate }));
 const blink = (by: number): AvatarKeyframe[] => [
   { at: 0, translate: [0, 0] },
   { at: 0.91, translate: [0, 0] },
@@ -823,6 +856,27 @@ const blink = (by: number): AvatarKeyframe[] => [
   { at: 0.96, translate: [0, 0] },
   { at: 1, translate: [0, 0] },
 ];
+
+/** An arm tapping at the keys: resting on them, lifting four times a loop. `side` is -1 left, 1 right. */
+const patter = (side: -1 | 1): AvatarKeyframe[] =>
+  turns(
+    [0, 0.09, 0.18, 0.27, 0.36, 0.44, 0.5, 0.64, 0.75, 0.84, 1].map((at) => [
+      at,
+      side * ([0.09, 0.27, 0.44, 0.75].includes(at) ? 42 : 12),
+    ]),
+  );
+
+/** Both arms thrown up on the done hop; `turn` is 26 on the left, -26 on the right. */
+const cheer = (turn: number): AvatarKeyframe[] =>
+  turns([
+    [0, round2(turn * 1.2)],
+    [0.38, round2(turn * 2.1)],
+    [1, round2(turn * 1.2)],
+  ]);
+
+/** Rows of [at, x, y, rotate] for a translate and turn together. */
+const moves = (rows: ReadonlyArray<readonly [number, number, number, number]>): AvatarKeyframe[] =>
+  rows.map(([at, x, y, rotate]) => ({ at, translate: [x, y], rotate }));
 
 export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
   blink: { duration: 5600, easing: [0.25, 0.1, 0.25, 1], frames: blink(6.7) },
@@ -837,61 +891,22 @@ export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
       { at: 1, translate: [0, 0] },
     ],
   },
-  lean: {
-    duration: 2600,
-    easing: SMOOTH,
-    frames: [
-      { at: 0, scale: 1 },
-      { at: 0.45, scale: 1.07 },
-      { at: 0.6, scale: 1.07 },
-      { at: 1, scale: 1 },
-    ],
-  },
+  // Done: one hop, squashing down, stretching up and settling.
   hop: {
-    duration: 3200,
-    easing: [0.3, 0, 0.2, 1],
+    duration: 770,
+    easing: OUT,
+    once: true,
     frames: [
-      { at: 0, translate: [0, 0] },
-      { at: 0.04, translate: [0, 0] },
-      { at: 0.1, translate: [0, -2.8] },
-      { at: 0.16, translate: [0, 0] },
-      { at: 0.2, translate: [0, -0.9] },
-      { at: 0.24, translate: [0, 0] },
-      { at: 1, translate: [0, 0] },
-    ],
-  },
-  snap: {
-    duration: 600,
-    easing: [0.5, 0, 0.3, 1],
-    frames: [
-      { at: 0, dash: [78, 22], dashOffset: 0 },
-      { at: 0.5, dash: [97, 3], dashOffset: 9.5 },
-      { at: 1, dash: [78, 22], dashOffset: 0 },
-    ],
-  },
-  wave: { duration: 900, easing: SMOOTH, frames: swing(-30, -78) },
-  crawl: {
-    duration: 600,
-    easing: SMOOTH,
-    frames: [
-      { at: 0, translate: [0, 0] },
-      { at: 0.5, translate: [-1, -0.6] },
-      { at: 1, translate: [0, 0] },
+      { at: 0, translate: [0, 0], scale: 1 },
+      { at: 0.15, translate: [0, 0], scale: [1.1, 0.84] },
+      { at: 0.34, translate: [0, -4.3], scale: [0.95, 1.07] },
+      { at: 0.57, translate: [0, 0], scale: [1.06, 0.9] },
+      { at: 0.75, translate: [0, -1], scale: [0.97, 1.02] },
+      { at: 1, translate: [0, 0], scale: 1 },
     ],
   },
   tilt: { duration: 2600, easing: SMOOTH, frames: swing(-7, 5) },
   "lure-sway": { duration: 2600, easing: SMOOTH, frames: swing(-9, 9) },
-  conduct: { duration: 600, easing: SMOOTH, frames: swing(-16, 14) },
-  ping: {
-    duration: 2600,
-    easing: [0.2, 0, 0.4, 1],
-    frames: [
-      { at: 0, scale: 1, opacity: 0.85 },
-      // Twice the ball at most: wider, it would leave the crop circle while still faintly showing.
-      { at: 0.6, scale: 2, opacity: 0 },
-      { at: 1, scale: 2, opacity: 0 },
-    ],
-  },
   glow: {
     duration: 2600,
     easing: [0.42, 0, 0.58, 1],
@@ -901,24 +916,235 @@ export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
       { at: 1, opacity: 1 },
     ],
   },
-  // A hat lifting and tipping on the done hop: the hop's loop and easing, so the two peak together.
+  // A hat lifting and tipping on the done hop: the hop's length and easing, so the two peak together.
   tip: {
-    duration: 3200,
-    easing: [0.3, 0, 0.2, 1],
+    duration: 770,
+    easing: OUT,
+    once: true,
+    frames: moves([
+      [0, 0, 0, 0],
+      [0.15, 0, 0, 0],
+      [0.34, 0, -1.6, -12],
+      [0.57, 0, 0, 0],
+      [1, 0, 0, 0],
+    ]),
+  },
+  // At the tiny desk (#3128): one 2.65 s loop of typing, which each bot starts at its own point.
+  typing: {
+    duration: 2650,
+    easing: OUT,
+    frames: moves([
+      [0, 0, 0, 0],
+      [0.08, 0, 1.1, -1.8],
+      [0.2, 0, 0, 0],
+      [0.29, 0, 1.1, -1.8],
+      [0.37, 0, 0, 0],
+      [0.43, 0, 0.77, 1],
+      [0.52, 0, -0.8, 1.5],
+      [0.6, 0, 0, 0],
+      [0.7, 0, 1.1, -1.8],
+      [0.81, 0, -0.5, 0],
+      [1, 0, 0, 0],
+    ]),
+  },
+  reading: {
+    duration: 2650,
+    easing: OUT,
+    frames: (
+      [
+        [0, -1.1, 0.15],
+        [0.18, -1.1, 0.15],
+        [0.25, 0.95, 0],
+        [0.41, 0.95, 0],
+        [0.48, 0, -0.5],
+        [0.6, 0, -0.5],
+        [0.67, -0.8, 0.25],
+        [0.75, -0.8, 0.25],
+        [0.8, 1, 0.11],
+        [0.92, 1, 0.11],
+        [1, -1.1, 0.15],
+      ] as const
+    ).map(([at, x, y]) => ({ at, translate: [x, y] })),
+  },
+  "patter-left": { duration: 2650, easing: OUT, frames: patter(-1) },
+  "patter-right": { duration: 2650, easing: OUT, frames: patter(1) },
+  antenna: {
+    duration: 2650,
+    easing: EASE_IN_OUT,
+    frames: turns([
+      [0, -3],
+      [0.1, 9],
+      [0.2, -3],
+      [0.28, 9],
+      [0.38, -3],
+      [0.46, 9],
+      [0.58, -3],
+      [0.72, 9],
+      [0.83, -8],
+      [1, -3],
+    ]),
+  },
+  "neck-lean": {
+    duration: 2650,
+    easing: OUT,
+    frames: turns([
+      [0, 3],
+      [0.1, -6],
+      [0.2, 3],
+      [0.3, -6],
+      [0.42, 3],
+      [0.56, 3],
+      [0.7, -6],
+      [0.88, 3],
+      [1, 3],
+    ]),
+  },
+  "screen-glow": {
+    duration: 2650,
+    easing: EASE_IN_OUT,
+    frames: (
+      [
+        [0, 0.28],
+        [0.14, 0.83],
+        [0.37, 0.83],
+        [0.52, 0.28],
+        [0.65, 0.21],
+        [0.79, 0.72],
+        [1, 0.28],
+      ] as const
+    ).map(([at, opacity]) => ({ at, opacity })),
+  },
+  clack: {
+    duration: 2650,
+    easing: EASE_OUT,
+    frames: (
+      [
+        [0, 0, 2],
+        [0.1, 0, 2],
+        [0.15, 0.94, 0],
+        [0.25, 0, -1.1],
+        [0.27, 0, 2],
+        [1, 0, 2],
+      ] as const
+    ).map(([at, opacity, y]) => ({ at, opacity, translate: [0, y] })),
+  },
+  // The laptop comes and goes once, on the change into working and out of it.
+  "set-down": {
+    duration: 400,
+    easing: IN,
+    once: true,
     frames: [
-      { at: 0, translate: [0, 0], rotate: 0 },
-      { at: 0.05, translate: [0, 0], rotate: 0 },
-      { at: 0.11, translate: [0, -1.6], rotate: -12 },
-      { at: 0.18, translate: [0, 0], rotate: 0 },
-      { at: 1, translate: [0, 0], rotate: 0 },
+      { at: 0, opacity: 0, translate: [0, 2], scale: 0.75 },
+      { at: 0.25, opacity: 1 },
+      { at: 0.59, translate: [0, -0.6], scale: 1.025 },
+      { at: 1, opacity: 1, translate: [0, 0], scale: 1 },
+    ],
+  },
+  hinge: {
+    duration: 380,
+    easing: IN,
+    once: true,
+    frames: [
+      { at: 0, scale: [1, 0.33] },
+      { at: 0.06, scale: [1, 0.33] },
+      { at: 0.6, scale: [1, 1.08] },
+      { at: 0.85, scale: [1, 0.97] },
+      { at: 1, scale: [1, 1] },
+    ],
+  },
+  stow: {
+    duration: 290,
+    easing: IN,
+    once: true,
+    frames: [
+      { at: 0, opacity: 1, translate: [0, 0], scale: 1 },
+      { at: 0.47, opacity: 1, translate: [0, 0], scale: 1 },
+      { at: 0.75, opacity: 1 },
+      { at: 1, opacity: 0, translate: [0, 2], scale: 0.55 },
+    ],
+  },
+  shut: {
+    duration: 210,
+    easing: OUT,
+    once: true,
+    frames: [
+      { at: 0, scale: [1, 1] },
+      { at: 0.18, scale: [1, 1.06] },
+      { at: 1, scale: [1, 0.08] },
+    ],
+  },
+  // Needs you: the body asks once, a Clawling's claw knocks, and a question pops up and stays.
+  ask: {
+    duration: 620,
+    easing: IN,
+    once: true,
+    frames: [
+      { at: 0, translate: [0, 0], scale: 1 },
+      { at: 0.18, translate: [0, 0], scale: [1.03, 0.93] },
+      { at: 0.43, translate: [0, -2.3], scale: [0.99, 1.04] },
+      { at: 0.65, translate: [0, 0], scale: [1.05, 0.98] },
+      { at: 1, translate: [0, 0], scale: 1.04 },
+    ],
+  },
+  knock: {
+    duration: 820,
+    easing: IN,
+    once: true,
+    frames: turns([
+      [0, 0],
+      [0.3, -62],
+      [0.49, -37],
+      [0.66, -62],
+      [1, -37],
+    ]),
+  },
+  hello: {
+    duration: 460,
+    easing: BOUNCE,
+    once: true,
+    frames: [
+      { at: 0, opacity: 0, scale: 0.25 },
+      { at: 1, opacity: 1, scale: 1 },
+    ],
+  },
+  "cheer-left": { duration: 700, easing: IN, once: true, frames: cheer(26) },
+  "cheer-right": { duration: 700, easing: IN, once: true, frames: cheer(-26) },
+  spark: {
+    duration: 560,
+    easing: OUT,
+    once: true,
+    frames: [
+      { at: 0, opacity: 0, scale: 0.5 },
+      { at: 0.3, opacity: 1, scale: 0.92 },
+      { at: 0.73, opacity: 0.68, scale: 1.11 },
+      { at: 1, opacity: 0, scale: 1.2 },
     ],
   },
 };
 
+/** The delay that starts a bot's typing loop at its own point, from its blink. */
+const typingDelay = (blink: number) => -(blink % AVATAR_MOTIONS.typing.duration);
+
 // Scenes -------------------------------------------------------------------------------
+
+/**
+ * A path's linear gradient fill across its box, from (x1 y1) to (x2 y2) in
+ * fractions of it, as SVG's default `objectBoundingBox` units; `id` names it
+ * within one creature. Stops are [offset, colour, opacity].
+ */
+export type AvatarGradient = {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  stops: Array<[number, string, number]>;
+};
 
 type ShapeCommon = {
   fill?: string;
+  /** In place of `fill`, on a path. */
+  gradient?: AvatarGradient;
   stroke?: string;
   strokeWidth?: number;
   /** Round caps and joins. */
@@ -937,8 +1163,6 @@ type ShapeCommon = {
   /** The motion this shape plays in this state, and its delay in milliseconds. */
   motion?: AvatarMotionName;
   delay?: number;
-  /** The rotation it holds in place of its motion when motion is reduced. */
-  still?: number;
   /** Clipped to an eye's white: a lid. */
   clip?: "eye" | "eye-large";
   /** Dropped below `AVATAR_FINE_MIN_PX`. */
@@ -966,7 +1190,13 @@ export type AvatarScene = {
   state: AvatarState;
   /** Desaturated and darkened: blocked and failed. */
   muted: boolean;
-  /** The creature: one group holding everything, which carries the whole-body motion. */
+  /**
+   * Everything, drawn inside the fit. It first undoes the fit, so what it
+   * holds is on the 40-unit grid: the creature's body, which carries the
+   * whole-body motion and pose about a point on the grid and then fits the
+   * creature again; then what the creature has beside it at its size on the
+   * grid, outside that motion and fit: its laptop, a question or sparks.
+   */
   root: AvatarShape & { kind: "group" };
   /**
    * How much the renderer shrinks the creature about the grid's centre (20, 20)
@@ -993,7 +1223,13 @@ export type AvatarScene = {
  * before the eyes, inside each eye, after the mouth, or in a Shellfolk's neck.
  */
 export type AvatarLayer =
-  "after-body" | "before-opening" | "on-top" | "before-eyes" | "in-eye" | "after-mouth" | "in-neck";
+  | "after-body"
+  | "before-opening"
+  | "on-top"
+  | "before-eyes"
+  | "in-eye"
+  | "after-mouth"
+  | "in-neck";
 
 /** Where an accessory's own origin goes, its size, its turn in degrees, and its layer. */
 export type AvatarSocket = {
@@ -1050,90 +1286,90 @@ export function avatarOutfitKey(choice: AvatarChoice): string {
  * by `node packages/core/test/make-avatar-fit.ts`.
  */
 const AVATAR_FIT: Record<string, string> = {
-  "clawling/dome/pair/even": "0.858 -1.114 -2.327",
-  "clawling/dome/pair/fiddler": "0.808 -3.284 -2.467",
-  "clawling/dome/pair/big": "0.821 -0.866 -3.216",
-  "clawling/dome/splayed/even": "0.856 -1.16 -1.96",
-  "clawling/dome/splayed/fiddler": "0.8 -3.34 -1.98",
-  "clawling/dome/splayed/big": "0.817 -0.979 -2.809",
-  "clawling/dome/short/even": "0.882 -0.305 -5.738",
-  "clawling/dome/short/fiddler": "0.827 -2.352 -5.885",
-  "clawling/dome/short/big": "0.833 -0.261 -5.498",
-  "clawling/dome/single/even": "0.857 -1.155 -2.011",
-  "clawling/dome/single/fiddler": "0.81 -3.235 -2.651",
-  "clawling/dome/single/big": "0.816 -0.985 -2.755",
-  "clawling/tall/pair/even": "1 -1.573 -0.457",
-  "clawling/tall/pair/fiddler": "0.927 -4.259 -0.576",
-  "clawling/tall/pair/big": "0.956 -1.42 -1.378",
-  "clawling/tall/splayed/even": "0.987 -1.59 -0.045",
-  "clawling/tall/splayed/fiddler": "0.912 -4.305 0.002",
-  "clawling/tall/splayed/big": "0.951 -1.453 -0.999",
-  "clawling/tall/short/even": "1 -1.043 -3.454",
-  "clawling/tall/short/fiddler": "0.982 -3.598 -3.856",
-  "clawling/tall/short/big": "1 -0.586 -4.688",
-  "clawling/tall/single/even": "0.987 -1.589 -0.059",
-  "clawling/tall/single/fiddler": "0.93 -4.246 -0.709",
-  "clawling/tall/single/big": "0.949 -1.457 -0.918",
-  "clawling/wide/pair/even": "0.844 -1.031 -2.655",
-  "clawling/wide/pair/fiddler": "0.794 -2.903 -2.75",
-  "clawling/wide/pair/big": "0.809 -0.737 -3.551",
-  "clawling/wide/splayed/even": "0.833 -1.09 -2.178",
-  "clawling/wide/splayed/fiddler": "0.787 -3.046 -2.128",
-  "clawling/wide/splayed/big": "0.805 -0.862 -3.077",
-  "clawling/wide/short/even": "0.864 -0.217 -6.151",
-  "clawling/wide/short/fiddler": "0.815 -2.094 -6.17",
-  "clawling/wide/short/big": "0.812 -0.169 -5.921",
-  "clawling/wide/single/even": "0.844 -1.033 -2.646",
-  "clawling/wide/single/fiddler": "0.796 -2.755 -3.293",
-  "clawling/wide/single/big": "0.804 -0.776 -3.371",
-  "clawling/round/pair/even": "0.864 -1.119 -2.272",
-  "clawling/round/pair/fiddler": "0.808 -3.157 -2.521",
-  "clawling/round/pair/big": "0.823 -0.747 -3.273",
-  "clawling/round/splayed/even": "0.858 -1.159 -1.899",
-  "clawling/round/splayed/fiddler": "0.806 -3.326 -1.962",
-  "clawling/round/splayed/big": "0.824 -0.869 -2.883",
-  "clawling/round/short/even": "0.88 -0.283 -5.451",
-  "clawling/round/short/fiddler": "0.83 -2.301 -5.799",
-  "clawling/round/short/big": "0.827 -0.281 -5.036",
-  "clawling/round/single/even": "0.858 -1.16 -1.891",
-  "clawling/round/single/fiddler": "0.809 -3.137 -2.597",
-  "clawling/round/single/big": "0.823 -0.917 -2.72",
-  "shellfolk/spiral": "0.832 0.71 0.701",
-  "shellfolk/turret": "0.832 0.71 0.701",
-  "shellfolk/dome": "0.832 0.71 0.701",
-  "shellfolk/spotted": "0.832 0.71 0.701",
-  "lantern/round/hook/two": "0.981 -4.359 1.802",
-  "lantern/round/hook/one": "0.981 -4.359 1.802",
-  "lantern/round/flick/two": "0.918 -0.918 4.116",
-  "lantern/round/flick/one": "0.918 -0.918 4.116",
-  "lantern/round/wave/two": "0.912 -0.293 4.261",
-  "lantern/round/wave/one": "0.912 -0.293 4.261",
-  "lantern/round/reach/two": "0.897 -4.944 2.894",
-  "lantern/round/reach/one": "0.897 -4.944 2.894",
-  "lantern/bell/hook/two": "0.898 -1.352 1.91",
-  "lantern/bell/hook/one": "0.898 -1.352 1.91",
-  "lantern/bell/flick/two": "0.874 -0.497 3.143",
-  "lantern/bell/flick/one": "0.874 -0.497 3.143",
-  "lantern/bell/wave/two": "0.869 -0.5 3.249",
-  "lantern/bell/wave/one": "0.869 -0.5 3.249",
-  "lantern/bell/reach/two": "0.822 -2.118 2.894",
-  "lantern/bell/reach/one": "0.822 -2.118 2.894",
-  "lantern/oval/hook/two": "1 -2.828 1.789",
-  "lantern/oval/hook/one": "1 -2.828 1.789",
-  "lantern/oval/flick/two": "0.995 0.037 4.046",
-  "lantern/oval/flick/one": "0.995 0.037 4.046",
-  "lantern/oval/wave/two": "0.936 0.047 4.901",
-  "lantern/oval/wave/one": "0.936 0.047 4.901",
-  "lantern/oval/reach/two": "0.895 -3.49 3.518",
-  "lantern/oval/reach/one": "0.895 -3.49 3.518",
-  "lantern/box/hook/two": "0.896 -1.829 0.037",
-  "lantern/box/hook/one": "0.896 -1.829 0.037",
-  "lantern/box/flick/two": "0.872 -0.364 1.799",
-  "lantern/box/flick/one": "0.872 -0.364 1.799",
-  "lantern/box/wave/two": "0.841 -0.39 2.539",
-  "lantern/box/wave/one": "0.841 -0.39 2.539",
-  "lantern/box/reach/two": "0.802 -2.437 1.799",
-  "lantern/box/reach/one": "0.802 -2.437 1.799",
+  "clawling/dome/pair/even": "0.802 -0.743 -0.299",
+  "clawling/dome/pair/fiddler": "0.753 -2.842 -0.517",
+  "clawling/dome/pair/big": "0.773 -0.643 -0.901",
+  "clawling/dome/splayed/even": "0.802 -0.765 -0.115",
+  "clawling/dome/splayed/fiddler": "0.752 -2.888 -0.24",
+  "clawling/dome/splayed/big": "0.766 -0.666 -0.701",
+  "clawling/dome/short/even": "0.849 -0.448 -2.836",
+  "clawling/dome/short/fiddler": "0.792 -2.547 -2.958",
+  "clawling/dome/short/big": "0.805 -0.316 -3.364",
+  "clawling/dome/single/even": "0.795 -0.792 0.207",
+  "clawling/dome/single/fiddler": "0.749 -2.865 -0.308",
+  "clawling/dome/single/big": "0.763 -0.717 -0.339",
+  "clawling/tall/pair/even": "0.94 -1.116 1.032",
+  "clawling/tall/pair/fiddler": "0.871 -3.677 0.785",
+  "clawling/tall/pair/big": "0.898 -1.011 0.345",
+  "clawling/tall/splayed/even": "0.933 -1.136 1.275",
+  "clawling/tall/splayed/fiddler": "0.862 -3.703 1.122",
+  "clawling/tall/splayed/big": "0.893 -1.031 0.563",
+  "clawling/tall/short/even": "1 -0.808 -1.683",
+  "clawling/tall/short/fiddler": "0.929 -3.329 -1.898",
+  "clawling/tall/short/big": "0.956 -0.638 -2.416",
+  "clawling/tall/single/even": "0.922 -1.169 1.651",
+  "clawling/tall/single/fiddler": "0.865 -3.698 1.034",
+  "clawling/tall/single/big": "0.882 -1.068 0.975",
+  "clawling/wide/pair/even": "0.791 -0.661 -0.647",
+  "clawling/wide/pair/fiddler": "0.746 -2.565 -0.746",
+  "clawling/wide/pair/big": "0.761 -0.569 -1.188",
+  "clawling/wide/splayed/even": "0.783 -0.677 -0.396",
+  "clawling/wide/splayed/fiddler": "0.741 -2.597 -0.463",
+  "clawling/wide/splayed/big": "0.754 -0.593 -0.96",
+  "clawling/wide/short/even": "0.827 -0.377 -3.151",
+  "clawling/wide/short/fiddler": "0.784 -2.29 -3.218",
+  "clawling/wide/short/big": "0.795 -0.27 -3.688",
+  "clawling/wide/single/even": "0.785 -0.69 -0.298",
+  "clawling/wide/single/fiddler": "0.747 -2.565 -0.764",
+  "clawling/wide/single/big": "0.755 -0.616 -0.792",
+  "clawling/round/pair/even": "0.808 -0.731 -0.241",
+  "clawling/round/pair/fiddler": "0.762 -2.832 -0.485",
+  "clawling/round/pair/big": "0.778 -0.617 -0.862",
+  "clawling/round/splayed/even": "0.804 -0.751 -0.056",
+  "clawling/round/splayed/fiddler": "0.753 -2.851 -0.188",
+  "clawling/round/splayed/big": "0.775 -0.641 -0.67",
+  "clawling/round/short/even": "0.854 -0.418 -2.82",
+  "clawling/round/short/fiddler": "0.801 -2.524 -2.976",
+  "clawling/round/short/big": "0.808 -0.286 -3.38",
+  "clawling/round/single/even": "0.801 -0.785 0.301",
+  "clawling/round/single/fiddler": "0.758 -2.861 -0.232",
+  "clawling/round/single/big": "0.764 -0.693 -0.243",
+  "shellfolk/spiral": "0.825 -0.213 1.519",
+  "shellfolk/turret": "0.819 -0.216 1.574",
+  "shellfolk/dome": "0.825 -0.213 1.519",
+  "shellfolk/spotted": "0.825 -0.213 1.519",
+  "lantern/round/hook/two": "0.939 -2.321 3.333",
+  "lantern/round/hook/one": "0.939 -2.321 3.333",
+  "lantern/round/flick/two": "0.922 -0.594 4.038",
+  "lantern/round/flick/one": "0.922 -0.594 4.038",
+  "lantern/round/wave/two": "0.914 -0.262 4.18",
+  "lantern/round/wave/one": "0.914 -0.262 4.18",
+  "lantern/round/reach/two": "0.901 -3.712 3.444",
+  "lantern/round/reach/one": "0.901 -3.712 3.444",
+  "lantern/bell/hook/two": "0.887 -0.271 2.966",
+  "lantern/bell/hook/one": "0.887 -0.271 2.966",
+  "lantern/bell/flick/two": "0.88 -0.314 3.261",
+  "lantern/bell/flick/one": "0.88 -0.314 3.261",
+  "lantern/bell/wave/two": "0.874 -0.349 3.392",
+  "lantern/bell/wave/one": "0.874 -0.349 3.392",
+  "lantern/bell/reach/two": "0.85 -0.51 3.886",
+  "lantern/bell/reach/one": "0.85 -0.51 3.886",
+  "lantern/oval/hook/two": "1 -0.703 3.25",
+  "lantern/oval/hook/one": "1 -0.703 3.25",
+  "lantern/oval/flick/two": "1 0.43 3.747",
+  "lantern/oval/flick/one": "1 0.43 3.747",
+  "lantern/oval/wave/two": "0.939 0.634 4.751",
+  "lantern/oval/wave/one": "0.939 0.634 4.751",
+  "lantern/oval/reach/two": "0.921 -1.747 4.355",
+  "lantern/oval/reach/one": "0.921 -1.747 4.355",
+  "lantern/box/hook/two": "0.887 -0.356 1.661",
+  "lantern/box/hook/one": "0.887 -0.356 1.661",
+  "lantern/box/flick/two": "0.878 -0.38 1.993",
+  "lantern/box/flick/one": "0.878 -0.38 1.993",
+  "lantern/box/wave/two": "0.844 -0.43 2.825",
+  "lantern/box/wave/one": "0.844 -0.43 2.825",
+  "lantern/box/reach/two": "0.82 -0.536 3.211",
+  "lantern/box/reach/one": "0.82 -0.536 3.211",
 };
 
 /**
@@ -1143,657 +1379,704 @@ const AVATAR_FIT: Record<string, string> = {
  * `node packages/core/test/make-avatar-fit.ts` beside `AVATAR_FIT`.
  */
 const AVATAR_FIT_INSET: Record<string, string> = {
-  "clawling/dome/pair/even/headphones/none": "0.804 -1.336 0.659",
-  "clawling/dome/pair/even/headphones/glasses": "0.804 -1.336 0.659",
-  "clawling/dome/pair/even/headphones/shades": "0.804 -1.336 0.659",
-  "clawling/dome/pair/fiddler/headphones/none": "0.738 -3.083 0.681",
-  "clawling/dome/pair/fiddler/headphones/glasses": "0.738 -3.083 0.681",
-  "clawling/dome/pair/fiddler/headphones/shades": "0.738 -3.083 0.681",
-  "clawling/dome/pair/big/headphones/none": "0.773 -1.216 -0.047",
-  "clawling/dome/pair/big/headphones/glasses": "0.773 -1.216 -0.047",
-  "clawling/dome/pair/big/headphones/shades": "0.773 -1.216 -0.047",
-  "clawling/dome/splayed/even/headphones/none": "0.791 -1.366 1.144",
-  "clawling/dome/splayed/even/headphones/glasses": "0.791 -1.366 1.144",
-  "clawling/dome/splayed/even/headphones/shades": "0.791 -1.366 1.144",
-  "clawling/dome/splayed/fiddler/headphones/none": "0.729 -3.13 1.214",
-  "clawling/dome/splayed/fiddler/headphones/glasses": "0.729 -3.13 1.214",
-  "clawling/dome/splayed/fiddler/headphones/shades": "0.729 -3.13 1.214",
-  "clawling/dome/splayed/big/headphones/none": "0.766 -1.254 0.423",
-  "clawling/dome/splayed/big/headphones/glasses": "0.766 -1.254 0.423",
-  "clawling/dome/splayed/big/headphones/shades": "0.766 -1.254 0.423",
-  "clawling/dome/short/even/party/none": "0.87 -1.089 -2.703",
-  "clawling/dome/short/even/party/glasses": "0.87 -1.089 -2.703",
-  "clawling/dome/short/even/party/shades": "0.87 -1.089 -2.703",
-  "clawling/dome/short/even/headphones/none": "0.852 -1.164 -1.697",
-  "clawling/dome/short/even/headphones/glasses": "0.852 -1.164 -1.697",
-  "clawling/dome/short/even/headphones/shades": "0.852 -1.164 -1.697",
-  "clawling/dome/short/fiddler/party/none": "0.807 -2.76 -3.094",
-  "clawling/dome/short/fiddler/party/glasses": "0.807 -2.76 -3.094",
-  "clawling/dome/short/fiddler/party/shades": "0.807 -2.76 -3.094",
-  "clawling/dome/short/fiddler/headphones/none": "0.781 -2.919 -1.524",
-  "clawling/dome/short/fiddler/headphones/glasses": "0.781 -2.919 -1.524",
-  "clawling/dome/short/fiddler/headphones/shades": "0.781 -2.919 -1.524",
-  "clawling/dome/short/big/party/none": "0.824 -0.953 -3.272",
-  "clawling/dome/short/big/party/glasses": "0.824 -0.953 -3.272",
-  "clawling/dome/short/big/party/shades": "0.824 -0.953 -3.272",
-  "clawling/dome/short/big/headphones/none": "0.813 -1.037 -2.345",
-  "clawling/dome/short/big/headphones/glasses": "0.813 -1.037 -2.345",
-  "clawling/dome/short/big/headphones/shades": "0.813 -1.037 -2.345",
-  "clawling/dome/single/even/none/glasses": "0.836 -1.219 -0.924",
-  "clawling/dome/single/even/beanie/none": "0.758 -1.462 2.531",
-  "clawling/dome/single/even/beanie/glasses": "0.758 -1.462 2.531",
-  "clawling/dome/single/even/beanie/shades": "0.758 -1.462 2.531",
-  "clawling/dome/single/even/beret/none": "0.773 -1.428 1.98",
-  "clawling/dome/single/even/beret/glasses": "0.773 -1.428 1.98",
-  "clawling/dome/single/even/beret/shades": "0.773 -1.428 1.98",
-  "clawling/dome/single/even/party/none": "0.734 -1.505 3.319",
-  "clawling/dome/single/even/party/glasses": "0.734 -1.505 3.319",
-  "clawling/dome/single/even/party/shades": "0.734 -1.505 3.319",
-  "clawling/dome/single/even/crown/none": "0.771 -1.434 2.073",
-  "clawling/dome/single/even/crown/glasses": "0.771 -1.434 2.073",
-  "clawling/dome/single/even/crown/shades": "0.771 -1.434 2.073",
-  "clawling/dome/single/even/headphones/none": "0.79 -1.368 1.185",
-  "clawling/dome/single/even/headphones/glasses": "0.79 -1.368 1.185",
-  "clawling/dome/single/even/headphones/shades": "0.79 -1.368 1.185",
-  "clawling/dome/single/fiddler/none/glasses": "0.78 -2.925 -1.44",
-  "clawling/dome/single/fiddler/beanie/none": "0.711 -3.168 1.931",
-  "clawling/dome/single/fiddler/beanie/glasses": "0.711 -3.168 1.931",
-  "clawling/dome/single/fiddler/beanie/shades": "0.711 -3.168 1.931",
-  "clawling/dome/single/fiddler/beret/none": "0.726 -3.137 1.337",
-  "clawling/dome/single/fiddler/beret/glasses": "0.726 -3.137 1.337",
-  "clawling/dome/single/fiddler/beret/shades": "0.726 -3.137 1.337",
-  "clawling/dome/single/fiddler/party/none": "0.693 -3.224 2.735",
-  "clawling/dome/single/fiddler/party/glasses": "0.693 -3.224 2.735",
-  "clawling/dome/single/fiddler/party/shades": "0.693 -3.224 2.735",
-  "clawling/dome/single/fiddler/crown/none": "0.723 -3.145 1.475",
-  "clawling/dome/single/fiddler/crown/glasses": "0.723 -3.145 1.475",
-  "clawling/dome/single/fiddler/crown/shades": "0.723 -3.145 1.475",
-  "clawling/dome/single/fiddler/headphones/none": "0.736 -3.089 0.758",
-  "clawling/dome/single/fiddler/headphones/glasses": "0.736 -3.089 0.758",
-  "clawling/dome/single/fiddler/headphones/shades": "0.736 -3.089 0.758",
-  "clawling/dome/single/big/beanie/none": "0.729 -1.353 1.93",
-  "clawling/dome/single/big/beanie/glasses": "0.729 -1.353 1.93",
-  "clawling/dome/single/big/beanie/shades": "0.729 -1.353 1.93",
-  "clawling/dome/single/big/beret/none": "0.743 -1.314 1.38",
-  "clawling/dome/single/big/beret/glasses": "0.743 -1.314 1.38",
-  "clawling/dome/single/big/beret/shades": "0.743 -1.314 1.38",
-  "clawling/dome/single/big/party/none": "0.712 -1.411 2.736",
-  "clawling/dome/single/big/party/glasses": "0.712 -1.411 2.736",
-  "clawling/dome/single/big/party/shades": "0.712 -1.411 2.736",
-  "clawling/dome/single/big/crown/none": "0.741 -1.321 1.47",
-  "clawling/dome/single/big/crown/glasses": "0.741 -1.321 1.47",
-  "clawling/dome/single/big/crown/shades": "0.741 -1.321 1.47",
-  "clawling/dome/single/big/headphones/none": "0.763 -1.263 0.572",
-  "clawling/dome/single/big/headphones/glasses": "0.763 -1.263 0.572",
-  "clawling/dome/single/big/headphones/shades": "0.763 -1.263 0.572",
-  "clawling/tall/pair/even/headphones/none": "0.909 -1.317 2.292",
-  "clawling/tall/pair/even/headphones/glasses": "0.909 -1.317 2.292",
-  "clawling/tall/pair/even/headphones/shades": "0.909 -1.317 2.292",
-  "clawling/tall/pair/fiddler/headphones/none": "0.824 -3.045 1.925",
-  "clawling/tall/pair/fiddler/headphones/glasses": "0.824 -3.045 1.925",
-  "clawling/tall/pair/fiddler/headphones/shades": "0.824 -3.045 1.925",
-  "clawling/tall/pair/big/party/none": "0.928 -1.462 0.004",
-  "clawling/tall/pair/big/party/glasses": "0.928 -1.462 0.004",
-  "clawling/tall/pair/big/party/shades": "0.928 -1.462 0.004",
-  "clawling/tall/pair/big/headphones/none": "0.875 -1.575 1.835",
-  "clawling/tall/pair/big/headphones/glasses": "0.875 -1.575 1.835",
-  "clawling/tall/pair/big/headphones/shades": "0.875 -1.575 1.835",
-  "clawling/tall/splayed/even/headphones/none": "0.891 -1.226 2.679",
-  "clawling/tall/splayed/even/headphones/glasses": "0.891 -1.226 2.679",
-  "clawling/tall/splayed/even/headphones/shades": "0.891 -1.226 2.679",
-  "clawling/tall/splayed/fiddler/headphones/none": "0.807 -2.466 1.886",
-  "clawling/tall/splayed/fiddler/headphones/glasses": "0.807 -2.466 1.886",
-  "clawling/tall/splayed/fiddler/headphones/shades": "0.807 -2.466 1.886",
-  "clawling/tall/splayed/big/headphones/none": "0.858 -1.597 2.325",
-  "clawling/tall/splayed/big/headphones/glasses": "0.858 -1.597 2.325",
-  "clawling/tall/splayed/big/headphones/shades": "0.858 -1.597 2.325",
-  "clawling/tall/short/even/beanie/none": "1 -1.461 -1.12",
-  "clawling/tall/short/even/beanie/glasses": "1 -1.461 -1.12",
-  "clawling/tall/short/even/beanie/shades": "1 -1.461 -1.12",
-  "clawling/tall/short/even/party/none": "0.975 -1.594 0.557",
-  "clawling/tall/short/even/party/glasses": "0.975 -1.594 0.557",
-  "clawling/tall/short/even/party/shades": "0.975 -1.594 0.557",
-  "clawling/tall/short/even/headphones/none": "0.985 -1.586 0.346",
-  "clawling/tall/short/even/headphones/glasses": "0.985 -1.586 0.346",
-  "clawling/tall/short/even/headphones/shades": "0.985 -1.586 0.346",
-  "clawling/tall/short/fiddler/beanie/none": "0.937 -3.561 -1.613",
-  "clawling/tall/short/fiddler/beanie/glasses": "0.937 -3.561 -1.613",
-  "clawling/tall/short/fiddler/beanie/shades": "0.937 -3.561 -1.613",
-  "clawling/tall/short/fiddler/party/none": "0.896 -3.676 0.056",
-  "clawling/tall/short/fiddler/party/glasses": "0.896 -3.676 0.056",
-  "clawling/tall/short/fiddler/party/shades": "0.896 -3.676 0.056",
-  "clawling/tall/short/fiddler/headphones/none": "0.887 -3.563 0.359",
-  "clawling/tall/short/fiddler/headphones/glasses": "0.887 -3.563 0.359",
-  "clawling/tall/short/fiddler/headphones/shades": "0.887 -3.563 0.359",
-  "clawling/tall/short/big/beanie/none": "0.97 -1.333 -1.85",
-  "clawling/tall/short/big/beanie/glasses": "0.97 -1.333 -1.85",
-  "clawling/tall/short/big/beanie/shades": "0.97 -1.333 -1.85",
-  "clawling/tall/short/big/beret/none": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/beret/glasses": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/beret/shades": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/party/none": "0.932 -1.454 -0.155",
-  "clawling/tall/short/big/party/glasses": "0.932 -1.454 -0.155",
-  "clawling/tall/short/big/party/shades": "0.932 -1.454 -0.155",
-  "clawling/tall/short/big/crown/none": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/crown/glasses": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/crown/shades": "0.99 -1.273 -2.767",
-  "clawling/tall/short/big/headphones/none": "0.942 -1.438 -0.466",
-  "clawling/tall/short/big/headphones/glasses": "0.942 -1.438 -0.466",
-  "clawling/tall/short/big/headphones/shades": "0.942 -1.438 -0.466",
-  "clawling/tall/single/even/beanie/none": "0.832 -0.931 4.006",
-  "clawling/tall/single/even/beanie/glasses": "0.832 -0.931 4.006",
-  "clawling/tall/single/even/beanie/shades": "0.832 -0.931 4.006",
-  "clawling/tall/single/even/beret/none": "0.854 -1.034 3.552",
-  "clawling/tall/single/even/beret/glasses": "0.854 -1.034 3.552",
-  "clawling/tall/single/even/beret/shades": "0.854 -1.034 3.552",
-  "clawling/tall/single/even/party/none": "0.803 -0.785 4.685",
-  "clawling/tall/single/even/party/glasses": "0.803 -0.785 4.685",
-  "clawling/tall/single/even/party/shades": "0.803 -0.785 4.685",
-  "clawling/tall/single/even/crown/none": "0.851 -1.018 3.622",
-  "clawling/tall/single/even/crown/glasses": "0.851 -1.018 3.622",
-  "clawling/tall/single/even/crown/shades": "0.851 -1.018 3.622",
-  "clawling/tall/single/even/headphones/none": "0.883 -1.186 2.85",
-  "clawling/tall/single/even/headphones/glasses": "0.883 -1.186 2.85",
-  "clawling/tall/single/even/headphones/shades": "0.883 -1.186 2.85",
-  "clawling/tall/single/fiddler/none/glasses": "0.885 -3.699 0.447",
-  "clawling/tall/single/fiddler/beanie/none": "0.78 -3.215 3.402",
-  "clawling/tall/single/fiddler/beanie/glasses": "0.78 -3.215 3.402",
-  "clawling/tall/single/fiddler/beanie/shades": "0.78 -3.215 3.402",
-  "clawling/tall/single/fiddler/beret/none": "0.802 -3.336 2.894",
-  "clawling/tall/single/fiddler/beret/glasses": "0.802 -3.336 2.894",
-  "clawling/tall/single/fiddler/beret/shades": "0.802 -3.336 2.894",
-  "clawling/tall/single/fiddler/party/none": "0.755 -3.07 4.086",
-  "clawling/tall/single/fiddler/party/glasses": "0.755 -3.07 4.086",
-  "clawling/tall/single/fiddler/party/shades": "0.755 -3.07 4.086",
-  "clawling/tall/single/fiddler/crown/none": "0.797 -3.307 3.017",
-  "clawling/tall/single/fiddler/crown/glasses": "0.797 -3.307 3.017",
-  "clawling/tall/single/fiddler/crown/shades": "0.797 -3.307 3.017",
-  "clawling/tall/single/fiddler/headphones/none": "0.818 -3.426 2.428",
-  "clawling/tall/single/fiddler/headphones/glasses": "0.818 -3.426 2.428",
-  "clawling/tall/single/fiddler/headphones/shades": "0.818 -3.426 2.428",
-  "clawling/tall/single/big/none/glasses": "0.918 -1.482 0.348",
-  "clawling/tall/single/big/beanie/none": "0.811 -1.676 3.743",
-  "clawling/tall/single/big/beanie/glasses": "0.811 -1.676 3.743",
-  "clawling/tall/single/big/beanie/shades": "0.811 -1.676 3.743",
-  "clawling/tall/single/big/beret/none": "0.831 -1.647 3.211",
-  "clawling/tall/single/big/beret/glasses": "0.831 -1.647 3.211",
-  "clawling/tall/single/big/beret/shades": "0.831 -1.647 3.211",
-  "clawling/tall/single/big/party/none": "0.785 -1.613 4.463",
-  "clawling/tall/single/big/party/glasses": "0.785 -1.613 4.463",
-  "clawling/tall/single/big/party/shades": "0.785 -1.613 4.463",
-  "clawling/tall/single/big/crown/none": "0.828 -1.653 3.307",
-  "clawling/tall/single/big/crown/glasses": "0.828 -1.653 3.307",
-  "clawling/tall/single/big/crown/shades": "0.828 -1.653 3.307",
-  "clawling/tall/single/big/headphones/none": "0.858 -1.611 2.476",
-  "clawling/tall/single/big/headphones/glasses": "0.858 -1.611 2.476",
-  "clawling/tall/single/big/headphones/shades": "0.858 -1.611 2.476",
-  "clawling/wide/pair/even/headphones/none": "0.786 -1.287 0.452",
-  "clawling/wide/pair/even/headphones/glasses": "0.786 -1.287 0.452",
-  "clawling/wide/pair/even/headphones/shades": "0.786 -1.287 0.452",
-  "clawling/wide/pair/fiddler/headphones/none": "0.73 -2.864 0.529",
-  "clawling/wide/pair/fiddler/headphones/glasses": "0.73 -2.864 0.529",
-  "clawling/wide/pair/fiddler/headphones/shades": "0.73 -2.864 0.529",
-  "clawling/wide/pair/big/headphones/none": "0.761 -1.178 -0.215",
-  "clawling/wide/pair/big/headphones/glasses": "0.761 -1.178 -0.215",
-  "clawling/wide/pair/big/headphones/shades": "0.761 -1.178 -0.215",
-  "clawling/wide/splayed/even/headphones/none": "0.777 -1.328 0.988",
-  "clawling/wide/splayed/even/headphones/glasses": "0.777 -1.328 0.988",
-  "clawling/wide/splayed/even/headphones/shades": "0.777 -1.328 0.988",
-  "clawling/wide/splayed/fiddler/headphones/none": "0.717 -2.901 1.098",
-  "clawling/wide/splayed/fiddler/headphones/glasses": "0.717 -2.901 1.098",
-  "clawling/wide/splayed/fiddler/headphones/shades": "0.717 -2.901 1.098",
-  "clawling/wide/splayed/big/headphones/none": "0.751 -1.218 0.304",
-  "clawling/wide/splayed/big/headphones/glasses": "0.751 -1.218 0.304",
-  "clawling/wide/splayed/big/headphones/shades": "0.751 -1.218 0.304",
-  "clawling/wide/short/even/headphones/none": "0.834 -1.116 -1.908",
-  "clawling/wide/short/even/headphones/glasses": "0.834 -1.116 -1.908",
-  "clawling/wide/short/even/headphones/shades": "0.834 -1.116 -1.908",
-  "clawling/wide/short/fiddler/headphones/none": "0.77 -2.695 -1.684",
-  "clawling/wide/short/fiddler/headphones/glasses": "0.77 -2.695 -1.684",
-  "clawling/wide/short/fiddler/headphones/shades": "0.77 -2.695 -1.684",
-  "clawling/wide/short/big/headphones/none": "0.8 -0.988 -2.599",
-  "clawling/wide/short/big/headphones/glasses": "0.8 -0.988 -2.599",
-  "clawling/wide/short/big/headphones/shades": "0.8 -0.988 -2.599",
-  "clawling/wide/single/even/none/glasses": "0.829 -1.137 -1.616",
-  "clawling/wide/single/even/beanie/none": "0.752 -1.393 1.977",
-  "clawling/wide/single/even/beanie/glasses": "0.752 -1.393 1.977",
-  "clawling/wide/single/even/beanie/shades": "0.752 -1.393 1.977",
-  "clawling/wide/single/even/beret/none": "0.767 -1.354 1.407",
-  "clawling/wide/single/even/beret/glasses": "0.767 -1.354 1.407",
-  "clawling/wide/single/even/beret/shades": "0.767 -1.354 1.407",
-  "clawling/wide/single/even/party/none": "0.73 -1.446 2.797",
-  "clawling/wide/single/even/party/glasses": "0.73 -1.446 2.797",
-  "clawling/wide/single/even/party/shades": "0.73 -1.446 2.797",
-  "clawling/wide/single/even/crown/none": "0.764 -1.36 1.502",
-  "clawling/wide/single/even/crown/glasses": "0.764 -1.36 1.502",
-  "clawling/wide/single/even/crown/shades": "0.764 -1.36 1.502",
-  "clawling/wide/single/even/headphones/none": "0.787 -1.301 0.562",
-  "clawling/wide/single/even/headphones/glasses": "0.787 -1.301 0.562",
-  "clawling/wide/single/even/headphones/shades": "0.787 -1.301 0.562",
-  "clawling/wide/single/fiddler/beanie/none": "0.712 -2.935 1.443",
-  "clawling/wide/single/fiddler/beanie/glasses": "0.712 -2.935 1.443",
-  "clawling/wide/single/fiddler/beanie/shades": "0.712 -2.935 1.443",
-  "clawling/wide/single/fiddler/beret/none": "0.723 -2.884 0.83",
-  "clawling/wide/single/fiddler/beret/glasses": "0.723 -2.884 0.83",
-  "clawling/wide/single/fiddler/beret/shades": "0.723 -2.884 0.83",
-  "clawling/wide/single/fiddler/party/none": "0.692 -2.981 2.264",
-  "clawling/wide/single/fiddler/party/glasses": "0.692 -2.981 2.264",
-  "clawling/wide/single/fiddler/party/shades": "0.692 -2.981 2.264",
-  "clawling/wide/single/fiddler/crown/none": "0.72 -2.893 0.965",
-  "clawling/wide/single/fiddler/crown/glasses": "0.72 -2.893 0.965",
-  "clawling/wide/single/fiddler/crown/shades": "0.72 -2.893 0.965",
-  "clawling/wide/single/fiddler/headphones/none": "0.737 -2.842 0.181",
-  "clawling/wide/single/fiddler/headphones/glasses": "0.737 -2.842 0.181",
-  "clawling/wide/single/fiddler/headphones/shades": "0.737 -2.842 0.181",
-  "clawling/wide/single/big/beanie/none": "0.729 -1.297 1.432",
-  "clawling/wide/single/big/beanie/glasses": "0.729 -1.297 1.432",
-  "clawling/wide/single/big/beanie/shades": "0.729 -1.297 1.432",
-  "clawling/wide/single/big/beret/none": "0.738 -1.254 0.857",
-  "clawling/wide/single/big/beret/glasses": "0.738 -1.254 0.857",
-  "clawling/wide/single/big/beret/shades": "0.738 -1.254 0.857",
-  "clawling/wide/single/big/party/none": "0.708 -1.355 2.258",
-  "clawling/wide/single/big/party/glasses": "0.708 -1.355 2.258",
-  "clawling/wide/single/big/party/shades": "0.708 -1.355 2.258",
-  "clawling/wide/single/big/crown/none": "0.736 -1.26 0.948",
-  "clawling/wide/single/big/crown/glasses": "0.736 -1.26 0.948",
-  "clawling/wide/single/big/crown/shades": "0.736 -1.26 0.948",
-  "clawling/wide/single/big/headphones/none": "0.757 -1.195 -0.002",
-  "clawling/wide/single/big/headphones/glasses": "0.757 -1.195 -0.002",
-  "clawling/wide/single/big/headphones/shades": "0.757 -1.195 -0.002",
-  "clawling/round/pair/even/headphones/none": "0.811 -1.359 0.755",
-  "clawling/round/pair/even/headphones/glasses": "0.811 -1.359 0.755",
-  "clawling/round/pair/even/headphones/shades": "0.811 -1.359 0.755",
-  "clawling/round/pair/fiddler/headphones/none": "0.745 -3.102 0.758",
-  "clawling/round/pair/fiddler/headphones/glasses": "0.745 -3.102 0.758",
-  "clawling/round/pair/fiddler/headphones/shades": "0.745 -3.102 0.758",
-  "clawling/round/pair/big/headphones/none": "0.78 -1.232 0.029",
-  "clawling/round/pair/big/headphones/glasses": "0.78 -1.232 0.029",
-  "clawling/round/pair/big/headphones/shades": "0.78 -1.232 0.029",
-  "clawling/round/splayed/even/headphones/none": "0.799 -1.389 1.244",
-  "clawling/round/splayed/even/headphones/glasses": "0.799 -1.389 1.244",
-  "clawling/round/splayed/even/headphones/shades": "0.799 -1.389 1.244",
-  "clawling/round/splayed/fiddler/headphones/none": "0.732 -3.137 1.292",
-  "clawling/round/splayed/fiddler/headphones/glasses": "0.732 -3.137 1.292",
-  "clawling/round/splayed/fiddler/headphones/shades": "0.732 -3.137 1.292",
-  "clawling/round/splayed/big/headphones/none": "0.769 -1.268 0.504",
-  "clawling/round/splayed/big/headphones/glasses": "0.769 -1.268 0.504",
-  "clawling/round/splayed/big/headphones/shades": "0.769 -1.268 0.504",
-  "clawling/round/short/even/party/none": "0.877 -0.817 -3.755",
-  "clawling/round/short/even/party/glasses": "0.877 -0.817 -3.755",
-  "clawling/round/short/even/party/shades": "0.877 -0.817 -3.755",
-  "clawling/round/short/even/headphones/none": "0.858 -1.184 -1.62",
-  "clawling/round/short/even/headphones/glasses": "0.858 -1.184 -1.62",
-  "clawling/round/short/even/headphones/shades": "0.858 -1.184 -1.62",
-  "clawling/round/short/fiddler/party/none": "0.813 -2.369 -4.158",
-  "clawling/round/short/fiddler/party/glasses": "0.813 -2.369 -4.158",
-  "clawling/round/short/fiddler/party/shades": "0.813 -2.369 -4.158",
-  "clawling/round/short/fiddler/headphones/none": "0.788 -2.93 -1.5",
-  "clawling/round/short/fiddler/headphones/glasses": "0.788 -2.93 -1.5",
-  "clawling/round/short/fiddler/headphones/shades": "0.788 -2.93 -1.5",
-  "clawling/round/short/big/headphones/none": "0.819 -1.052 -2.27",
-  "clawling/round/short/big/headphones/glasses": "0.819 -1.052 -2.27",
-  "clawling/round/short/big/headphones/shades": "0.819 -1.052 -2.27",
-  "clawling/round/single/even/beanie/none": "0.764 -1.49 2.699",
-  "clawling/round/single/even/beanie/glasses": "0.764 -1.49 2.699",
-  "clawling/round/single/even/beanie/shades": "0.764 -1.49 2.699",
-  "clawling/round/single/even/beret/none": "0.775 -1.446 2.131",
-  "clawling/round/single/even/beret/glasses": "0.775 -1.446 2.131",
-  "clawling/round/single/even/beret/shades": "0.775 -1.446 2.131",
-  "clawling/round/single/even/party/none": "0.74 -1.534 3.494",
-  "clawling/round/single/even/party/glasses": "0.74 -1.534 3.494",
-  "clawling/round/single/even/party/shades": "0.74 -1.534 3.494",
-  "clawling/round/single/even/crown/none": "0.777 -1.46 2.237",
-  "clawling/round/single/even/crown/glasses": "0.777 -1.46 2.237",
-  "clawling/round/single/even/crown/shades": "0.777 -1.46 2.237",
-  "clawling/round/single/even/headphones/none": "0.796 -1.395 1.343",
-  "clawling/round/single/even/headphones/glasses": "0.796 -1.395 1.343",
-  "clawling/round/single/even/headphones/shades": "0.796 -1.395 1.343",
-  "clawling/round/single/fiddler/beanie/none": "0.716 -3.195 2.083",
-  "clawling/round/single/fiddler/beanie/glasses": "0.716 -3.195 2.083",
-  "clawling/round/single/fiddler/beanie/shades": "0.716 -3.195 2.083",
-  "clawling/round/single/fiddler/beret/none": "0.731 -3.163 1.482",
-  "clawling/round/single/fiddler/beret/glasses": "0.731 -3.163 1.482",
-  "clawling/round/single/fiddler/beret/shades": "0.731 -3.163 1.482",
-  "clawling/round/single/fiddler/party/none": "0.695 -3.234 2.88",
-  "clawling/round/single/fiddler/party/glasses": "0.695 -3.234 2.88",
-  "clawling/round/single/fiddler/party/shades": "0.695 -3.234 2.88",
-  "clawling/round/single/fiddler/crown/none": "0.728 -3.171 1.623",
-  "clawling/round/single/fiddler/crown/glasses": "0.728 -3.171 1.623",
-  "clawling/round/single/fiddler/crown/shades": "0.728 -3.171 1.623",
-  "clawling/round/single/fiddler/headphones/none": "0.742 -3.112 0.901",
-  "clawling/round/single/fiddler/headphones/glasses": "0.742 -3.112 0.901",
-  "clawling/round/single/fiddler/headphones/shades": "0.742 -3.112 0.901",
-  "clawling/round/single/big/none/glasses": "0.808 -1.126 -1.414",
-  "clawling/round/single/big/beanie/none": "0.735 -1.377 2.082",
-  "clawling/round/single/big/beanie/glasses": "0.735 -1.377 2.082",
-  "clawling/round/single/big/beanie/shades": "0.735 -1.377 2.082",
-  "clawling/round/single/big/beret/none": "0.749 -1.339 1.526",
-  "clawling/round/single/big/beret/glasses": "0.749 -1.339 1.526",
-  "clawling/round/single/big/beret/shades": "0.749 -1.339 1.526",
-  "clawling/round/single/big/party/none": "0.717 -1.438 2.898",
-  "clawling/round/single/big/party/glasses": "0.717 -1.438 2.898",
-  "clawling/round/single/big/party/shades": "0.717 -1.438 2.898",
-  "clawling/round/single/big/crown/none": "0.747 -1.345 1.618",
-  "clawling/round/single/big/crown/glasses": "0.747 -1.345 1.618",
-  "clawling/round/single/big/crown/shades": "0.747 -1.345 1.618",
-  "clawling/round/single/big/headphones/none": "0.768 -1.288 0.714",
-  "clawling/round/single/big/headphones/glasses": "0.768 -1.288 0.714",
-  "clawling/round/single/big/headphones/shades": "0.768 -1.288 0.714",
-  "shellfolk/spiral/party/none": "0.82 -0.21 1.824",
-  "shellfolk/spiral/party/glasses": "0.82 -0.21 1.824",
-  "shellfolk/spiral/party/shades": "0.82 -0.21 1.824",
-  "shellfolk/spiral/headphones/none": "0.749 1.519 1.677",
-  "shellfolk/spiral/headphones/glasses": "0.749 1.519 1.677",
-  "shellfolk/spiral/headphones/shades": "0.749 1.519 1.677",
-  "shellfolk/turret/beanie/none": "0.827 0.32 1.164",
-  "shellfolk/turret/beanie/glasses": "0.827 0.32 1.164",
-  "shellfolk/turret/beanie/shades": "0.827 0.32 1.164",
-  "shellfolk/turret/beret/none": "0.823 0.703 0.694",
-  "shellfolk/turret/beret/glasses": "0.823 0.703 0.694",
-  "shellfolk/turret/beret/shades": "0.823 0.703 0.694",
-  "shellfolk/turret/party/none": "0.816 -0.202 2.077",
-  "shellfolk/turret/party/glasses": "0.816 -0.202 2.077",
-  "shellfolk/turret/party/shades": "0.816 -0.202 2.077",
-  "shellfolk/turret/crown/none": "0.827 0.574 0.857",
-  "shellfolk/turret/crown/glasses": "0.827 0.574 0.857",
-  "shellfolk/turret/crown/shades": "0.827 0.574 0.857",
-  "shellfolk/turret/headphones/none": "0.749 1.519 1.677",
-  "shellfolk/turret/headphones/glasses": "0.749 1.519 1.677",
-  "shellfolk/turret/headphones/shades": "0.749 1.519 1.677",
-  "shellfolk/dome/headphones/none": "0.749 1.519 1.677",
-  "shellfolk/dome/headphones/glasses": "0.749 1.519 1.677",
-  "shellfolk/dome/headphones/shades": "0.749 1.519 1.677",
-  "shellfolk/spotted/headphones/none": "0.749 1.519 1.677",
-  "shellfolk/spotted/headphones/glasses": "0.749 1.519 1.677",
-  "shellfolk/spotted/headphones/shades": "0.749 1.519 1.677",
-  "lantern/round/hook/two/none/none": "0.937 -4.935 0.131",
-  "lantern/round/hook/two/none/glasses": "0.937 -4.935 0.131",
-  "lantern/round/hook/two/none/shades": "0.937 -4.935 0.131",
-  "lantern/round/hook/two/beanie/none": "0.932 -3.252 1.054",
-  "lantern/round/hook/two/beanie/glasses": "0.932 -3.252 1.054",
-  "lantern/round/hook/two/beanie/shades": "0.932 -3.252 1.054",
-  "lantern/round/hook/two/beret/none": "0.937 -4.598 0.315",
-  "lantern/round/hook/two/beret/glasses": "0.937 -4.598 0.315",
-  "lantern/round/hook/two/beret/shades": "0.937 -4.598 0.315",
-  "lantern/round/hook/two/party/none": "0.915 -1.773 1.869",
-  "lantern/round/hook/two/party/glasses": "0.915 -1.773 1.869",
-  "lantern/round/hook/two/party/shades": "0.915 -1.773 1.869",
-  "lantern/round/hook/two/crown/none": "0.932 -3.846 0.713",
-  "lantern/round/hook/two/crown/glasses": "0.932 -3.846 0.713",
-  "lantern/round/hook/two/crown/shades": "0.932 -3.846 0.713",
-  "lantern/round/hook/two/headphones/none": "0.932 -3.749 0.768",
-  "lantern/round/hook/two/headphones/glasses": "0.932 -3.749 0.768",
-  "lantern/round/hook/two/headphones/shades": "0.932 -3.749 0.768",
-  "lantern/round/hook/one/none/none": "0.937 -4.935 0.131",
-  "lantern/round/hook/one/none/glasses": "0.937 -4.935 0.131",
-  "lantern/round/hook/one/none/shades": "0.937 -4.935 0.131",
-  "lantern/round/hook/one/beanie/none": "0.932 -3.252 1.054",
-  "lantern/round/hook/one/beanie/glasses": "0.932 -3.252 1.054",
-  "lantern/round/hook/one/beanie/shades": "0.932 -3.252 1.054",
-  "lantern/round/hook/one/beret/none": "0.937 -4.598 0.315",
-  "lantern/round/hook/one/beret/glasses": "0.937 -4.598 0.315",
-  "lantern/round/hook/one/beret/shades": "0.937 -4.598 0.315",
-  "lantern/round/hook/one/party/none": "0.915 -1.773 1.869",
-  "lantern/round/hook/one/party/glasses": "0.915 -1.773 1.869",
-  "lantern/round/hook/one/party/shades": "0.915 -1.773 1.869",
-  "lantern/round/hook/one/crown/none": "0.932 -3.846 0.713",
-  "lantern/round/hook/one/crown/glasses": "0.932 -3.846 0.713",
-  "lantern/round/hook/one/crown/shades": "0.932 -3.846 0.713",
-  "lantern/round/hook/one/headphones/none": "0.932 -3.749 0.768",
-  "lantern/round/hook/one/headphones/glasses": "0.932 -3.749 0.768",
-  "lantern/round/hook/one/headphones/shades": "0.932 -3.749 0.768",
-  "lantern/round/flick/two/none/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/none/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/none/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beanie/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beanie/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beanie/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beret/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beret/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/beret/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/party/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/party/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/party/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/crown/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/crown/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/crown/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/headphones/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/headphones/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/two/headphones/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/none/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/none/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/none/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beanie/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beanie/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beanie/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beret/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beret/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/beret/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/party/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/party/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/party/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/crown/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/crown/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/crown/shades": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/headphones/none": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/headphones/glasses": "0.873 -0.446 2.968",
-  "lantern/round/flick/one/headphones/shades": "0.873 -0.446 2.968",
-  "lantern/round/wave/two/none/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/none/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/none/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beanie/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beanie/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beanie/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beret/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beret/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/beret/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/party/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/party/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/party/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/crown/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/crown/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/crown/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/headphones/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/headphones/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/two/headphones/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/none/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/none/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/none/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beanie/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beanie/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beanie/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beret/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beret/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/beret/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/party/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/party/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/party/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/crown/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/crown/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/crown/shades": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/headphones/none": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/headphones/glasses": "0.868 -0.447 3.059",
-  "lantern/round/wave/one/headphones/shades": "0.868 -0.447 3.059",
-  "lantern/round/reach/two/none/none": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/none/glasses": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/none/shades": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/beanie/none": "0.858 -4.985 1.57",
-  "lantern/round/reach/two/beanie/glasses": "0.858 -4.985 1.57",
-  "lantern/round/reach/two/beanie/shades": "0.858 -4.985 1.57",
-  "lantern/round/reach/two/beret/none": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/beret/glasses": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/beret/shades": "0.859 -5.442 1.314",
-  "lantern/round/reach/two/party/none": "0.852 -3.547 2.372",
-  "lantern/round/reach/two/party/glasses": "0.852 -3.547 2.372",
-  "lantern/round/reach/two/party/shades": "0.852 -3.547 2.372",
-  "lantern/round/reach/two/crown/none": "0.859 -5.318 1.384",
-  "lantern/round/reach/two/crown/glasses": "0.859 -5.318 1.384",
-  "lantern/round/reach/two/crown/shades": "0.859 -5.318 1.384",
-  "lantern/round/reach/two/headphones/none": "0.858 -4.622 1.771",
-  "lantern/round/reach/two/headphones/glasses": "0.858 -4.622 1.771",
-  "lantern/round/reach/two/headphones/shades": "0.858 -4.622 1.771",
-  "lantern/round/reach/one/none/none": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/none/glasses": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/none/shades": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/beanie/none": "0.858 -4.985 1.57",
-  "lantern/round/reach/one/beanie/glasses": "0.858 -4.985 1.57",
-  "lantern/round/reach/one/beanie/shades": "0.858 -4.985 1.57",
-  "lantern/round/reach/one/beret/none": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/beret/glasses": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/beret/shades": "0.859 -5.442 1.314",
-  "lantern/round/reach/one/party/none": "0.852 -3.547 2.372",
-  "lantern/round/reach/one/party/glasses": "0.852 -3.547 2.372",
-  "lantern/round/reach/one/party/shades": "0.852 -3.547 2.372",
-  "lantern/round/reach/one/crown/none": "0.859 -5.318 1.384",
-  "lantern/round/reach/one/crown/glasses": "0.859 -5.318 1.384",
-  "lantern/round/reach/one/crown/shades": "0.859 -5.318 1.384",
-  "lantern/round/reach/one/headphones/none": "0.858 -4.622 1.771",
-  "lantern/round/reach/one/headphones/glasses": "0.858 -4.622 1.771",
-  "lantern/round/reach/one/headphones/shades": "0.858 -4.622 1.771",
-  "lantern/oval/hook/two/none/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/none/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/none/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/beanie/none": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/two/beanie/glasses": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/two/beanie/shades": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/two/beret/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/beret/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/beret/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/party/none": "0.937 -1.794 0.547",
-  "lantern/oval/hook/two/party/glasses": "0.937 -1.794 0.547",
-  "lantern/oval/hook/two/party/shades": "0.937 -1.794 0.547",
-  "lantern/oval/hook/two/crown/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/crown/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/crown/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/two/headphones/none": "0.932 -1.581 0.668",
-  "lantern/oval/hook/two/headphones/glasses": "0.932 -1.581 0.668",
-  "lantern/oval/hook/two/headphones/shades": "0.932 -1.581 0.668",
-  "lantern/oval/hook/one/none/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/none/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/none/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/beanie/none": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/one/beanie/glasses": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/one/beanie/shades": "0.956 -3.246 -0.288",
-  "lantern/oval/hook/one/beret/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/beret/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/beret/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/party/none": "0.937 -1.794 0.547",
-  "lantern/oval/hook/one/party/glasses": "0.937 -1.794 0.547",
-  "lantern/oval/hook/one/party/shades": "0.937 -1.794 0.547",
-  "lantern/oval/hook/one/crown/none": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/crown/glasses": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/crown/shades": "0.956 -3.484 -0.425",
-  "lantern/oval/hook/one/headphones/none": "0.932 -1.581 0.668",
-  "lantern/oval/hook/one/headphones/glasses": "0.932 -1.581 0.668",
-  "lantern/oval/hook/one/headphones/shades": "0.932 -1.581 0.668",
-  "lantern/oval/flick/two/none/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/none/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/none/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beanie/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beanie/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beanie/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beret/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beret/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/beret/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/party/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/party/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/party/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/crown/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/crown/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/crown/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/headphones/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/headphones/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/two/headphones/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/none/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/none/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/none/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beanie/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beanie/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beanie/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beret/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beret/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/beret/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/party/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/party/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/party/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/crown/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/crown/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/crown/shades": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/headphones/none": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/headphones/glasses": "0.897 -0.544 1.607",
-  "lantern/oval/flick/one/headphones/shades": "0.897 -0.544 1.607",
-  "lantern/oval/wave/two/none/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/none/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/none/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beanie/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beanie/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beanie/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beret/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beret/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/beret/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/party/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/party/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/party/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/crown/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/crown/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/crown/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/headphones/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/headphones/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/two/headphones/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/none/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/none/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/none/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beanie/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beanie/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beanie/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beret/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beret/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/beret/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/party/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/party/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/party/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/crown/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/crown/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/crown/shades": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/headphones/none": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/headphones/glasses": "0.846 -0.542 2.538",
-  "lantern/oval/wave/one/headphones/shades": "0.846 -0.542 2.538",
-  "lantern/oval/reach/two/none/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/none/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/none/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beanie/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beanie/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beanie/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beret/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beret/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/beret/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/party/none": "0.851 -4.184 1.329",
-  "lantern/oval/reach/two/party/glasses": "0.851 -4.184 1.329",
-  "lantern/oval/reach/two/party/shades": "0.851 -4.184 1.329",
-  "lantern/oval/reach/two/crown/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/crown/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/crown/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/two/headphones/none": "0.838 -2.653 2.148",
-  "lantern/oval/reach/two/headphones/glasses": "0.838 -2.653 2.148",
-  "lantern/oval/reach/two/headphones/shades": "0.838 -2.653 2.148",
-  "lantern/oval/reach/one/none/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/none/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/none/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beanie/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beanie/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beanie/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beret/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beret/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/beret/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/party/none": "0.851 -4.184 1.329",
-  "lantern/oval/reach/one/party/glasses": "0.851 -4.184 1.329",
-  "lantern/oval/reach/one/party/shades": "0.851 -4.184 1.329",
-  "lantern/oval/reach/one/crown/none": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/crown/glasses": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/crown/shades": "0.853 -4.49 1.163",
-  "lantern/oval/reach/one/headphones/none": "0.838 -2.653 2.148",
-  "lantern/oval/reach/one/headphones/glasses": "0.838 -2.653 2.148",
-  "lantern/oval/reach/one/headphones/shades": "0.838 -2.653 2.148",
+  "clawling/dome/pair/even/headphones/none": "0.75 -0.929 2.225",
+  "clawling/dome/pair/even/headphones/glasses": "0.75 -0.929 2.225",
+  "clawling/dome/pair/even/headphones/shades": "0.75 -0.929 2.225",
+  "clawling/dome/pair/fiddler/headphones/none": "0.695 -2.6 1.968",
+  "clawling/dome/pair/fiddler/headphones/glasses": "0.695 -2.6 1.968",
+  "clawling/dome/pair/fiddler/headphones/shades": "0.695 -2.6 1.968",
+  "clawling/dome/pair/big/headphones/none": "0.719 -0.864 1.771",
+  "clawling/dome/pair/big/headphones/glasses": "0.719 -0.864 1.771",
+  "clawling/dome/pair/big/headphones/shades": "0.719 -0.864 1.771",
+  "clawling/dome/splayed/even/headphones/none": "0.748 -0.937 2.318",
+  "clawling/dome/splayed/even/headphones/glasses": "0.748 -0.937 2.318",
+  "clawling/dome/splayed/even/headphones/shades": "0.748 -0.937 2.318",
+  "clawling/dome/splayed/fiddler/headphones/none": "0.693 -2.628 2.18",
+  "clawling/dome/splayed/fiddler/headphones/glasses": "0.693 -2.628 2.18",
+  "clawling/dome/splayed/fiddler/headphones/shades": "0.693 -2.628 2.18",
+  "clawling/dome/splayed/big/headphones/none": "0.721 -0.876 1.853",
+  "clawling/dome/splayed/big/headphones/glasses": "0.721 -0.876 1.853",
+  "clawling/dome/splayed/big/headphones/shades": "0.721 -0.876 1.853",
+  "clawling/dome/short/even/party/none": "0.804 -0.717 -0.179",
+  "clawling/dome/short/even/party/glasses": "0.804 -0.717 -0.179",
+  "clawling/dome/short/even/party/shades": "0.804 -0.717 -0.179",
+  "clawling/dome/short/even/headphones/none": "0.795 -0.753 0.223",
+  "clawling/dome/short/even/headphones/glasses": "0.795 -0.753 0.223",
+  "clawling/dome/short/even/headphones/shades": "0.795 -0.753 0.223",
+  "clawling/dome/short/fiddler/party/none": "0.745 -2.397 -0.446",
+  "clawling/dome/short/fiddler/party/glasses": "0.745 -2.397 -0.446",
+  "clawling/dome/short/fiddler/party/shades": "0.745 -2.397 -0.446",
+  "clawling/dome/short/fiddler/headphones/none": "0.734 -2.439 0.08",
+  "clawling/dome/short/fiddler/headphones/glasses": "0.734 -2.439 0.08",
+  "clawling/dome/short/fiddler/headphones/shades": "0.734 -2.439 0.08",
+  "clawling/dome/short/big/party/none": "0.766 -0.642 -0.575",
+  "clawling/dome/short/big/party/glasses": "0.766 -0.642 -0.575",
+  "clawling/dome/short/big/party/shades": "0.766 -0.642 -0.575",
+  "clawling/dome/short/big/headphones/none": "0.763 -0.681 -0.221",
+  "clawling/dome/short/big/headphones/glasses": "0.763 -0.681 -0.221",
+  "clawling/dome/short/big/headphones/shades": "0.763 -0.681 -0.221",
+  "clawling/dome/single/even/none/glasses": "0.774 -0.836 1.154",
+  "clawling/dome/single/even/beanie/none": "0.685 -1.122 4.604",
+  "clawling/dome/single/even/beanie/glasses": "0.685 -1.122 4.604",
+  "clawling/dome/single/even/beanie/shades": "0.685 -1.122 4.604",
+  "clawling/dome/single/even/beret/none": "0.7 -1.084 4.122",
+  "clawling/dome/single/even/beret/glasses": "0.7 -1.084 4.122",
+  "clawling/dome/single/even/beret/shades": "0.7 -1.084 4.122",
+  "clawling/dome/single/even/party/none": "0.665 -1.183 5.328",
+  "clawling/dome/single/even/party/glasses": "0.665 -1.183 5.328",
+  "clawling/dome/single/even/party/shades": "0.665 -1.183 5.328",
+  "clawling/dome/single/even/crown/none": "0.698 -1.09 4.191",
+  "clawling/dome/single/even/crown/glasses": "0.698 -1.09 4.191",
+  "clawling/dome/single/even/crown/shades": "0.698 -1.09 4.191",
+  "clawling/dome/single/even/headphones/none": "0.732 -0.985 2.881",
+  "clawling/dome/single/even/headphones/glasses": "0.732 -0.985 2.881",
+  "clawling/dome/single/even/headphones/shades": "0.732 -0.985 2.881",
+  "clawling/dome/single/fiddler/none/glasses": "0.724 -2.503 0.734",
+  "clawling/dome/single/fiddler/beanie/none": "0.645 -2.767 4.09",
+  "clawling/dome/single/fiddler/beanie/glasses": "0.645 -2.767 4.09",
+  "clawling/dome/single/fiddler/beanie/shades": "0.645 -2.767 4.09",
+  "clawling/dome/single/fiddler/beret/none": "0.656 -2.72 3.578",
+  "clawling/dome/single/fiddler/beret/glasses": "0.656 -2.72 3.578",
+  "clawling/dome/single/fiddler/beret/shades": "0.656 -2.72 3.578",
+  "clawling/dome/single/fiddler/party/none": "0.623 -2.804 4.795",
+  "clawling/dome/single/fiddler/party/glasses": "0.623 -2.804 4.795",
+  "clawling/dome/single/fiddler/party/shades": "0.623 -2.804 4.795",
+  "clawling/dome/single/fiddler/crown/none": "0.653 -2.727 3.68",
+  "clawling/dome/single/fiddler/crown/glasses": "0.653 -2.727 3.68",
+  "clawling/dome/single/fiddler/crown/shades": "0.653 -2.727 3.68",
+  "clawling/dome/single/fiddler/headphones/none": "0.685 -2.649 2.503",
+  "clawling/dome/single/fiddler/headphones/glasses": "0.685 -2.649 2.503",
+  "clawling/dome/single/fiddler/headphones/shades": "0.685 -2.649 2.503",
+  "clawling/dome/single/big/none/glasses": "0.743 -0.771 0.724",
+  "clawling/dome/single/big/beanie/none": "0.663 -1.077 4.154",
+  "clawling/dome/single/big/beanie/glasses": "0.663 -1.077 4.154",
+  "clawling/dome/single/big/beanie/shades": "0.663 -1.077 4.154",
+  "clawling/dome/single/big/beret/none": "0.673 -1.035 3.668",
+  "clawling/dome/single/big/beret/glasses": "0.673 -1.035 3.668",
+  "clawling/dome/single/big/beret/shades": "0.673 -1.035 3.668",
+  "clawling/dome/single/big/party/none": "0.641 -1.136 4.866",
+  "clawling/dome/single/big/party/glasses": "0.641 -1.136 4.866",
+  "clawling/dome/single/big/party/shades": "0.641 -1.136 4.866",
+  "clawling/dome/single/big/crown/none": "0.675 -1.045 3.739",
+  "clawling/dome/single/big/crown/glasses": "0.675 -1.045 3.739",
+  "clawling/dome/single/big/crown/shades": "0.675 -1.045 3.739",
+  "clawling/dome/single/big/headphones/none": "0.706 -0.927 2.427",
+  "clawling/dome/single/big/headphones/glasses": "0.706 -0.927 2.427",
+  "clawling/dome/single/big/headphones/shades": "0.706 -0.927 2.427",
+  "clawling/tall/pair/even/party/none": "0.899 -1.218 2.448",
+  "clawling/tall/pair/even/party/glasses": "0.899 -1.218 2.448",
+  "clawling/tall/pair/even/party/shades": "0.899 -1.218 2.448",
+  "clawling/tall/pair/even/headphones/none": "0.851 -1.021 3.609",
+  "clawling/tall/pair/even/headphones/glasses": "0.851 -1.021 3.609",
+  "clawling/tall/pair/even/headphones/shades": "0.851 -1.021 3.609",
+  "clawling/tall/pair/fiddler/party/none": "0.826 -3.201 2.01",
+  "clawling/tall/pair/fiddler/party/glasses": "0.826 -3.201 2.01",
+  "clawling/tall/pair/fiddler/party/shades": "0.826 -3.201 2.01",
+  "clawling/tall/pair/fiddler/headphones/none": "0.782 -3.184 3.338",
+  "clawling/tall/pair/fiddler/headphones/glasses": "0.782 -3.184 3.338",
+  "clawling/tall/pair/fiddler/headphones/shades": "0.782 -3.184 3.338",
+  "clawling/tall/pair/big/party/none": "0.857 -1.121 1.903",
+  "clawling/tall/pair/big/party/glasses": "0.857 -1.121 1.903",
+  "clawling/tall/pair/big/party/shades": "0.857 -1.121 1.903",
+  "clawling/tall/pair/big/headphones/none": "0.818 -1.254 3.225",
+  "clawling/tall/pair/big/headphones/glasses": "0.818 -1.254 3.225",
+  "clawling/tall/pair/big/headphones/shades": "0.818 -1.254 3.225",
+  "clawling/tall/splayed/even/party/none": "0.899 -1.218 2.448",
+  "clawling/tall/splayed/even/party/glasses": "0.899 -1.218 2.448",
+  "clawling/tall/splayed/even/party/shades": "0.899 -1.218 2.448",
+  "clawling/tall/splayed/even/headphones/none": "0.847 -1.001 3.695",
+  "clawling/tall/splayed/even/headphones/glasses": "0.847 -1.001 3.695",
+  "clawling/tall/splayed/even/headphones/shades": "0.847 -1.001 3.695",
+  "clawling/tall/splayed/fiddler/headphones/none": "0.772 -2.943 3.421",
+  "clawling/tall/splayed/fiddler/headphones/glasses": "0.772 -2.943 3.421",
+  "clawling/tall/splayed/fiddler/headphones/shades": "0.772 -2.943 3.421",
+  "clawling/tall/splayed/big/party/none": "0.857 -1.121 1.903",
+  "clawling/tall/splayed/big/party/glasses": "0.857 -1.121 1.903",
+  "clawling/tall/splayed/big/party/shades": "0.857 -1.121 1.903",
+  "clawling/tall/splayed/big/headphones/none": "0.814 -1.265 3.329",
+  "clawling/tall/splayed/big/headphones/glasses": "0.814 -1.265 3.329",
+  "clawling/tall/splayed/big/headphones/shades": "0.814 -1.265 3.329",
+  "clawling/tall/short/even/beanie/none": "0.946 -1.061 0.85",
+  "clawling/tall/short/even/beanie/glasses": "0.946 -1.061 0.85",
+  "clawling/tall/short/even/beanie/shades": "0.946 -1.061 0.85",
+  "clawling/tall/short/even/beret/none": "0.98 -0.944 -0.313",
+  "clawling/tall/short/even/beret/glasses": "0.98 -0.944 -0.313",
+  "clawling/tall/short/even/beret/shades": "0.98 -0.944 -0.313",
+  "clawling/tall/short/even/party/none": "0.899 -1.218 2.448",
+  "clawling/tall/short/even/party/glasses": "0.899 -1.218 2.448",
+  "clawling/tall/short/even/party/shades": "0.899 -1.218 2.448",
+  "clawling/tall/short/even/crown/none": "0.975 -0.962 -0.135",
+  "clawling/tall/short/even/crown/glasses": "0.975 -0.962 -0.135",
+  "clawling/tall/short/even/crown/shades": "0.975 -0.962 -0.135",
+  "clawling/tall/short/even/headphones/none": "0.923 -1.147 1.702",
+  "clawling/tall/short/even/headphones/glasses": "0.923 -1.147 1.702",
+  "clawling/tall/short/even/headphones/shades": "0.923 -1.147 1.702",
+  "clawling/tall/short/fiddler/beanie/none": "0.868 -3.056 0.464",
+  "clawling/tall/short/fiddler/beanie/glasses": "0.868 -3.056 0.464",
+  "clawling/tall/short/fiddler/beanie/shades": "0.868 -3.056 0.464",
+  "clawling/tall/short/fiddler/beret/none": "0.888 -2.954 -0.466",
+  "clawling/tall/short/fiddler/beret/glasses": "0.888 -2.954 -0.466",
+  "clawling/tall/short/fiddler/beret/shades": "0.888 -2.954 -0.466",
+  "clawling/tall/short/fiddler/party/none": "0.826 -3.201 2.01",
+  "clawling/tall/short/fiddler/party/glasses": "0.826 -3.201 2.01",
+  "clawling/tall/short/fiddler/party/shades": "0.826 -3.201 2.01",
+  "clawling/tall/short/fiddler/crown/none": "0.888 -2.955 -0.453",
+  "clawling/tall/short/fiddler/crown/glasses": "0.888 -2.955 -0.453",
+  "clawling/tall/short/fiddler/crown/shades": "0.888 -2.955 -0.453",
+  "clawling/tall/short/fiddler/headphones/none": "0.843 -3.159 1.463",
+  "clawling/tall/short/fiddler/headphones/glasses": "0.843 -3.159 1.463",
+  "clawling/tall/short/fiddler/headphones/shades": "0.843 -3.159 1.463",
+  "clawling/tall/short/big/beanie/none": "0.903 -0.957 0.328",
+  "clawling/tall/short/big/beanie/glasses": "0.903 -0.957 0.328",
+  "clawling/tall/short/big/beanie/shades": "0.903 -0.957 0.328",
+  "clawling/tall/short/big/beret/none": "0.928 -0.833 -0.789",
+  "clawling/tall/short/big/beret/glasses": "0.928 -0.833 -0.789",
+  "clawling/tall/short/big/beret/shades": "0.928 -0.833 -0.789",
+  "clawling/tall/short/big/party/none": "0.856 -1.121 1.917",
+  "clawling/tall/short/big/party/glasses": "0.856 -1.121 1.917",
+  "clawling/tall/short/big/party/shades": "0.856 -1.121 1.917",
+  "clawling/tall/short/big/crown/none": "0.923 -0.851 -0.619",
+  "clawling/tall/short/big/crown/glasses": "0.923 -0.851 -0.619",
+  "clawling/tall/short/big/crown/shades": "0.923 -0.851 -0.619",
+  "clawling/tall/short/big/headphones/none": "0.879 -1.046 1.164",
+  "clawling/tall/short/big/headphones/glasses": "0.879 -1.046 1.164",
+  "clawling/tall/short/big/headphones/shades": "0.879 -1.046 1.164",
+  "clawling/tall/single/even/none/glasses": "0.892 -1.234 2.647",
+  "clawling/tall/single/even/beanie/none": "0.754 -0.55 5.748",
+  "clawling/tall/single/even/beanie/glasses": "0.754 -0.55 5.748",
+  "clawling/tall/single/even/beanie/shades": "0.754 -0.55 5.748",
+  "clawling/tall/single/even/beret/none": "0.776 -0.647 5.33",
+  "clawling/tall/single/even/beret/glasses": "0.776 -0.647 5.33",
+  "clawling/tall/single/even/beret/shades": "0.776 -0.647 5.33",
+  "clawling/tall/single/even/party/none": "0.723 -0.409 6.359",
+  "clawling/tall/single/even/party/glasses": "0.723 -0.409 6.359",
+  "clawling/tall/single/even/party/shades": "0.723 -0.409 6.359",
+  "clawling/tall/single/even/crown/none": "0.773 -0.634 5.385",
+  "clawling/tall/single/even/crown/glasses": "0.773 -0.634 5.385",
+  "clawling/tall/single/even/crown/shades": "0.773 -0.634 5.385",
+  "clawling/tall/single/even/headphones/none": "0.826 -0.89 4.225",
+  "clawling/tall/single/even/headphones/glasses": "0.826 -0.89 4.225",
+  "clawling/tall/single/even/headphones/shades": "0.826 -0.89 4.225",
+  "clawling/tall/single/fiddler/none/glasses": "0.822 -3.209 2.117",
+  "clawling/tall/single/fiddler/beanie/none": "0.707 -2.818 5.234",
+  "clawling/tall/single/fiddler/beanie/glasses": "0.707 -2.818 5.234",
+  "clawling/tall/single/fiddler/beanie/shades": "0.707 -2.818 5.234",
+  "clawling/tall/single/fiddler/beret/none": "0.728 -2.924 4.783",
+  "clawling/tall/single/fiddler/beret/glasses": "0.728 -2.924 4.783",
+  "clawling/tall/single/fiddler/beret/shades": "0.728 -2.924 4.783",
+  "clawling/tall/single/fiddler/party/none": "0.682 -2.687 5.866",
+  "clawling/tall/single/fiddler/party/glasses": "0.682 -2.687 5.866",
+  "clawling/tall/single/fiddler/party/shades": "0.682 -2.687 5.866",
+  "clawling/tall/single/fiddler/crown/none": "0.723 -2.902 4.879",
+  "clawling/tall/single/fiddler/crown/glasses": "0.723 -2.902 4.879",
+  "clawling/tall/single/fiddler/crown/shades": "0.723 -2.902 4.879",
+  "clawling/tall/single/fiddler/headphones/none": "0.765 -3.124 3.862",
+  "clawling/tall/single/fiddler/headphones/glasses": "0.765 -3.124 3.862",
+  "clawling/tall/single/fiddler/headphones/shades": "0.765 -3.124 3.862",
+  "clawling/tall/single/big/none/glasses": "0.855 -1.146 2.116",
+  "clawling/tall/single/big/beanie/none": "0.736 -1.368 5.559",
+  "clawling/tall/single/big/beanie/glasses": "0.736 -1.368 5.559",
+  "clawling/tall/single/big/beanie/shades": "0.736 -1.368 5.559",
+  "clawling/tall/single/big/beret/none": "0.757 -1.437 5.119",
+  "clawling/tall/single/big/beret/glasses": "0.757 -1.437 5.119",
+  "clawling/tall/single/big/beret/shades": "0.757 -1.437 5.119",
+  "clawling/tall/single/big/party/none": "0.71 -1.24 6.189",
+  "clawling/tall/single/big/party/glasses": "0.71 -1.24 6.189",
+  "clawling/tall/single/big/party/shades": "0.71 -1.24 6.189",
+  "clawling/tall/single/big/crown/none": "0.754 -1.443 5.195",
+  "clawling/tall/single/big/crown/glasses": "0.754 -1.443 5.195",
+  "clawling/tall/single/big/crown/shades": "0.754 -1.443 5.195",
+  "clawling/tall/single/big/headphones/none": "0.798 -1.325 3.918",
+  "clawling/tall/single/big/headphones/glasses": "0.798 -1.325 3.918",
+  "clawling/tall/single/big/headphones/shades": "0.798 -1.325 3.918",
+  "clawling/wide/pair/even/headphones/none": "0.741 -0.82 1.748",
+  "clawling/wide/pair/even/headphones/glasses": "0.741 -0.82 1.748",
+  "clawling/wide/pair/even/headphones/shades": "0.741 -0.82 1.748",
+  "clawling/wide/pair/fiddler/headphones/none": "0.692 -2.344 1.604",
+  "clawling/wide/pair/fiddler/headphones/glasses": "0.692 -2.344 1.604",
+  "clawling/wide/pair/fiddler/headphones/shades": "0.692 -2.344 1.604",
+  "clawling/wide/pair/big/headphones/none": "0.715 -0.773 1.334",
+  "clawling/wide/pair/big/headphones/glasses": "0.715 -0.773 1.334",
+  "clawling/wide/pair/big/headphones/shades": "0.715 -0.773 1.334",
+  "clawling/wide/splayed/even/headphones/none": "0.736 -0.833 1.922",
+  "clawling/wide/splayed/even/headphones/glasses": "0.736 -0.833 1.922",
+  "clawling/wide/splayed/even/headphones/shades": "0.736 -0.833 1.922",
+  "clawling/wide/splayed/fiddler/headphones/none": "0.684 -2.366 1.943",
+  "clawling/wide/splayed/fiddler/headphones/glasses": "0.684 -2.366 1.943",
+  "clawling/wide/splayed/fiddler/headphones/shades": "0.684 -2.366 1.943",
+  "clawling/wide/splayed/big/headphones/none": "0.712 -0.782 1.455",
+  "clawling/wide/splayed/big/headphones/glasses": "0.712 -0.782 1.455",
+  "clawling/wide/splayed/big/headphones/shades": "0.712 -0.782 1.455",
+  "clawling/wide/short/even/headphones/none": "0.786 -0.655 -0.298",
+  "clawling/wide/short/even/headphones/glasses": "0.786 -0.655 -0.298",
+  "clawling/wide/short/even/headphones/shades": "0.786 -0.655 -0.298",
+  "clawling/wide/short/fiddler/headphones/none": "0.731 -2.185 -0.382",
+  "clawling/wide/short/fiddler/headphones/glasses": "0.731 -2.185 -0.382",
+  "clawling/wide/short/fiddler/headphones/shades": "0.731 -2.185 -0.382",
+  "clawling/wide/short/big/headphones/none": "0.752 -0.593 -0.674",
+  "clawling/wide/short/big/headphones/glasses": "0.752 -0.593 -0.674",
+  "clawling/wide/short/big/headphones/shades": "0.752 -0.593 -0.674",
+  "clawling/wide/single/even/none/glasses": "0.768 -0.73 0.578",
+  "clawling/wide/single/even/beanie/none": "0.68 -1.002 4.129",
+  "clawling/wide/single/even/beanie/glasses": "0.68 -1.002 4.129",
+  "clawling/wide/single/even/beanie/shades": "0.68 -1.002 4.129",
+  "clawling/wide/single/even/beret/none": "0.695 -0.969 3.63",
+  "clawling/wide/single/even/beret/glasses": "0.695 -0.969 3.63",
+  "clawling/wide/single/even/beret/shades": "0.695 -0.969 3.63",
+  "clawling/wide/single/even/party/none": "0.662 -1.06 4.869",
+  "clawling/wide/single/even/party/glasses": "0.662 -1.06 4.869",
+  "clawling/wide/single/even/party/shades": "0.662 -1.06 4.869",
+  "clawling/wide/single/even/crown/none": "0.693 -0.974 3.699",
+  "clawling/wide/single/even/crown/glasses": "0.693 -0.974 3.699",
+  "clawling/wide/single/even/crown/shades": "0.693 -0.974 3.699",
+  "clawling/wide/single/even/headphones/none": "0.729 -0.871 2.342",
+  "clawling/wide/single/even/headphones/glasses": "0.729 -0.871 2.342",
+  "clawling/wide/single/even/headphones/shades": "0.729 -0.871 2.342",
+  "clawling/wide/single/fiddler/none/glasses": "0.718 -2.231 0.231",
+  "clawling/wide/single/fiddler/beanie/none": "0.643 -2.485 3.673",
+  "clawling/wide/single/fiddler/beanie/glasses": "0.643 -2.485 3.673",
+  "clawling/wide/single/fiddler/beanie/shades": "0.643 -2.485 3.673",
+  "clawling/wide/single/fiddler/beret/none": "0.657 -2.453 3.155",
+  "clawling/wide/single/fiddler/beret/glasses": "0.657 -2.453 3.155",
+  "clawling/wide/single/fiddler/beret/shades": "0.657 -2.453 3.155",
+  "clawling/wide/single/fiddler/party/none": "0.623 -2.527 4.383",
+  "clawling/wide/single/fiddler/party/glasses": "0.623 -2.527 4.383",
+  "clawling/wide/single/fiddler/party/shades": "0.623 -2.527 4.383",
+  "clawling/wide/single/fiddler/crown/none": "0.655 -2.459 3.251",
+  "clawling/wide/single/fiddler/crown/glasses": "0.655 -2.459 3.251",
+  "clawling/wide/single/fiddler/crown/shades": "0.655 -2.459 3.251",
+  "clawling/wide/single/fiddler/headphones/none": "0.682 -2.371 2.02",
+  "clawling/wide/single/fiddler/headphones/glasses": "0.682 -2.371 2.02",
+  "clawling/wide/single/fiddler/headphones/shades": "0.682 -2.371 2.02",
+  "clawling/wide/single/big/none/glasses": "0.735 -0.671 0.211",
+  "clawling/wide/single/big/beanie/none": "0.66 -0.969 3.716",
+  "clawling/wide/single/big/beanie/glasses": "0.66 -0.969 3.716",
+  "clawling/wide/single/big/beanie/shades": "0.66 -0.969 3.716",
+  "clawling/wide/single/big/beret/none": "0.673 -0.931 3.221",
+  "clawling/wide/single/big/beret/glasses": "0.673 -0.931 3.221",
+  "clawling/wide/single/big/beret/shades": "0.673 -0.931 3.221",
+  "clawling/wide/single/big/party/none": "0.639 -1.021 4.45",
+  "clawling/wide/single/big/party/glasses": "0.639 -1.021 4.45",
+  "clawling/wide/single/big/party/shades": "0.639 -1.021 4.45",
+  "clawling/wide/single/big/crown/none": "0.671 -0.936 3.29",
+  "clawling/wide/single/big/crown/glasses": "0.671 -0.936 3.29",
+  "clawling/wide/single/big/crown/shades": "0.671 -0.936 3.29",
+  "clawling/wide/single/big/headphones/none": "0.701 -0.819 1.937",
+  "clawling/wide/single/big/headphones/glasses": "0.701 -0.819 1.937",
+  "clawling/wide/single/big/headphones/shades": "0.701 -0.819 1.937",
+  "clawling/round/pair/even/headphones/none": "0.757 -0.924 2.328",
+  "clawling/round/pair/even/headphones/glasses": "0.757 -0.924 2.328",
+  "clawling/round/pair/even/headphones/shades": "0.757 -0.924 2.328",
+  "clawling/round/pair/fiddler/headphones/none": "0.701 -2.597 2.057",
+  "clawling/round/pair/fiddler/headphones/glasses": "0.701 -2.597 2.057",
+  "clawling/round/pair/fiddler/headphones/shades": "0.701 -2.597 2.057",
+  "clawling/round/pair/big/headphones/none": "0.725 -0.858 1.862",
+  "clawling/round/pair/big/headphones/glasses": "0.725 -0.858 1.862",
+  "clawling/round/pair/big/headphones/shades": "0.725 -0.858 1.862",
+  "clawling/round/splayed/even/headphones/none": "0.754 -0.932 2.425",
+  "clawling/round/splayed/even/headphones/glasses": "0.754 -0.932 2.425",
+  "clawling/round/splayed/even/headphones/shades": "0.754 -0.932 2.425",
+  "clawling/round/splayed/fiddler/headphones/none": "0.696 -2.61 2.245",
+  "clawling/round/splayed/fiddler/headphones/glasses": "0.696 -2.61 2.245",
+  "clawling/round/splayed/fiddler/headphones/shades": "0.696 -2.61 2.245",
+  "clawling/round/splayed/big/headphones/none": "0.723 -0.866 1.952",
+  "clawling/round/splayed/big/headphones/glasses": "0.723 -0.866 1.952",
+  "clawling/round/splayed/big/headphones/shades": "0.723 -0.866 1.952",
+  "clawling/round/short/even/party/none": "0.829 -0.62 -1.063",
+  "clawling/round/short/even/party/glasses": "0.829 -0.62 -1.063",
+  "clawling/round/short/even/party/shades": "0.829 -0.62 -1.063",
+  "clawling/round/short/even/headphones/none": "0.802 -0.743 0.296",
+  "clawling/round/short/even/headphones/glasses": "0.802 -0.743 0.296",
+  "clawling/round/short/even/headphones/shades": "0.802 -0.743 0.296",
+  "clawling/round/short/fiddler/party/none": "0.767 -2.301 -1.289",
+  "clawling/round/short/fiddler/party/glasses": "0.767 -2.301 -1.289",
+  "clawling/round/short/fiddler/party/shades": "0.767 -2.301 -1.289",
+  "clawling/round/short/fiddler/headphones/none": "0.74 -2.43 0.141",
+  "clawling/round/short/fiddler/headphones/glasses": "0.74 -2.43 0.141",
+  "clawling/round/short/fiddler/headphones/shades": "0.74 -2.43 0.141",
+  "clawling/round/short/big/party/none": "0.788 -0.538 -1.453",
+  "clawling/round/short/big/party/glasses": "0.788 -0.538 -1.453",
+  "clawling/round/short/big/party/shades": "0.788 -0.538 -1.453",
+  "clawling/round/short/big/headphones/none": "0.768 -0.668 -0.153",
+  "clawling/round/short/big/headphones/glasses": "0.768 -0.668 -0.153",
+  "clawling/round/short/big/headphones/shades": "0.768 -0.668 -0.153",
+  "clawling/round/single/even/none/glasses": "0.78 -0.831 1.258",
+  "clawling/round/single/even/beanie/none": "0.69 -1.123 4.749",
+  "clawling/round/single/even/beanie/glasses": "0.69 -1.123 4.749",
+  "clawling/round/single/even/beanie/shades": "0.69 -1.123 4.749",
+  "clawling/round/single/even/beret/none": "0.706 -1.085 4.26",
+  "clawling/round/single/even/beret/glasses": "0.706 -1.085 4.26",
+  "clawling/round/single/even/beret/shades": "0.706 -1.085 4.26",
+  "clawling/round/single/even/party/none": "0.667 -1.178 5.46",
+  "clawling/round/single/even/party/glasses": "0.667 -1.178 5.46",
+  "clawling/round/single/even/party/shades": "0.667 -1.178 5.46",
+  "clawling/round/single/even/crown/none": "0.704 -1.09 4.329",
+  "clawling/round/single/even/crown/glasses": "0.704 -1.09 4.329",
+  "clawling/round/single/even/crown/shades": "0.704 -1.09 4.329",
+  "clawling/round/single/even/headphones/none": "0.738 -0.982 3.006",
+  "clawling/round/single/even/headphones/glasses": "0.738 -0.982 3.006",
+  "clawling/round/single/even/headphones/shades": "0.738 -0.982 3.006",
+  "clawling/round/single/fiddler/none/glasses": "0.729 -2.498 0.825",
+  "clawling/round/single/fiddler/beanie/none": "0.65 -2.768 4.219",
+  "clawling/round/single/fiddler/beanie/glasses": "0.65 -2.768 4.219",
+  "clawling/round/single/fiddler/beanie/shades": "0.65 -2.768 4.219",
+  "clawling/round/single/fiddler/beret/none": "0.661 -2.72 3.702",
+  "clawling/round/single/fiddler/beret/glasses": "0.661 -2.72 3.702",
+  "clawling/round/single/fiddler/beret/shades": "0.661 -2.72 3.702",
+  "clawling/round/single/fiddler/party/none": "0.628 -2.808 4.929",
+  "clawling/round/single/fiddler/party/glasses": "0.628 -2.808 4.929",
+  "clawling/round/single/fiddler/party/shades": "0.628 -2.808 4.929",
+  "clawling/round/single/fiddler/crown/none": "0.658 -2.727 3.804",
+  "clawling/round/single/fiddler/crown/glasses": "0.658 -2.727 3.804",
+  "clawling/round/single/fiddler/crown/shades": "0.658 -2.727 3.804",
+  "clawling/round/single/fiddler/headphones/none": "0.69 -2.648 2.616",
+  "clawling/round/single/fiddler/headphones/glasses": "0.69 -2.648 2.616",
+  "clawling/round/single/fiddler/headphones/shades": "0.69 -2.648 2.616",
+  "clawling/round/single/big/beanie/none": "0.668 -1.077 4.286",
+  "clawling/round/single/big/beanie/glasses": "0.668 -1.077 4.286",
+  "clawling/round/single/big/beanie/shades": "0.668 -1.077 4.286",
+  "clawling/round/single/big/beret/none": "0.678 -1.034 3.794",
+  "clawling/round/single/big/beret/glasses": "0.678 -1.034 3.794",
+  "clawling/round/single/big/beret/shades": "0.678 -1.034 3.794",
+  "clawling/round/single/big/party/none": "0.647 -1.136 4.999",
+  "clawling/round/single/big/party/glasses": "0.647 -1.136 4.999",
+  "clawling/round/single/big/party/shades": "0.647 -1.136 4.999",
+  "clawling/round/single/big/crown/none": "0.676 -1.04 3.863",
+  "clawling/round/single/big/crown/glasses": "0.676 -1.04 3.863",
+  "clawling/round/single/big/crown/shades": "0.676 -1.04 3.863",
+  "clawling/round/single/big/headphones/none": "0.712 -0.923 2.538",
+  "clawling/round/single/big/headphones/glasses": "0.712 -0.923 2.538",
+  "clawling/round/single/big/headphones/shades": "0.712 -0.923 2.538",
+  "shellfolk/spiral/beanie/none": "0.774 -0.202 2.816",
+  "shellfolk/spiral/beanie/glasses": "0.774 -0.202 2.816",
+  "shellfolk/spiral/beanie/shades": "0.774 -0.202 2.816",
+  "shellfolk/spiral/beret/none": "0.779 -0.204 2.157",
+  "shellfolk/spiral/beret/glasses": "0.779 -0.204 2.157",
+  "shellfolk/spiral/beret/shades": "0.779 -0.204 2.157",
+  "shellfolk/spiral/party/none": "0.741 -0.191 3.885",
+  "shellfolk/spiral/party/glasses": "0.741 -0.191 3.885",
+  "shellfolk/spiral/party/shades": "0.741 -0.191 3.885",
+  "shellfolk/spiral/crown/none": "0.785 -0.205 2.433",
+  "shellfolk/spiral/crown/glasses": "0.785 -0.205 2.433",
+  "shellfolk/spiral/crown/shades": "0.785 -0.205 2.433",
+  "shellfolk/spiral/headphones/none": "0.74 0.706 2.287",
+  "shellfolk/spiral/headphones/glasses": "0.74 0.706 2.287",
+  "shellfolk/spiral/headphones/shades": "0.74 0.706 2.287",
+  "shellfolk/turret/beanie/none": "0.775 -0.202 2.929",
+  "shellfolk/turret/beanie/glasses": "0.775 -0.202 2.929",
+  "shellfolk/turret/beanie/shades": "0.775 -0.202 2.929",
+  "shellfolk/turret/beret/none": "0.782 -0.205 2.376",
+  "shellfolk/turret/beret/glasses": "0.782 -0.205 2.376",
+  "shellfolk/turret/beret/shades": "0.782 -0.205 2.376",
+  "shellfolk/turret/party/none": "0.751 -0.194 3.737",
+  "shellfolk/turret/party/glasses": "0.751 -0.194 3.737",
+  "shellfolk/turret/party/shades": "0.751 -0.194 3.737",
+  "shellfolk/turret/crown/none": "0.789 -0.206 2.458",
+  "shellfolk/turret/crown/glasses": "0.789 -0.206 2.458",
+  "shellfolk/turret/crown/shades": "0.789 -0.206 2.458",
+  "shellfolk/turret/headphones/none": "0.74 0.706 2.287",
+  "shellfolk/turret/headphones/glasses": "0.74 0.706 2.287",
+  "shellfolk/turret/headphones/shades": "0.74 0.706 2.287",
+  "shellfolk/dome/party/none": "0.816 -0.211 1.505",
+  "shellfolk/dome/party/glasses": "0.816 -0.211 1.505",
+  "shellfolk/dome/party/shades": "0.816 -0.211 1.505",
+  "shellfolk/dome/headphones/none": "0.74 0.706 2.287",
+  "shellfolk/dome/headphones/glasses": "0.74 0.706 2.287",
+  "shellfolk/dome/headphones/shades": "0.74 0.706 2.287",
+  "shellfolk/spotted/party/none": "0.782 -0.204 2.531",
+  "shellfolk/spotted/party/glasses": "0.782 -0.204 2.531",
+  "shellfolk/spotted/party/shades": "0.782 -0.204 2.531",
+  "shellfolk/spotted/headphones/none": "0.74 0.706 2.287",
+  "shellfolk/spotted/headphones/glasses": "0.74 0.706 2.287",
+  "shellfolk/spotted/headphones/shades": "0.74 0.706 2.287",
+  "lantern/round/hook/two/none/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/none/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/none/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beanie/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beanie/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beanie/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beret/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beret/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/beret/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/party/none": "0.897 -1.573 2.672",
+  "lantern/round/hook/two/party/glasses": "0.897 -1.573 2.672",
+  "lantern/round/hook/two/party/shades": "0.897 -1.573 2.672",
+  "lantern/round/hook/two/crown/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/crown/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/crown/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/headphones/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/headphones/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/two/headphones/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/none/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/none/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/none/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beanie/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beanie/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beanie/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beret/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beret/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/beret/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/party/none": "0.897 -1.573 2.672",
+  "lantern/round/hook/one/party/glasses": "0.897 -1.573 2.672",
+  "lantern/round/hook/one/party/shades": "0.897 -1.573 2.672",
+  "lantern/round/hook/one/crown/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/crown/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/crown/shades": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/headphones/none": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/headphones/glasses": "0.897 -1.912 2.572",
+  "lantern/round/hook/one/headphones/shades": "0.897 -1.912 2.572",
+  "lantern/round/flick/two/none/none": "0.899 0 3.654",
+  "lantern/round/flick/two/none/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/none/shades": "0.899 0 3.654",
+  "lantern/round/flick/two/beanie/none": "0.899 0 3.654",
+  "lantern/round/flick/two/beanie/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/beanie/shades": "0.899 0 3.654",
+  "lantern/round/flick/two/beret/none": "0.899 0 3.654",
+  "lantern/round/flick/two/beret/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/beret/shades": "0.899 0 3.654",
+  "lantern/round/flick/two/party/none": "0.899 0 3.654",
+  "lantern/round/flick/two/party/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/party/shades": "0.899 0 3.654",
+  "lantern/round/flick/two/crown/none": "0.899 0 3.654",
+  "lantern/round/flick/two/crown/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/crown/shades": "0.899 0 3.654",
+  "lantern/round/flick/two/headphones/none": "0.899 0 3.654",
+  "lantern/round/flick/two/headphones/glasses": "0.899 0 3.654",
+  "lantern/round/flick/two/headphones/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/none/none": "0.899 0 3.654",
+  "lantern/round/flick/one/none/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/none/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/beanie/none": "0.899 0 3.654",
+  "lantern/round/flick/one/beanie/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/beanie/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/beret/none": "0.899 0 3.654",
+  "lantern/round/flick/one/beret/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/beret/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/party/none": "0.899 0 3.654",
+  "lantern/round/flick/one/party/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/party/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/crown/none": "0.899 0 3.654",
+  "lantern/round/flick/one/crown/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/crown/shades": "0.899 0 3.654",
+  "lantern/round/flick/one/headphones/none": "0.899 0 3.654",
+  "lantern/round/flick/one/headphones/glasses": "0.899 0 3.654",
+  "lantern/round/flick/one/headphones/shades": "0.899 0 3.654",
+  "lantern/round/wave/two/none/none": "0.892 0 3.765",
+  "lantern/round/wave/two/none/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/none/shades": "0.892 0 3.765",
+  "lantern/round/wave/two/beanie/none": "0.892 0 3.765",
+  "lantern/round/wave/two/beanie/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/beanie/shades": "0.892 0 3.765",
+  "lantern/round/wave/two/beret/none": "0.892 0 3.765",
+  "lantern/round/wave/two/beret/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/beret/shades": "0.892 0 3.765",
+  "lantern/round/wave/two/party/none": "0.892 0 3.765",
+  "lantern/round/wave/two/party/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/party/shades": "0.892 0 3.765",
+  "lantern/round/wave/two/crown/none": "0.892 0 3.765",
+  "lantern/round/wave/two/crown/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/crown/shades": "0.892 0 3.765",
+  "lantern/round/wave/two/headphones/none": "0.892 0 3.765",
+  "lantern/round/wave/two/headphones/glasses": "0.892 0 3.765",
+  "lantern/round/wave/two/headphones/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/none/none": "0.892 0 3.765",
+  "lantern/round/wave/one/none/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/none/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/beanie/none": "0.892 0 3.765",
+  "lantern/round/wave/one/beanie/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/beanie/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/beret/none": "0.892 0 3.765",
+  "lantern/round/wave/one/beret/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/beret/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/party/none": "0.892 0 3.765",
+  "lantern/round/wave/one/party/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/party/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/crown/none": "0.892 0 3.765",
+  "lantern/round/wave/one/crown/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/crown/shades": "0.892 0 3.765",
+  "lantern/round/wave/one/headphones/none": "0.892 0 3.765",
+  "lantern/round/wave/one/headphones/glasses": "0.892 0 3.765",
+  "lantern/round/wave/one/headphones/shades": "0.892 0 3.765",
+  "lantern/round/reach/two/none/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/none/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/none/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beanie/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beanie/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beanie/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beret/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beret/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/beret/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/party/none": "0.879 -3.358 3.067",
+  "lantern/round/reach/two/party/glasses": "0.879 -3.358 3.067",
+  "lantern/round/reach/two/party/shades": "0.879 -3.358 3.067",
+  "lantern/round/reach/two/crown/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/crown/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/crown/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/two/headphones/none": "0.879 -3.656 2.942",
+  "lantern/round/reach/two/headphones/glasses": "0.879 -3.656 2.942",
+  "lantern/round/reach/two/headphones/shades": "0.879 -3.656 2.942",
+  "lantern/round/reach/one/none/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/none/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/none/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beanie/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beanie/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beanie/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beret/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beret/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/beret/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/party/none": "0.879 -3.358 3.067",
+  "lantern/round/reach/one/party/glasses": "0.879 -3.358 3.067",
+  "lantern/round/reach/one/party/shades": "0.879 -3.358 3.067",
+  "lantern/round/reach/one/crown/none": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/crown/glasses": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/crown/shades": "0.879 -4.048 2.782",
+  "lantern/round/reach/one/headphones/none": "0.879 -3.656 2.942",
+  "lantern/round/reach/one/headphones/glasses": "0.879 -3.656 2.942",
+  "lantern/round/reach/one/headphones/shades": "0.879 -3.656 2.942",
+  "lantern/oval/hook/two/none/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/none/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/none/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beanie/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beanie/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beanie/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beret/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beret/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/beret/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/party/none": "0.924 -1.354 1.391",
+  "lantern/oval/hook/two/party/glasses": "0.924 -1.354 1.391",
+  "lantern/oval/hook/two/party/shades": "0.924 -1.354 1.391",
+  "lantern/oval/hook/two/crown/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/crown/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/crown/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/two/headphones/none": "0.922 -0.791 1.554",
+  "lantern/oval/hook/two/headphones/glasses": "0.922 -0.791 1.554",
+  "lantern/oval/hook/two/headphones/shades": "0.922 -0.791 1.554",
+  "lantern/oval/hook/one/none/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/none/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/none/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beanie/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beanie/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beanie/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beret/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beret/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/beret/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/party/none": "0.924 -1.354 1.391",
+  "lantern/oval/hook/one/party/glasses": "0.924 -1.354 1.391",
+  "lantern/oval/hook/one/party/shades": "0.924 -1.354 1.391",
+  "lantern/oval/hook/one/crown/none": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/crown/glasses": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/crown/shades": "0.924 -2.203 1.147",
+  "lantern/oval/hook/one/headphones/none": "0.922 -0.791 1.554",
+  "lantern/oval/hook/one/headphones/glasses": "0.922 -0.791 1.554",
+  "lantern/oval/hook/one/headphones/shades": "0.922 -0.791 1.554",
+  "lantern/oval/flick/two/none/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/none/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/none/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beanie/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beanie/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beanie/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beret/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beret/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/beret/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/party/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/party/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/party/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/crown/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/crown/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/crown/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/headphones/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/headphones/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/two/headphones/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/none/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/none/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/none/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beanie/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beanie/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beanie/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beret/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beret/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/beret/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/party/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/party/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/party/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/crown/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/crown/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/crown/shades": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/headphones/none": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/headphones/glasses": "0.924 -0.277 2.255",
+  "lantern/oval/flick/one/headphones/shades": "0.924 -0.277 2.255",
+  "lantern/oval/wave/two/none/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/none/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/none/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beanie/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beanie/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beanie/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beret/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beret/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/beret/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/party/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/party/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/party/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/crown/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/crown/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/crown/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/headphones/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/headphones/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/two/headphones/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/none/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/none/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/none/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beanie/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beanie/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beanie/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beret/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beret/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/beret/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/party/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/party/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/party/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/crown/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/crown/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/crown/shades": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/headphones/none": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/headphones/glasses": "0.867 -0.26 3.293",
+  "lantern/oval/wave/one/headphones/shades": "0.867 -0.26 3.293",
+  "lantern/oval/reach/two/none/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/none/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/none/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beanie/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beanie/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beanie/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beret/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beret/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/beret/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/party/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/party/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/party/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/crown/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/crown/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/crown/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/two/headphones/none": "0.865 -1.824 3.011",
+  "lantern/oval/reach/two/headphones/glasses": "0.865 -1.824 3.011",
+  "lantern/oval/reach/two/headphones/shades": "0.865 -1.824 3.011",
+  "lantern/oval/reach/one/none/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/none/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/none/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beanie/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beanie/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beanie/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beret/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beret/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/beret/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/party/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/party/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/party/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/crown/none": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/crown/glasses": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/crown/shades": "0.873 -3.568 2.323",
+  "lantern/oval/reach/one/headphones/none": "0.865 -1.824 3.011",
+  "lantern/oval/reach/one/headphones/glasses": "0.865 -1.824 3.011",
+  "lantern/oval/reach/one/headphones/shades": "0.865 -1.824 3.011",
 };
 
 /** Clip radii of the two eye sizes, for the renderer's clip paths. */
@@ -1827,6 +2110,8 @@ type EyeOptions = {
   scale?: number;
   /** Glasses or shades, drawn inside the eye's own group so they follow it. */
   wear?: AvatarShape | undefined;
+  /** Waiting, how far the pupil looks off toward the question, unscaled by a large eye. */
+  look?: Point;
 };
 
 function eye(o: EyeOptions): AvatarShape {
@@ -1846,8 +2131,15 @@ function eye(o: EyeOptions): AvatarShape {
     });
   } else {
     const pupil = 1.67 * k;
+    const [lx, ly] = o.state === "waiting" ? (o.look ?? [1, -0.9]) : [0, 0];
     children.push(
-      circle(o.pupil[0] * k, o.pupil[1] * k, pupil, { fill: AVATAR_INK, part: "pupil" }),
+      circle(o.pupil[0] * k + lx, o.pupil[1] * k + ly, pupil, {
+        fill: AVATAR_INK,
+        part: "pupil",
+        ...(o.state === "working"
+          ? { motion: "reading" as const, delay: typingDelay(o.blink) }
+          : {}),
+      }),
     );
     if (o.state === "waiting")
       children.push(
@@ -1943,7 +2235,10 @@ function mouth(state: AvatarState, y: number, color: AvatarColor): AvatarShape {
   }
 }
 
-/** The whole-body motion and pose each family plays per state. */
+/**
+ * The whole-body motion and pose each family plays per state, about a point in
+ * the creature's own frame; `avatarScene` moves the body onto the grid.
+ */
 function rootFor(
   family: AvatarFamily,
   state: AvatarState,
@@ -1951,16 +2246,12 @@ function rootFor(
 ): AvatarShape & { kind: "group" } {
   // Shellfolk and Lanterns think with their head and lure, not the whole body.
   const name: AvatarMotionName | null =
-    state === "thinking"
-      ? family === "clawling"
-        ? "sway"
-        : null
+    state === "thinking" && family === "clawling"
+      ? "sway"
       : state === "working"
-        ? family === "shellfolk"
-          ? "crawl"
-          : "bob"
+        ? "typing"
         : state === "waiting"
-          ? "lean"
+          ? "ask"
           : state === "done"
             ? "hop"
             : null;
@@ -2324,11 +2615,15 @@ type ClawlingBodySpec = {
   reach: number;
 };
 
+/** Shared with the mechanic in the engine update. */
+export const CLAWLING_DOME =
+  "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z";
+
 const CLAWLING_BODY: Record<ClawlingBody, ClawlingBodySpec> = {
   dome: {
     shape: {
       kind: "path",
-      d: "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z",
+      d: CLAWLING_DOME,
     },
     shoulders: [10.1, 29.9, 27.5],
     stalks: [16.6, 23.4, 21.5],
@@ -2402,10 +2697,11 @@ function clawlingScene(
   const armPose: Record<AvatarState, [number, number]> = {
     idle: [0, 0],
     thinking: [0, -18],
-    working: [0, 0],
-    waiting: [0, 0],
+    working: [-12, 12],
+    // The last frame of the knock and the cheer, held after they play and with reduced motion.
+    waiting: [0, -37],
     blocked: [-62, 62],
-    done: [42, -42],
+    done: [31.2, -31.2],
   };
   for (const side of [-1, 1] as const) {
     const [armScale, clawScale] = side < 0 ? claws.left : claws.right;
@@ -2429,7 +2725,6 @@ function clawlingScene(
         dash: [78, 22],
         transform: `rotate(${side < 0 ? -92.4 : -8.4} ${fmt(cx)} ${fmt(cy)})`,
         part: "claw",
-        ...(state === "working" ? { motion: "snap" as const, delay: side < 0 ? 0 : -300 } : {}),
       }),
     ];
     if (state === "done" && side > 0)
@@ -2441,13 +2736,27 @@ function clawlingScene(
           part: "ball",
         }),
       );
-    const waving = state === "waiting" && side > 0;
+    const motion: AvatarMotionName | null =
+      state === "waiting" && side > 0
+        ? "knock"
+        : state === "done"
+          ? side < 0
+            ? "cheer-left"
+            : "cheer-right"
+          : null;
     children.push(
       group(arm, {
         origin: [sx, sy],
         part: "arm",
         rotate: armPose[state][side < 0 ? 0 : 1],
-        ...(waving ? { motion: "wave" as const, still: -54 } : {}),
+        ...(motion ? { motion } : {}),
+        ...(state === "working"
+          ? {
+              motion: side < 0 ? ("patter-left" as const) : ("patter-right" as const),
+              // The right arm a beat ahead of the left.
+              delay: typingDelay(v.blink) - (side < 0 ? 0 : 190),
+            }
+          : {}),
       }),
     );
   }
@@ -2698,6 +3007,9 @@ function shellfolkScene(
       origin: [10, 31],
       part: "neck",
       ...(state === "thinking" ? { motion: "tilt" as const } : {}),
+      ...(state === "working"
+        ? { motion: "neck-lean" as const, delay: typingDelay(v.blink), rotate: 3 }
+        : {}),
     }),
     ...shell,
     ...worn.at("before-opening"),
@@ -2785,18 +3097,6 @@ function lanternScene(
       part: "stem",
     },
   ];
-  if (state === "waiting")
-    lureChildren.push(
-      circle(bx, by, 2.9, {
-        fill: "none",
-        stroke: ball,
-        strokeWidth: 1.4,
-        fixedStroke: true,
-        origin: [bx, by],
-        motion: "ping",
-        part: "ping",
-      }),
-    );
   lureChildren.push(
     circle(bx, by, 2.9, {
       fill: state === "blocked" ? AVATAR_BALL_DIM : ball,
@@ -2807,12 +3107,13 @@ function lanternScene(
     }),
   );
   const lureMotion: AvatarMotionName | null =
-    state === "thinking" ? "lure-sway" : state === "working" ? "conduct" : null;
+    state === "thinking" ? "lure-sway" : state === "working" ? "antenna" : null;
   const lureGroup = group(lureChildren, {
     origin: [20, lure.base + 1],
     part: "lure",
     ...(state === "blocked" ? { rotate: -58 } : {}),
     ...(lureMotion ? { motion: lureMotion } : {}),
+    ...(state === "working" ? { delay: typingDelay(v.blink) } : {}),
   });
   const single = choice.eyes === "one";
   const [lx, rx, ey] = body.eyes;
@@ -2853,6 +3154,8 @@ function lanternScene(
         blink: v.blink + index * 50,
         side,
         ...(state === "waiting" ? { scale: 1.1 } : {}),
+        // Its question sits on the left, clear of the lure.
+        look: [-1, -0.9],
         wear: worn.lens(index),
       }),
     ),
@@ -2861,6 +3164,199 @@ function lanternScene(
     ...worn.at("after-mouth"),
   ]);
   return { root, sockets };
+}
+
+// Beside the creature: the tiny desk (#3128), a question and sparks, on the grid at their own size.
+
+/** How far a working creature sits up behind its laptop, in grid units: a Lantern's eyes sit low. */
+const DESK_LIFT: Record<AvatarFamily, number> = { clawling: 1, shellfolk: 1, lantern: 5 };
+
+/** Where the whole-body motion of these states turns and stretches about, on the grid. */
+const BODY_AT: Partial<Record<AvatarState, Point>> = {
+  working: [20, 31],
+  waiting: [20, 31],
+  done: [20, 34],
+};
+
+/** How long the next pose waits to start while the laptop is put away. */
+const AFTER_DESK_MS = 110;
+
+/**
+ * The laptop a working bot types on, seen from behind its lid, the same size
+ * and place for every bot. Set down and opened as working starts, its screen
+ * lighting the creature; `away`, shut and put away as it ends, then hidden,
+ * which is also its still pose.
+ */
+function desk(away: boolean, delay: number): AvatarShape {
+  const lid = group(
+    [
+      {
+        kind: "path",
+        d: "M11.2 25.7H28.8C30.15 25.7 30.8 26.42 30.64 27.65L29.42 36.25H10.58L9.36 27.65C9.2 26.42 9.85 25.7 11.2 25.7Z",
+        gradient: {
+          id: "case",
+          x1: 0,
+          y1: 0,
+          x2: 0.2,
+          y2: 1,
+          stops: [
+            [0, "#b3ffe6", 1],
+            [0.39, "#57f5cd", 1],
+            [1, "#23bfaa", 1],
+          ],
+        },
+        stroke: "#073c33",
+        strokeWidth: 0.75,
+        round: true,
+      },
+      {
+        kind: "path",
+        d: "M10.15 27.6Q10.05 26.42 11.39 26.42H28.7Q30.1 26.42 29.87 27.6",
+        fill: "none",
+        stroke: "#e5fff7",
+        strokeWidth: 0.66,
+        opacity: 0.85,
+        fine: true,
+        part: "shine",
+      },
+      {
+        kind: "path",
+        d: "M18.1 31.4Q19.1 29.1 21.85 29.3L21.17 30.41L22.45 30.16C22.11 31.82 20.84 32.86 19.18 32.78Q17.61 32.74 18.1 31.4Z",
+        fill: "#064c44",
+      },
+      circle(22.42, 28.76, 0.62, { fill: "#064c44" }),
+    ],
+    { origin: [20, 36.5], motion: away ? "shut" : "hinge", part: "lid" },
+  );
+  const children: AvatarShape[] = [
+    lid,
+    {
+      kind: "rect",
+      x: 7.3,
+      y: 35.85,
+      width: 25.4,
+      height: 1.98,
+      rx: 0.99,
+      fill: "#91f8df",
+      stroke: "#093b35",
+      strokeWidth: 0.62,
+    },
+    { kind: "path", d: "M17.6 36.15H22.4", stroke: "#157367", strokeWidth: 0.72, round: true },
+  ];
+  if (away)
+    return group(children, {
+      origin: [20, 36],
+      motion: "stow",
+      opacity: 0,
+      part: "desk",
+    });
+  children.unshift({
+    kind: "path",
+    d: "M9 26.5L4 11H36L31 26.5Z",
+    gradient: {
+      id: "light",
+      x1: 0,
+      y1: 1,
+      x2: 0,
+      y2: 0,
+      stops: [
+        [0, "#61ffdb", 0.62],
+        [1, "#3ee6c1", 0],
+      ],
+    },
+    opacity: 0.48,
+    motion: "screen-glow",
+    delay,
+    part: "screen-light",
+  });
+  children.push(
+    group(
+      [
+        {
+          kind: "path",
+          d: "M6.6 22.7L4.6 20.8M6.3 26.3L3.3 26.1",
+          opacity: 0,
+          motion: "clack",
+          delay,
+        },
+        {
+          kind: "path",
+          d: "M26 20.5L26.7 17.7M28.9 21.9L31.2 19.7",
+          opacity: 0,
+          motion: "clack",
+          delay: delay + 230,
+        },
+      ],
+      { stroke: "#8cffdf", strokeWidth: 1.4, round: true, fine: true, part: "keystroke" },
+    ),
+  );
+  return group(children, { origin: [20, 36.5], motion: "set-down", part: "desk" });
+}
+
+/** Each family's question: where it sits, its size, and whether its tail points left. */
+const QUESTION_AT: Record<AvatarFamily, { x: number; y: number; scale: number; flip: boolean }> = {
+  lantern: { x: 7, y: 7, scale: 1, flip: false },
+  clawling: { x: 36, y: 5, scale: 0.88, flip: true },
+  shellfolk: { x: 34, y: 7, scale: 1, flip: true },
+};
+
+/** The amber question a waiting bot asks, popping up from its tail and staying. */
+function question(family: AvatarFamily): AvatarShape {
+  const { x, y, scale, flip } = QUESTION_AT[family];
+  const side = flip ? -1 : 1;
+  return group(
+    [
+      {
+        kind: "path",
+        d: "M0 -6.7A6.75 6.75 0 1 0 3.8 5.6L7.5 7.2L6.6 2.8A6.8 6.8 0 0 0 0 -6.7Z",
+        fill: "#f0b45a",
+        stroke: "#332716",
+        strokeWidth: 0.7,
+        ...(flip ? { transform: "scale(-1 1)" } : {}),
+      },
+      {
+        kind: "path",
+        d: "M-2 -1.9C-2 -4.15 2.1 -4.42 2.1 -1.9C2.1 -0.1 0 -0.42 0 1.1",
+        fill: "none",
+        stroke: "#332105",
+        strokeWidth: 1.5,
+        round: true,
+      },
+      circle(0, 3.4, 0.92, { fill: "#332105" }),
+    ],
+    {
+      transform: `translate(${x} ${y})${scale === 1 ? "" : ` scale(${scale})`}`,
+      // The bottom middle of its box, tail included.
+      origin: [round2(x + side * 0.36 * scale), round2(y + 4.42 * scale)],
+      motion: "hello",
+      delay: 110,
+      part: "question",
+    },
+  );
+}
+
+const SPARKS: Record<AvatarFamily, string> = {
+  lantern: "M5 11L2.5 8.1M10 7.6L9.1 4.4M34 19L37.5 17.6M34.7 24.6L38.2 25.6",
+  clawling: "M7 12L4.1 9.5M33 9.5L35.6 6.7M20 34.4L18.7 37.4",
+  shellfolk: "M19 5L18.2 2M34 8L36.6 5.7M36 14L39 13.6",
+};
+
+/** Done: sparks burst out once round the hop. */
+function sparks(family: AvatarFamily): AvatarShape {
+  return {
+    kind: "path",
+    d: SPARKS[family],
+    fill: "none",
+    stroke: "#8ffce2",
+    strokeWidth: 1.55,
+    round: true,
+    opacity: 0,
+    origin: [20, 20],
+    motion: "spark",
+    delay: 200,
+    fine: true,
+    part: "sparks",
+  };
 }
 
 /**
@@ -2882,13 +3378,20 @@ function fitOf(choice: AvatarChoice): { fit: number; shift: [number, number] } {
  * the centre line: the scene keeps its fit and its up-and-down shift, drops
  * the sideways one and says how far a part can then overhang the square.
  */
-export type AvatarSceneOptions = { centred?: boolean };
+export type AvatarSceneOptions = {
+  centred?: boolean;
+  /**
+   * The state the creature was in before this one. From working, the scene
+   * puts its laptop away, and the next pose waits for it.
+   */
+  from?: AvatarState | null;
+};
 
 export function avatarScene(
   choice: AvatarChoice,
   state: AvatarState,
   variation: AvatarVariation,
-  { centred = false }: AvatarSceneOptions = {},
+  { centred = false, from = null }: AvatarSceneOptions = {},
 ): AvatarScene {
   const built =
     choice.family === "clawling"
@@ -2897,25 +3400,69 @@ export function avatarScene(
         ? shellfolkScene(choice, state, variation)
         : lanternScene(choice, state, variation);
   const { sockets } = built;
-  let { root } = built;
+  const { kind: _kind, children, ...body } = built.root;
+  let drawn = children;
   let { fit, shift } = fitOf(choice);
   const colour = AVATAR_EDGE[choice.color];
   if (colour) {
-    const under = root.children.flatMap((child) => outline(child, colour) ?? []);
-    root = { ...root, children: [group(under, { part: "edge" }), ...root.children] };
+    drawn = [
+      group(
+        drawn.flatMap((child) => outline(child, colour) ?? []),
+        { part: "edge" },
+      ),
+      ...drawn,
+    ];
     // A little smaller, so the edge stays inside the circle too.
     fit = round2(fit * EDGE_FIT);
     shift = [round2(shift[0] * EDGE_FIT), round2(shift[1] * EDGE_FIT)];
   }
   const muted = state === "blocked";
+  const [dx, dy] = centred ? [0, shift[1]] : shift;
+  const r6 = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
+  const onGrid = ([x, y]: Point): Point => [
+    r6(20 + dx + fit * (x - 20)),
+    r6(20 + dy + fit * (y - 20)),
+  ];
+  const lift = state === "working" ? DESK_LIFT[choice.family] : 0;
+  const delay = typingDelay(variation.blink);
+  const away = state !== "working" && from === "working";
+  const beside: AvatarShape[] =
+    state === "working"
+      ? [desk(false, delay)]
+      : [
+          ...(away ? [desk(true, 0)] : []),
+          ...(state === "waiting" ? [question(choice.family)] : []),
+          ...(state === "done" ? [sparks(choice.family)] : []),
+        ];
+  const root = group(
+    [
+      group(
+        [
+          group(drawn, {
+            transform: `translate(${r6(20 + dx)} ${r6(20 + dy - lift)}) scale(${fit}) translate(-20 -20)`,
+          }),
+        ],
+        {
+          ...body,
+          origin: BODY_AT[state] ?? onGrid(body.origin ?? [20, 20]),
+          ...(state === "working" ? { delay } : away ? { delay: AFTER_DESK_MS } : {}),
+        },
+      ),
+      ...beside,
+    ],
+    {
+      transform: `translate(20 20) scale(${r6(1 / fit)}) translate(${r6(-20 - dx)} ${r6(-20 - dy)})`,
+      part: "grid",
+    },
+  );
   const scene: AvatarScene = { choice, state, muted, root, fit, shift, sockets };
-  return centred ? { ...scene, shift: [0, shift[1]], overhang: Math.abs(shift[0]) } : scene;
+  return centred ? { ...scene, shift: [dx, dy], overhang: Math.abs(shift[0]) } : scene;
 }
 
 /** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */
 const EDGE_WIDTH = 2.2;
 /** How much an edged creature's fit shrinks by. */
-const EDGE_FIT = 0.94;
+const EDGE_FIT = 0.935;
 
 /**
  * A shape in one colour, every stroke widened and every fill stroked by

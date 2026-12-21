@@ -134,8 +134,13 @@ export function readTar(bytes: Uint8Array): ReadEntry[] {
     const data = tar.subarray(at + BLOCK, at + BLOCK + size);
     if (data.length !== size) throw new Error("The tarball ends inside an entry.");
     at += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
-    if (type === "x") {
-      const path = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(data.toString("utf8"));
+    // The linkname in the next header can be just the first 100 bytes of the target.
+    const pax = type === "x" || type === "g" ? data.toString("utf8") : null;
+    if (type === "K" || (pax !== null && /(?:^|\n)\d+ linkpath=/.test(pax)))
+      throw new Error("The tarball has an extended link target.");
+    if (type === "g") continue;
+    if (pax !== null) {
+      const path = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(pax);
       if (path) longName = path[1]!;
       continue;
     }
@@ -143,7 +148,6 @@ export function readTar(bytes: Uint8Array): ReadEntry[] {
       longName = text(data, 0, data.length);
       continue;
     }
-    if (type === "g" || type === "K") continue;
     const ustar = text(block, 257, 6) === "ustar";
     const prefix = ustar ? text(block, 345, 155) : "";
     const name = text(block, 0, 100);

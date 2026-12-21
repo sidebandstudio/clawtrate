@@ -30,7 +30,7 @@ The engine runs the scripted agent in place of Claude Code and Codex, so no agen
 
 ### The gateway mode
 
-The web preview's gateway mode is being removed with the rest of the gateway code. New work must not use it. It runs only when asked: with `--gateway`, or with any flag that only a gateway takes (`--dev-gateway`, `--no-access-token`, `--read-only`, `--setup-look`, `--private` or `--data-dir`). [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top. The end-to-end tests under `e2e/` still start their hosts this way.
+The web preview's gateway mode is being removed with the rest of the legacy gateway code. New work must not use it. It runs only when asked: with `--gateway`, or with a flag that only a gateway takes (`--dev-gateway`, `--no-access-token`, `--read-only`, `--private` or `--data-dir`). [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top.
 
 ## The desktop app
 
@@ -39,3 +39,7 @@ pnpm desktop
 ```
 
 This builds and starts the Electron app on its engine. The first run downloads the Electron binary. A development build is never a person's own launch, so its engine gets the scripted agent and a data folder of its own, a fresh temporary one unless the launch names one, and it never imports, installs or signs in from your home ([The engine in the desktop app](../engine-v2.md#in-the-desktop-app)). `CLAWTRATE_REAL_AGENTS=codex` or `claude` swaps in that one real agent program, signed in as it already is on your computer.
+
+### Checking Dictate on a Mac
+
+The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures. The switch has no effect on an ordinary launch. The app never starts the Mac speech helper or asks for microphone access.

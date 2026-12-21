@@ -220,6 +220,26 @@ describe("a Word document read into plain kinds", () => {
         "strike",
         "sup",
         "sub",
+        // How it is laid out: bounded numbers and named choices only.
+        "sections",
+        "section",
+        "width",
+        "height",
+        "top",
+        "right",
+        "bottom",
+        "look",
+        "align",
+        "line",
+        "rule",
+        "value",
+        "before",
+        "after",
+        "start",
+        "end",
+        "first",
+        "size",
+        "family",
       ]).toContain(key);
     const text = textOf(doc.blocks);
     // What looks like markup is the text it is.
@@ -481,7 +501,7 @@ describe("a Word document's tree, bounded", () => {
     expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
     expect(doc.cut).toBe(true);
     expect(DOCX_WORDS.cut).toBe(
-      "This preview shows the first part of the document, the most it draws; Download gives the whole file.",
+      "This preview shows the first part of the document, the most it draws; Save gives the whole file.",
     );
     expect((await readDocx(longDocx(MAX_DOCX_BLOCKS, deflate))).cut).toBe(false);
   });
@@ -816,7 +836,7 @@ describe("a Word document in the reader", () => {
     );
     expect(broken).toMatchObject({ body: "none", why: DOCX_WORDS.unreadable });
     expect(DOCX_WORDS.unreadable).toBe(
-      "This Word document can't be shown here. Download saves it as it is.",
+      "This Word document can't be shown here. Save gives the file as it is.",
     );
   });
 });

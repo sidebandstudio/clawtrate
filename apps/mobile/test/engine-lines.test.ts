@@ -22,8 +22,6 @@ vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const IN_THE_WAY: Line = {
   kind: "skill-left",
   reason: "in-the-way",
@@ -55,6 +53,17 @@ const whole = (words: ReturnType<typeof shownEngineLine>) =>
   words && words.before + (words.path ?? "") + words.after;
 
 describe("the engine's lines on iPhone", () => {
+  it("#3548: draws a call the bot's rules blocked as one row, in the Mac's plain words", () => {
+    const blocked: Line = {
+      kind: "blocked",
+      what: "using mail's send",
+      rule: "no mcp__mail__send",
+    };
+    expect(whole(shownEngineLine(blocked, "Tutor"))).toBe(
+      "Blocked: using mail's send. Rule: Can't use mail to send.",
+    );
+  });
+
   it("says each skill line in the desktop's words, its path apart", () => {
     expect(shownEngineLine(IN_THE_WAY, "Ada")).toEqual({
       before: 'The skill "beans" isn\'t set up: something at ',

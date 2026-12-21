@@ -5,7 +5,16 @@
 // the window never holds the check's page.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
 const DRAFT = "Can you draft those four?";
@@ -82,8 +91,9 @@ const sent = (page: Page, type: BridgeCommand["type"]) =>
  * wait), or while Connect again tries studio after it let this Mac go: Tailscale's check holds
  * that try.
  */
-async function pressed(page: Page, how: "add" | "again") {
+async function pressed(page: Page, how: "add" | "again", before?: () => Promise<void>) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+  await before?.();
   await page.evaluate(
     ({ how, key }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
@@ -118,7 +128,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const dialog = prompt(page);
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("heading")).toHaveText(TITLE);
-      await expect(dialog).toContainText("Tailscale needs you to verify access to this machine.");
+      await expect(dialog).toContainText("Tailscale needs you to verify access to this computer.");
       await expect(dialog.getByRole("button")).toHaveText(["Later", "Verify with Tailscale"]);
       await expect(page.getByTestId("tailscale-check")).toHaveCount(1);
       await picture(page, `tailscale-check-dark-${size.name}.png`);
@@ -135,6 +145,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `tailscale-check-add-dark-${size.name}.png`);
       await dialog.getByRole("button", { name: "Verify with Tailscale" }).click();
       expect(await sent(page, "machineVerify")).toBe(1);
+    });
+
+    test("F-716: a check at Add's Connect step, with Settings open, opens the prompt over it; Later leaves Settings where it was", async ({
+      page,
+    }) => {
+      const settings = settingsPage(page);
+      const title = page.getByTestId("settings").locator("#b-section-title");
+      let shown = "";
+      await pressed(page, "add", async () => {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(settings.first()).toBeVisible();
+        if (!size.phone) shown = (await title.textContent())!.trim();
+      });
+      const dialog = prompt(page);
+      await expect(dialog.getByRole("heading")).toHaveText(TITLE);
+      await expect(settings.first()).toBeAttached();
+      await dialog.getByRole("button", { name: "Later" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(settings.first()).toBeVisible();
+      if (!size.phone) await expect(title).toHaveText(shown);
     });
 
     test("F-716: a check during Connect again opens the prompt, with no wait", async ({ page }) => {

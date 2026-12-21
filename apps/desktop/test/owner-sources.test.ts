@@ -10,7 +10,7 @@
 import { ownerClassFields } from "@clawtrate/core";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { scan, scanText } from "./owner-scan.ts";
+import { scan, scanFile, scanText } from "./owner-scan.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** The engine, and the hosts that hold its bridge. */
@@ -35,13 +35,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
   "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
   "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
+  "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
+  "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
-  "packages/core/src/memory-items.ts:USER_TEMPLATES":
-    "static, the two forms of the template OpenClaw writes as USER.md",
-  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
-  "packages/core/src/memory-items.ts:blocks>found":
-    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
+  "packages/core/src/instructions.ts:SHORTEN_STEPS":
+    "static, the five share steps for instructions over the save limit",
   "packages/core/src/diagnostics-bot.ts:WORDS":
     "static, the gateway's fixed sentences for each failure reason",
   "packages/core/src/diagnostics.ts:HELP_CHECK_IDS": "static, the six checks of Get help",
@@ -141,7 +140,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/cards.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
+  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
   "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
   "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",
@@ -174,6 +173,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-copy.ts:importBot>wanted":
     "one import's settings to write, at most four, gone when it returns",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -238,16 +238,23 @@ const ALLOWED: Record<string, string> = {
     "the empty list while the stop is sent; the answer replaces it, never grows it",
   "packages/core/src/computer.ts:stopTask>stop.runIds":
     "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
+  "packages/core/src/notifications.ts:createNotifier>told":
+    "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
-    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+  "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
+    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
+  "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
+  "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
+  "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -305,11 +312,15 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
+  "apps/desktop/src/main/index.ts:lastSentState":
+    "weak, keyed by each window's contents, cleared when it commits a new document",
   "packages/core/src/bounds.ts:drawsOn>out":
     "static, one set of pool names per bound, kept in `draws`",
   // One call: made and dropped within one pure function.
   "packages/core/src/action-feed.ts:groupFeed>owner":
     "one call; the owner of each reasoning entry of the record being grouped",
+  "packages/core/src/bounds.ts:walk>out":
+    "one call; the trimmed copy of one list, returned in place of it or dropped",
   "packages/core/src/actions.ts:readableOf>rows": "one call; the rows of one opened card",
   "packages/core/src/actions.ts:readCache":
     "a WeakMap keyed by call objects: each entry goes when its call is no longer held",
@@ -351,9 +362,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
-  "apps/desktop/src/main/index.ts:main>sessions":
+  "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
-  "apps/desktop/src/main/index.ts:main>handedSaves":
+  "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
@@ -361,19 +372,32 @@ const ALLOWED: Record<string, string> = {
     "a private host's own origins, set once when it listens: at most three",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
+    "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
+  "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
+    "static, the nine made-up tools a scripted session says it has",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
+  "apps/desktop/src/main/computer-inbox.ts:computerInbox>seen":
+    "the latest scan of at most 64 invitation names, cleared on close",
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
-  "apps/desktop/src/main/update/fetch.ts:REDIRECTS": "static, the five redirect statuses",
+  "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
+  // The engine update illustration has a fixed set of parts and keeps no frame history.
+  "packages/core/src/engine-scene/motion.ts:strokes": "static, the wrench's keyframes",
+  "packages/core/src/engine-scene/motion.ts:pulls": "static, six ratchet pulls",
+  "packages/core/src/engine-scene/motion.ts:starts": "static, three turns of the starter",
+  "packages/core/src/engine-scene/motion.ts:blinks": "static, the Clawling's blink times",
+  "packages/core/src/engine-scene/motion.ts:playRepair>last":
+    "one pose per mounted illustration, replaced each frame and dropped when the player stops",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.
   "packages/core/src/avatar.ts:BEFORE_PALETTE": "static, eight PNG chunk types",
   "packages/core/src/avatar.ts:BEFORE_DATA": "static, six PNG chunk types",
@@ -390,28 +414,37 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:PNG_SIGNATURE": "static, the eight bytes that start a PNG",
   "packages/core/src/avatar.ts:read": "the pictures already read, at most 64, oldest dropped first",
   "packages/core/src/avatar.ts:SMOOTH": "static, one easing curve",
+  "packages/core/src/avatar.ts:EASE_IN_OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:EASE_OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:IN": "static, one easing curve",
+  "packages/core/src/avatar.ts:OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:BOUNCE": "static, one easing curve",
+  // The tiny desk, the question and the done hop's motions (#3128).
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.set-down.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hinge.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.stow.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.shut.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ask.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hello.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.spark.frames":
+    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink-large.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.bob.frames":
     "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.lean.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hop.easing":
-    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.hop.frames":
     "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.crawl.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ping.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ping.frames":
-    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:BODY_AT.working": "static, one point on the grid",
+  "packages/core/src/avatar.ts:BODY_AT.waiting": "static, one point on the grid",
+  "packages/core/src/avatar.ts:BODY_AT.done": "static, one point on the grid",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.glow.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.glow.frames":
@@ -448,10 +481,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:AVATAR_NECKWEAR": "static, one accessory list",
   "packages/core/src/avatar.ts:SLOTS": "static, the three accessory slots",
   "packages/core/src/avatar.ts:WEAR_KEYS": "static, the three slots and the trim",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.tip.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.tip.frames":
-    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.round.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.round.right":
     "static, one headphone cup's centre",
@@ -474,6 +503,11 @@ const ALLOWED: Record<string, string> = {
     "static, the last line of each section a build has written (two)",
   "packages/core/src/guides.ts:readGuidesLimits>shown":
     "one call; the bot ids of the one agents.list its caller read, held by the limit function that call returns",
+  // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
+  "packages/core/src/call-speech.ts:scriptedVoice>spoken":
+    "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:listen>mine.timers":
+    "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
 
 describe("the source keeps no collection outside the registry", () => {
@@ -481,6 +515,7 @@ describe("the source keeps no collection outside the registry", () => {
     SCANNED.map((dir) => `${root}${dir}`),
     root,
   );
+  found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

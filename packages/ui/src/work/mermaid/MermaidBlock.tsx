@@ -13,7 +13,7 @@ import {
   toBase64,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExpandIcon } from "../../icons.tsx";
+import { ChevronIcon, ExpandIcon } from "../../icons.tsx";
 import { PictureViewer } from "../../PictureViewer.tsx";
 import { ReplyCodeBlock } from "../CodeBlock.tsx";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
@@ -303,13 +303,18 @@ export default function MermaidBlock({ source, index }: { source: string; index:
           onClick={() => open("picture")}
           {...inspect.button}
         >
-          <img src={result.url} alt={result.label} />
+          {/* Its drawn size before it decodes: a picture growing then would move what is under it
+              between frames, where a press lands on the picture instead (#3144). */}
+          <img src={result.url} alt={result.label} width={result.width} height={result.height} />
           {inspect.mark}
         </button>
         {inspect.values}
         <div className="md-diagram-actions">
-          <details className="md-diagram-source">
-            <summary>{MERMAID_WORDS.source}</summary>
+          <details className="md-diagram-source event-details">
+            <summary>
+              <ChevronIcon className="chevron" />
+              {MERMAID_WORDS.source}
+            </summary>
             <ReplyCodeBlock text={source} language="mermaid" />
           </details>
           {room !== null && offersLarger(fitScale(result.width, room)) && (

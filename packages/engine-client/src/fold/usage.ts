@@ -50,10 +50,13 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
     if (window.usedPercent === undefined) continue;
     const resetAt = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
     const minutes = Object.hasOwn(ID_MINUTES, window.id) ? ID_MINUTES[window.id] : undefined;
+    // Its own time, else the subscription's, as an older record keeps it.
+    const readAt = window.recordedAt ?? limits?.seenAt;
     windows.push({
       label: labelOf(window.windowMinutes ?? minutes),
       usedPercent: Math.max(0, Math.min(100, window.usedPercent)),
       resetAt: Number.isFinite(resetAt) ? resetAt : null,
+      ...(readAt === undefined ? {} : { readAt }),
       windowMinutes: window.windowMinutes ?? null,
     });
   }
@@ -70,9 +73,12 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
   };
 }
 
-export function limitsOf(subscriptions: readonly ShellSubscription[]): SubscriptionLimits {
-  // Only the agents this app offers: one a newer engine has of another is never listed here.
-  const offered = subscriptions.filter((each) => isOffered(each.agent));
+export function limitsOf(
+  subscriptions: readonly ShellSubscription[],
+  offers: (agent: unknown) => boolean = isOffered,
+): SubscriptionLimits {
+  // Only the agents the engine offers: one a newer engine has of another is never listed here.
+  const offered = subscriptions.filter((each) => offers(each.agent));
   const providers = offered.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
   // The figures are as of the oldest time any of them was seen. With no figures, the screens say
   // the time of every subscription, so one never read leaves it out (#2211).
@@ -91,14 +97,20 @@ export function limitsOf(subscriptions: readonly ShellSubscription[]): Subscript
 export function foldUsage(
   state: ClawtrateState,
   subscriptions: readonly ShellSubscription[],
+  offers: (agent: unknown) => boolean = isOffered,
 ): ClawtrateState {
-  const { providers, ...rest } = limitsOf(subscriptions);
+  const { providers, ...rest } = limitsOf(subscriptions, offers);
   const limits: ProviderLimits = {
     ...rest,
     providers: providers.map(({ provider, displayName, windows, error, account }) => ({
       provider,
       displayName,
-      windows: windows.map(({ label, usedPercent, resetAt }) => ({ label, usedPercent, resetAt })),
+      windows: windows.map(({ label, usedPercent, resetAt, readAt }) => ({
+        label,
+        usedPercent,
+        resetAt,
+        ...(readAt === undefined ? {} : { readAt }),
+      })),
       error,
       ...(account === undefined ? {} : { account }),
     })),

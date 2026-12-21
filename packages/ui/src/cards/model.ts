@@ -20,7 +20,7 @@ import type {
   Task,
   TranscriptItem,
 } from "@clawtrate/core";
-import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import { approvalHeadline, cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -118,6 +118,8 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
+  /** Why the agent says it asks, under the call, when it gave a reason. */
+  reason: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
@@ -134,6 +136,11 @@ export type ApprovalView = {
   form: { rows: Row[]; sentence: string; days: boolean; defaultDays: number | null };
   /** Whether the thing decided on is a command, for the outcome sentences. */
   noun: "command" | "action";
+  /**
+   * An engine approval of the agent's call: plain words first, the call behind Details, and
+   * "Always allow" the engine's own, with no form.
+   */
+  engine: boolean;
 };
 
 export function approvalView(
@@ -146,9 +153,15 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
-  // A plugin's request names its action in the plugin's own words, shown as sent in the summary.
-  const title =
-    card.kind === "plugin" ? `${asking} asks for approval` : `${asking} wants to ${what(card)}`;
+  // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
+  // an engine request whose call the engine recorded, in the shared plain words.
+  const headline =
+    card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
+  const title = headline
+    ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+    : card.kind === "plugin"
+      ? `${asking} asks for approval`
+      : `${asking} wants to ${what(card)}`;
   const askerLine =
     card.relation === "helper"
       ? `Asked by a helper ${own} started for this task.`
@@ -179,6 +192,18 @@ export function approvalView(
     if (card.exec.cwd) rows.push({ label: "Folder", value: card.exec.cwd, mono: true });
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
     if (card.exec.warningText) rows.push({ label: "Warning", value: card.exec.warningText });
+  } else if (headline) {
+    const code = compact(headline.call);
+    summary = {
+      lead: "",
+      code,
+      codeFull: code === headline.call ? null : headline.call,
+      middle: "",
+      machine: null,
+    };
+    const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
+    exact = { label: label[card.action!.kind], text: headline.call };
+    if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (card.plugin) {
     summary = {
       lead:
@@ -237,6 +262,7 @@ export function approvalView(
     title,
     summary,
     askerLine,
+    reason: (headline && card.action?.reason) || null,
     warnings: approvalWarnings(card),
     exact,
     argv,
@@ -251,6 +277,7 @@ export function approvalView(
       defaultDays: card.kind === "plugin" ? null : (grant?.defaultDays ?? null),
     },
     noun: card.kind === "exec" ? "command" : "action",
+    engine: headline !== null,
   };
 }
 
@@ -318,7 +345,7 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt"> | undefined,
+  run: Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -388,6 +415,17 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
+      // On the engine, an approval the restart closed (`engine-restarted`): it authorizes nothing.
+      // A run an engine from before restart summaries stopped says it of each it left.
+      if (card.reason === "engine-restarted" || (run?.restarted && run.recovery === undefined)) {
+        return {
+          tag: "Closed",
+          tone: null,
+          sentence: "Closed when the engine restarted.",
+          saved: null,
+          winner: null,
+        };
+      }
       // Closed: the gateway settled it without saying how (`outcomeUnknown`, a
       // settlement that allows nothing), or a reload no longer listed it
       // (`inferred`, which says nothing about how it ended).
@@ -1008,7 +1046,13 @@ export function routineMessage(item: TranscriptItem): InterSessionMessage {
 
 /** The receiving card's states: the recipient's own run. */
 export type ReceivedState =
-  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+  | "queued"
+  | "working"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "stopped"
+  | "unknown";
 
 /** [mark, word, tone] for each receiving state. */
 export const RECEIVED_STATES: Record<

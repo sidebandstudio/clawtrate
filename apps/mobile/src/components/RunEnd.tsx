@@ -1,7 +1,7 @@
 // How a run ended, in a task's chat on iPhone (conversation.md, sections 7.7, 7.9, 16 and 17):
 // the stop's note, the failed turn's card and the run line, drawn from their rows
 // (presentation/endings.ts). The card leads with the triangle and its title, says the reason, and
-// offers Try again, Copy request ID, Raw and its round Dismiss; dismissed, it folds to a line with
+// offers Try again first, Raw with Copy request ID inside it, and its round Dismiss; dismissed, it folds to a line with
 // its title that opens it again. Try again sends what the desktop's does (`turnErrorOf`): the same
 // message as a new run, on the gateway the chat was opened on, with write held, once per press;
 // a refusal is said under it, scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -18,9 +18,11 @@ import {
   type GatewayStamp,
   type RunRawRead,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
@@ -39,7 +41,7 @@ import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
@@ -87,12 +89,22 @@ export function StopNote({ row }: { row: StopNoteRow }) {
 }
 
 /** A failed run's Raw, once read: what it holds, scrubbed, or why it is not here. */
-function RunRaw({ read }: { read: RunRawRead | null }) {
+function RunRaw({
+  read,
+  taskKey,
+  runId,
+}: {
+  read: RunRawRead | null;
+  taskKey: string;
+  runId: string;
+}) {
   const { redact, engine } = useRuntime();
   if (!read) return <Txt color="text-muted">{W.reading}</Txt>;
   if (read.status === "available")
     return (
       <CodeBlock
+        taskKey={taskKey}
+        viewKey={runId}
         testID="run-raw"
         label={W.holds[read.holds]}
         text={formatJson(scrubValue(read.payload, redact))}
@@ -127,9 +139,21 @@ export function TurnError({
 }) {
   const { c } = useTheme();
   const { client, send, redact, engine } = useRuntime();
-  const [dismissed, setDismissed] = useState(false);
-  const [rawOpen, setRawOpen] = useState(false);
-  const [payloadOpen, setPayloadOpen] = useState(false);
+  const [dismissed, setDismissed] = useView<boolean>(
+    env.taskKey,
+    `turn-error:dismissed:${row.runId}`,
+    false,
+  );
+  const [rawOpen, setRawOpen] = useView<boolean>(
+    env.taskKey,
+    `turn-error:rawOpen:${row.runId}`,
+    false,
+  );
+  const [payloadOpen, setPayloadOpen] = useView<boolean>(
+    env.taskKey,
+    `turn-error:payloadOpen:${row.runId}`,
+    false,
+  );
   const [read, setRead] = useState<
     RunRawRead | { status: "failed" } | { status: "not-yet"; line: string } | null
   >(null);
@@ -160,7 +184,10 @@ export function TurnError({
     onToggle(!next);
   };
 
-  const readPayload = () => {
+  // Only the disclosure survives a row leaving the list. Read its payload again on remount.
+  const showPayload = !dismissed && rawOpen && (!row.details || payloadOpen);
+  useEffect(() => {
+    if (!showPayload) return;
     if (!reading.current && (!read || read.status === "failed")) {
       reading.current = true;
       setRead(null);
@@ -177,13 +204,13 @@ export function TurnError({
           reading.current = false;
         });
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- retry a failed read only on reopening
+  }, [showPayload, env.taskKey, row.runId, send]);
 
   const showRaw = (open: boolean) => {
     setRawOpen(open);
     onToggle(open);
     if (!open) setPayloadOpen(false);
-    else if (!row.details) readPayload();
   };
 
   /** Try again: what the card's run sends now, as the chat is now, once per press. */
@@ -219,11 +246,13 @@ export function TurnError({
     pressing.current = true;
     setRefused(null);
     setRetrying(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     void (send(command) as Promise<unknown>)
       .catch((error: unknown) => {
         if (!mounted.current) return;
         const words = W.notSentAgain(refusalWords(error, redact));
         setRefused(words);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
       })
       .finally(() => {
@@ -234,9 +263,8 @@ export function TurnError({
 
   const copyRequest = async () => {
     if (!row.requestId) return;
-    // The clipboard refused: Raw shows the id, to select by hand.
-    if (!(await copy(row.requestId, W.copiedRequestId)) && !rawOpen && mounted.current)
-      showRaw(true);
+    // The clipboard refused: the id above the button is there to select by hand.
+    await copy(row.requestId, W.copiedRequestId);
   };
 
   if (dismissed)
@@ -312,23 +340,16 @@ export function TurnError({
           {refused}
         </Txt>
       )}
-      {(row.tryAgain || row.requestId || row.raw) && (
+      {(row.tryAgain || row.raw) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
           {row.tryAgain && (
             <Button
               testID="turn-error-retry"
               label={W.tryAgain}
+              variant={row.tryAgainLeads ? "primary" : "default"}
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}
-            />
-          )}
-          {row.requestId && (
-            <Button
-              testID="turn-error-copy"
-              label={W.copyRequestId}
-              variant="quiet"
-              onPress={() => void copyRequest()}
             />
           )}
           {row.raw && (
@@ -339,13 +360,18 @@ export function TurnError({
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,
-                justifyContent: "center",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
                 paddingHorizontal: S["space-3"],
               }}
             >
               <Txt weight="medium" color="text-muted">
                 {row.details ? W.details : W.raw}
               </Txt>
+              <View style={{ transform: [{ rotate: rawOpen ? "90deg" : "0deg" }] }}>
+                <ChevronIcon color={c["text-faint"]} size={12} />
+              </View>
             </Pressable>
           )}
         </View>
@@ -365,6 +391,11 @@ export function TurnError({
               >
                 {row.requestId}
               </Txt>
+              <Button
+                testID="turn-error-copy"
+                label={W.copyRequestId}
+                onPress={() => void copyRequest()}
+              />
             </View>
           )}
           {row.details && !payloadOpen && (
@@ -380,7 +411,6 @@ export function TurnError({
               onPress={() => {
                 setPayloadOpen(!payloadOpen);
                 onToggle(!payloadOpen);
-                if (!payloadOpen) readPayload();
               }}
             />
           )}
@@ -395,7 +425,7 @@ export function TurnError({
                 {read.line}
               </Txt>
             ) : (
-              <RunRaw read={read} />
+              <RunRaw taskKey={env.taskKey} runId={row.runId} read={read} />
             ))}
         </View>
       )}

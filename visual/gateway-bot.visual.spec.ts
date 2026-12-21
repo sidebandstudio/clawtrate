@@ -21,7 +21,9 @@ const WIDE = SHOWN[0]!;
 
 const rail = (page: Page) => page.getByTestId("bot-list");
 const railBot = (page: Page, name: string) =>
-  rail(page).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  rail(page)
+    .getByTestId("bot")
+    .and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 async function setState(page: Page, change: string): Promise<void> {
   await page.evaluate((body) => {
@@ -111,8 +113,8 @@ test.describe("the gateway's own bot", () => {
     await expect(rail(page).getByTestId("primary-star")).toHaveCount(0);
     await page.getByRole("button", { name: /^Hidden bots/ }).click();
     const hidden = page.getByRole("list", { name: "Hidden bots" });
-    await expect(hidden.getByRole("button", { name: /^Marlow\b/ })).toBeVisible();
-    await expect(hidden.getByRole("button", { name: /^main\b/ })).toHaveCount(0);
+    await expect(hidden.getByRole("button", { name: /^Marlow(,|$)/ })).toBeVisible();
+    await expect(hidden.getByRole("button", { name: /^main(,|$)/ })).toHaveCount(0);
     // The rail's own search.
     await page.keyboard.press("ControlOrMeta+Shift+F");
     await page.getByRole("textbox", { name: "Search bots" }).fill("a");
@@ -295,7 +297,7 @@ test.describe("the gateway's own bot", () => {
       .filter({ hasText: "Plan the week" })
       .locator(".r-row-main")
       .click();
-    await view.getByTestId("routine-actions").getByRole("button", { name: "Edit" }).click();
+    // With admin a routine's row opens its editor.
     const editor = page.getByTestId("routine-editor");
     await expect(editor.getByRole("heading", { name: "Edit routine" })).toBeVisible();
     // Deleted elsewhere while it is edited.
@@ -453,7 +455,9 @@ test.describe("the gateway's own bot", () => {
     // gateway has none of yet (docs/design/bot-opens-main.md).
     await expect(transcript).not.toContainText(OWN_WORDS);
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Nothing here yet");
+    await expect(page.locator(".main-pane").getByRole("heading", { level: 2 })).toHaveText(
+      "Nothing here yet",
+    );
     // A message found in one of its tasks opens that task. Opened, the bot is in the rail until
     // another is opened.
     const found = await palette(page, "porch");

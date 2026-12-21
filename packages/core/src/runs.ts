@@ -4,14 +4,13 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
-import {
-  withRecords,
-  type ApprovalAccess,
-  type ApprovalCard,
-  type ApprovalKind,
-  type ApprovalSourceAccess,
-  type SentRequest,
-  type SettlingRecord,
+import type {
+  ApprovalAccess,
+  ApprovalCard,
+  ApprovalKind,
+  ApprovalSourceAccess,
+  SentRequest,
+  SettlingRecord,
 } from "./approvals.ts";
 import { projectArgs, projectDetails } from "./actions.ts";
 import {
@@ -36,6 +35,7 @@ import {
   MAX_TEXT_TAIL,
   MAX_QUESTION_OPTIONS,
   MAX_RUN_LIST,
+  MAX_SETTLING_RECORDS,
   MAX_SETTLED_APPROVAL_COUNT,
   MAX_SETTLED_QUESTION_COUNT,
   MAX_QUEUE_ALIAS_COUNT,
@@ -45,8 +45,36 @@ import {
   MAX_STOPPED_NAMED,
 } from "./state-bounds.ts";
 
+/** A tool row shows at most this many characters of the title of the record its call acted on. */
+export const ENGINE_ROW_TITLE_CHARS = 60;
+
+/** A half of a surrogate pair standing alone: no character, and escaped long in JSON. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * A record's title as a tool row shows it: one line, its control characters and runs of spaces
+ * as one space, cut to `ENGINE_ROW_TITLE_CHARS` with an ellipsis; null for none. Taking it again
+ * leaves it as it is, and its JSON is at most twice its length and its quotes.
+ */
+export function engineRowTitle(value: string): string | null {
+  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  if (text === "") return null;
+  const cut =
+    text.length > ENGINE_ROW_TITLE_CHARS
+      ? `${text.slice(0, ENGINE_ROW_TITLE_CHARS - 1).trimEnd()}…`
+      : text;
+  return cut.replace(LONE_SURROGATE, "\uFFFD");
+}
+
 export type RunState =
-  "queued" | "running" | "waiting" | "stopping" | "completed" | "stopped" | "failed" | "cancelled";
+  | "queued"
+  | "running"
+  | "waiting"
+  | "stopping"
+  | "completed"
+  | "stopped"
+  | "failed"
+  | "cancelled";
 
 export const TERMINAL_RUN_STATES: readonly RunState[] = [
   "completed",
@@ -93,7 +121,11 @@ export type CardCloseReason =
   /** "Cancelled": the user pressed Stop. */
   | "cancelled";
 
-export type ClosedCard = PendingCard & { reason: CardCloseReason };
+export type ClosedCard = PendingCard & {
+  reason: CardCloseReason;
+  /** When the person answered it, where the engine recorded that. */
+  answeredAt?: number;
+};
 
 export type StepKind = "tool" | "reasoning";
 /**
@@ -209,12 +241,33 @@ export type Step = {
     taskId: string;
     turnId?: string;
     unavailable?: "archived" | "gone" | "unlisted";
+    /**
+     * The other bot's reply came back to this task: a message here names that task as the one it
+     * came from (the record's `fromTask`). The reply is its own "Message from" line.
+     */
+    replied?: true;
   };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which
    * draws the call as its "Started a task" card (`selectStartedTasks`).
    */
   startedTask?: string;
+  /**
+   * On the engine, a call its own tool handler took, as its record says (`WorkItem.engineTool`):
+   * that tool's name, such as `read_task`. Never read from the tool's name: another server's tool
+   * of the same name, an imported row and a row from an engine before it kept them have none.
+   */
+  engineTool?: string;
+  /**
+   * With `engineTool`: the title of the record the call acted on, as a row shows it
+   * (`engineRowTitle`): one line, at most `ENGINE_ROW_TITLE_CHARS` long.
+   */
+  engineTitle?: string;
+  /**
+   * With `engineTool`: the call found its item already there and made nothing (`remember`), so the
+   * row offers nothing to undo it.
+   */
+  existed?: true;
   /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
@@ -354,7 +407,12 @@ export function markTurnLimit(
  * engine's record keeps it. Only `stopped` is a confirmed stop.
  */
 export type HandoffStop =
-  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+  | "pending"
+  | "cancelled"
+  | "finished"
+  | "refused"
+  | "uncertain"
+  | "stopped";
 
 /**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The
@@ -477,9 +535,12 @@ export type RunError = {
   subscription?: string;
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
-   * It is about that choice alone; no subscription is signed out by it.
+   * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
+   * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
+  /** On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any. */
+  detail?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
@@ -525,6 +586,30 @@ export type RunEnding = {
   status: string | null;
 };
 
+/** Why a restart didn't carry a run on, as the engine keeps it. */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+
+/** What a restart did to a run on the engine (`Run.recovery`). */
+export type RunRecovery = {
+  /**
+   * `resumed`: its message had never reached its agent; it went again and the agent took it.
+   * `not-resumed`: its message had never reached its agent, and a limit kept it from going again.
+   * `unknown`: its message reached its agent, or may have: what it did is not known.
+   * `waiting`: it was asking a question, which stays open for an answer.
+   */
+  outcome: "resumed" | "not-resumed" | "unknown" | "waiting";
+  /** Why it was not carried on, in the engine's order; absent for none. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * The one place in the run its note is about, by the step's id among its `steps` or the reply's
+   * row: for `unknown`, where its work stood, which Review work takes the person to; for `resumed`,
+   * the first reply of the attempt its agent took, before which it says so.
+   */
+  target?: { kind: "step" | "reply"; id: string };
+};
+
 export type Run = {
   /** The gateway's run id, or this client's idempotency key until the gateway answers. */
   id: string;
@@ -561,6 +646,11 @@ export type Run = {
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
   textSource: "chat" | "agent" | null;
   textItemId: string | null;
+  /**
+   * The call recorded on this exact reply (`textItemId`). The first `storedUpTo` UTF-16 units
+   * of `text` match the stored message now. A later write can change them, even on completion.
+   */
+  textCall?: { id: string; storedUpTo: number };
   /**
    * `textItemId` is an earlier message's: the gateway started another message after it (its
    * `lifecycle` `model` event, sent at each message's start). No call of a later message places it
@@ -691,6 +781,14 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /** On the engine, the engine stopped the run because it restarted while the run was working. */
+  restarted?: true;
+  /**
+   * On the engine, what a restart did to the run, from the record (the turn's `recovery`), never
+   * from any words. Absent for a run no restart found at work, and for one an engine from before
+   * it stopped at a restart (`restarted` alone).
+   */
+  recovery?: RunRecovery;
   /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
@@ -720,6 +818,12 @@ export type Run = {
    * record outlives the outbox for a steer no row followed (#1244). Absent until one joins.
    */
   steers?: string[];
+  /**
+   * On the engine, while the run's turn runs: whether a message sent now steers it, as the engine
+   * decides (`Turn.canSteer`, and no Stop asked). False, the message waits for a turn of its own.
+   * Absent on a gateway's run and on a turn that is not running.
+   */
+  steerable?: boolean;
   /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to
@@ -887,6 +991,12 @@ export type OutgoingMessage = {
   attachments: OutgoingAttachmentInfo[];
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
+  quotes?: TranscriptItem["quotes"];
+  /**
+   * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
+   * waits for the turn before it. Absent on every other message.
+   */
+  callId?: string;
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
@@ -914,6 +1024,12 @@ export type OutgoingMessage = {
    * again, nor waits for a connection: the engine's own message takes its place if it has one.
    */
   unanswered?: true;
+  /**
+   * On the engine: drawn by this client while its command is on its way, under an id of its own
+   * that the engine has never seen, until the engine's own message replaces it. Nothing can be
+   * done to it before then.
+   */
+  onItsWay?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -1240,6 +1356,14 @@ export type EngineContext = {
 };
 
 // Small readers ------------------------------------------------------------------
+
+/** Add records to those kept: a newer record from the same source replaces the older one. */
+export function withRecords(kept: SettlingRecord[], added: SettlingRecord[]): SettlingRecord[] {
+  if (added.length === 0) return kept;
+  let out = kept;
+  for (const each of added) out = [...out.filter((one) => one.via !== each.via), each];
+  return out.slice(-MAX_SETTLING_RECORDS);
+}
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
@@ -1715,7 +1839,7 @@ export function startLocalRun(
   return { ...activity, runs };
 }
 
-/** "Queue after this turn", or a send while the active run is `stopping`. */
+/** "Send when it's done", or a send while the active run is `stopping`. */
 export function queueLocalRun(
   activity: TaskActivity,
   message: OutgoingMessage,
@@ -4920,7 +5044,7 @@ export function cutRow(
 
 /**
  * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
- * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * "Couldn't finish" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
  * say it.
  */
 export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {

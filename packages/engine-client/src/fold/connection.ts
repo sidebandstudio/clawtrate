@@ -10,6 +10,11 @@ import {
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 
+/**
+ * The engine's welcome. `briefRoutines`: a brief routine's `checkin.create` takes the `taskId` its
+ * runs go to, its `deliver.phone` is honoured, and a brief may have no routine behind it; an engine
+ * without all three says nothing.
+ */
 type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
 /**
@@ -53,6 +58,15 @@ export function welcomed(
     protocol: frame.protocol,
     scopes: [...frame.scopes],
     canWrite: operate,
+    replyQuotes: frame.replyQuotes === true,
+    pushKinds: frame.pushKinds === true,
+    routineRestore: frame.routineRestore === true,
+    routineGuards: frame.routineGuards === true,
+    macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
+    virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
+    calls: frame.calls === true,
+    briefs: frame.briefs === true,
+    briefRoutines: frame.briefRoutines === true,
     canAnswer: operate,
     canApprove: operate,
     canAdmin: frame.scopes.includes("manage"),

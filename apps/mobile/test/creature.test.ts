@@ -18,11 +18,11 @@ vi.mock("react-native-svg", () => ({
   Defs: "Defs",
   Ellipse: "Ellipse",
   G: "G",
+  LinearGradient: "LinearGradient",
   Path: "Path",
   Rect: "Rect",
+  Stop: "Stop",
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const fiddler: AvatarChoice = {
   family: "clawling",
   body: "dome",
@@ -50,7 +50,7 @@ async function drawn(centred?: boolean) {
   const svg = { width, height, viewBox, style };
   const box = (found.parent?.type as unknown) === "View" ? found.parent!.props.style : undefined;
   const fitted = renderer.root.find((node) => (node.type as unknown) === "G").props.transform;
-  renderer.unmount();
+  await act(() => renderer.unmount());
   return { svg, box, fitted };
 }
 
@@ -65,14 +65,34 @@ it("without centred, the creature is drawn in its square with the measured fit",
 it("centred, it drops the sideways shift and widens its drawing by it on both sides", async () => {
   const { svg, box, fitted } = await drawn(true);
   const { fit, shift } = avatarScene(fiddler, "idle", variation);
-  // 3.284 grid units each side, 2 points a unit at 80 points.
+  // 2.842 grid units each side, 2 points a unit at 80 points.
   expect(svg).toEqual({
-    width: 80 + 4 * 3.284,
+    width: 80 + 4 * 2.842,
     height: 80,
-    viewBox: "-3.284 0 46.568 40",
+    viewBox: "-2.842 0 45.684 40",
     style: undefined,
   });
   // The Svg takes no style or margin: a box of the creature's size centres the wider drawing.
   expect(box).toEqual({ width: 80, height: 80, alignItems: "center" });
   expect(fitted).toBe(fitTransform({ fit, shift: [0, shift[1]] }));
+});
+
+it("F-020: puts the laptop away as working ends, and draws none once the bot moves on", async () => {
+  let renderer!: ReactTestRenderer;
+  const at = (state: string) =>
+    createElement(Creature, { choice: fiddler, variation, size: 80, animate: false, state });
+  await act(async () => {
+    renderer = create(at("working"));
+  });
+  const gradients = () =>
+    renderer.root
+      .findAll((node) => (node.type as unknown) === "LinearGradient")
+      .map((n) => n.props.id);
+  expect(gradients().map((id: string) => id.replace(/^.*-/, ""))).toEqual(["light", "case"]);
+  await act(async () => renderer.update(at("done")));
+  // Shut and put away, its screen dark: only the case is left to paint.
+  expect(gradients().map((id: string) => id.replace(/^.*-/, ""))).toEqual(["case"]);
+  await act(async () => renderer.update(at("idle")));
+  expect(gradients()).toEqual([]);
+  await act(() => renderer.unmount());
 });

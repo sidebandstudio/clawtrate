@@ -18,7 +18,11 @@ import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 
-/** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
+/**
+ * Fallback only, for an engine from before refusals carried a kind: its two sentences for refusing
+ * to archive a task that is working or waiting on the person. To be removed once every engine an
+ * app can meet sends `kind`: https://github.com/sidebandstudio/clawtrate/issues/3097
+ */
 const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
 
 /** Reads one search makes at most before it says there may be more. */
@@ -28,7 +32,8 @@ const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assist
 
 /** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
 type NameAgain =
-  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: string };
+  | { status: "renamed" | "unchanged"; name: string }
+  | { status: "failed"; reason: string };
 
 type Hit = {
   taskId: string;
@@ -89,7 +94,13 @@ export const TASK_LIST_COMMANDS = {
     try {
       await client.command("task.archive", { taskId: command.key, stop: command.stop });
     } catch (error) {
-      if (error instanceof EngineRefusal && STILL_WORKING.has(error.reason)) {
+      // The refusal's kind says it; an engine that sends none is read by its sentence (fallback,
+      // #3097).
+      if (
+        error instanceof EngineRefusal &&
+        (error.kind === "active-run" ||
+          (error.kind === undefined && STILL_WORKING.has(error.reason)))
+      ) {
         throw new ActiveRunError();
       }
       throw error;

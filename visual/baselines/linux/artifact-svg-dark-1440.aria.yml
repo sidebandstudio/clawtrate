@@ -1,36 +1,45 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 14"
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+            - listitem:
+              - button "Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+            - listitem:
+              - button "Show 11 more"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -41,10 +50,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Put both trail reviews in one PDF and attach it.
-    - toolbar "Message actions":
-      - button "More"
-    - paragraph: Both reviews are in this two-page draft.
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
@@ -58,19 +69,22 @@
     - status
     - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Message actions":
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
     - group: Worked 1 action
-    - paragraph: And the route as a spreadsheet?
-    - toolbar "Message actions":
-      - button "More"
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "More for your message"
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Send the loop as a table, the plan, the map and the recordings.
-    - toolbar "Message actions":
-      - button "More"
-    - paragraph: Here they are.
+    - group "You":
+      - paragraph: Send the loop as a table, the plan, the map and the recordings.
+    - toolbar "Actions for your message":
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
     - button "loop-stops.csv, CSV, 219 B. Open in the Work pane.": loop-stops.csv CSV · 219 B
     - button "Save loop-stops.csv": Save
     - status
@@ -107,8 +121,8 @@
     - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv CSV · 96 KB
     - button "Save readings.csv": Save
     - status
-    - toolbar "Message actions":
-      - button "More"
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -116,20 +130,20 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
+    - tab "Library" [selected]
     - tab "Details"
-    - tab "Files" [selected]
     - tab "Computer"
-    - tab "Settings"
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Back to this task's files"
     - heading "loop-map.svg" [level=3]
     - button "About loop-map.svg"
-    - button "Download loop-map.svg"
+    - button "Save loop-map.svg"
     - button "Copy the text of loop-map.svg"
     - button "Show in the whole window"
     - paragraph:
@@ -140,9 +154,10 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "loop-map.svg":
-      - img "loop-map.svg"
-    - button "More"
-    - status
+    - region "loop-map.svg":
+      - button "loop-map.svg":
+        - img "loop-map.svg"
+      - button "More"
+      - status
   - status
 - status

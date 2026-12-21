@@ -2,16 +2,102 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** No grant kept the sequence that set it before migration 72. Migration 71 needs no undo. */
+export const BEFORE_GRANT_SINCE = "ALTER TABLE connection_grants DROP COLUMN since;";
+/** Earlier messages keep only the text of a missed run, before migration 70. */
+export const BEFORE_MISSED_RUNS = `${BEFORE_GRANT_SINCE} ALTER TABLE messages DROP COLUMN missed_run_json;`;
+/** No account kept its Google subject or lost scopes before migration 69. */
+export const BEFORE_SUBJECT_KEYS = `${BEFORE_MISSED_RUNS} DROP INDEX connections_by_subject; ALTER TABLE connections DROP COLUMN subject_key; ALTER TABLE connections DROP COLUMN scope_loss_json;`;
+/** Bots kept no actions allowed for good before migration 68. */
+export const BEFORE_BOT_ALLOWED = `${BEFORE_SUBJECT_KEYS} ALTER TABLE bots DROP COLUMN allowed_json;`;
+/** No message was marked a progress note before migration 67. */
+export const BEFORE_PROGRESS = `${BEFORE_BOT_ALLOWED} ALTER TABLE messages DROP COLUMN progress;`;
+/** No account metadata, grants or access history before migration 66. */
+export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+   ALTER TABLE bots DROP COLUMN grant_since;
+   ALTER TABLE bots DROP COLUMN bot_sequence;
+   ALTER TABLE receipts DROP COLUMN connection_hash;`;
+/** Bots kept no tools their agent reported before migration 65. */
+export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
+/** No skill a bot learned in a turn was kept before migration 64. */
+export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
+/** A record from the release before the last migration (72): undoes that migration alone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_GRANT_SINCE;
+/** Before migration 63, every hand-off belonged to a routine and used its time zone. */
+export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
+  DROP INDEX brief_handoffs_by_task;
+  ALTER TABLE brief_handoffs RENAME TO brief_handoffs_63;
+  CREATE TABLE brief_handoffs (
+    turn_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    check_in_id TEXT NOT NULL,
+    sources_json TEXT NOT NULL,
+    read_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO brief_handoffs SELECT turn_id, task_id, check_in_id, sources_json, read_json,
+    created_at FROM brief_handoffs_63;
+  DROP TABLE brief_handoffs_63;
+  CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);`;
+/** A call of an engine tool kept no `existed` before migration 62. */
+export const BEFORE_EXISTED = `${BEFORE_HANDOFFS_WITHOUT_ROUTINE} ALTER TABLE items DROP COLUMN engine_existed;`;
+/** Bots had no rules before migration 61. */
+export const BEFORE_BOT_RULES = `${BEFORE_EXISTED} ALTER TABLE bots DROP COLUMN rules_json;`;
+/** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
+export const BEFORE_MEMORY_SOURCES = `${BEFORE_BOT_RULES} ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;`;
+/** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
+export const BEFORE_PUBLISHED_BRIEFS = `${BEFORE_MEMORY_SOURCES} ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;`;
+/** What a person heard of a reply spoken on a call wasn't kept before migration 58. */
+export const BEFORE_HEARD = `${BEFORE_PUBLISHED_BRIEFS} ALTER TABLE messages DROP COLUMN heard_up_to;`;
+/** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */
+export const BEFORE_BRIEFS = `${BEFORE_HEARD} ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;`;
+/** Calls weren't kept before migration 56. */
+export const BEFORE_CALLS = `${BEFORE_BRIEFS} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
+/** What a restart did to a turn wasn't kept before migration 55. */
+export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
+/** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */
+export const BEFORE_REMOVED_ROUTINES = `${BEFORE_RECOVERY} ALTER TABLE check_ins DROP COLUMN removed_at; ALTER TABLE check_ins DROP COLUMN change_id;`;
+/** Turns' attempts weren't kept before migration 53. */
+export const BEFORE_TURN_ATTEMPTS = `${BEFORE_REMOVED_ROUTINES} DROP TABLE turn_attempts;`;
+/** Engine calls weren't marked on items before migration 52. */
+export const BEFORE_ENGINE_CALLS = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;`;
+/** Quotes weren't kept on messages before migration 51. */
+export const BEFORE_QUOTES = `${BEFORE_ENGINE_CALLS} ALTER TABLE messages DROP COLUMN quotes_json;`;
+/** Refusals' kinds weren't kept before migration 50. Each earlier record builds on this one. */
+export const BEFORE_REFUSAL_KINDS =
+  BEFORE_QUOTES + " ALTER TABLE receipts DROP COLUMN refused_kind;";
+/** Permissions weren't kept before migration 49. */
+export const BEFORE_COMPUTER =
+  BEFORE_REFUSAL_KINDS +
+  " ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
+export const BEFORE_ANSWERS = BEFORE_COMPUTER + " ALTER TABLE messages DROP COLUMN answers_json;";
+
 /**
+ * Takes what an approval asks to do and when a request was answered back out, for a test that
+ * stands in for a record from before them.
+ */
+export const BEFORE_REQUEST_ACTIONS =
+  BEFORE_ANSWERS +
+  " ALTER TABLE requests DROP COLUMN action_json; ALTER TABLE requests DROP COLUMN answered_at;";
+
+/**
+ * Takes replies that come back to the task that started theirs back out, for a test that stands in
+ * for a record from before them.
+ */
+export const BEFORE_REPLY_BACK =
+  BEFORE_REQUEST_ACTIONS +
+  " ALTER TABLE handoffs DROP COLUMN reply_back; ALTER TABLE messages DROP COLUMN from_task;";
+
 /**
  * Takes the machines bots work on back out, for a test that stands in for a record from before
  * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
- * The newest link: each earlier one builds on it.
  */
 export const BEFORE_MACHINES =
-  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+  BEFORE_REPLY_BACK +
+  " DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
 
 /**
  * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
@@ -181,6 +267,32 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
     db.close();
   }
   return record;
+}
+
+export function testConnection(record: EngineRecord, botId?: string) {
+  const account = {
+    provider: "google",
+    address: "notes@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const payload = { ...account, connectedBy: new ConnectionPerson() };
+  const [connectionId] = record.commit({ id: "add", kind: "connection.record", payload, at: 500 })
+    .receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  if (botId) {
+    const grant = {
+      botId,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const { receipt } = record.commit({ id: "enable", kind: "grant.set", payload: grant, at: 501 });
+    if (receipt.status !== "accepted") throw new Error("Missing grant");
+  }
+  return { account, connectionId };
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

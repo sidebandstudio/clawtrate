@@ -29,6 +29,7 @@ import {
   beyondWords,
   askedNote,
   pageLayout,
+  pageWindow,
   pagesNear,
   pageTop,
   pinchScale,
@@ -166,6 +167,19 @@ describe("#1370: moving through the document", () => {
     expect(pageAt(layout, layout.height, view)).toBe(39);
   });
 
+  it("#3463: a PDF reuses its drawing window until a page crosses the viewport or buffer", () => {
+    const first = pageWindow(layout, 0, 300, false);
+    expect(first).toEqual({ current: 0, from: 0, to: 1, visibleFrom: 0, visibleTo: 0 });
+    expect(pageWindow(layout, 50, 300, false, first)).toBe(first);
+    const edge = layout.tops[1]! - 300;
+    expect(pageWindow(layout, edge, 300, false, first)).toBe(first);
+    const second = pageWindow(layout, edge + 0.5, 300, false, first);
+    expect(second).toEqual({ ...first, visibleTo: 1 });
+    expect(pageWindow(layout, layout.tops[2]! - 600, 300, false, second).to).toBe(2);
+    expect(pageWindow(layout, 0, 0, false).from).toBe(-1);
+    expect(pageWindow(layout, layout.height - 2000, 2000, true).current).toBe(39);
+  });
+
   it("#1370: only the pages within one view above and below what is shown are drawn", () => {
     const view = 600;
     const middle = pageTop(layout, 20);
@@ -231,23 +245,23 @@ describe("#1370: moving through the document", () => {
 
 describe("#1370: the Work pane's width", () => {
   it("#1370: is never narrower than today's, and docked leaves the conversation its own minimum", () => {
-    expect(PANEL_DEFAULT).toBe(360);
-    expect(panelWidthShown(200, 1200, true)).toBe(360);
+    expect(PANEL_DEFAULT).toBe(392);
+    expect(panelWidthShown(200, 1200, true)).toBe(392);
     expect(panelWidthShown(600, 1200, true)).toBe(600);
     expect(panelWidthShown(5000, 1200, true)).toBe(1200 - CONVERSATION_MIN);
     expect(panelWidest(1200, true)).toBe(1200 - CONVERSATION_MIN);
     // As a drawer, it leaves its strip of the conversation at its left.
     expect(panelWidthShown(5000, 800, false)).toBe(800 - 56);
     // A main pane too narrow to leave the conversation its room still has the default.
-    expect(panelWidthShown(900, 700, true)).toBe(360);
-    expect(panelWidthShown(Number.NaN, 1200, true)).toBe(360);
+    expect(panelWidthShown(900, 700, true)).toBe(392);
+    expect(panelWidthShown(Number.NaN, 1200, true)).toBe(392);
   });
 
   it("#1370: the arrow keys move its edge, Left wider and Right narrower; Home and End go to the ends", () => {
-    expect(panelWidthAfterKey(400, "ArrowLeft", false, 800)).toBe(400 + PANEL_STEP);
-    expect(panelWidthAfterKey(400, "ArrowLeft", true, 800)).toBe(400 + PANEL_STEP * 4);
-    expect(panelWidthAfterKey(400, "ArrowRight", false, 800)).toBe(400 - PANEL_STEP);
-    expect(panelWidthAfterKey(370, "ArrowRight", true, 800)).toBe(PANEL_DEFAULT);
+    expect(panelWidthAfterKey(440, "ArrowLeft", false, 800)).toBe(440 + PANEL_STEP);
+    expect(panelWidthAfterKey(440, "ArrowLeft", true, 800)).toBe(440 + PANEL_STEP * 4);
+    expect(panelWidthAfterKey(440, "ArrowRight", false, 800)).toBe(440 - PANEL_STEP);
+    expect(panelWidthAfterKey(440, "ArrowRight", true, 800)).toBe(PANEL_DEFAULT);
     expect(panelWidthAfterKey(790, "ArrowLeft", true, 800)).toBe(800);
     expect(panelWidthAfterKey(500, "Home", false, 800)).toBe(PANEL_DEFAULT);
     expect(panelWidthAfterKey(500, "End", false, 800)).toBe(800);
@@ -351,6 +365,24 @@ describe("#1370: a file opens at a reading width", () => {
       store.set("clawtrate.readingWidth", "4096");
       expect(readReadingWidth()).toBe(4096);
       store.set("clawtrate.readingWidth", "4097");
+      expect(readReadingWidth()).toBeNull();
+    });
+
+    it("F-773: a narrow reading width kept from when the pane could be 360 px is kept, brought up to its narrowest now", () => {
+      for (const [stored, read] of [
+        ["360", PANEL_DEFAULT],
+        ["375", PANEL_DEFAULT],
+        ["391", PANEL_DEFAULT],
+        ["392", 392],
+        ["420", 420],
+      ] as const) {
+        store.set("clawtrate.readingWidth", stored);
+        expect(readReadingWidth()).toBe(read);
+      }
+      // Narrower than the pane ever was is not a width it kept; nothing kept is still automatic.
+      store.set("clawtrate.readingWidth", "359");
+      expect(readReadingWidth()).toBeNull();
+      store.delete("clawtrate.readingWidth");
       expect(readReadingWidth()).toBeNull();
     });
   });

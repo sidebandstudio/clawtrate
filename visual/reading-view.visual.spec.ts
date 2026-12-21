@@ -226,7 +226,7 @@ test.describe("the reading view's rules", () => {
     expect(sent).toEqual([expect.objectContaining({ text: "Summarise it" })]);
   });
 
-  test("F-307: a long file scrolls under the bar, which stays; its end reads clear of the composer, 32 px from each side", async ({
+  test("F-307: a long file scrolls under the bar, which stays; its end reads clear of the composer, in a column as wide as the composer", async ({
     page,
   }) => {
     await openFixture(
@@ -244,8 +244,9 @@ test.describe("the reading view's rules", () => {
     await page.getByTestId("artifact-wide").click();
     await expect(bar(page)).toBeVisible();
     const preview = await reader(page).locator(".reader-preview").boundingBox();
-    expect(Math.round(preview!.x)).toBe(32);
-    expect(Math.round(preview!.width)).toBe(WIDE.width - 64);
+    const column = await page.locator(".reading-composer").boundingBox();
+    expect(Math.round(preview!.x)).toBe(Math.round(column!.x));
+    expect(Math.round(preview!.width)).toBe(Math.round(column!.width));
     await page.locator(".work-sections").evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -470,13 +471,13 @@ test.describe("the reading view's rules", () => {
 test.describe("the reading view on a narrow window", () => {
   test.use(contextFor(PHONE, "dark"));
 
-  test("F-307: the bar keeps the count, Find, Download and Close; zoom is by pinch and keys", async ({
+  test("F-307: the bar keeps the count, Find, Save and Close; zoom is by pinch and keys", async ({
     page,
   }) => {
     await reading(page);
     await expect(count(page)).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Find in this file" })).toBeVisible();
-    await expect(bar(page).getByRole("button", { name: `Download ${PDF}` })).toBeVisible();
+    await expect(bar(page).getByRole("button", { name: `Save ${PDF}` })).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Close" })).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Zoom in" })).toBeHidden();
     await expect(bar(page).getByRole("button", { name: "Zoom out" })).toBeHidden();

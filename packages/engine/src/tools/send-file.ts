@@ -6,6 +6,9 @@ import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 const MB = 1024 * 1024;
 
+/** The longest name a bot may give the document a file is one format of. */
+export const MAX_DOCUMENT_NAME_CHARS = 120;
+
 /**
  * Every type the engine gives a file. A picture's or a PDF's comes only from its bytes; a text kind
  * is plain text and anything else plain bytes, so nothing is ever run as a page or shown as a
@@ -55,7 +58,9 @@ export const sendFile = defineTool({
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
     `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
-    "link if you need to refer to the file again. A path in a reply cannot deliver a file.",
+    "link if you need to refer to the file again. Never write a file's path in a reply. When you " +
+    "send one document in several formats, such as a PDF and a Word file, give each the same " +
+    "document name in this turn, and the person sees them as one document.",
   input: {
     path: z
       .string()
@@ -63,11 +68,20 @@ export const sendFile = defineTool({
       .max(1024)
       .describe("The file's path inside your folder, such as out/report.pdf."),
     caption: z.string().max(4000).optional().describe("A line to go with the file."),
+    document: z
+      .string()
+      .min(1)
+      .max(MAX_DOCUMENT_NAME_CHARS)
+      .optional()
+      .describe(
+        "Only when this file is one format of a document you also send in another format: the " +
+          "document's name, such as Trail report. Give every format of it the same name.",
+      ),
   },
-  run({ path, caption }, context) {
+  run({ path, caption, document }, context) {
     const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
-    return deliver(context, name, bytes, typeOf(bytes, name), caption);
+    return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });
 
@@ -78,6 +92,8 @@ export function deliver(
   bytes: Uint8Array,
   type: string,
   caption?: string,
+  path?: string,
+  document?: string,
 ) {
   const hash = context.files.hold(bytes);
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -88,14 +104,26 @@ export function deliver(
       type,
       size: bytes.byteLength,
       hash,
+      ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
+      ...(document === undefined ? {} : { document }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
-    if (type === "application/vnd.clawtrate.page")
-      return "Published " + name + " in the conversation. No extra link or attachment is needed.";
+    const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
+    // The name the task's file was recorded with; a page by its title, without its extension.
+    const recorded =
+      file && typeof file === "object" && "name" in file && typeof file.name === "string"
+        ? file.name
+        : undefined;
+    const page = type === "application/vnd.clawtrate.page";
+    const title = page ? recorded?.replace(/\.html?$/i, "") : recorded;
+    const titled = (text: string) => (title === undefined ? text : { text, title });
+    if (page)
+      return titled(
+        "Published " + name + " in the conversation. No extra link or attachment is needed.",
+      );
     // A picture already opens in its own viewer. A document link names only the handoff
     // this task recorded. It carries no path, download ticket or authority to read a file.
-    const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
     if (
       type.startsWith("image/") ||
       !file ||
@@ -103,11 +131,11 @@ export function deliver(
       !("id" in file) ||
       typeof file.id !== "string"
     )
-      return sent;
+      return titled(sent);
     const link = [context.record.engineId, context.taskId, file.id]
       .map(encodeURIComponent)
       .join("/");
-    return `${sent}\nLink in this task: clawtrate://file/${link}`;
+    return titled(`${sent}\nLink in this task: clawtrate://file/${link}`);
   } finally {
     context.files.release(hash);
     // A refused file is not kept.

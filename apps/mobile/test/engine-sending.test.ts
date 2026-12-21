@@ -8,9 +8,11 @@
 
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
-import type { ReactElement } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { impactAsync, notificationAsync } from "expo-haptics";
+import { act, type ReactElement } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
@@ -65,7 +67,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -86,13 +97,12 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 beforeEach(() => {
   native.sheets = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.mocked(impactAsync).mockClear();
+  vi.mocked(notificationAsync).mockClear();
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
@@ -215,6 +225,7 @@ describe("your message on its way to the engine", () => {
       chat.held.hold(answersAndEvents);
       await send(NEXT);
       await settle(() => chat.held.waiting().some(isResult));
+      expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
       expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(`${NEXT}, Sending`);
       expect(shown(renderer, NEXT)).toBe(0);
       if (how === "its event first") {
@@ -241,6 +252,8 @@ describe("your message on its way to the engine", () => {
       expect(all(renderer, "outgoing")).toHaveLength(0);
       const persons = chat.me.client.record(chat.key)!.messages.filter((m) => m.role === "person");
       expect(persons.map((message) => message.text)).toEqual([NEXT]);
+      expect(impactAsync).toHaveBeenCalledTimes(1);
+      expect(notificationAsync).not.toHaveBeenCalled();
       // Sent again after the reconnect only under its own id.
       expect(new Set(sendIds(chat).map((frame) => frame.id)).size).toBe(1);
     },
@@ -248,15 +261,16 @@ describe("your message on its way to the engine", () => {
 
   it("refused, gives the words, files and links back ahead of a draft typed since", async () => {
     const { chat, renderer, runtime, draft, send } = await drawn([[]]);
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Roof",
-    });
-    runtime.drafts.set(draft(), "", null, [other]);
-    await press(one(renderer, "attach"));
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Roof",
+      }),
+    );
+    await act(async () => runtime.drafts.set(draft(), "", null, [other]));
     await act(async () =>
-      native.sheets.at(-1)!.choose(native.sheets.at(-1)!.options.options.indexOf("Files")),
+      one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
     );
     await settle(() => all(renderer, "attached-file").length === 1);
     // The engine refuses it: the task it names is no task of its own.
@@ -268,12 +282,15 @@ describe("your message on its way to the engine", () => {
     await settle(() => chat.held.waiting().some(isResult));
     expect(all(renderer, "attached-file")).toHaveLength(0);
     expect(runtime.drafts.taskKeys(draft())).toEqual([]);
+    expect(notificationAsync).not.toHaveBeenCalled();
     await act(async () => one(renderer, "composer-field").props.onChangeText("And the drains"));
     await act(() => chat.held.release());
     await settle(() => all(renderer, "composer-notice").length === 1);
     expect(one(renderer, "composer-field").props.value).toBe(`${NEXT}\nAnd the drains`);
     expect(all(renderer, "attached-file")).toHaveLength(1);
     expect(runtime.drafts.taskKeys(draft())).toEqual([other]);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
@@ -307,13 +324,15 @@ describe("your message on its way to the engine", () => {
       [[{ type: "say", pieces: ["Looking at them."] }, PAUSE], []],
       { agent: { clock: pace.clock, capabilities: { canSteer } } },
     );
-    await chat.session.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: "Clean the gutters",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Clean the gutters",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => all(renderer, "turn-bot").length === 1);
     chat.held.hold(answersAndEvents);
     await send(NEXT);
@@ -330,13 +349,15 @@ describe("your message on its way to the engine", () => {
       [{ type: "ask", id: "bed", kind: "question", prompt: "Which bed?" }],
       [],
     ]);
-    await chat.session.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: "Plant the seeds",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Plant the seeds",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => all(renderer, "question-card").length === 1);
     chat.held.hold(answersAndEvents);
     // Sent from the session: a press of Send while the card waits answers it (F-067).
@@ -352,7 +373,9 @@ describe("your message on its way to the engine", () => {
     expect(order(renderer).at(-1)).toBe("outgoing");
     expect(textOf(one(renderer, "running-text"))).not.toBe("Sending");
     await act(() => chat.held.release());
-    await act(() => going);
+    await act(async () => {
+      await going;
+    });
     await settle(() =>
       chat.me.client.record(chat.key)!.messages.some((message) => message.text === NEXT),
     );
@@ -381,7 +404,7 @@ describe("your message on its way to the engine", () => {
       const { chat, renderer, runtime, draft } = await drawn([[]]);
       const made = where === "the new task";
       // Made first, only the message's answers are lost; with a link, one task.create's are.
-      if (!made) runtime.drafts.set(draft(), "", null, [chat.key]);
+      if (!made) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
       const ids = () => new Set(sendIds(chat).map((frame) => frame.id));
       chat.held.hold((frame) =>
         made

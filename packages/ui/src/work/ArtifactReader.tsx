@@ -3,7 +3,7 @@
 // made on this device from the bytes the gateway sent, or one sentence saying
 // why there is none. The bytes are read through the host, from the gateway
 // that drew the file's row and the task it belongs to; an answer that comes
-// after the pane moved on is dropped. Download saves the bytes as they came,
+// after the pane moved on is dropped. Save keeps the bytes as they came,
 // and Copy copies the text as it came, whatever the body draws.
 
 import {
@@ -45,13 +45,14 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { screenStamp, type ShownStamp } from "../stamp.ts";
+import { screenStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
   bodyOf,
   bytesAddress,
   contentDigest,
   delimiterOf,
+  isPreviewedPicture,
   kindOf,
   languageOf,
   nestingOf,
@@ -61,13 +62,14 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
-import { downloadBytes } from "./download.ts";
+import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
 import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
-import type { ReaderPlace } from "./reader-steps.ts";
+import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
@@ -107,47 +109,8 @@ import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
-/** What "Open in the Work pane" on a handed-over file asks the pane to show. */
-export type ArtifactRequest = {
-  /** The task whose conversation drew the file: the pane opens it only for that task. */
-  taskKey: string;
-  file: ChatFile;
-  /** When its message was sent, when the conversation knows. */
-  sentAt: number | null;
-  /** The gateway that drew the row: the file is read only while the host still has it. */
-  shown: ShownStamp;
-  /** The row's element, for "Show in chat". */
-  rowId: string;
-  /** The connection the file was opened on, when it was pressed: it is kept only on that one. */
-  openedOn: ShownStamp;
-  /** Grows with every request, so the same file asked twice opens twice. */
-  nonce: number;
-  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
-  list?: "files";
-};
-
-/**
- * Whether `request` belongs to the connection live now and the task open now: the same task, on
- * the very connection it was opened on (the host's target, the connection's start and the
- * gateway's name, each the same). A new connection of any kind, a reconnect included, or a gateway
- * whose name isn't known, is not where it belongs: the file is cleared and opened again with one
- * press. So another gateway at the same address never shows it, even with the same task key.
- */
-export function artifactBelongs(
-  request: Pick<ArtifactRequest, "taskKey" | "openedOn">,
-  connection: { gatewayId: string | null; target: number; connectedAt: number | null },
-  taskKey: string | null,
-): boolean {
-  const opened = request.openedOn;
-  return (
-    request.taskKey === taskKey &&
-    opened.gatewayId !== null &&
-    opened.gatewayId === connection.gatewayId &&
-    opened.target === connection.target &&
-    opened.connectedAt !== null &&
-    opened.connectedAt === connection.connectedAt
-  );
-}
+import type { ArtifactRequest } from "./artifact-request.ts";
+export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 
 /** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
 const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
@@ -248,19 +211,27 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
-    // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
-    // that can't be read.
-    ...(body === "none" ? unreadableWhy(kindOf(file.name, type), kindOf(file.name, null)) : {}),
+    // A Word document or a spreadsheet whose bytes are no zip, or a damaged picture of a previewed
+    // kind, says so in its own words instead of blaming its kind.
+    ...(body === "none"
+      ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
+      : {}),
   };
 }
 
 /**
- * The sentence an Office file that can't be read gives, by its kind, or by its name's when the
- * type it was served as says otherwise (`report.docx` served as a picture); none for another kind.
+ * The sentence an unreadable file gives when its kind ordinarily previews, by its kind or name;
+ * none for a kind that never previews.
  */
-function unreadableWhy(kind: Kind, named: Kind): { why: string } | Record<string, never> {
+function unreadableWhy(
+  name: string,
+  mimeType: string | null,
+  kind: Kind,
+  named: Kind,
+): { why: string } | Record<string, never> {
   if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
   if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
+  if (isPreviewedPicture(name, mimeType)) return { why: ARTIFACT_WORDS.pictureNotDrawn };
   return {};
 }
 
@@ -379,6 +350,9 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // A preview that goes while it has focus (a file that fails after it was drawn): focus to Back,
+  // or to the reader itself in the reading view, which has no head.
+  useFocusAfterLoss(bodyRef, () => backOf(headingRef.current) ?? (wide ? rootRef.current : null));
   const content = phase.status === "content" ? phase : null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
   const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
@@ -579,9 +553,31 @@ export function ArtifactReader({
       announce("Couldn't copy. The text is selected.");
     }
   };
+  // A file too large to read here is saved by the host from its ids, where the host can.
+  const savesByIds =
+    phase.status === "too-large" && file.artifactId !== null && bridge.saveHanded !== undefined;
   const download = async () => {
-    if (!content) return;
-    const result = await downloadBytes(bridge, file.name, content.data);
+    const fileId = file.artifactId;
+    let result: DownloadOutcome | null;
+    if (content) result = await downloadBytes(bridge, file.name, content.data);
+    else if (savesByIds && fileId !== null) {
+      try {
+        const stamp = await screenStamp(bridge, request.shown);
+        result = await saveHandedFile(bridge, {
+          taskId: request.taskKey,
+          fileId,
+          name: file.name,
+          stamp,
+        });
+      } catch (error) {
+        const announcement = `Couldn't save ${file.name}.`;
+        result = {
+          ok: false,
+          announcement,
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      }
+    } else return;
     if (!result) return;
     setActionNote(
       result.ok
@@ -663,6 +659,7 @@ export function ArtifactReader({
           onBack={onBack}
           onWide={onWide}
           onDownload={() => void download()}
+          savesByIds={savesByIds}
           onCopy={() => void copy()}
           copied={copied}
           onRetry={load}
@@ -672,7 +669,9 @@ export function ArtifactReader({
           pdfScale={scale}
           pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
-          onShowInChat={() => onShowInChat(request.rowId)}
+          onShowInChat={() =>
+            onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
+          }
           tools={tools}
           steps={steps}
           reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
@@ -701,6 +700,9 @@ export function ArtifactReader({
                     sourceOnly: false,
                     table: null,
                     layout: null,
+                    ...(now.body === "picture" || now.body === "svg"
+                      ? { why: ARTIFACT_WORDS.pictureNotDrawn }
+                      : {}),
                   }
                 : now,
             )
@@ -730,6 +732,7 @@ export function ArtifactView({
   onBack,
   onWide,
   onDownload,
+  savesByIds = false,
   onCopy,
   copied = false,
   onRetry,
@@ -768,6 +771,8 @@ export function ArtifactView({
   onBack: () => void;
   onWide: (wide: boolean) => void;
   onDownload: () => void;
+  /** A file too large to read here that the host saves by its ids: Save shows without content. */
+  savesByIds?: boolean;
   onCopy: () => void;
   /** Copy has just copied: its check shows. */
   copied?: boolean;
@@ -796,6 +801,8 @@ export function ArtifactView({
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
+  /** The file's name in the head, which names its preview: "<name>, region". */
+  const nameId = `artifact-name-${useId()}`;
   const content = phase.status === "content" ? phase : null;
   // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
   const [headWidth, setHeadWidth] = useState<number | null>(null);
@@ -859,7 +866,7 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
-  if (content)
+  if (content || savesByIds)
     headActions.push({
       id: "download",
       width: 36,
@@ -868,14 +875,14 @@ export function ArtifactView({
           type="button"
           className="icon-button"
           data-variant="quiet"
-          aria-label={`Download ${name}`}
-          title="Download"
+          aria-label={`Save ${name}`}
+          title="Save"
           onClick={onDownload}
         >
           <DownloadIcon />
         </button>
       ),
-      entries: [{ kind: "item", label: "Download", onSelect: onDownload }],
+      entries: [{ kind: "item", label: "Save", onSelect: onDownload }],
     });
   if (content?.text != null)
     headActions.push({
@@ -922,13 +929,13 @@ export function ArtifactView({
     });
   }
   const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
-  const downloadButton = content && (
+  const downloadButton = (content || savesByIds) && (
     <button
       type="button"
       className="icon-button"
       data-variant="quiet"
-      aria-label={`Download ${name}`}
-      title="Download"
+      aria-label={`Save ${name}`}
+      title="Save"
       onClick={onDownload}
     >
       <DownloadIcon />
@@ -965,23 +972,28 @@ export function ArtifactView({
             >
               <BackIcon />
             </button>
-            <h3 tabIndex={-1} ref={headingRef} title={name}>
+            <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
               {name}
             </h3>
             <InfoTip id={factsId} about={name} describes={false} />
             <HeadActions actions={headActions} width={headWidth} />
-            <button
-              type="button"
-              className="icon-button"
-              data-variant="quiet"
-              aria-label={wideName}
-              aria-pressed={wide}
-              title={wide ? `${wideName} (Esc)` : wideName}
-              onClick={() => onWide(!wide)}
-              data-testid="artifact-wide"
-            >
-              {wide ? <CollapseIcon /> : <ExpandIcon />}
-            </button>
+            {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
+            {(phase.status === "loading" ||
+              phase.status === "failed" ||
+              (content && content.body !== "none")) && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={wideName}
+                aria-pressed={wide}
+                title={wide ? `${wideName} (Esc)` : wideName}
+                onClick={() => onWide(!wide)}
+                data-testid="artifact-wide"
+              >
+                {wide ? <CollapseIcon /> : <ExpandIcon />}
+              </button>
+            )}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
@@ -1037,6 +1049,7 @@ export function ArtifactView({
         phase={phase}
         onRetry={onRetry}
         onDownload={onDownload}
+        savesByIds={savesByIds}
       />
       {content && content.body !== "none" && (
         <div
@@ -1044,7 +1057,9 @@ export function ArtifactView({
           ref={bodyRef}
           hidden={compare !== null}
           tabIndex={0}
-          aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
+          role="region"
+          // Named by the file's name in the head; the reading view draws no head, so its own.
+          {...(reading ? { "aria-label": name } : { "aria-labelledby": nameId })}
         >
           <ArtifactBodyView
             phase={content}
@@ -1072,12 +1087,15 @@ function ArtifactState({
   phase,
   onRetry,
   onDownload,
+  savesByIds,
 }: {
   file: ChatFile;
   sentAt: number | null;
   phase: ArtifactPhase;
   onRetry: () => void;
   onDownload: () => void;
+  /** The host saves a file too large to read here by its ids: its line says to save it. */
+  savesByIds: boolean;
 }) {
   const name = file.name;
   const facts = <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} />;
@@ -1110,7 +1128,7 @@ function ArtifactState({
               ? ARTIFACT_WORDS.unsupported
               : phase.status === "not-handed-over"
                 ? ARTIFACT_WORDS.notHandedOver
-                : ARTIFACT_WORDS.tooLarge(name, phase.size)}
+                : ARTIFACT_WORDS.tooLarge(name, phase.size, savesByIds)}
           </p>
         </div>
       );
@@ -1149,7 +1167,7 @@ function ArtifactState({
           <p className="reader-why">{phase.why ?? ARTIFACT_WORDS.noPreview}</p>
           <p className="reader-why">
             <button type="button" className="button" data-variant="default" onClick={onDownload}>
-              Download
+              Save
             </button>
           </p>
         </div>
@@ -1317,7 +1335,7 @@ export function ArtifactBodyView({
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
   const laidOut = body === "json" && view === "preview" && phase.layout !== null;
-  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Save.
   const text = (laidOut ? phase.layout?.text : phase.preview?.text) ?? null;
   const cut = (laidOut ? phase.layout?.cut : phase.preview?.cut) ?? null;
   const language =

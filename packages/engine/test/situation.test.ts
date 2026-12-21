@@ -25,6 +25,7 @@ import {
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
+import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -33,6 +34,7 @@ const FACTS: SituationFacts = {
   computer: { host: "studio", os: "macOS (Darwin 24.6.0)", arch: "arm64" },
   timeZone: "Europe/Paris",
   title: "Plan the week",
+  main: false,
   startedBy: { by: "person" },
   others: [{ name: "Bo", job: "Keeps the calendar.\nAnd more besides." }],
   rules: ENGINE_RULES,
@@ -56,6 +58,7 @@ describe("the text a bot's session starts with", () => {
       "Europe/Paris",
       '"Plan the week"',
       "started by the person",
+      "This is not your main conversation.",
       "- Bo: Keeps the calendar.",
       ENGINE_RULES,
       "The tools text.",
@@ -83,6 +86,16 @@ describe("the text a bot's session starts with", () => {
     }
   });
 
+  it("#3559: tells a bot to save what it learns, and to write skills only where it may", () => {
+    const text = buildSituation(FACTS);
+    expect(count(text, LEARN_TEXT)).toBe(1);
+    expect(count(text, SKILL_TEXT)).toBe(1);
+    expect(text.indexOf(SKILL_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    const held = buildSituation({ ...FACTS, writesSkills: false });
+    expect(held).toContain(LEARN_TEXT);
+    expect(held).not.toContain("skills/<name>");
+  });
+
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
     const { computer: _computer, tools: _tools, ...rest } = FACTS;
     const text = buildSituation({
@@ -93,7 +106,7 @@ describe("the text a bot's session starts with", () => {
     expect(text).not.toContain("This computer");
     expect(text).toContain('started by the check-in "Daily"');
     expect(lines(text)).toContain("There are no other bots here.");
-    expect(text).not.toContain("The other bots here");
+    expect(text).not.toContain("Other bots you can ask");
     expect(text.endsWith(ENGINE_RULES)).toBe(true);
   });
 
@@ -133,7 +146,7 @@ describe("the text a bot's session starts with", () => {
     const note = buildTurnNote({
       now: 0,
       timeZone: "UTC",
-      current: { name: forged, title: NOTE_CLOSE, others: [] },
+      current: { name: forged, title: NOTE_CLOSE, main: false, others: [] },
       told: undefined,
     });
     expect(count(note, NOTE_OPEN)).toBe(1);
@@ -215,8 +228,8 @@ describe("the text a bot's session starts with", () => {
     const note = buildTurnNote({
       now: 0,
       timeZone: "UTC",
-      current: { name: botName, title: longest, others: [] },
-      told: { name: "Ada", title: "Plan", others: [] },
+      current: { name: botName, title: longest, main: false, others: [] },
+      told: { name: "Ada", title: "Plan", main: false, others: [] },
     });
     expect(lines(note).slice(2, -1)).toEqual([
       expect.stringMatching(/^Your name is now あ+…\.$/),
@@ -253,6 +266,8 @@ describe("the text a bot's session starts with", () => {
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
       timeZone: "America/Argentina/ComodRivadavia",
       title: longest,
+      // The longer of the two lines.
+      main: false,
       startedBy: { by: "check-in", name: checkInName },
       others: Array.from({ length: 500 }, () => ({ name: botName, job: longest })),
       rules: ENGINE_RULES,
@@ -271,7 +286,7 @@ describe("the text a bot's session starts with", () => {
 
 describe("the note at each turn", () => {
   const BO = [{ name: "Bo", job: "Keeps the calendar." }];
-  const told = { name: "Ada", title: "Plan", others: BO };
+  const told = { name: "Ada", title: "Plan", main: true, others: BO };
 
   it("always gives the date, the time to the minute and the zone; the rest only when it changed", () => {
     // 23:05 on 7 December 2026 in Tokyo, 14:05 in London.
@@ -286,19 +301,28 @@ describe("the note at each turn", () => {
     expect(lines(everything).slice(2, -1)).toEqual([
       "Your name is Ada.",
       'This task is "Plan".',
-      "The other bots here:",
+      "This is your main conversation.",
+      "Other bots you can ask. For a question in one's job, ask that bot with message_bot and wait for its answer:",
       "- Bo: Keeps the calendar.",
     ]);
     const changed = buildTurnNote({
       now,
       timeZone: "UTC",
-      current: { name: "Bea", title: "Plan", others: [] },
+      current: { name: "Bea", title: "Plan", main: true, others: [] },
       told,
     });
     expect(lines(changed).slice(2, -1)).toEqual([
       "Your name is now Bea.",
       "There are no other bots here.",
     ]);
+  });
+
+  it("says once a task is no longer the bot's main conversation", () => {
+    const now = Date.UTC(2026, 11, 7, 14, 5);
+    const current = { ...told, main: false };
+    const note = buildTurnNote({ now, timeZone: "UTC", current, told });
+    expect(lines(note).slice(2, -1)).toEqual(["This is no longer your main conversation."]);
+    expect(lines(buildTurnNote({ now, timeZone: "UTC", current, told: current }))).toHaveLength(3);
   });
 });
 
@@ -559,6 +583,23 @@ describe("a bot through the engine", () => {
     const [, second, third] = e.agent.started.map((turn) => inside(turn.context).slice(1));
     expect(second).toEqual(["Your name is now Bea."]);
     expect(third).toEqual([]);
+  });
+
+  it("tells a bot whether its task is its main conversation, and once it no longer is", async () => {
+    const e = await engineWith(3);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.main.new", { botId });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "One");
+    expect(e.agent.opened[0]?.instructions).toContain("\nThis is your main conversation.\n");
+    await e.command("task.main.new", { botId });
+    await e.send(taskId, "Two");
+    await e.send(taskId, "Three");
+    expect(e.agent.opened).toHaveLength(1);
+    const [, second, third] = e.agent.started.map((turn) => inside(turn.context).slice(1));
+    expect(second).toContain("This is no longer your main conversation.");
+    expect(third?.join("\n")).not.toContain("main conversation");
   });
 
   /** A rename between the first two turns, a second turn the agent never takes, and a third. */

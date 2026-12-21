@@ -52,7 +52,12 @@ export const REDACTED_SECRET = "__OPENCLAW_REDACTED__";
 
 /** One setting's value, as JSON. `null` as a staged value removes the setting. */
 export type SettingValue =
-  null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
+  | null
+  | boolean
+  | number
+  | string
+  | SettingValue[]
+  | { [key: string]: SettingValue };
 
 /**
  * A setting's value as one read found it; `set` false when the config doesn't hold it. `other`
@@ -388,7 +393,9 @@ export type NumberControl = {
 
 /** What a setting's own schema node lets be changed here: a switch, a fixed list of values, or a number. */
 export type SettingControl =
-  { kind: "switch" } | { kind: "choice"; choices: Array<string | number> } | NumberControl;
+  | { kind: "switch" }
+  | { kind: "choice"; choices: Array<string | number> }
+  | NumberControl;
 
 /** A number's bounds from its node: `minimum`, `maximum`, their exclusive forms and `multipleOf`. */
 function numberControlOf(schema: Record<string, unknown>): NumberControl {
@@ -599,8 +606,6 @@ export const MAX_EDITS_UNDER_WAY = 32;
 export const MAX_KEPT_CONTROLS = 2 * MAX_STAGED_SETTINGS + MAX_EDITS_UNDER_WAY;
 /** The reload kinds OpenClaw answers (`config.schema.lookup`'s `reloadKind`); any other is unknown. */
 const RELOAD_KINDS = ["restart", "hot", "none"];
-/** Said when All OpenClaw settings can't be read, whatever went wrong. */
-export const SEARCH_FAILED = "Clawtrate couldn't read OpenClaw's settings. Try again.";
 /** Said in place of OpenClaw's words when they aren't safe to show. */
 export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
 /** What was waiting changed while a save read the config: nothing is sent. */

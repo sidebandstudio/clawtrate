@@ -4,8 +4,17 @@
 // the state in words; the mark only shows it.
 
 import type { RunState } from "../presentation/summary.ts";
-import { useEffect, useState, type ReactNode } from "react";
-import { Animated, View } from "react-native";
+import { useEffect, type ReactNode } from "react";
+import { View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import { useTheme } from "../theme/index.ts";
 import { useInFront, useReduceMotion } from "./motion.ts";
 
@@ -39,22 +48,16 @@ export function StateMark({ state, pulse = false }: { state: RunState; pulse?: b
 function PulsingMark({ children }: { children: ReactNode }) {
   const front = useInFront(true);
   const reduce = useReduceMotion(front);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   useEffect(() => {
     if (!front || reduce) return;
-    const fade = (toValue: number) =>
-      Animated.timing(opacity, {
-        toValue,
-        duration: 750,
-        useNativeDriver: true,
-        isInteraction: false,
-      });
-    const loop = Animated.loop(Animated.sequence([fade(0.6), fade(1)]));
-    loop.start();
+    const fade = { duration: 750, easing: Easing.inOut(Easing.ease) };
+    opacity.set(withRepeat(withSequence(withTiming(0.6, fade), withTiming(1, fade)), -1));
     return () => {
-      loop.stop();
-      opacity.setValue(1);
+      cancelAnimation(opacity);
+      opacity.set(1);
     };
   }, [front, reduce, opacity]);
-  return <Animated.View style={{ opacity }}>{children}</Animated.View>;
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  return <Animated.View style={faded}>{children}</Animated.View>;
 }

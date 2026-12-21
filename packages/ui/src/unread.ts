@@ -28,15 +28,33 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
   return seen[task.key] === at ? seen : { ...seen, [task.key]: at };
 }
 
-/** Unread tasks across every bot, other than the one on screen: the dock badge's count. */
-export function unreadCount(
+/** The person's words and the reply stay quiet. A failure or a request still needs attention. */
+export const quietOnCall = (task: Task, calling: string | null) =>
+  task.key === calling && task.status !== "failed" && task.status !== "waiting";
+
+export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
+
+/** A task may be both waiting and unread, but gets only one place on the badge. */
+export function badgeCount(
   tasksByBot: Record<string, Task[]>,
   seen: SeenMap,
   onScreenKey: string | null,
+  atHide: HiddenTask | null = null,
+  /** The task this window has a call on: its replies are heard, hidden or not. */
+  calling: string | null = null,
 ): number {
   let count = 0;
   for (const tasks of Object.values(tasksByBot)) {
-    for (const task of tasks) if (task.key !== onScreenKey && isUnread(task, seen)) count += 1;
+    for (const task of tasks) {
+      if (task.key === onScreenKey) continue;
+      const unread =
+        task.key === atHide?.key
+          ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0) ||
+            // A failure can leave the person's spoken message as the last message.
+            (atHide.onCall === true && task.status === "failed")
+          : isUnread(task, seen);
+      if (task.status === "waiting" || (unread && !quietOnCall(task, calling))) count += 1;
+    }
   }
   return count;
 }

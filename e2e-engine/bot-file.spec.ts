@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { PNG, seedFullBot } from "./seed.ts";
+import { PNG, seedBot, seedFullBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const AGENTS = "# Vetch\n\nKeep the garden notes short.\n";
@@ -20,11 +21,11 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Vetch\b/ })
+    .getByRole("button", { name: /^Vetch(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await openBotSettings(page);
   await pane.getByRole("button", { name: "Export…", exact: true }).click();
   const dialog = page.getByTestId("export-bot");
   await expect(dialog.getByTestId("export-facts")).toContainText("codex/gpt-5");
@@ -55,9 +56,9 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
-    await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+    await page.locator(".rail-footer .gateway-pill").click();
     await page
-      .getByRole("menu", { name: "New" })
+      .getByRole("menu", { name: "Computer and settings" })
       .getByRole("menuitem", { name: "Import a bot file…" })
       .click();
     const review = page.getByTestId("import-bot");
@@ -72,7 +73,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     await expect(review.getByTestId("import-add")).toBeEnabled();
     await review.getByTestId("import-add").click();
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch(,|$)/ }),
     ).toBeVisible();
 
     const madeId = botNamed("Vetch", record.run);
@@ -95,5 +96,30 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
   } finally {
     cleanUpEngine(record);
+  }
+});
+
+test("#3632: the four website downloads open for review and add bots with their own jobs", async ({
+  page,
+}) => {
+  await seedBot(URL, "Elm");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  for (const slug of ["inbox-triage", "meeting-prep", "research", "daily-brief"]) {
+    const name = `${slug}.clawtrate-bot.json`;
+    const buffer = readFileSync(new globalThis.URL(`../site/bots/${name}`, import.meta.url));
+    const bot = JSON.parse(buffer.toString("utf8")).bot;
+    await page.locator(".rail-footer .gateway-pill").click();
+    await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
+    const review = page.getByTestId("import-bot");
+    await review
+      .getByTestId("import-input")
+      .setInputFiles({ name, mimeType: "application/json", buffer });
+    await expect(review.getByRole("heading", { name: `Add ${bot.name}?` })).toBeVisible();
+    await expect(review.getByRole("textbox", { name: "What is it for?" })).toHaveValue(bot.job);
+    expect(botNamed(bot.name)).toBeNull();
+    await review.getByTestId("import-add").click();
+    await expect(review).toHaveCount(0);
+    expect(botFile(botNamed(bot.name)!, "SOUL.md")).toBe(`${bot.job}\n`);
   }
 });

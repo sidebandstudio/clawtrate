@@ -78,7 +78,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "old-minutes.docx", "none");
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
-        "This Word document can't be shown here. Download saves it as it is.",
+        "This Word document can't be shown here. Save gives the file as it is.",
       );
       await expect(page).toHaveScreenshot(`word-fallback-dark-${size.name}.png`);
     });
@@ -137,7 +137,7 @@ test.describe("word document behaviour", () => {
   test("F-650: a Word document reopens at the block that was at the top", async ({ page }) => {
     await open(page);
     await show(page, "trail-report.docx", "docx");
-    const blocks = ".reader-preview > .md > *";
+    const blocks = ".reader-preview .docx-sheet > *";
     const topBlock = () =>
       page.evaluate((marks) => {
         const edge = document.querySelector(".work-sections")!.getBoundingClientRect().top;

@@ -12,7 +12,7 @@
 // name, id and code is made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 type Fixture = {
   invoke(command: { type: string; deviceId?: string }): Promise<unknown>;
@@ -116,9 +116,9 @@ async function open(page: Page, use: Use) {
     { make: use.make, remove: use.remove, machine: use.machine },
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator(`[data-machine="${use.machine}"] .mh-open`).click();

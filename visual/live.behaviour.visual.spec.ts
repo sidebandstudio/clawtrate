@@ -6,7 +6,7 @@
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`, "light");
@@ -613,12 +613,16 @@ test.describe("the status line", () => {
       }),
     );
     expect(still.flat().every((name) => name === "none")).toBe(true);
-    // The working state still shows: the arc is held in place.
+    // The working state still shows: the creature holds still at its open laptop.
+    const presence = page.locator(".status-line .presence");
     expect(
-      await page
-        .locator(".status-line .presence")
-        .evaluate((el) => getComputedStyle(el, "::before").opacity),
-    ).toBe("1");
+      await presence
+        .locator("svg.creature *")
+        .evaluateAll((all) => all.filter((el) => getComputedStyle(el).animationName !== "none")),
+    ).toHaveLength(0);
+    const desk = presence.locator('[data-part="desk"]');
+    expect(await desk.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    expect(await desk.evaluate((el) => getComputedStyle(el).scale)).toBe("none");
     // A reply that arrives whole takes the dots' place at once: no fade.
     await open(page, "run-streaming", "&motion=reduce");
     await expect(page.getByTestId("reply-writing")).toBeVisible();
@@ -634,7 +638,7 @@ test.describe("the status line", () => {
     const phrase = page.getByTestId("status-phrase");
     await expect(phrase).toHaveText("Waiting for you");
     await expect(page.locator(".status-line .presence")).toHaveAttribute("data-state", "waiting");
-    await expect(page.getByTestId("needs-you")).toContainText("Otto needs your approval");
+    await expect(page.getByTestId("needs-you")).toContainText("Otto wants to run a command");
     await setRun(page, {
       state: "running",
       pendingCards: [],
@@ -945,7 +949,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("status-line")).toHaveCount(0);
     // No message that only says it is done.
     await expect(page.locator(".transcript")).not.toContainText(/Otto is done|finished\./);
-    await expect(announcer(page)).toHaveText("Otto finished");
+    await expect(announcer(page)).toHaveText("Otto: Half of the reply.");
   });
 
   test("F-089: a run whose ending nothing established is not announced as finished or stopped", async ({
@@ -996,7 +1000,28 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply the gateway reported complete is never called Incomplete when the run then fails", async ({
+  test("#3080: while the reply is written the line says Writing and the dots pulse; under reduced motion they hold still", async ({
+    page,
+  }) => {
+    await open(page, "run-streaming");
+    const phrase = page.getByTestId("status-phrase");
+    await expect(phrase).toHaveText("Writing");
+    await expect(page.locator(".status-line")).toHaveAccessibleName("Otto, thinking: Writing.");
+    const motion = () =>
+      page
+        .getByTestId("reply-writing")
+        .locator("i")
+        .evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).animationName));
+    expect(await motion()).toEqual(["breathe", "breathe", "breathe"]);
+    await setRun(page, { textComplete: true });
+    await expect(phrase).toHaveText("Thinking");
+
+    await open(page, "run-streaming", "&motion=reduce");
+    await expect(phrase).toHaveText("Writing");
+    expect(await motion()).toEqual(["none", "none", "none"]);
+  });
+
+  test("F-433: a reply the gateway reported complete is never captioned Couldn't finish when the run then fails", async ({
     page,
   }) => {
     await open(page, "run-streaming");
@@ -1010,7 +1035,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Incomplete, a stop's ends in its note alone", async ({
+  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Couldn't finish, a stop's ends in its note alone", async ({
     page,
   }) => {
     for (const [scene, incomplete, stopNote] of [
@@ -1032,7 +1057,7 @@ test.describe("Stop", () => {
   }) => {
     await open(page, "run-working");
     await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Request a steer" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Tell it now" })).toBeVisible();
     await page.getByTestId("transcript").focus();
     await answers(page, "hold");
     await page.keyboard.press("ControlOrMeta+.");
@@ -1045,7 +1070,7 @@ test.describe("Stop", () => {
     await expect(announcer(page)).toHaveText("Stopped");
   });
 
-  test("F-097: Escape in the message field stops; an open / menu takes Escape first", async ({
+  test("F-097: Escape in an empty message field stops; an open / menu takes Escape first, and a draft keeps the run", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1057,6 +1082,11 @@ test.describe("Stop", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    // The "/" is still typed: a draft, and the run goes on.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field).toHaveValue("/");
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
     await expect(page.getByRole("button", { name: "Stop Otto" })).toHaveCount(0);
@@ -1078,6 +1108,7 @@ test.describe("Stop", () => {
     await page.keyboard.down("Escape");
     await page.keyboard.up("Escape");
     expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1087,7 +1118,7 @@ test.describe("Stop", () => {
   }) => {
     await open(page, "run-working");
     await field(page).fill("Then send me a summary");
-    await page.getByRole("button", { name: "How to send: Steer" }).click();
+    await page.getByRole("button", { name: "How to send: Now" }).click();
     const menu = page.getByRole("menu", { name: "How to send" });
     await expect(menu).toBeVisible();
     await page.keyboard.press("ControlOrMeta+i");
@@ -1097,6 +1128,70 @@ test.describe("Stop", () => {
     await expect(menu).toHaveCount(0);
     expect(await stopsSent(page)).toBe(0);
     await expect(field(page)).toBeFocused();
+    // The words are a draft: Escape leaves them and the run alone, and stops once they're gone.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field(page)).toHaveValue("Then send me a summary");
+    await field(page).fill("");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape in the field closes the Sort bots menu left open in the rail, focus stays in the field, and the next Escape stops", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: a menu left open in a rail the window narrowed out of sight doesn't keep Escape from stopping", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await page.setViewportSize({ width: 620, height: 720 });
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toBeHidden();
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape in the field closes the Model or Effort menu left open in the docked Work pane, then stops", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=run-working&${OTTO_DISK}&access=admin&panel=open&tab=settings`,
+      "light",
+    );
+    for (const [select, name] of [
+      ["model-select", "Model"],
+      ["effort-select", "How hard it thinks"],
+    ] as const) {
+      await page.getByTestId(select).click();
+      const menu = page.getByRole("menu", { name });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+i");
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(field(page)).toBeFocused();
+      expect(await stopsSent(page)).toBe(0);
+    }
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1243,38 +1338,42 @@ test.describe("Stop", () => {
     const card = page.getByTestId("turn-error");
     await expect(card).toContainText("Otto's turn reached its 50 minute limit");
     await expect(card).toContainText(
-      "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed.",
+      "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed.",
     );
     await expect(card).not.toContainText("The gateway ended the turn");
   });
 });
 
 test.describe("steering, queueing and holding", () => {
-  test("F-096: a message sent while the run works is a steer, captioned Steer", async ({
+  test("F-096: a message sent while the run works is a steer, captioned until the run took it in, then with no caption", async ({
     page,
   }) => {
     await open(page, "run-working");
     await field(page).fill("Skip the photos folder");
-    await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
     await page.keyboard.press("Enter");
     const steer = page.getByTestId("outgoing").filter({ hasText: "Skip the photos folder" });
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer requested");
-    // Captioned Steer once the gateway's record says the run took it in.
+    await expect(steer.locator(".msg-caption")).toHaveText("Telling it now…");
+    // No caption once the gateway's record says the run took it in.
     await setOutbox(page, (message) =>
       message.text === "Skip the photos folder" ? { ...message, steer: "joined" } : message,
     );
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
-    // A row history places inside a run that began before it is captioned Steer there too.
-    await page.evaluate(() => {
+    await expect(steer).toHaveCount(1);
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
+    // A row history places inside a run that began before it has none either.
+    const words = await page.evaluate(() => {
       const fixture = (
         window as unknown as {
           clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
         }
       ).clawtrateFixture;
+      let steered = "";
       fixture.setState((state) => {
         const key = "agent:otto:disk-space";
         const transcript = state.transcripts[key]!;
         const last = transcript.items.findLast((item) => item.role === "user")!;
+        const block = last.blocks.find((each) => each.kind === "text");
+        steered = block?.kind === "text" ? block.text : "";
         return {
           ...state,
           transcripts: {
@@ -1288,13 +1387,11 @@ test.describe("steering, queueing and holding", () => {
           },
         };
       });
+      return steered;
     });
-    await expect(
-      page
-        .getByTestId("transcript-turn")
-        .locator(".msg-caption")
-        .filter({ hasText: /^Steer$/ }),
-    ).toHaveCount(1);
+    expect(words).not.toBe("");
+    await expect(page.getByTestId("transcript-turn").filter({ hasText: words })).toHaveCount(1);
+    await expect(page.getByTestId("transcript-turn").locator(".msg-caption")).toHaveCount(0);
   });
 
   test("F-097 F-468: Stop withdraws a steer the gateway still holds: it is Not sent, Send sends it again, and the note says nothing may still run", async ({
@@ -1374,13 +1471,13 @@ test.describe("steering, queueing and holding", () => {
     await expect(note).toContainText("The gateway may still run messages it already accepted.");
   });
 
-  test("F-101: a run stopped after three tool calls in a row timed out says so, in the stop note's form", async ({
+  test("F-101: a run stopped after three steps in a row got no answer says so, in the stop note's form", async ({
     page,
   }) => {
     await open(page, "run-stopped-timeouts");
     const note = page.getByTestId("stop-note");
-    await expect(note.locator("b")).toHaveText("Stopped after 3 tool calls in a row timed out.");
-    await expect(note).toContainText("The machine Otto works on may not be responding.");
+    await expect(note.locator("b")).toHaveText("Stopped: 3 steps in a row got no answer.");
+    await expect(note).toContainText("The computer Otto works on may not be responding.");
     await expect(note.locator(".glyph")).toHaveAttribute("data-state", "stopped");
   });
 
@@ -1469,18 +1566,18 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByTestId("outgoing").filter({ hasText: "Stop now" })).toHaveCount(1);
   });
 
-  test("F-061: the mode word's menu is keyboard operable; Queue after this turn queues as a shelf row", async ({
+  test("F-061: the mode word's menu is keyboard operable; Send when it's done queues as a shelf row", async ({
     page,
   }) => {
     await open(page, "run-working");
     await field(page).fill("Then send me a summary");
-    const word = page.getByRole("button", { name: "How to send: Steer" });
+    const word = page.getByRole("button", { name: "How to send: Now" });
     await word.focus();
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu", { name: "How to send" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitemradio", { name: /Request a steer/ })).toBeFocused();
-    await expect(menu.getByRole("menuitemradio", { name: /Request a steer/ })).toHaveAttribute(
+    await expect(menu.getByRole("menuitemradio", { name: /Tell it now/ })).toBeFocused();
+    await expect(menu.getByRole("menuitemradio", { name: /Tell it now/ })).toHaveAttribute(
       "aria-checked",
       "true",
     );
@@ -1490,14 +1587,14 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "How to send: Queue" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "How to send: After" })).toBeVisible();
     await field(page).focus();
     await page.keyboard.press("Enter");
     const row = page.getByTestId("shelf-row");
-    await expect(row).toContainText("Queued");
+    await expect(row).toContainText("Sends when it's done");
     await expect(row).toContainText("Then send me a summary");
     await expect(page.getByTestId("outgoing").filter({ hasText: "Then send me" })).toHaveCount(0);
-    await expect(announcer(page)).toHaveText("Queued");
+    await expect(announcer(page)).toHaveText("Sends when it's done");
   });
 
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
@@ -1506,18 +1603,18 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Alt+Enter");
     await expect(page.getByTestId("shelf-row")).toContainText("Queue just this one");
     await field(page).fill("x");
-    await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   });
 
-  test("F-280 F-281: Send now steers a queued message into the run; Cancel removes another, which never runs", async ({
+  test("F-280 F-281: Tell it now steers a queued message into the run; Cancel removes another, which never runs", async ({
     page,
   }) => {
     await open(page, "run-queued");
     const row = page.getByTestId("shelf-row");
-    await row.getByRole("button", { name: "Send now" }).click();
+    await row.getByRole("button", { name: "Tell it now" }).click();
     await expect(row).toHaveCount(0);
     const sent = page.getByTestId("outgoing").filter({ hasText: "Then send me a summary." });
-    await expect(sent.locator(".msg-caption")).toHaveText("Steer requested");
+    await expect(sent.locator(".msg-caption")).toHaveText("Telling it now…");
 
     await open(page, "run-queued");
     await page.getByTestId("shelf-row").getByRole("button", { name: "Cancel" }).click();
@@ -1531,7 +1628,7 @@ test.describe("steering, queueing and holding", () => {
     await open(page, "run-working");
     await field(page).fill("Then send me a summary.");
     await page.keyboard.press("Alt+Enter");
-    await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+    await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
     await page.getByRole("button", { name: "Stop Otto" }).click();
     await expect(page.getByTestId("stop-note")).toBeVisible();
     // Nothing starts by itself.
@@ -1568,7 +1665,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
   });
 
-  test("F-421: a message sent while the run is stopping is queued, with no Send now", async ({
+  test("F-421: a message sent while the run is stopping is queued, with no Tell it now", async ({
     page,
   }) => {
     await open(page, "run-stopping");
@@ -1578,24 +1675,29 @@ test.describe("steering, queueing and holding", () => {
     const rows = page.getByTestId("shelf-row");
     await expect(rows).toHaveCount(2);
     await expect(rows.last()).toContainText("Try again afterwards");
-    await expect(page.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
   });
 
-  test("F-468: while a question is pending every message is held, never offered Send now, and Edit takes it back without losing the draft", async ({
+  test("F-468: while a question is pending every message is held, never offered Tell it now, and Edit takes it back without losing the draft", async ({
     page,
   }) => {
     await open(page, "run-question");
     await expect(page.getByTestId("status-phrase")).toHaveText("Waiting for you");
+    // Words alone answer the question (#3746); a file makes them a message, held.
+    await page
+      .locator('.composer input[type="file"]')
+      .setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+    await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
     await field(page).fill("Keep the yearly ones too");
-    await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "How to send: Wait" })).toBeVisible();
     await expect(page.getByTestId("needs-you")).toHaveText(
       "Otto asked a question. A message sent now is held until you answer.Review",
     );
-    await expect(page.getByRole("button", { name: "Hold until you answer" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Wait for my answer" })).toBeVisible();
     await page.keyboard.press("Enter");
     const held = page.getByTestId("shelf-row").filter({ hasText: "Held until you answer" });
     await expect(held).toHaveCount(2);
-    await expect(page.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(page.getByTestId("outgoing").filter({ hasText: "yearly" })).toHaveCount(0);
 
     await field(page).fill("A draft in progress");
@@ -1614,7 +1716,7 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Alt+Enter");
     const held = page.getByTestId("shelf-row").filter({ hasText: "Queue this after the turn" });
     await expect(held).toContainText("Held until you answer");
-    await expect(held.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(held.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(announcer(page)).toHaveText("Held until you answer");
   });
 
@@ -1946,7 +2048,7 @@ test.describe("errors and resync", () => {
     ).toHaveCount(0);
   });
 
-  test("F-301: when the clipboard refuses, Copy request ID opens Raw with the request ID selected and the failure read", async ({
+  test("F-301: when the clipboard refuses, Copy request ID selects the request ID in Details, with the failure read", async ({
     page,
   }) => {
     await open(page, "run-failed");
@@ -1957,19 +2059,35 @@ test.describe("errors and resync", () => {
       document.execCommand = () => false;
     });
     const card = page.getByTestId("turn-error");
+    await card.getByRole("button", { name: "Details" }).click();
     await card.getByRole("button", { name: "Copy request ID" }).click();
     await expect(page.getByTestId("card-announcer")).toHaveText(
       "Couldn't copy. The text is selected.",
-    );
-    await expect(card.getByRole("button", { name: "Details" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
     );
     await expect
       .poll(() => page.evaluate(() => window.getSelection()?.toString()))
       .toBe("b3f0c2a1-4d5e-4f60-8a71-92c3d4e5f607");
     // The failure itself is read too, as opening Raw reads it.
     await expect(card.getByTestId("run-raw")).toContainText('"errorKind": "provider"');
+  });
+
+  test("#3774: a failed reply leads with Try again; its request id and Copy request ID are behind Details", async ({
+    page,
+  }) => {
+    await open(page, "run-failed");
+    const card = page.getByTestId("turn-error");
+    const actions = card.locator(".turn-error-actions button");
+    await expect(actions).toHaveText(["Try again", "Get help", "Details"]);
+    await expect(actions.first()).toHaveAttribute("data-variant", "primary");
+    await expect(card.getByRole("button", { name: "Get help" })).not.toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
+    await expect(card.getByRole("button", { name: "Copy request ID" })).toHaveCount(0);
+    await card.getByRole("button", { name: "Details" }).click();
+    const details = card.getByTestId("turn-error-raw");
+    await expect(details.getByText("Request ID", { exact: true })).toBeVisible();
+    await expect(details.getByRole("button", { name: "Copy request ID" })).toBeVisible();
   });
 
   test("F-100 F-296: a run stopped at its turn limit says what happened to the other bots' runs it started", async ({
@@ -2308,11 +2426,11 @@ test.describe("the phone", () => {
     await open(page, "composer");
     await field(page).fill("Not while Settings is open");
     await page.keyboard.press("ControlOrMeta+,");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(settingsPage(page).first()).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Enter");
     await page.waitForTimeout(200);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(settingsPage(page)).toHaveCount(0);
     await expect(page.getByTestId("outgoing")).toHaveCount(0);
     await expect(field(page)).toHaveValue("Not while Settings is open");
   });
@@ -2322,7 +2440,7 @@ test.describe("the phone", () => {
   }) => {
     await open(page, "run-working");
     await field(page).fill("Then look at the photos");
-    await page.getByRole("button", { name: "How to send: Steer" }).tap();
+    await page.getByRole("button", { name: "How to send: Now" }).tap();
     const sheet = page.getByTestId("send-sheet");
     await expect(sheet.getByRole("menu", { name: "How to send" })).toBeVisible();
     const box = (await sheet.boundingBox())!;
@@ -2334,7 +2452,7 @@ test.describe("the phone", () => {
       expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(52);
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "How to send: Now" })).toBeFocused();
 
     // Touch and hold on Send opens the same sheet; the release does not send.
     const send = page.getByTestId("send");
@@ -2342,7 +2460,7 @@ test.describe("the phone", () => {
     await page.waitForTimeout(650);
     await send.dispatchEvent("pointerup", { pointerType: "touch", isPrimary: true });
     await send.dispatchEvent("click");
-    await expect(sheet.getByRole("menuitemradio", { name: /Queue after this turn/ })).toBeVisible();
+    await expect(sheet.getByRole("menuitemradio", { name: /Send when it's done/ })).toBeVisible();
     await expect(page.getByTestId("outgoing")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(send).toBeFocused();
@@ -2395,7 +2513,7 @@ test.describe("the phone", () => {
     expect(helpBox.y).toBeGreaterThan(tryBox.y);
   });
 
-  test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at phone width", async ({
+  test("F-480 F-654 #2068: a failed turn's Details never stands alone on a line at phone width", async ({
     page,
   }) => {
     const phone = SIZES.find((size) => size.phone)!;
@@ -2406,25 +2524,21 @@ test.describe("the phone", () => {
       await page.setViewportSize({ width: phone.width, height: phone.height });
       await open(page, scene);
       const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
-      await expect(card.locator(".turn-error-actions button")).toHaveText([
-        ...buttons,
-        "Copy request ID",
-        "Details",
-      ]);
+      await expect(card.locator(".turn-error-actions button")).toHaveText([...buttons, "Details"]);
       expect(await quietAlone(card), scene).toEqual([]);
       await page.setViewportSize({ width: 320, height: 700 });
       await settle(page);
       expect(await quietAlone(card), scene).toEqual([]);
       // A column a little narrower than the pair needs, as larger text makes it (#2206): the pair
-      // stays on one line rather than leaving Copy request ID alone above Details.
+      // stays on one line rather than leaving Get help alone above Details.
       await card
         .locator(".turn-error-actions")
         .evaluate((actions) => (actions.style.maxWidth = "160px"));
       // Both read at one moment, as `quietAlone` reads them: the transcript can still scroll after
       // the step, and two reads apart would each see the pair at another height. Each must be
       // there and drawn: a hidden one would read a top of 0, as would the other.
-      const [copy, details] = await card.locator(".turn-error-actions").evaluate((actions) =>
-        ["Copy request ID", "Details"].map((name) => {
+      const [help, details] = await card.locator(".turn-error-actions").evaluate((actions) =>
+        ["Get help", "Details"].map((name) => {
           const button = [...actions.querySelectorAll("button")].find(
             (each) => each.textContent?.trim() === name,
           );
@@ -2432,9 +2546,9 @@ test.describe("the phone", () => {
           return box && box.width > 0 && box.height > 0 ? box.y : null;
         }),
       );
-      expect(copy, scene).not.toBeNull();
+      expect(help, scene).not.toBeNull();
       expect(details, scene).not.toBeNull();
-      expect(Math.abs(copy! - details!), scene).toBeLessThanOrEqual(2);
+      expect(Math.abs(help! - details!), scene).toBeLessThanOrEqual(2);
     }
   });
 });

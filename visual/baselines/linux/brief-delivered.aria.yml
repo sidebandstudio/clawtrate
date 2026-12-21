@@ -1,0 +1,30 @@
+- article "Monday brief":
+  - text: Marlow · Monday, Nov 16 · 1:40 PM
+  - heading "Monday brief" [level=2]
+  - paragraph:
+    - text: "Read 3 bots' work since the last brief: 20 of 21 tasks, 1 question waiting, 1 failed task and 1 routine due today."
+    - button "About what it read"
+  - region "Needs you":
+    - heading "Needs you 2" [level=3]
+    - paragraph: Otto asks whether to keep two copies of last night's backup or one.
+    - button "Answer"
+    - button "1 source"
+    - paragraph: The DNS blocklist update failed twice and still shows failed.
+    - button "Open task"
+    - button "1 source"
+  - region "Today":
+    - heading "Today" [level=3]
+    - list:
+      - listitem:
+        - button "9:40 PM Otto checks free space on the media box."
+      - listitem:
+        - button "Before the installer visits, the five questions and the quote to check are ready."
+  - region "Overnight":
+    - heading "Overnight" [level=3]
+    - list:
+      - listitem:
+        - 'button "Otto finished last night''s backup check: 412 GB, in line with last week."'
+      - listitem:
+        - button "Juniper compared three library e-book apps; Pip planned the week around the library run."
+  - paragraph: "Marlow sends this brief weekdays at 7:30 AM New York. Next: Tomorrow."
+  - button "Edit"

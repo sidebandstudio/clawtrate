@@ -1,7 +1,7 @@
 import type { Task, TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { menuBarOf, staysOnLastClose, workingBots } from "../src/main/menu-bar.ts";
+import { describe, expect, it, vi } from "vitest";
+import { computerMenuTemplate, menuBarOf, staysOnLastClose } from "../src/main/menu-bar.ts";
 
 type Engine = NonNullable<Parameters<typeof menuBarOf>[1]>;
 
@@ -10,25 +10,36 @@ function engine(tasks: Record<string, TaskStatus[]>, otherComputer?: boolean): E
   const tasksByBot = Object.fromEntries(
     Object.entries(tasks).map(([botId, statuses]) => [
       botId,
-      statuses.map((status, index) => ({ key: `${botId}:${index}`, botId, status }) as Task),
+      statuses.map((status, index) => {
+        const key = `${botId}:${index}`;
+        return {
+          key,
+          sessionId: key,
+          botId,
+          status,
+          waitingFor: status === "waiting" ? "question" : undefined,
+        } as Task;
+      }),
     ]),
   );
   const connection = {
     status: "connected",
+    gatewayId: "here",
     ...(otherComputer === undefined
       ? {}
       : {
           otherComputer: { name: "devbox", host: "devbox:1", current: otherComputer, here: "x" },
         }),
   };
-  return { connection, tasksByBot } as unknown as Engine;
+  const bots = Object.keys(tasks).map((id) => ({ id, name: id }));
+  return { connection, bots, tasksByBot } as unknown as Engine;
 }
 
 const words = (state: Engine) => menuBarOf("darwin", state);
 
 describe("bots on this Mac keep working with the window closed", () => {
-  it("stays in the menu bar when the last window closes, with the design's words", () => {
-    const none = engine({ a: ["idle", "done"], b: ["waiting"] });
+  it("F-737: stays in the menu bar when the last window closes, with the design's words", () => {
+    const none = engine({ a: ["idle", "done"], b: ["idle"] });
     expect(staysOnLastClose("darwin", none)).toBe(true);
     expect(words(none)).toEqual({
       count: "",
@@ -54,16 +65,51 @@ describe("bots on this Mac keep working with the window closed", () => {
     ]);
   });
 
+  it("F-737: names one waiting bot once, ahead of the working count", () => {
+    const bar = words(engine({ Otto: ["idle", "waiting", "waiting"], Pip: ["running"] }));
+    expect(bar?.count).toBe("1");
+    expect(bar?.lines[0]).toMatchObject({ kind: "action", label: "Otto needs you" });
+    expect(bar?.lines[1]).toEqual({ kind: "state", label: "1 bot working on this Mac" });
+  });
+
+  it("F-737: counts two waiting bots and offers the first task that needs an answer", () => {
+    const bar = words(
+      engine({ Ada: ["done"], Otto: ["idle", "waiting", "waiting"], Pip: ["waiting"] }),
+    );
+    expect(bar?.lines[0]).toEqual({
+      kind: "action",
+      label: "2 bots need you",
+      action: {
+        gatewayId: "here",
+        botId: "Otto",
+        taskKey: "Otto:1",
+        sessionId: "Otto:1",
+        card: "question",
+      },
+    });
+    expect(bar?.lines[1]).toEqual({ kind: "state", label: "No bots working right now" });
+  });
+
   it("counts a bot while one of its tasks has a turn running", () => {
-    expect(workingBots(engine({}))).toBe(0);
-    expect(workingBots(engine({ a: ["running", "running", "idle"] }))).toBe(1);
-    expect(workingBots(engine({ a: ["failed", "stopped"], b: ["running"] }))).toBe(1);
+    expect(words(engine({}))?.count).toBe("");
+    expect(words(engine({ a: ["running", "running", "idle"] }))?.count).toBe("1");
+    expect(words(engine({ a: ["failed", "stopped"], b: ["running"] }))?.count).toBe("1");
   });
 
   it("quits with no menu bar item while bots are on another computer", () => {
     const elsewhere = engine({ a: ["running"] }, true);
     expect(staysOnLastClose("darwin", elsewhere)).toBe(false);
     expect(menuBarOf("darwin", elsewhere)).toBeNull();
+  });
+
+  it("#3348: only a Mac can stay for a session without the usual menu", () => {
+    const elsewhere = engine({}, true);
+    for (const state of [null, elsewhere]) {
+      expect(staysOnLastClose("darwin", state, true)).toBe(true);
+      expect(staysOnLastClose("darwin", state, false)).toBe(false);
+      expect(staysOnLastClose("linux", state, true)).toBe(false);
+      expect(staysOnLastClose("win32", state, true)).toBe(false);
+    }
   });
 
   it("adds or removes the item as the app switches between this Mac and another computer", () => {
@@ -97,4 +143,25 @@ describe("bots on this Mac keep working with the window closed", () => {
       /if \(link === null\) openWindow\(\);\n\s+else openLink\(link\);$/,
     );
   });
+});
+
+it.each([
+  [{ kind: "bot", name: "Otto" }, "Otto is using this Mac"],
+  [{ kind: "watching", name: "Desk" }, "Desk is watching this Mac"],
+  [{ kind: "controlling", name: "Studio\nMac" }, "Studio Mac is controlling this Mac"],
+  [{ kind: "watching", name: undefined }, "A paired device is watching this Mac"],
+  [{ kind: "controlling", name: "  " }, "A paired device is controlling this Mac"],
+] as const)("#3348: a windowless session shows %j with a local Stop", (actor, label) => {
+  const stop = vi.fn();
+  const current = { ...actor, stop };
+  const lines = [
+    { label, enabled: false },
+    { label: "Stop computer use", click: stop },
+  ];
+  const usual = [{ label: "Open Clawtrate", click: vi.fn() }];
+  expect(computerMenuTemplate(current, [])).toEqual(lines);
+  expect(computerMenuTemplate(current, usual)).toEqual([...lines, { type: "separator" }, ...usual]);
+  expect(computerMenuTemplate(null, usual)).toBe(usual);
+  expect(computerMenuTemplate(null, [])).toEqual([]);
+  expect(stop).not.toHaveBeenCalled();
 });

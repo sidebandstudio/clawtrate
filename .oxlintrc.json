@@ -1,0 +1,136 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript"],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    ".cache/**",
+    "**/dist/**",
+    "**/out/**",
+    "**/.run/**",
+    "playwright-report/**",
+    "test-results/**",
+    "site/creatures.js",
+    "packages/ui/src/credits-notices.ts",
+    "apps/mobile/src/font-licenses.ts",
+    "packages/agents/src/codex/protocol/**",
+    ".orchestrator/**",
+    "apps/mobile/ios/**",
+    "apps/mobile/build/**",
+    "apps/mobile/.expo/**"
+  ],
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ],
+    "preserve-caught-error": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-require-imports": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.test.{ts,tsx}",
+        "**/*.spec.{ts,tsx}",
+        "**/test/**/*.{ts,tsx}",
+        "visual/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "no-unsafe-optional-chaining": "off",
+        "no-setter-return": "off"
+      }
+    },
+    {
+      "files": ["packages/core/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["node:*"],
+                "message": "core is shared; put Node code in src/node"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": ["error", "window", "document", "process", "Buffer", "require"]
+      }
+    },
+    {
+      "files": ["packages/core/src/node/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": ["packages/machines/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*", "!./*", "!@clawtrate/engine/version"],
+                "message": "machines reaches nothing but its transport"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "process",
+          "Buffer",
+          "require",
+          "fetch",
+          "WebSocket",
+          "XMLHttpRequest",
+          "EventSource"
+        ]
+      }
+    },
+    {
+      "files": ["apps/mobile/metro.config.js"],
+      "rules": {
+        "typescript/no-require-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/ui/src/**/*.{ts,tsx}",
+        "apps/desktop/src/renderer/**/*.{ts,tsx}",
+        "apps/mobile/src/**/*.{ts,tsx}",
+        "apps/mobile/index.ts"
+      ],
+      "plugins": ["react"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "warn",
+        "react/no-children-prop": "off",
+        "react/set-state-in-effect": "off",
+        "react/refs": "off",
+        "react/no-did-update-set-state": "off",
+        "react/jsx-key": "off",
+        "react/no-danger-with-children": "off"
+      }
+    },
+    {
+      "files": ["apps/mobile/src/**/*.{ts,tsx}", "apps/mobile/index.ts"],
+      "plugins": ["react"],
+      "rules": {
+        "react/exhaustive-deps": "error"
+      }
+    }
+  ]
+}

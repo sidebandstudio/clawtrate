@@ -1,14 +1,17 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - strong: No bots
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -24,8 +27,16 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
-  - radiogroup "Account":
-    - heading "Subscriptions" [level=4]
+  - text: What is it for?
+  - combobox "Choose a job":
+    - option "Write my own" [selected]
+    - option "Inbox triage"
+    - option "Meeting prep"
+    - option "Research"
+    - option "Daily brief"
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+  - radiogroup "Subscription":
     - list:
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
@@ -44,8 +55,8 @@
         - checkbox "Patch Ask it to explain code and write or review changes"
         - text: Patch Ask it to explain code and write or review changes
       - listitem:
-        - checkbox "Keeper Ask it about its machine’s disks, logs and backups" [checked]
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - checkbox "Keeper Ask it about its computer’s disks, logs and backups" [checked]
+        - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
     - button "Create 3 bots"
   - status

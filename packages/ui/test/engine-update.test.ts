@@ -1,0 +1,343 @@
+// The engine's own update from the desktop app (F-790): the card in the title bar's panel and in
+// Settings › Updates for each step, the title bar's button while it runs, and the window's line
+// while the engine restarts.
+import {
+  createStore,
+  initialState,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type EngineUpdateState,
+  type Task,
+  type TaskStatus,
+} from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { createEngineUpdates } from "../../engine-client/src/engine-update.ts";
+import { NotAvailable } from "../../engine-client/src/errors.ts";
+import { EngineRefusal } from "../../engine-client/src/requests.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts";
+import { footWords } from "../src/OtherComputer.tsx";
+import { stripFor } from "../src/StatusStrip.tsx";
+import { updateEntry } from "../src/update-entry.ts";
+import { EngineUpdate } from "../src/Updates.tsx";
+
+const behind = { computer: "Devbox", version: "0.0.9", app: "0.1.0" };
+/** What the engine's check answered: a newer release is out. */
+const AVAILABLE: EngineUpdateState = { phase: "available", current: "0.0.9", newest: "0.1.0" };
+const NAMES = ["Pip", "Otto", "Ada", "Juniper"];
+
+/** Devbox's engine, with the first `busy` bots at work as `status` says, at `engineUpdate`. */
+function at(
+  engineUpdate?: EngineUpdateState,
+  busy = 0,
+  status: TaskStatus = "running",
+  change: Partial<ClawtrateState["connection"]> = {},
+): ClawtrateState {
+  return {
+    ...initialState,
+    bots: NAMES.map((name) => ({ id: name.toLowerCase(), name }) as Bot),
+    tasksByBot: Object.fromEntries(
+      NAMES.map((name, index) => [
+        name.toLowerCase(),
+        [{ key: name, status: index < busy ? status : "done" } as Task],
+      ]),
+    ),
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: true,
+      computer: "Devbox",
+      ...change,
+    },
+    ...(engineUpdate && { engineUpdate }),
+  };
+}
+
+describe("F-790: the engine's update card", () => {
+  it("offers Update engine while nothing runs, in one grey sentence", () => {
+    expect(engineCard(behind, at(AVAILABLE))).toEqual({
+      title: "Engine 0.0.9 is behind Clawtrate 0.1.0",
+      line: "Updating restarts the engine on Devbox for about a minute.",
+      actions: [{ label: "Update engine", send: "update", filled: true }],
+    });
+    // An update that came back is ready again; the notice says so.
+    expect(engineCard(behind, at({ phase: "updated", from: "0.0.9", to: "0.1.0" }))?.title).toBe(
+      "Engine 0.0.9 is behind Clawtrate 0.1.0",
+    );
+  });
+
+  it("says who is working, and waits for them unless the person says now", () => {
+    expect(engineCard(behind, at(AVAILABLE, 1))).toMatchObject({
+      line: "Pip is working, so updating now stops it.",
+      actions: [
+        { label: "Update when it finishes", send: "update", filled: true },
+        { label: "Update now", send: "now" },
+      ],
+    });
+    expect(engineCard(behind, at(AVAILABLE, 2, "queued"))).toMatchObject({
+      line: "Pip and Otto are working, so updating now stops them.",
+      actions: [{ label: "Update when they finish" }, { label: "Update now" }],
+    });
+    expect(workingBots(at(undefined, 3, "waiting"))?.who).toBe("Pip, Otto and 1 more");
+    expect(workingBots(at(undefined, 4))?.who).toBe("Pip, Otto and 2 more");
+    // A run that ended, failed or stopped stops nothing.
+    for (const status of ["done", "failed", "stopped", "idle"] as const)
+      expect(workingBots(at(undefined, 4, status))).toBeNull();
+  });
+
+  it("waits, updates and restarts with no filled button, and is busy while it can't be stopped", () => {
+    expect(engineCard(behind, at({ phase: "waiting" }, 1))).toEqual({
+      title: "The engine updates once Pip finishes.",
+      actions: [
+        { label: "Update now", send: "now" },
+        { label: "Cancel", send: "dismiss" },
+      ],
+    });
+    expect(engineCard(behind, at({ phase: "waiting" }, 2))?.title).toBe(
+      "The engine updates once Pip and Otto finish.",
+    );
+    expect(engineCard(behind, at({ phase: "waiting" }))?.title).toBe(
+      "The engine updates once the bots finish.",
+    );
+    expect(engineCard(behind, at({ phase: "updating" }))).toEqual({
+      title: "Updating the engine on Devbox…",
+      line: "Downloading and checking the new version.",
+      actions: [],
+      busy: true,
+    });
+    // The connection is lost while it restarts, so the engine isn't known to be behind.
+    expect(
+      engineCard(null, at({ phase: "restarting" }, 0, "done", { status: "reconnecting" })),
+    ).toEqual({ title: "Restarting the engine…", actions: [], busy: true });
+  });
+
+  it("says how it ended: installed for the next start, the newest already, or rolled back", () => {
+    expect(
+      engineCard(behind, at({ phase: "updated", from: "0.0.9", to: "0.1.0", atNextStart: true })),
+    ).toEqual({
+      title: "0.1.0 is installed. The engine starts on it the next time it restarts.",
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "current", current: "0.0.9" }))).toEqual({
+      title: "The engine is on 0.0.9, the newest release.",
+      line: "A newer engine isn't out yet.",
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "rolled-back", version: "0.0.9" }))).toEqual({
+      title: "The new engine didn't start, so Devbox went back to 0.0.9.",
+      actions: [{ label: "Try again", send: "update", filled: true }],
+    });
+  });
+
+  it("says why an update failed in one grey sentence, with Try again where it can help", () => {
+    expect(engineCard(behind, at({ phase: "failed", reason: "no-feed" }))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "Couldn't reach the update server.",
+      actions: [{ label: "Try again", send: "update", filled: true }],
+    });
+    // The command inside the sentence, only where running it can help.
+    expect(
+      engineCard(behind, at({ phase: "failed", reason: "not-available", asked: true })),
+    ).toEqual({
+      title: "Couldn't update the engine.",
+      line: ["This engine is too old to update from the app, so run ", " on Devbox once."],
+      actions: [],
+    });
+    expect(
+      engineCard(
+        null,
+        at({ phase: "failed", reason: "not-supported" }, 0, "done", { computer: "this Mac" }),
+      ),
+    ).toMatchObject({
+      line: ["This Mac can't update its engine from the app, so run ", " there."],
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "failed", reason: "not-packaged" }))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "This engine wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "failed", reason: "root" }))).toMatchObject({
+      line: "The engine runs as an administrator account, so it can't update itself.",
+      actions: [],
+    });
+    expect(
+      engineCard(
+        null,
+        at({ phase: "failed", reason: "not-running" }, 0, "done", { status: "reconnecting" }),
+      ),
+    ).toMatchObject({ line: "The engine hasn't come back after 5 minutes." });
+  });
+
+  it("is not there while the engine isn't behind and nothing is under way", () => {
+    expect(engineCard(null, at())).toBeNull();
+    expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();
+  });
+});
+
+describe("F-790: the engine's update, drawn", () => {
+  const draw = (state: ClawtrateState, quiet = false) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => state, subscribe: () => () => {} } as unknown as ClawtrateBridge,
+        children: createElement(EngineUpdate, { engine: behind, quiet }),
+      }),
+    );
+  const filled = (html: string) => html.match(/data-variant="primary"/g)?.length ?? 0;
+
+  it("has one filled button, none beside the app's own, and is busy while it updates", () => {
+    expect(filled(draw(at(AVAILABLE, 2)))).toBe(1);
+    expect(filled(draw(at(AVAILABLE, 2), true))).toBe(0);
+    expect(draw(at({ phase: "updating" }))).toContain('aria-busy="true"');
+    expect(draw(at())).not.toContain("aria-busy");
+    expect(draw(at())).not.toContain("clawtrate-engine");
+    expect(draw(at({ phase: "failed", reason: "not-available", asked: true }))).toContain(
+      "so run <code>",
+    );
+  });
+});
+
+describe("the engine is asked before Update engine is offered", () => {
+  const title = "Engine 0.0.9 is behind Clawtrate 0.1.0";
+
+  it("offers nothing while the check is out, and only the command where it got no answer", () => {
+    for (const update of [undefined, { phase: "checking" }] as const)
+      expect(engineCard(behind, at(update))).toEqual({ title, actions: [] });
+    for (const reason of ["not-available", "not-allowed", "not-connected"] as const)
+      expect(engineCard(behind, at({ phase: "failed", reason }))).toEqual({
+        title,
+        line: ["Run ", " on Devbox."],
+        actions: [],
+      });
+    // An update the person asked for still says why it failed.
+    expect(
+      engineCard(behind, at({ phase: "failed", reason: "not-available", asked: true }))?.title,
+    ).toBe("Couldn't update the engine.");
+    expect(engineCheckDue(behind, at())).toBe(true);
+    expect(engineCheckDue(null, at())).toBe(false);
+    expect(engineCheckDue(behind, at(AVAILABLE))).toBe(false);
+    expect(engineCheckDue(behind, at({ phase: "failed", reason: "not-available" }))).toBe(false);
+  });
+
+  type Node = { type: string; children: (Node | string)[] | null };
+  const { create, act } = createRequire(import.meta.url)(
+    "../../../apps/mobile/node_modules/react-test-renderer",
+  ) as {
+    create(element: unknown): { toJSON(): Node | Node[] | null; unmount(): void };
+    act(work: () => Promise<void> | void): Promise<void>;
+  };
+  /**
+   * The card on Devbox's engine, 0.0.9 behind the app, through the engine client's own flow, with
+   * `answer` as the engine's answer to each call: what it shows, and the calls it sent.
+   */
+  async function card(answer: () => Promise<unknown>) {
+    const store = createStore<ClawtrateState>(at());
+    const calls: string[] = [];
+    const updates = createEngineUpdates({
+      store,
+      clock: { now: () => 0, after: () => () => {} },
+      call: (kind) => {
+        calls.push(kind);
+        return answer();
+      },
+    });
+    const bridge = {
+      getState: () => store.get(),
+      subscribe: (listener: () => void) => store.subscribe(listener),
+      invoke: async (command: BridgeCommand) => {
+        if (command.type === "checkEngineUpdate") updates.check();
+        if (command.type === "updateEngine") updates.update(command.now === true);
+      },
+    } as unknown as ClawtrateBridge;
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(EngineUpdate, { engine: behind }),
+        }),
+      );
+    });
+    const texts = (node: Node | string | null): string =>
+      node === null
+        ? ""
+        : typeof node === "string"
+          ? node
+          : (node.children ?? []).map(texts).join("");
+    const buttons = (node: Node | string | null): string[] =>
+      node === null || typeof node === "string"
+        ? []
+        : node.type === "button"
+          ? [texts(node)]
+          : (node.children ?? []).flatMap(buttons);
+    const tree = renderer.toJSON() as Node | null;
+    const shown = { text: texts(tree), buttons: buttons(tree), calls };
+    await act(() => renderer.unmount());
+    return shown;
+  }
+
+  it("offers Update engine once the engine answers the check", async () => {
+    expect(
+      await card(async () => ({ result: "available", current: "0.0.9", newest: "0.1.0" })),
+    ).toEqual({
+      text: `${title}Updating restarts the engine on Devbox for about a minute.Update engine`,
+      buttons: ["Update engine"],
+      calls: ["engine.update.check"],
+    });
+  });
+
+  it("offers nothing while the check is out", async () => {
+    expect(await card(() => new Promise(() => {}))).toEqual({
+      text: title,
+      buttons: [],
+      calls: ["engine.update.check"],
+    });
+  });
+
+  it("says to run the command, as before the update from the app, where the engine has no such call or refuses it", async () => {
+    for (const refusal of [new NotAvailable(), new EngineRefusal("not allowed")])
+      expect(await card(() => Promise.reject(refusal))).toEqual({
+        text: `${title}Run clawtrate-engine update on Devbox.`,
+        buttons: [],
+        calls: ["engine.update.check"],
+      });
+  });
+});
+
+describe("F-790: the title bar's button and the window while it runs", () => {
+  it("reads Updating engine… and reopens progress while it updates or restarts", () => {
+    expect(updateEntry(null, null, true, true)).toMatchObject({
+      state: "engine-updating",
+      text: "Updating engine…",
+      name: "Updating engine…",
+      icon: "busy",
+      press: "panel",
+    });
+    expect(updateEntry(null, null, true)).toMatchObject({ state: "engine", press: "panel" });
+    expect(updateEntry(null, null, false, false)).toBeNull();
+  });
+
+  it("says Engine restarting… where the connection is lost, as a calm wait with nothing to press", () => {
+    const restarting = at({ phase: "restarting" }, 0, "done", { status: "reconnecting" });
+    for (const stage of ["opening", "slow", "trying"] as const)
+      expect(stripFor(restarting, "dropped", null, stage)).toEqual({
+        tone: "busy",
+        text: "Engine restarting…",
+        more: null,
+        action: null,
+        countdown: false,
+        scene: true,
+      });
+    expect(footWords(restarting.connection, "slow", true)).toBe("Engine restarting…");
+    // Any other wait says its own words, with Retry now as before.
+    expect(
+      stripFor(at(undefined, 0, "done", { status: "reconnecting" }), "dropped", null, "opening"),
+    ).toMatchObject({ text: "Connecting to Devbox…", action: "retry" });
+    expect(footWords(restarting.connection, "slow")).toBe("Still connecting to Devbox…");
+  });
+});

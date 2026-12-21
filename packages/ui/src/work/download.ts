@@ -1,4 +1,4 @@
-// Download (work-pane.md, section 6, F-319): exactly the bytes the reader
+// Save (work-pane.md, section 6, F-319): exactly the bytes the reader
 // supplied, under the file's own name. The desktop app saves through its main
 // process; a browser downloads. On the engine, the desktop app saves a file a
 // bot handed over by its ids alone, and reads its bytes itself.
@@ -57,7 +57,7 @@ async function hostSave(
     if (result.status === "cancelled") return null;
     if (result.status === "busy")
       return { ok: false, busy: true, announcement: result.message, detail: null };
-    if (result.status === "saved") return { ok: true, announcement: `Downloaded ${result.name}` };
+    if (result.status === "saved") return { ok: true, announcement: `Saved ${result.name}` };
     const where =
       result.target === "unchanged"
         ? "The file that was there is unchanged."

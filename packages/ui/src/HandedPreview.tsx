@@ -9,11 +9,18 @@ import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { ARTIFACT_WORDS, languageOf, previewOf, typeWords } from "./work/artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  isPreviewedPicture,
+  languageOf,
+  previewOf,
+  typeWords,
+} from "./work/artifact.ts";
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { PageFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { useLiveFrame } from "./work/live-frame.ts";
 
 const LIMIT = formatSize(MAX_DRAWN_PAGE_BYTES);
 
@@ -44,7 +51,9 @@ export function handedNote(name: string, read: HandedRead, kind: "page" | "code"
     case "too-large":
       return `${name} is ${read.bytes === null ? `over ${LIMIT}` : formatSize(read.bytes)}. Clawtrate ${kind === "page" ? "draws pages" : "shows code"} here up to ${LIMIT}.`;
     case "not-text":
-      return "There's no preview for this kind of file.";
+      return isPreviewedPicture(name, null)
+        ? ARTIFACT_WORDS.pictureNotDrawn
+        : ARTIFACT_WORDS.noPreview;
     case "failed":
       return `Couldn't open ${name}. ${read.message}`;
     default:
@@ -260,24 +269,18 @@ function OpenInPane({
   );
 }
 
-/** An id for a block, for "Show in chat" to come back to. */
-const useBlockId = (prefix: string) => `${prefix}-${useId().replace(/[^\w-]/g, "")}`;
-
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
   onRun,
   taskKey,
   file,
-  sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
-  sentAt: number | null;
   onRun?: () => void;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
-  const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-page");
+  const [read, retry] = useHandedText(taskKey, file, onScreen);
   const live = useLiveFrame(onScreen && read.status === "shown");
   // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
   const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
@@ -290,8 +293,7 @@ export function HandedPage({
     return (
       <div
         ref={watch}
-        id={blockId}
-        className="handed"
+        className="handed handed-page"
         data-testid="handed-page"
         data-state="unreadable"
         hidden
@@ -300,7 +302,6 @@ export function HandedPage({
   return (
     <div
       ref={watch}
-      id={blockId}
       className="handed handed-page"
       data-testid="handed-page"
       data-state={
@@ -331,17 +332,16 @@ export function HandedPage({
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}
-      <p className="handed-foot">
-        {onRun &&
-          read.status === "shown" &&
-          prepared?.status === "ready" &&
-          /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+      {onRun &&
+        read.status === "shown" &&
+        prepared?.status === "ready" &&
+        /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+          <p className="handed-foot">
             <button type="button" className="button" data-size="sm" onClick={onRun}>
               Run in chat
             </button>
-          )}
-        <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
-      </p>
+          </p>
+        )}
     </div>
   );
 }
@@ -358,7 +358,7 @@ export function HandedCode({
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-code");
+  const blockId = `handed-code-${useId().replace(/[^\w-]/g, "")}`;
   const language = languageOf(file.name, file.mimeType);
   // Cut to what is drawn before any line is built; Copy and Save give the whole file.
   const preview = useMemo(() => (read.status === "shown" ? previewOf(read.text) : null), [read]);

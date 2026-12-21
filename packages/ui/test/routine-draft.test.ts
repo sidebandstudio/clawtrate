@@ -9,13 +9,16 @@ import {
   nextRuns,
   openingDraft,
   problems,
+  nextRunLine,
   schedulePreview,
   shortestGap,
   usualZone,
+  withKind,
   zoneOf,
   type Draft,
 } from "../src/routines/draft.ts";
-import { zonedTime } from "../src/routines/schedule.ts";
+import { ROUTINE_TEMPLATES, templateDraft } from "../src/routines/templates.ts";
+import { viewerZone, zonedTime } from "../src/routines/schedule.ts";
 
 const NY = "America/New_York";
 const NOW = zonedTime(2026, 11, 18, 10, 0, NY);
@@ -50,19 +53,15 @@ const draft = (over: Partial<Draft>): Draft => ({
 
 describe("F-195: at least five minutes apart", () => {
   it("is Clawtrate's floor for a repeating schedule", () => {
-    expect(
-      problems(draft({ when: "every", count: "4", unit: "minutes" }), NOW, "this Mac").when,
-    ).toBe("Routines run at least 5 minutes apart.");
-    expect(
-      problems(draft({ when: "every", count: "5", unit: "minutes" }), NOW, "this Mac"),
-    ).toEqual({});
-    expect(problems(draft({ when: "every", count: "1", unit: "hours" }), NOW, "this Mac")).toEqual(
-      {},
+    expect(problems(draft({ when: "every", count: "4", unit: "minutes" }), NOW).when).toBe(
+      "Routines run at least 5 minutes apart.",
     );
+    expect(problems(draft({ when: "every", count: "5", unit: "minutes" }), NOW)).toEqual({});
+    expect(problems(draft({ when: "every", count: "1", unit: "hours" }), NOW)).toEqual({});
   });
 
   it("holds for a cron expression by the real spacing of its runs, across hours and days, as the gateway reads it", () => {
-    const floor = (cron: string) => problems(draft({ cron }), NOW, "this Mac").cron;
+    const floor = (cron: string) => problems(draft({ cron }), NOW).cron;
     for (const cron of ["*/5 * * * *", "0-1/4 * * * *", "0,59 8 * * *", "0 8 * * 1-5", "0 9 1 * *"])
       expect(floor(cron), cron).toBeUndefined();
     // 56 → 0 across the hour; 1, 8, … 57 → 1; 5 and 7 a minute apart.
@@ -77,19 +76,21 @@ describe("F-195: at least five minutes apart", () => {
     // Past midnight only when the next day runs too.
     expect(shortestGap("1,58 0,23 * * *", NY, NOW)).toBe(3);
     expect(shortestGap("1,58 0,23 * * 1", NY, NOW)).toBe(57);
-    expect(floor("99 * * * *")).toMatch(/^This Mac can't read this: .*minute/u);
+    expect(floor("99 * * * *")).toBe(
+      "This schedule can't be read. Try five parts, like 0 9 * * 1.",
+    );
     expect(floor("0 9 * * MON")).toBeUndefined();
   });
 
   it("reads `?` in a day field as the gateway does: every value, so 23:59 to 0:00 every day", () => {
     // `?` lists every day of the week but is not `*`, so the 1st or any day of the week fires.
-    expect(problems(draft({ cron: "0,59 0,23 1 * ?", tz: NY }), NOW, "this Mac").cron).toBe(
+    expect(problems(draft({ cron: "0,59 0,23 1 * ?", tz: NY }), NOW).cron).toBe(
       "Routines run at least 5 minutes apart.",
     );
   });
 
   it("holds across the eight years from today, for a schedule whose first run is years away", () => {
-    const floor = (cron: string) => problems(draft({ cron }), NOW, "this Mac").cron;
+    const floor = (cron: string) => problems(draft({ cron }), NOW).cron;
     expect(floor("0 0,1 8 * * * 2031")).toBe("Routines run at least 5 minutes apart.");
     expect(floor("0 0,1 8 * * * 2034")).toBe("Routines run at least 5 minutes apart.");
     expect(floor("0 0,10 8 * * * 2034")).toBeUndefined();
@@ -101,7 +102,7 @@ describe("F-195: at least five minutes apart", () => {
   it("refuses a schedule that never runs in the eight years from today", () => {
     // From Nov 20, 2026 the window ends as Nov 20, 2034 begins.
     const now = zonedTime(2026, 11, 20, 15, 0, NY);
-    const cron = (expr: string) => problems(draft({ cron: expr, tz: NY }), now, "this Mac").cron;
+    const cron = (expr: string) => problems(draft({ cron: expr, tz: NY }), now).cron;
     for (const expr of [
       "0 0 8 1 1 * 2036",
       "0 0 0 1 1 * 2040",
@@ -114,7 +115,7 @@ describe("F-195: at least five minutes apart", () => {
   it("accepts a schedule that runs once in the eight years from today", () => {
     const now = zonedTime(2026, 11, 20, 15, 0, NY);
     for (const expr of ["0 0 8 1 1 * 2030", "0 59 23 19 11 * 2034"]) {
-      expect(problems(draft({ cron: expr, tz: NY }), now, "this Mac"), expr).toEqual({});
+      expect(problems(draft({ cron: expr, tz: NY }), now), expr).toEqual({});
       expect(nextRuns(draft({ cron: expr, tz: NY }), now), expr).toHaveLength(1);
     }
   });
@@ -196,12 +197,10 @@ describe("F-189: the draft", () => {
       kind: "at",
       at: isoAt("2035-01-01", "09:00", Intl.DateTimeFormat().resolvedOptions().timeZone),
     });
-    expect(problems({ ...once, date: "2020-01-01" }, NOW, "this Mac").when).toBe(
-      "Pick a time in the future.",
-    );
+    expect(problems({ ...once, date: "2020-01-01" }, NOW).when).toBe("Pick a time in the future.");
     // A cleared date or time is said, not thrown.
-    expect(problems({ ...once, date: "" }, NOW, "this Mac").when).toBe("Choose a date.");
-    expect(problems({ ...once, time: "" }, NOW, "this Mac").when).toBe("Choose a time.");
+    expect(problems({ ...once, date: "" }, NOW).when).toBe("Choose a date.");
+    expect(problems({ ...once, time: "" }, NOW).when).toBe("Choose a time.");
     expect(fieldsOfDraft({ ...once, date: "" }).schedule.at).toBeNull();
   });
 
@@ -235,9 +234,7 @@ describe("F-189: the draft", () => {
   });
 
   it("asks for a name, an instruction and a day", () => {
-    expect(
-      problems(draft({ name: " ", text: "", when: "days", days: [] }), NOW, "this Mac"),
-    ).toEqual({
+    expect(problems(draft({ name: " ", text: "", when: "days", days: [] }), NOW)).toEqual({
       name: "Give it a name.",
       text: "Say what it should do.",
       when: "Choose at least one day.",
@@ -385,21 +382,15 @@ describe("F-196: a new routine's time zone", () => {
   });
 
   it("F-189: refuses a nonexistent calendar date and an out-of-range clock time", () => {
-    expect(
-      problems(draft({ when: "once", date: "2026-02-30", time: "09:00" }), NOW, "this Mac").when,
-    ).toBe("Choose a date.");
-    expect(
-      problems(draft({ when: "once", date: "2026-12-01", time: "24:00" }), NOW, "this Mac").when,
-    ).toBe("Choose a time.");
-    expect(problems(draft({ when: "daily", time: "24:00" }), NOW, "this Mac").when).toBe(
+    expect(problems(draft({ when: "once", date: "2026-02-30", time: "09:00" }), NOW).when).toBe(
+      "Choose a date.",
+    );
+    expect(problems(draft({ when: "once", date: "2026-12-01", time: "24:00" }), NOW).when).toBe(
       "Choose a time.",
     );
-    expect(problems(draft({ when: "weekdays", time: "12:60" }), NOW, "this Mac").when).toBe(
-      "Choose a time.",
-    );
-    expect(
-      problems(draft({ when: "once", date: "2026-12-01", time: "23:59" }), NOW, "this Mac"),
-    ).toEqual({});
+    expect(problems(draft({ when: "daily", time: "24:00" }), NOW).when).toBe("Choose a time.");
+    expect(problems(draft({ when: "weekdays", time: "12:60" }), NOW).when).toBe("Choose a time.");
+    expect(problems(draft({ when: "once", date: "2026-12-01", time: "23:59" }), NOW)).toEqual({});
   });
 
   it("F-195: schedulePreview shows clock times for later runs on the same day or at another time", () => {
@@ -427,5 +418,132 @@ describe("F-196: a new routine's time zone", () => {
     ).text;
     expect(multiTimeCron).toContain("Next: Wed Nov 18, 4:00 PM");
     expect(multiTimeCron).toContain("then Thu Nov 19 8:00 AM, 4:00 PM.");
+  });
+
+  it("F-353: the schedule's line names its next run in short: the day and the time", () => {
+    // Read in this device's own zone, whichever it is.
+    const here = viewerZone();
+    const start = zonedTime(2026, 11, 18, 10, 0, here);
+    const line = (over: Partial<Draft>, at = start) =>
+      nextRunLine(draft(over), at, "this Mac").text;
+    expect(line({ when: "weekdays", time: "08:00", tz: here })).toBe(
+      "Next run · Thu Nov 19 at 8:00 AM",
+    );
+    expect(line({ when: "every", count: "15", unit: "minutes" })).toBe(
+      "Next run · Wed Nov 18 at 10:15 AM",
+    );
+    expect(line({ cron: "0 8,16 * * *", tz: here }, zonedTime(2026, 11, 18, 15, 0, here))).toBe(
+      "Next run · Wed Nov 18 at 4:00 PM",
+    );
+    expect(line({ when: "once", date: "2026-11-20", time: "09:30" })).toBe(
+      "Next run · Fri Nov 20 at 9:30 AM",
+    );
+    // Kept in another zone: the time here beside it.
+    const away = here === "Asia/Tokyo" ? "Pacific/Honolulu" : "Asia/Tokyo";
+    expect(line({ when: "daily", time: "08:00", tz: away })).toMatch(
+      /^Next run · \w{3} \w{3} \d{1,2} at 8:00 AM \(\d{1,2}:\d{2}\s[AP]M your time\)$/u,
+    );
+    // With no next run, what it does in words.
+    expect(line({ when: "once", date: "2026-11-01", time: "09:00" })).toMatch(/^Runs once\b/u);
+  });
+});
+
+describe("the form's Repeats, to and from the engine's schedules", () => {
+  const cron = (expr: string, tz = NY) =>
+    routine({ schedule: { kind: "cron", expr, tz, everyMs: null, at: null, name: null } });
+  const written = (over: Partial<Draft>) => fieldsOfDraft(draft({ tz: NY, ...over })).schedule;
+
+  it("reads each plain cron as the choice that writes it, and writes it back the same", () => {
+    for (const [expr, when, days] of [
+      ["30 7 * * *", "daily", undefined],
+      ["30 7 * * 1-5", "weekdays", undefined],
+      ["30 7 * * 3", "weekly", [3]],
+      ["30 7 * * 0", "weekly", [0]],
+      ["30 7 * * 1,3,5", "days", [1, 3, 5]],
+      ["30 7 * * 0,6", "days", [0, 6]],
+    ] as const) {
+      const opened = draftOf(cron(expr), NOW);
+      expect(opened).toMatchObject({ when, time: "07:30", locked: null });
+      if (days) expect(opened.days).toEqual(days);
+      expect(fieldsOfDraft(opened).schedule).toMatchObject({ kind: "cron", expr, tz: NY });
+      // Saved again from scratch, with the same choice, it is the same cron.
+      expect(fieldsOfDraft({ ...opened, from: null }).schedule.expr).toBe(expr);
+    }
+  });
+
+  it("writes Weekly as one day, Choose days as each day chosen, and Once as an instant", () => {
+    expect(written({ when: "weekly", time: "17:00", days: [3] })).toMatchObject({
+      kind: "cron",
+      expr: "0 17 * * 3",
+      tz: NY,
+    });
+    expect(written({ when: "days", time: "09:15", days: [5, 1, 3] }).expr).toBe("15 9 * * 1,3,5");
+    expect(written({ when: "daily", time: "06:00" }).expr).toBe("0 6 * * *");
+    expect(written({ when: "weekdays", time: "06:00" }).expr).toBe("0 6 * * 1-5");
+    expect(written({ when: "every", count: "2", unit: "hours" })).toMatchObject({
+      kind: "every",
+      everyMs: 7_200_000,
+    });
+    // Once is the viewer's own wall clock, written as an instant.
+    const once = fieldsOfDraft(draft({ when: "once", date: "2026-12-24", time: "09:00" }));
+    expect(once.schedule).toMatchObject({ kind: "at" });
+    expect(Date.parse(once.schedule.at!)).toBe(zonedTime(2026, 12, 24, 9, 0, viewerZone()));
+  });
+
+  it("moves between kinds keeping the days that still mean the same", () => {
+    const weekdays = draft({ when: "weekdays", days: [1] });
+    expect(withKind(weekdays, "days").days).toEqual([1, 2, 3, 4, 5]);
+    expect(withKind(draft({ when: "daily" }), "days").days).toEqual([1, 2, 3, 4, 5, 6, 0]);
+    expect(withKind(draft({ when: "days", days: [5, 2, 0] }), "weekly").days).toEqual([2]);
+    expect(withKind(draft({ when: "days", days: [] }), "weekly").days).toEqual([1]);
+    // A cron typed under More gives way to the choice made.
+    expect(withKind(draft({ cron: "0 8 * * 1" }), "daily").cron).toBe("");
+    expect(problems(draft({ when: "weekly", days: [] }), NOW).when).toBe("Choose a day.");
+  });
+
+  it("keeps a schedule the form can't say exactly as it is, and says it", () => {
+    for (const schedule of [
+      { kind: "cron", expr: "0 8 1 * *", tz: NY },
+      { kind: "cron", expr: "*/20 9-17 * * 1-5", tz: NY },
+      { kind: "every", everyMs: 90_500 },
+    ] as const) {
+      const kept = routine({
+        schedule: { expr: null, tz: null, everyMs: null, at: null, name: null, ...schedule },
+      });
+      const opened = draftOf(kept, NOW);
+      expect(opened.locked).toEqual(kept.schedule);
+      // A new name or instruction leaves it exactly as it was.
+      const edit = fieldsOfDraft({ ...opened, name: "Renamed", text: "Changed." });
+      expect(edit.schedule).toEqual(kept.schedule);
+      expect(changedFields(fieldsOf(kept), edit)).toEqual(["name", "text"]);
+    }
+  });
+
+  it("fills the form from a template, in the bot's usual zone, and makes nothing", () => {
+    const [reading] = ROUTINE_TEMPLATES;
+    const usual = [routine({ botId: "otto" })];
+    const filled = templateDraft(reading!, "otto", usual, NOW);
+    expect(filled).toMatchObject({
+      botId: "otto",
+      name: "Reading roundup",
+      text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
+      when: "weekly",
+      time: "17:00",
+      tz: NY,
+      from: null,
+    });
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 17 * * 3");
+    expect(problems(filled, NOW)).toEqual({});
+  });
+
+  it("#3563: the Weekly tidy-up template asks the bot to merge, forget into its archive and tighten its skills, weekly on Sunday evening", () => {
+    const tidy = ROUTINE_TEMPLATES.find((template) => template.title === "Weekly tidy-up")!;
+    const filled = templateDraft(tidy, "otto", [routine({ botId: "otto" })], NOW);
+    expect(filled).toMatchObject({ botId: "otto", name: "Weekly tidy-up", when: "weekly" });
+    expect(filled.text).toMatch(/Merge memories/);
+    expect(filled.text).toMatch(/Forget .* archive/);
+    expect(filled.text).toMatch(/tighten your skills/);
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 18 * * 0");
+    expect(problems(filled, NOW)).toEqual({});
   });
 });

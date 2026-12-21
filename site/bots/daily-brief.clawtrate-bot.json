@@ -1,0 +1,8 @@
+{
+  "format": "clawtrate.bot",
+  "formatVersion": 1,
+  "bot": {
+    "name": "Daily brief",
+    "job": "When I ask for a daily brief, start with decisions and deadlines. Use the tasks, routines and notes I’ve made available. Link back to the source of each item, point out anything you couldn’t check and finish with what can wait. Ask before setting up a recurring brief."
+  }
+}

@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  engineRowTitle,
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
@@ -9,7 +10,7 @@ import {
   type RunState,
   type Step,
 } from "@clawtrate/core";
-import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { recoveryOf, type AgentRequest, type Turn, type WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
 
 const ENDED: Record<string, RunState> = {
@@ -116,6 +117,7 @@ export function stepOf(
       ? callOf(item)
       : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
   const started = messaged?.taskId ?? startedTask;
+  const engineTitle = item.engineTitle === undefined ? null : engineRowTitle(item.engineTitle);
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -156,9 +158,15 @@ export function stepOf(
             taskId: messaged.taskId,
             ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+            ...(messaged.replied ? { replied: true as const } : {}),
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
+    // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
+    // Its title as the row shows it, which keeps the step within its bound.
+    ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
+    ...(engineTitle === null ? {} : { engineTitle }),
+    ...(item.engineTool !== undefined && item.existed === true ? { existed: true as const } : {}),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };
@@ -172,8 +180,71 @@ function card(request: AgentRequest): PendingCard {
 
 function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   const ended = turn.status === "failed" ? "run-failed" : "run-ended";
-  return { ...card(request), reason: CLOSED[request.status] ?? ended };
+  return {
+    ...card(request),
+    reason: CLOSED[request.status] ?? ended,
+    ...(request.answeredAt === undefined ? {} : { answeredAt: request.answeredAt }),
+  };
 }
+
+/**
+ * What a restart did to the turn, from its record alone (`Turn.recovery`), with where Review work
+ * takes the person when it is an action: the one it names, or else the turn's last action, never
+ * its thinking. Where it is a reply is found from the turn's replies (`recoveryReplies`).
+ */
+function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "recovery"> {
+  const kept = recoveryOf(turn.recovery);
+  if (kept === undefined) return {};
+  const { boundary } = kept;
+  const actions = items.filter((each) => each.kind !== "thinking");
+  const item =
+    kept.outcome === "unknown" && boundary !== undefined && "item" in boundary
+      ? (actions.find((each) => each.ordinal === boundary.item) ?? actions.at(-1))
+      : undefined;
+  return {
+    recovery: {
+      outcome: kept.outcome,
+      ...(kept.reasons === undefined ? {} : { reasons: [...kept.reasons] }),
+      ...(kept.action === true ? { action: true as const } : {}),
+      ...(item === undefined ? {} : { target: { kind: "step" as const, id: item.id } }),
+    },
+  };
+}
+
+/**
+ * A run's recovery with what only the turn's replies tell (`replies`, its bot messages in order,
+ * by their rows' ids and their ordinals in the task): Review work's reply, the one at the
+ * boundary's ordinal, or else the last; and, for a run its agent took again, the first reply of
+ * that attempt, before which it says so.
+ */
+export function recoveryReplies(
+  run: Run,
+  turn: Turn,
+  replies: readonly { id: string; ordinal: number }[],
+): Run {
+  const recovery = run.recovery;
+  const kept = recoveryOf(turn.recovery);
+  if (recovery === undefined || kept === undefined || recovery.target !== undefined) return run;
+  if (replies.length === 0) return run;
+  const at = (id: string): Run => ({
+    ...run,
+    recovery: { ...recovery, target: { kind: "reply", id } },
+  });
+  if (kept.outcome === "resumed") {
+    const own = `${turn.id}~${kept.generation}/`;
+    return at((replies.find((each) => each.id.startsWith(own)) ?? replies[0]!).id);
+  }
+  const { boundary } = kept;
+  if (kept.outcome !== "unknown" || boundary === undefined || !("message" in boundary)) return run;
+  return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
+}
+
+export type ReplyInfo = {
+  messageId: string;
+  text: string;
+  whole: boolean;
+  first: boolean;
+} & Pick<Run, "textCall">;
 
 /**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
@@ -184,7 +255,7 @@ export function runOf(
   turn: Turn,
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
-  text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
+  text: ReplyInfo | null,
   messaged: (item: WorkItem) => Messaged | null = () => null,
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
@@ -202,6 +273,7 @@ export function runOf(
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
+    ...(text?.textCall && { textCall: text.textCall }),
     ...(text?.first ? { textAfter: { call: null } } : {}),
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
@@ -226,11 +298,16 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
-            // The choice an authentication was asked for, on that failure alone.
-            ...(turn.failureKind === "auth-required" &&
+            // The choice an authentication was asked for, or the model refused, on those alone.
+            ...((turn.failureKind === "auth-required" || turn.failureKind === "model-refused") &&
             typeof turn.failureChoice === "string" &&
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
+              : {}),
+            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
+            typeof turn.failureDetail === "string" &&
+            turn.failureDetail !== ""
+              ? { detail: turn.failureDetail }
               : {}),
             // The subscription it ran on, as the record kept it: never the bot's current one.
             ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
@@ -241,10 +318,16 @@ export function runOf(
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What a message sent now does: steer this turn, or wait for one of its own.
+    ...(turn.status === "running" ? { steerable: turn.canSteer && !turn.stopRequested } : {}),
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
       : {}),
+    ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
+      ? { restarted: true as const }
+      : {}),
+    ...recoveryOfTurn(turn, items),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

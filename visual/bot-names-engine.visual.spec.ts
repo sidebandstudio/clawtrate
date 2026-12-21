@@ -51,7 +51,7 @@ async function takenOnEngine(page: Page, type: string, taken = TAKEN) {
             {
               provider: "codex",
               id: "default",
-              name: "Codex's default",
+              name: "Codex picks",
               available: true,
               levels: [],
               defaultLevel: null,
@@ -143,7 +143,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes.");
       await dialog.getByRole("button", { name: "Next" }).click();
       await dialog
-        .getByRole("radiogroup", { name: "Accounts" })
+        .getByRole("radiogroup", { name: "Subscriptions" })
         .getByRole("radio", { name: /^Your ChatGPT plan/ })
         .click();
       await dialog.getByTestId("create").click();
@@ -191,7 +191,7 @@ test.describe("Another refusal on the engine at 1440", () => {
     await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes.");
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog
-      .getByRole("radiogroup", { name: "Accounts" })
+      .getByRole("radiogroup", { name: "Subscriptions" })
       .getByRole("radio", { name: /^Your ChatGPT plan/ })
       .click();
     const create = dialog.getByTestId("create");

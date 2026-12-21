@@ -1,14 +1,25 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main's chats" [expanded]
+          - button "main, primary bot": main
+          - button "New task with main"
+          - list "main's tasks":
+            - listitem:
+              - button "Main"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -20,7 +31,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - paragraph: Your bots run on an agent you already have, on your own plan.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -56,8 +67,9 @@
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill
       - button "Open"
+    - listitem:
+      - button "174 things stayed behind"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
-  - button "174 things stayed behind"
   - button "Undo"
   - button "Done"
 - status

@@ -327,9 +327,7 @@ test.describe("a picture's menu", () => {
     expect((await host(page)).saved).toEqual([
       { name: "calendar.png", data: await drawnBytes(page, MINE) },
     ]);
-    await expect(
-      page.getByRole("status").filter({ hasText: "Downloaded calendar.png" }),
-    ).toHaveCount(1);
+    await expect(page.getByRole("status").filter({ hasText: "Saved calendar.png" })).toHaveCount(1);
     await open(page, "pictures");
     await drawn(page, BOTS);
     await picture(page, BOTS).click();
@@ -515,6 +513,7 @@ for (const size of [WIDE, PHONE]) {
       test("#1385: the menu open on a picture in the conversation", async ({ page }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
         await page.locator(".sent-picture").getByRole("button", { name: "More" }).click();
         await expect(items(page, MINE)).toHaveText(ALL);
@@ -525,6 +524,7 @@ for (const size of [WIDE, PHONE]) {
       test("#1385: the menu open on the picture in its view", async ({ page }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await picture(page, MINE).click();
         await viewer(page, MINE).getByRole("button", { name: "More" }).click();
         await expect(items(page, MINE)).toHaveText(ALL.slice(1));

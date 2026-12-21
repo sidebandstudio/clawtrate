@@ -63,8 +63,6 @@ vi.mock("../src/runtime.ts", async (load) => ({
   ...(await load<typeof MobileRuntime>()),
   useRuntime: runtime,
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const shown = { gatewayId: "gateway", target: 1, connectedAt: 12 };
 const { gatewayId, target } = shown;
 let view: ReactTestRenderer;
@@ -113,10 +111,10 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
             reader: () => otherProfileReads,
             visible: true,
             left: 0,
-            preview: null,
             onBack: vi.fn(),
             onUsage: vi.fn(),
             onFiles: vi.fn(),
+            onDelete: vi.fn(),
             onRoutines: vi.fn(),
           })
         : createElement(ProfileIdentity, {

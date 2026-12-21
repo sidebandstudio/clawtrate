@@ -1,14 +1,25 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main's chats" [expanded]
+          - button "main, primary bot": main
+          - button "New task with main"
+          - list "main's tasks":
+            - listitem:
+              - button "Main"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -20,7 +31,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - paragraph: Your bots run on an agent you already have, on your own plan.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -44,24 +55,16 @@
   - list:
     - listitem:
       - checkbox "Otto" [checked]
-      - paragraph: Otto
-      - paragraph: 112 chats · 3 routines · 5 skills
-      - text: Claude Code
+      - text: Otto 112 chats · 3 routines · 5 skills Claude Code
     - listitem:
       - checkbox "Juniper" [checked]
-      - paragraph: Juniper
-      - paragraph: 48 chats · 1 routine · 2 skills
-      - text: Claude Code
+      - text: Juniper 48 chats · 1 routine · 2 skills Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
-      - paragraph: Marlow
-      - paragraph: 9 chats
-      - text: Claude Code
+      - text: Marlow 9 chats Claude Code
     - listitem:
       - checkbox "Pip" [checked]
-      - paragraph: Pip
-      - paragraph: 2 routines · 1 skill
-      - text: Claude Code
+      - text: Pip 2 routines · 1 skill Claude Code
   - paragraph:
     - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.
     - button "About Bring your bots over"

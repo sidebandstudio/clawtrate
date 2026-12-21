@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Select, type SelectRow } from "./parts.tsx";
-import { levelWord, modelsOf, providerName, todayNote } from "./words.ts";
+import { EFFORT_LABEL, levelWord, modelsOf, providerName, todayNote } from "./words.ts";
 
 /** One Refresh, as this screen holds it: under way, or what it found. */
 export type HeldRefresh = { status: "looking" } | ModelRefresh;
@@ -170,6 +170,7 @@ export function ModelPair({
   onModel,
   onEffort,
   placeholder,
+  modelLabelShown = true,
   announce,
 }: {
   accounts: AccountsState;
@@ -185,6 +186,8 @@ export function ModelPair({
   onEffort: (effort: string) => void;
   /** Shown while no model is chosen: "Choose". */
   placeholder?: string;
+  /** False where a heading above already names Model: the select shows its value alone. */
+  modelLabelShown?: boolean;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
@@ -290,6 +293,7 @@ export function ModelPair({
       >
         <Select
           label="Model"
+          labelShown={modelLabelShown}
           value={model ?? placeholder ?? "Choose"}
           choices={[
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
@@ -315,7 +319,7 @@ export function ModelPair({
         />
         {!noEffort && (
           <Select
-            label="Effort"
+            label={EFFORT_LABEL}
             value={levels.length > 0 && effort ? effort : "Not offered"}
             choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
             onChoose={onEffort}

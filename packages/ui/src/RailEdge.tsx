@@ -6,16 +6,25 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
+import { haptic } from "./haptics.ts";
+import { useElementWidth } from "./layout.ts";
+import { stillMotion, type RailFold } from "./rail-fold.ts";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
+  railDragStep,
+  railLetGo,
+  railLetGoFlips,
   railWidthAfterKey,
   railWidthAt,
+  railWidthDragged,
   railWidthShown,
   railWidthWords,
 } from "./rail-width.ts";
 import {
   PANEL_DEFAULT,
+  paneWidthNow,
   panelWidthAfterKey,
   panelWidthShown,
   panelWidthWords,
@@ -29,6 +38,23 @@ export const EDGE_WIDTHS = {
   rail: { kept: "--rail", live: "--rail-live" },
   panel: { kept: "--panel-width", live: "--panel-width-live" },
 } as const;
+
+/**
+ * A move the drag holds (the rail's fold): the pointer puts it where it is, and letting go plays it
+ * on. Each step returns the width the shell lays out.
+ */
+export type HeldMove = {
+  /** At a press: a move under way is held where it is drawn; that width, or null for none. */
+  grab: () => number | null;
+  /** A step of the drag to the width asked, with the width laid out now. */
+  follow: (asked: number, laid: number) => number;
+  /** Let go at the width asked: the width that is kept. */
+  settle: (asked: number, laid: number) => number;
+  /** The drag ended keeping nothing: a move held ends at once. */
+  drop: () => void;
+  /** Whether the pointer moved between these widths is felt as a step. */
+  felt: (asked: number, before: number) => boolean;
+};
 
 /**
  * An edge a person drags to size a column of the shell (#792, #1370): a separator dragged, or
@@ -53,6 +79,7 @@ export function DragEdge({
   className,
   testId,
   crosses,
+  held,
   onLive,
   onChange,
 }: {
@@ -78,14 +105,32 @@ export function DragEdge({
   testId: string;
   /** Whether a step of the drag crosses a width the shell must render for (the rail of pictures). */
   crosses?: (next: number, before: number) => boolean;
+  /** A move the drag holds instead of laying out each width it asks for. */
+  held?: HeldMove;
   /** During a drag, a width crossed into; null when the drag ends without a width to keep. */
   onLive?: (width: number | null) => void;
   /** A width to keep, or null for the default. */
   onChange: (width: number | null) => void;
 }) {
   const edgeRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointer: number; x: number; from: number; now: number } | null>(null);
+  // `at` and `asked`: the widths the pointer was pressed at and is at; `from` and `now`: the widths
+  // laid out then and now.
+  const drag = useRef<{
+    pointer: number;
+    x: number;
+    at: number;
+    asked: number;
+    from: number;
+    now: number;
+  } | null>(null);
   const frame = useRef(0);
+  const heldRef = useRef(held);
+  // The width React has now: letting go of a move held can render a width before the drag ends.
+  const widthRef = useRef(width);
+  useLayoutEffect(() => {
+    heldRef.current = held;
+    widthRef.current = width;
+  });
 
   const show = (next: number) => {
     const shell = shellRef.current;
@@ -98,28 +143,55 @@ export function DragEdge({
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current) return;
     // No text selection starts, and the edge keeps the pointer wherever it goes.
     event.preventDefault();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { pointer: event.pointerId, x: event.clientX, from: width, now: width };
+    // A move under way is picked up where it is drawn.
+    const at = held?.grab() ?? width;
+    drag.current = {
+      pointer: event.pointerId,
+      x: event.clientX,
+      at,
+      asked: at,
+      from: width,
+      now: width,
+    };
     shellRef.current?.setAttribute("data-resizing", "true");
+  };
+
+  // A trackpad can send several moves before the next paint. Seeking the fold (and
+  // especially crossing its ends) belongs in the same frame as the width write.
+  const follow = () => {
+    const current = drag.current;
+    if (!current) return;
+    const move = heldRef.current;
+    const next = move ? move.follow(current.asked, current.now) : widthAt(current.asked);
+    if (next === current.now) return;
+    const crossed = crosses?.(next, current.now) ?? false;
+    current.now = next;
+    // Across the line into or out of the rail of pictures: a fold, felt as one.
+    if (crossed) {
+      if (!move) haptic("align");
+      onLive?.(next);
+    }
+    show(next);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
     const moved = event.clientX - current.x;
-    const next = widthAt(current.from + (side === "end" ? moved : -moved));
-    if (next === current.now) return;
-    const crossed = crosses?.(next, current.now) ?? false;
-    current.now = next;
-    if (crossed) onLive?.(next);
+    const asked = current.at + (side === "end" ? moved : -moved);
+    if (asked === current.asked) return;
+    // A move held is felt where letting go would change what it does.
+    if (held?.felt(asked, current.asked)) haptic("align");
+    current.asked = asked;
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
-      if (drag.current) show(drag.current.now);
+      follow();
     });
   };
 
@@ -127,25 +199,43 @@ export function DragEdge({
   const stop = (keep: boolean) => {
     const current = drag.current;
     if (!current) return null;
+    if (frame.current) {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      // A release between frames still lands at the last pointer position.
+      if (keep) follow();
+    }
     drag.current = null;
-    cancelAnimationFrame(frame.current);
-    frame.current = 0;
+    const move = heldRef.current;
+    // A move held is let go where the pointer last was.
+    if (move && keep) current.now = move.settle(current.asked, current.now);
+    else if (move && !keep) {
+      move.drop();
+      // Put back across the line it crossed: felt too.
+      if (move.felt(current.at, current.asked)) haptic("align");
+    }
     shellRef.current?.removeAttribute("data-resizing");
     // A frame of the drag may have written a width React never rendered, and the window may have
     // changed the width shown since the drag began, so the edge says again the width React has
     // now (#1410). A render of a width kept writes over it.
     const edge = edgeRef.current;
-    edge?.setAttribute("aria-valuenow", String(width));
-    edge?.setAttribute("aria-valuetext", words(width));
+    edge?.setAttribute("aria-valuenow", String(widthRef.current));
+    edge?.setAttribute("aria-valuetext", words(widthRef.current));
     // The width it was let go at becomes the shell's own; the live override goes either way.
     if (keep && current.now !== current.from) onChange(current.now);
-    else onLive?.(null);
+    else {
+      // Put back across the line it crossed: the fold undone is felt too.
+      if (!move && crosses?.(current.from, current.now)) haptic("align");
+      onLive?.(null);
+    }
     shellRef.current?.style.removeProperty(variable);
     return current;
   };
 
   const end = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.pointer === event.pointerId) stop(true);
+    if (drag.current?.pointer !== event.pointerId) return;
+    if (event.type === "pointerup") onPointerMove(event);
+    stop(true);
   };
 
   // Escape or Enter mid-drag (#1410): the drag ends where it began, and the edge lets go of the
@@ -165,6 +255,7 @@ export function DragEdge({
       cancelAnimationFrame(frame.current);
       if (!drag.current) return;
       drag.current = null;
+      heldRef.current?.drop();
       const shell = shellRef.current;
       shell?.removeAttribute("data-resizing");
       shell?.style.removeProperty(variable);
@@ -176,24 +267,15 @@ export function DragEdge({
   // The window or tab changed mid-drag (#1464): the button can then be let go where the edge never
   // hears of it. The drag ends where it is, as though let go there, and the edge lets go of the
   // pointer, so the next press goes where it is pressed and ⌘B folds again.
-  const endDrag = useRef<(pointerId: number) => void>(() => {});
+  const endDrag = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    endDrag.current = (pointerId) => {
-      // A frame of the drag may have written a width React never rendered, and a drag back where
-      // it began renders nothing, so the edge first says again the width React has. A render of
-      // the width the drag ends at writes over it.
-      const edge = edgeRef.current;
-      edge?.setAttribute("aria-valuenow", String(width));
-      edge?.setAttribute("aria-valuetext", words(width));
-      // `end` reads only the pointer's id.
-      end({ pointerId } as PointerEvent<HTMLDivElement>);
-    };
+    endDrag.current = () => stop(true);
   });
   useEffect(() => {
     const away = () => {
       const current = drag.current;
       if (!current) return;
-      endDrag.current(current.pointer);
+      endDrag.current();
       const edge = edgeRef.current;
       if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
     };
@@ -256,13 +338,19 @@ export function DragEdge({
 
 /**
  * The sidebar's edge (#792): between the rail of pictures and the widest width. The shell renders
- * again during a drag only where the rail of pictures begins or ends.
+ * again during a drag only where the rail of pictures begins or ends. Dragged under the narrowest
+ * width with names, the edge holds the fold the key and the fold button play, drawn under the
+ * pointer, and letting go plays the rest of it, to the rail or back to that width; out of the rail
+ * the unfold, the same way. Under reduced motion the drag goes from one to the other at once,
+ * halfway between them, as the key folds at once. Either way the pointer crossing that halfway line,
+ * where letting go turns from one to the other, is felt as a step.
  */
 export function RailEdge({
   width,
   windowWidth,
   shellRef,
   controls,
+  fold,
   onLive,
   onChange,
 }: {
@@ -270,9 +358,64 @@ export function RailEdge({
   windowWidth: number | null;
   shellRef: RefObject<HTMLElement | null>;
   controls: string;
+  fold: RailFold;
   onLive: (width: number | null) => void;
   onChange: (width: number | null) => void;
 }) {
+  const widest = railWidthShown(RAIL_WIDEST, windowWidth);
+  const edgeAt = (asked: number) => Math.min(widest, railWidthDragged(asked));
+  // The width laid out, written at once (not on the next frame) and rendered at once, so a fold
+  // begun or turned round is drawn from where it was in the frame the width changes.
+  const lay = (next: number) => {
+    shellRef.current?.style.setProperty(EDGE_WIDTHS.rail.live, `${next}px`);
+    flushSync(() => onLive(next));
+  };
+  const begin = (toward: number, held: boolean) => {
+    fold.prepare(held, toward === RAIL_PICTURES);
+    lay(toward);
+  };
+  const held: HeldMove = {
+    grab: () => (stillMotion() ? null : fold.grab()),
+    follow: (asked, laid) => {
+      if (stillMotion()) {
+        const next = railWidthShown(railWidthAt(asked), windowWidth);
+        // Motion turned off mid-hold: the move ends, and the width is the pointer's at once.
+        if (fold.underWay()) {
+          fold.drop();
+          if ((next === RAIL_PICTURES) !== (laid === RAIL_PICTURES)) lay(next);
+        }
+        return next;
+      }
+      const edge = edgeAt(asked);
+      const move = fold.underWay();
+      const step = railDragStep(edge, move, laid);
+      if (step.kind === "lay") {
+        if (move) {
+          fold.drop();
+          if ((step.width === RAIL_PICTURES) !== (laid === RAIL_PICTURES)) lay(step.width);
+        }
+        return step.width;
+      }
+      if (step.kind === "begin") {
+        // Turned round from where it began, or begun from where it is drawn.
+        if (move) fold.seek(move.from);
+        begin(step.toward, true);
+      }
+      fold.seek(edge);
+      return step.kind === "begin" ? step.toward : laid;
+    },
+    settle: (asked, laid) => {
+      const still = stillMotion();
+      const out = railLetGo(edgeAt(asked), fold.underWay(), laid, still);
+      if (still) fold.drop();
+      if (out.then === "release") fold.release();
+      else if (out.then === "turn") begin(out.width, false);
+      else if (out.then === "lay") lay(out.width);
+      return out.width;
+    },
+    drop: () => fold.drop(),
+    felt: (asked, before) => railLetGoFlips(edgeAt(asked), edgeAt(before)),
+  };
   return (
     <DragEdge
       side="end"
@@ -289,6 +432,7 @@ export function RailEdge({
       className="rail-edge"
       testId="rail-edge"
       crosses={(next, before) => (next === RAIL_PICTURES) !== (before === RAIL_PICTURES)}
+      held={held}
       onLive={onLive}
       onChange={onChange}
     />
@@ -300,21 +444,24 @@ export function RailEdge({
  * conversation keeps its own minimum.
  */
 export function PanelEdge({
-  width,
-  mainWidth,
-  docked,
+  mainRef,
+  reading,
+  kept,
   shellRef,
   controls,
   onChange,
 }: {
-  width: number;
-  mainWidth: number | null;
-  docked: boolean;
+  mainRef: RefObject<HTMLElement | null>;
+  reading: boolean;
+  kept: { panel: number | null; reading: number | null };
   shellRef: RefObject<HTMLElement | null>;
   controls: string;
   onChange: (width: number | null) => void;
 }) {
-  const widest = panelWidthShown(Number.MAX_SAFE_INTEGER, mainWidth, docked);
+  const mainWidth = useElementWidth(mainRef);
+  if (mainWidth === null) return null;
+  const width = paneWidthNow(reading, kept, mainWidth);
+  const widest = panelWidthShown(Number.MAX_SAFE_INTEGER, mainWidth, true);
   return (
     <DragEdge
       side="start"
@@ -323,7 +470,7 @@ export function PanelEdge({
       min={PANEL_DEFAULT}
       max={widest}
       words={panelWidthWords}
-      widthAt={(asked) => panelWidthShown(asked, mainWidth, docked)}
+      widthAt={(asked) => panelWidthShown(asked, mainWidth, true)}
       afterKey={(now, key, shift) => panelWidthAfterKey(now, key, shift, widest)}
       shellRef={shellRef}
       controls={controls}

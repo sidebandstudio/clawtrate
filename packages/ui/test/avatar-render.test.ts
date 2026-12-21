@@ -1,6 +1,6 @@
 // The desktop and web renderer of the creatures (Avatar.tsx): every family in
-// every state, with the state ring's host and badge kept, and a bot's own
-// picture still in a circle. The sizes are checked in the browser
+// every state, with the state ring's host and badge kept, a working creature
+// at its laptop, and a bot's own picture still in a circle. The sizes are checked in the browser
 // (visual/avatars.visual.spec.ts).
 import {
   AVATAR_MOTIONS,
@@ -10,10 +10,22 @@ import {
   type AvatarChoice,
   type Bot,
 } from "@clawtrate/core";
+import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { avatarKeyframes, Presence, type FaceState } from "../src/Avatar.tsx";
+import { describe, expect, it, vi } from "vitest";
+import { avatarKeyframes, Creature, Presence, type FaceState } from "../src/Avatar.tsx";
+
+type Instance = {
+  props: Record<string, unknown>;
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): { root: Instance; update(element: unknown): void };
+  act(work: () => void): void;
+};
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
@@ -79,9 +91,10 @@ describe("the creature renderer", () => {
       }
     });
 
-  it("marks only fine detail to drop at small sizes, and gives a waving claw a still pose", () => {
+  it("marks only fine detail to drop at small sizes, and holds a knocking claw raised", () => {
     const waving = render(bot(pictureWithChoice(PNG, FAMILIES[0]!)), "waiting");
-    expect(waving).toMatch(/class="av-still" style="[^"]*--av-still:-54deg/);
+    // The knocking claw holds where its knock ends, without a still pose of its own.
+    expect(waving).toMatch(/style="[^"]*rotate:-37deg;[^"]*animation:av-knock [^"]* 1 both"/);
     for (const [, part] of waving.matchAll(/class="av-fine"[^>]*data-part="([a-z]+)"/g))
       expect(["mouth", "glint", "pattern"]).toContain(part);
     expect(waving).toMatch(/class="av-fine"[^>]*data-part="mouth"/);
@@ -94,10 +107,68 @@ describe("the creature renderer", () => {
     expect(html).not.toContain("<svg");
   });
 
+  it("F-020: seats a working creature at its laptop, set down once and never held off screen", () => {
+    for (const choice of FAMILIES) {
+      const html = render(bot(pictureWithChoice(PNG, choice)), "working");
+      expect(html).toContain('data-kind="character"');
+      expect(html).toMatch(
+        /<g style="[^"]*animation:av-set-down 400ms [^"]* 0ms 1 both" data-part="desk"/,
+      );
+      expect(html).toMatch(/<g style="[^"]*animation:av-hinge [^"]* 1 both" data-part="lid"/);
+      // The screen's light, from its own gradient.
+      expect(html).toMatch(/<linearGradient id="av[^"]*-light"/);
+      expect(html).toMatch(/fill="url\(#av[^"]*-light\)"/);
+      // The loops stop where nobody sees them; a motion that plays once is left to finish.
+      expect(html).toMatch(
+        /animation:av-typing [^"]* infinite" data-part="creature" data-motion-part/,
+      );
+      expect(html).not.toMatch(/1 both" data-part="[a-z]+" data-motion-part/);
+      for (const [, part] of html.matchAll(/class="av-fine"[^>]*data-part="([a-z]+)"/g))
+        expect(["mouth", "glint", "pattern", "shine", "keystroke", "sparks"]).toContain(part);
+    }
+  });
+
+  it("F-020: puts the laptop away as working ends, and the next pose waits for it", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { getElementById: () => ({}) });
+    try {
+      const choice = FAMILIES[0]!;
+      const creature = (state: FaceState) => createElement(Creature, { choice, state });
+      let mounted!: ReturnType<typeof create>;
+      act(() => {
+        mounted = create(creature("working"));
+      });
+      const part = (name: string) =>
+        mounted.root.findAll(
+          (node) => node.props["data-part"] === name && node.props.style !== undefined,
+        );
+      const playing = (name: string) =>
+        part(name).map((node) => String((node.props.style as { animation?: string }).animation));
+      expect(playing("desk")[0]).toMatch(/^av-set-down /);
+      act(() => mounted.update(creature("done")));
+      expect(playing("desk")[0]).toMatch(/^av-stow /);
+      expect(playing("lid")[0]).toMatch(/^av-shut /);
+      expect(playing("creature")[0]).toMatch(/^av-hop 770ms .* 110ms 1 both$/);
+      // It stays put away, so the hop already playing keeps its start.
+      act(() => vi.advanceTimersByTime(AVATAR_MOTIONS.stow.duration));
+      expect(playing("creature")[0]).toMatch(/ 110ms 1 both$/);
+      // Any other change of state has no laptop to put away.
+      act(() => mounted.update(creature("thinking")));
+      expect(part("desk")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("turns every motion of the spec into CSS keyframes", () => {
     const css = avatarKeyframes();
     for (const name of Object.keys(AVATAR_MOTIONS)) expect(css).toContain(`@keyframes av-${name}{`);
-    expect(css).toContain("@keyframes av-snap{0%{stroke-dasharray: 78 22;stroke-dashoffset: 0}");
+    expect(css).toContain("15%{translate: 0px 0px;scale: 1.1 0.84}");
+    // A value a keyframe leaves out is left out of it, so CSS runs it on from either side.
+    expect(css).toContain(
+      "@keyframes av-set-down{0%{translate: 0px 2px;scale: 0.75;opacity: 0}25%{opacity: 1}",
+    );
     expect(css).toContain("93.5%{translate: 0px 6.7px}");
   });
 });

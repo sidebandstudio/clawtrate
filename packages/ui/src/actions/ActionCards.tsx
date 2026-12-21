@@ -3,14 +3,20 @@
 // says is the engine's reading (`@clawtrate/core`, `actions.ts`); these
 // components only draw it and keep what the reader opened (`view-state.ts`).
 
-import { StepFileLinks } from "../work/links.tsx";
+import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
 import {
   actionsLineOf,
   actionWords,
   botIdFromSessionKey,
   foldLineOf,
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
+  gatewayStamp,
   isOpenOutcome,
   lineOf,
+  makeBotMainChat,
+  openChatWith,
+  outcomeOf,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -18,6 +24,7 @@ import {
   type ActionLine,
   type FoldLine,
   type FeedMember,
+  type MemoryEntry,
   type ReadingContext,
   type RunLine,
   type Step,
@@ -45,11 +52,20 @@ import {
 } from "../cards/parts.tsx";
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
-import { useStepHandover } from "../cards/context.tsx";
-import { useEngineMachine } from "../bridge.tsx";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
+import {
+  clawtrateToolName,
+  clawtrateToolRow,
+  elapsed,
+  engineToolOf,
+  ownToolWords,
+} from "../live.ts";
+import { rememberedItem } from "../memory/memory-groups.ts";
 import { useNow } from "../StatusLine.tsx";
+import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
 import { rawContentOf, thoughtRaw } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
@@ -117,6 +133,95 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 // The line --------------------------------------------------------------------------
 
+/** `described`: what a Clawtrate tool row says after its name, its detail and state (#3376). */
+type RowLine = ActionLine & {
+  clawtrate?: boolean;
+  stateInLabel?: boolean;
+  described?: string | undefined;
+};
+
+/**
+ * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
+ * Clawtrate tool row, the title the engine's record kept for the call give the label.
+ */
+function rowLine(call: ActionCall, env: ActionEnv): RowLine {
+  const line = lineOf(call, env.ctx);
+  const words = ownToolWords(call, env.ctx, env.on !== undefined);
+  if (!words) return line;
+  const row = clawtrateToolRow(call, env.ctx, env.on !== undefined);
+  const [action, running, done] = row ? [row.action, row.running, row.done] : words;
+  // Read the call's codes alone. The output can look like a refusal, and a later stop
+  // of the whole run cannot turn an earlier failed call into a stopped one.
+  const outcome = outcomeOf({ ...call, text: null, runStopped: false }, env.ctx).outcome;
+  const took = tookOf(call);
+  const state =
+    line.state.type === "word"
+      ? line.state.word.toLowerCase()
+      : line.state.type === "elapsed"
+        ? "running"
+        : took === null
+          ? "done"
+          : actionWords.spokenSeconds(took);
+  let label: string;
+  switch (outcome) {
+    case "running":
+      label = running;
+      break;
+    case "done":
+    case "made":
+      label = done;
+      break;
+    case "waiting":
+      label = `Waiting to ${action}`;
+      break;
+    case "refused":
+      label = `Declined to ${action}`;
+      break;
+    case "stopped":
+      label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
+      break;
+    case "failed":
+      label = `Couldn't ${action}`;
+      break;
+    default:
+      // A call with no known result must never claim to have finished. Its own words, named the
+      // same way as the others (#3376).
+      return {
+        ...line,
+        clawtrate: true,
+        spoken: `${[line.verb, line.object].filter(Boolean).join(" ")} · Clawtrate`,
+        described: [line.detail, line.exit, state].filter(Boolean).join(", ") || undefined,
+      };
+  }
+  const stateInLabel = outcome === "failed" || outcome === "stopped";
+  const name = `${label} · Clawtrate`;
+  return {
+    ...line,
+    clawtrate: true,
+    stateInLabel,
+    verb: "",
+    object: label,
+    title: [name, line.detail].filter(Boolean).join(" · "),
+    // Its name is one status, "{label} · Clawtrate"; its detail and state follow as its
+    // description (#3376).
+    spoken: name,
+    described: [line.detail, stateInLabel ? null : state].filter(Boolean).join(", ") || undefined,
+  };
+}
+
+function ActionIcon({
+  clawtrate,
+  working,
+  icon,
+}: {
+  clawtrate?: boolean | undefined;
+  working: boolean;
+  icon: ActionLine["icon"];
+}) {
+  if (clawtrate) return <ClawtrateMark />;
+  return working ? <Glyph state="working" /> : <KindIcon icon={icon} />;
+}
+
 /** "0:42" once something has run for more than 2 seconds. */
 function Elapsed({ since }: { since: number | null }) {
   const now = useNow(since !== null);
@@ -124,7 +229,8 @@ function Elapsed({ since }: { since: number | null }) {
   return <span className="action-elapsed">{elapsedWords(now - since)}</span>;
 }
 
-function StateOf({ line, call }: { line: ActionLine; call: ActionCall }) {
+function StateOf({ line, call }: { line: RowLine; call: ActionCall }) {
+  if (line.stateInLabel) return null;
   const s = line.state;
   if (s.type === "time") {
     const took = tookOf(call);
@@ -165,6 +271,7 @@ function Detail({
  * line keeps its element when a card becomes a fold.
  */
 function LineSummary({
+  clawtrate,
   verb,
   object,
   icon,
@@ -176,8 +283,10 @@ function LineSummary({
   stateTone,
   state,
   spoken,
+  described,
   title,
 }: {
+  clawtrate?: boolean | undefined;
   verb: string;
   object: string;
   icon: ActionLine["icon"];
@@ -189,16 +298,23 @@ function LineSummary({
   stateTone?: string | undefined;
   state: ReactNode;
   spoken: string;
+  /** Said after the name, as its description: a Clawtrate tool row's detail and state. */
+  described?: string | undefined;
   title: string;
 }) {
   return (
-    <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
+    <summary
+      aria-label={spoken}
+      aria-description={described}
+      title={title}
+      onClick={keepWhenSelecting}
+    >
       {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
       <span className="action-line">
         <span className="action-sentence">
-          <span className="action-verb">{verb}</span>{" "}
+          {verb && <span className="action-verb">{verb}</span>}{" "}
           <span className="action-what">
-            {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
+            <ActionIcon clawtrate={clawtrate} working={working} icon={icon} />
             {object ? <span className="action-object">{object}</span> : null}
           </span>
         </span>{" "}
@@ -216,6 +332,7 @@ function LineSummary({
 
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
+  const links = useContext(WorkLinksContext);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
@@ -231,11 +348,11 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
         </p>
       )}
       <Fields
-        rows={view.rows.map((row) => ({
-          label: row.label,
-          value: row.value,
-          ...(row.mono ? { mono: true } : {}),
-        }))}
+        rows={view.rows.filter(
+          (row) =>
+            row.label !== actionWords.LABELS.file ||
+            !links?.pathsOf(call.id).paths.includes(row.value),
+        )}
       />
       {view.sentence && <p className="action-note">{view.sentence}</p>}
       {view.note && (
@@ -299,6 +416,142 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
+function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const openTask = useContext(OpenTaskContext);
+  const state = useBridgeIfAny()?.getState?.();
+  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  if (!mainChat || !openTask) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-testid="open-main-chat"
+        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+      >
+        {openChatWith(mainChat.bot.name)}
+      </button>
+    </p>
+  );
+}
+
+/** Undo on a bot's "Forgot" row: the item back from its archive, where it was (#3563). */
+function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const bridge = useBridgeIfAny();
+  const state = bridge?.getState?.();
+  const held = env.stepOf(call.id);
+  const item =
+    state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!bridge || !state || !item) return null;
+  const undo = () => {
+    setBusy(true);
+    bridge
+      .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
+      .then(
+        () => setSaid(FORGOTTEN_PUT_BACK),
+        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <p className="action-help">
+      {said === null ? (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid="undo-forget"
+          aria-label={`Undo: forgot ${item.text}`}
+          disabled={busy}
+          onClick={undo}
+        >
+          Undo
+        </button>
+      ) : (
+        <span role="status">{said}</span>
+      )}
+    </p>
+  );
+}
+
+/**
+ * A `remember` row's Forget, while the item it saved is still there: never on one that found its
+ * item already there (`existed`), whose item isn't the call's. Once pressed, the row says it forgot.
+ */
+function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const bridge = useBridgeIfAny();
+  const state = bridge?.getState?.();
+  const title = call.engineTitle;
+  const botId = Object.entries(state?.tasksByBot ?? {}).find(([, tasks]) =>
+    tasks.some((task) => task.key === env.taskKey),
+  )?.[0];
+  const offered =
+    env.on !== undefined &&
+    engineToolOf(call) === "remember" &&
+    call.existed !== true &&
+    call.status === "returned" &&
+    !call.isError &&
+    title !== undefined &&
+    botId !== undefined &&
+    state?.connection.canAdmin === true;
+  const [item, setItem] = useState<MemoryEntry | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!offered || !bridge) return;
+    let active = true;
+    bridge.invoke({ type: "listMemoryItems", botId }).then(
+      ({ items }) => {
+        if (active) setItem(rememberedItem(items, title, env.taskKey));
+      },
+      // Not read: nothing is offered.
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [offered, bridge, botId, title, env.taskKey]);
+  if (forgot) return <p className="action-help" role="status">{`Forgot “${title}”.`}</p>;
+  if (!offered || !item || !bridge || !state) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        disabled={busy}
+        aria-label={`Forget “${title}”`}
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          bridge
+            .invoke({
+              type: "changeMemoryItem",
+              botId,
+              id: item.id,
+              text: null,
+              stamp: gatewayStamp(state.connection),
+            })
+            .then(
+              () => setForgot(true),
+              (failure: unknown) =>
+                setError(failure instanceof Error ? failure.message : String(failure)),
+            )
+            .finally(() => setBusy(false));
+        }}
+      >
+        Forget
+      </button>
+      {error && <span role="alert"> {error}</span>}
+    </p>
+  );
+}
+
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
@@ -339,6 +592,9 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
+        <MainChatButton call={call} env={env} />
+        <ForgotUndo call={call} env={env} />
+        <ForgetMemory call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
       </div>
@@ -359,6 +615,9 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
+      <MainChatButton call={call} env={env} />
+      <ForgotUndo call={call} env={env} />
+      <ForgetMemory call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}
@@ -414,6 +673,52 @@ function ActionBody({
   );
 }
 
+/** What an opened live row says of its action when the action's record gives no sentence. */
+const NOW_SENTENCE: Partial<Record<string, string>> = {
+  running: "Still running.",
+  review: "Still running.",
+  waiting: "Waiting for you.",
+  done: "Done.",
+  made: "Done.",
+  failed: "It didn't finish.",
+  stopped: "Stopped before it finished.",
+};
+
+/**
+ * The action a live row is on, as the row opens to it: what it acts on in bold, then one plain
+ * sentence, the card's detail when it has one. One press further, the card's full body.
+ */
+export function CurrentAction({ member, revision }: { member: FeedMember; revision: number }) {
+  const env = useActionEnv();
+  const call = seen(member.call, env);
+  const line = rowLine(call, env);
+  const row = clawtrateToolRow(call, env.ctx, env.on !== undefined);
+  // A command keeps its whole line in bold; any other action its words, its detail the sentence.
+  const words = [line.verb, line.object, line.mono ? line.detail : ""].filter(Boolean).join(" ");
+  const name = row ? clawtrateToolName(row, call) : words;
+  const sentence = (!line.mono && line.detail) || NOW_SENTENCE[line.outcome] || "";
+  const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
+  return (
+    <details
+      className="action-now"
+      data-call={call.id}
+      data-status={line.outcome}
+      id={actionDomId(call.id)}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary aria-label={[name, sentence].filter(Boolean).join(". ")} onClick={keepWhenSelecting}>
+        <span className="action-now-text">
+          <b className="action-now-name">{name}</b>
+          {sentence && <span className="action-now-sentence">{sentence}</span>}
+        </span>
+        <ChevronIcon className="chevron" />
+      </summary>
+      {open && <ActionBody call={call} thought={member.thought} revision={revision} />}
+    </details>
+  );
+}
+
 // A fold -----------------------------------------------------------------------------
 
 const ROW_STATUS: Record<string, string> = {
@@ -445,7 +750,7 @@ function keepWhenSelecting(event: MouseEvent<HTMLElement>) {
 function FoldRow({ member, revision }: { member: FeedMember; revision: number }) {
   const env = useActionEnv();
   const call = seen(member.call, env);
-  const line = lineOf(call, env.ctx);
+  const line = rowLine(call, env);
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
   const working = (line.outcome === "running" || line.outcome === "review") && !line.leaves;
   return (
@@ -459,9 +764,14 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
+      <summary
+        aria-label={line.spoken}
+        aria-description={line.described}
+        title={line.title}
+        onClick={keepWhenSelecting}
+      >
         <span className="step-node">
-          {working ? <Glyph state="working" /> : <KindIcon icon={line.icon} />}
+          <ActionIcon clawtrate={line.clawtrate} working={working} icon={line.icon} />
         </span>
         <span className="step-title">{[line.verb, line.object].filter(Boolean).join(" ")}</span>
         <span className="step-detail">
@@ -526,7 +836,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   const calls = members.map((m) => seen(m.call, env));
   const first = calls[0]!.id;
   const single = calls.length === 1;
-  const line = single ? lineOf(calls[0]!, env.ctx) : null;
+  const line = single ? rowLine(calls[0]!, env) : null;
   const fold = single ? null : foldLineOf(calls, env.ctx);
   // A card that was open becomes a fold that is open, with that card as its open first row.
   const [cardOpen, setCardOpen] = useView<boolean>(env.taskKey, viewKeys.call(first), false);
@@ -627,6 +937,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-testid="tool-call"
       >
         <LineSummary
+          clawtrate={line.clawtrate}
           verb={line.verb}
           object={line.object}
           icon={line.icon}
@@ -637,6 +948,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
           stateTone={line.state.type === "word" ? line.state.tone : undefined}
           state={<StateOf line={line} call={calls[0]!} />}
           spoken={line.spoken}
+          described={line.described}
           title={line.title}
         />
         {/* Its readable view is drawn, and formatted, only once the card is opened. */}
@@ -780,10 +1092,19 @@ export function RunLineView({
   model,
   children,
   notes,
+  fold = false,
+  single,
 }: {
   runId: string;
   line: RunLine;
   model: string | null;
+  /**
+   * The run called a Clawtrate tool: the line is its fold, the actions and the time it worked in a
+   * pill with the chevron (the count from the second action), opening to the run's actions.
+   */
+  fold?: boolean;
+  /** A fold's only action: the line is then that action's finished row, its time and chevron. */
+  single?: ActionCall | undefined;
   /** Without commands shown, the run's action cards, its list (7.11). */
   children?: ReactNode;
   /**
@@ -796,59 +1117,122 @@ export function RunLineView({
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = actionWords.RUN_LINE.record(model, effort);
+  const record = model && actionWords.RUN_LINE.record(model, effort);
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
+  const time = line.worked !== null && line.worked >= 1000 ? elapsed(line.worked) : null;
+  const extras = (
+    <>
+      {line.failed > 0 && <span className="run-failed">{line.failed} failed</span>}
+      {line.problems.map((problem) => (
+        <span key={problem} className="run-problem">
+          {problem}
+        </span>
+      ))}
+      {notes && <span className="run-skill">{notes.words}</span>}
+    </>
+  );
+  // One action, done: the fold is its finished row, the mark and its words, then the time.
+  const one = fold && single && line.actions === 1 ? rowLine(seen(single, env), env) : null;
+  const row = one?.clawtrate && !one.stateInLabel ? one : null;
+  const summary = row ? (
+    <summary
+      className="event-line tool-fold"
+      data-single=""
+      title={record || undefined}
+      aria-label={[`${row.object} · Clawtrate`, time, ...line.problems, notes?.words ?? null]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      <ClawtrateMark hidden />
+      <span className="run-single">{row.object}</span>
+      <span className="tool-pill">
+        {time && <span className="run-time">{time}</span>}
+        <ChevronIcon className="chevron" />
+      </span>
+      {extras}
+    </summary>
+  ) : fold ? (
+    <summary
+      className="event-line tool-fold"
+      title={record || undefined}
+      aria-label={[
+        `${line.actions} ${line.actions === 1 ? "action" : "actions"}`,
+        time,
+        line.failed > 0 ? `${line.failed} failed` : null,
+        ...line.problems,
+        notes?.words ?? null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      <span className="tool-pill">
+        {line.actions > 1 && (
+          <>
+            <span className="run-count">{line.actions} actions</span>
+            {time && <i aria-hidden="true" />}
+          </>
+        )}
+        {time && <span className="run-time">{time}</span>}
+        <ChevronIcon className="chevron" />
+      </span>
+      {extras}
+    </summary>
+  ) : null;
   return (
     <details
       className="run-line"
       data-testid="run-line"
       data-run={runId}
+      data-fold={fold ? "clawtrate" : undefined}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="event-line" title={record || undefined} aria-label={named}>
-        <span className="run-label">{line.label}</span>
-        <span aria-hidden="true">·</span>
-        <span className="run-count">
-          {line.actions} {line.actions === 1 ? "action" : "actions"}
-        </span>
-        {line.shown < line.actions && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="run-shown">{line.shown} shown</span>
-          </>
-        )}
-        {line.failed > 0 && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="run-failed">{line.failed} failed</span>
-          </>
-        )}
-        {line.problems.map((problem) => (
-          <span key={problem}>
-            <span aria-hidden="true">· </span>
-            <span className="run-problem">{problem}</span>
+      {summary ?? (
+        <summary className="event-line" title={record || undefined} aria-label={named}>
+          <span className="run-label">{line.label}</span>
+          <span aria-hidden="true">·</span>
+          <span className="run-count">
+            {line.actions} {line.actions === 1 ? "action" : "actions"}
           </span>
-        ))}
-        {notes && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="run-skill">{notes.words}</span>
-          </>
-        )}
-        <ChevronIcon className="chevron" />
-      </summary>
+          {line.shown < line.actions && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="run-shown">{line.shown} shown</span>
+            </>
+          )}
+          {line.failed > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="run-failed">{line.failed} failed</span>
+            </>
+          )}
+          {line.problems.map((problem) => (
+            <span key={problem}>
+              <span aria-hidden="true">· </span>
+              <span className="run-problem">{problem}</span>
+            </span>
+          ))}
+          {notes && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="run-skill">{notes.words}</span>
+            </>
+          )}
+          <ChevronIcon className="chevron" />
+        </summary>
+      )}
       {children && <div className="run-actions">{children}</div>}
       {notes?.body}
-      <p className="run-record">
+      {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
+      <p className="run-record" data-run-id={runId}>
+        {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
         {record && (
-          <>
-            <span>{record}</span>
-            <span aria-hidden="true">·</span>
-          </>
+          <span>
+            {record}
+            <span aria-hidden="true">{"\u00a0·"}</span>
+          </span>
         )}
-        <span className="mono">{runId}</span>
-        <CopyButton what="run id" text={runId} />
+        <CopyButton what="run id" text={runId} words />
       </p>
     </details>
   );

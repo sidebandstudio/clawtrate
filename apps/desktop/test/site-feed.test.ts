@@ -974,6 +974,59 @@ describe("assembling the site", () => {
       "install.sh must pin CLAWTRATE_TEAM_ID exactly once, so nothing deploys.",
     );
   });
+
+  it("writes sitemap.xml for indexable pages and skips redirects, noindex pages and 404.html", async () => {
+    fixture();
+    mkdirSync(join(source, "docs"), { recursive: true });
+    writeFileSync(join(source, "docs/index.html"), "<!doctype html><title>Docs</title>");
+    writeFileSync(
+      join(source, "download/index.html"),
+      '<!doctype html><meta http-equiv="refresh" content="0; url=mac/" />',
+    );
+    mkdirSync(join(source, "hidden"), { recursive: true });
+    writeFileSync(
+      join(source, "hidden/index.html"),
+      '<!doctype html><meta name="robots" content="noindex" />',
+    );
+    writeFileSync(
+      join(source, "404.html"),
+      '<!doctype html><meta name="robots" content="noindex" />',
+    );
+
+    const now = new Date("2026-12-14T18:00:00Z");
+    await assembleSite(source, output, oneBeta, undefined, null, UPDATE_KEYS, now);
+
+    const sitemap = readFileSync(join(output, "sitemap.xml"), "utf8");
+    expect(sitemap).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        "  <url>",
+        "    <loc>https://clawtrate.dev/</loc>",
+        "    <lastmod>2026-12-14</lastmod>",
+        "  </url>",
+        "  <url>",
+        "    <loc>https://clawtrate.dev/docs/</loc>",
+        "    <lastmod>2026-12-14</lastmod>",
+        "  </url>",
+        "  <url>",
+        "    <loc>https://clawtrate.dev/download/mac/</loc>",
+        "    <lastmod>2026-12-14</lastmod>",
+        "  </url>",
+        "</urlset>",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses a site source with its own sitemap.xml", async () => {
+    fixture();
+    writeFileSync(join(source, "sitemap.xml"), "<urlset />");
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
+      "sitemap.xml is reserved for the generated sitemap.",
+    );
+    expect(existsSync(output)).toBe(false);
+  });
 });
 
 // Betas published before the new folder read the legacy one, and it stays

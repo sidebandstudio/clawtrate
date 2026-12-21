@@ -28,6 +28,7 @@ import {
   type Payload,
 } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
+import { birthTimesOwn, identityOf } from "../src/subscriptions/home.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { conversationGoesOn } from "../src/turns/runner.ts";
 import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
@@ -395,7 +396,7 @@ describe("a named subscription's folder replaced at the same path", () => {
       await e.turn(taskId);
       expect(e.saved(taskId)).toMatchObject({ id: "session-1", home: e.identity(work.id) });
       // Another permission opens the session anew: the open one is closed first, and that waits.
-      e.ok("bot.update", { botId, permissions: "ask" });
+      e.ok("bot.update", { botId, permissions: "full" });
       const release = e.stand.holdClose();
       e.ok("message.send", { taskId, text: "Hello" });
       const running = e.drain();
@@ -418,7 +419,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -441,7 +442,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -673,7 +674,7 @@ for (const as of ["kept", "coarse", "absent"] as const)
       if (boundary === "close") {
         await e.turn(taskId);
         // Another permission opens the session anew: the open one is closed first.
-        e.ok("bot.update", { botId, permissions: "ask" });
+        e.ok("bot.update", { botId, permissions: "full" });
       }
       e.stand.limit();
       const release = boundary === "open" ? e.stand.hold(work.home) : e.stand.holdClose();
@@ -726,12 +727,13 @@ for (const as of ["kept", "coarse", "absent"] as const)
         // that folder now (its birth time may read as itself now where it was kept as 0 at first).
         const back = statSync(work.home, { bigint: true });
         expect(back.ino).toBe(inoA);
-        const birth = back.birthtimeNs === back.ctimeNs ? 0n : back.birthtimeNs;
-        expect(e.identity(work.id)).toBe(`${back.ino}:${birth}`);
-        // Kept as 0 when added only where the birth time was the change time then, or is none;
-        // read as itself now unless there is none.
-        expect(a.endsWith(":0")).toBe(as !== "kept");
-        expect(birth === 0n).toBe(as === "absent");
+        expect(e.identity(work.id)).toBe(identityOf(back));
+        // Kept as 0 when added only where the birth time was the change time then on a system
+        // that may give the change time for none (`birthTimesOwn`), or is none; read as itself
+        // now unless there is none.
+        const tiedAsNone = as === "coarse" && !birthTimesOwn();
+        expect(a.endsWith(":0")).toBe(as === "absent" || tiedAsNone);
+        expect(identityOf(back).endsWith(":0")).toBe(as === "absent");
         const prompts = e.stand.prompted.length;
         const result = e.commit("turn.retry.schedule", { turnId });
         expect(result.receipt).toMatchObject({

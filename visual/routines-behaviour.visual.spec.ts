@@ -11,11 +11,15 @@ import { onEngine } from "./routines-helpers.ts";
 const ROUTINES = "scene=main&routines=on&others=show";
 const size = (name: string) => SIZES.find((each) => each.name === name)!;
 const view = (page: Page) => page.getByTestId("routines-view");
+/** A bot's routine runs, listed with its tasks while it is the open bot. */
 const rail = (page: Page, bot: string) =>
+  page.getByRole("list", { name: `${bot}'s tasks` }).getByTestId("routine-task");
+/** Open a bot from its row, so its tasks and routine runs are listed. */
+const openBot = (page: Page, bot: string) =>
   page
-    .locator(".bot-group")
-    .filter({ has: page.getByTestId("bot").getByText(bot, { exact: true }) })
-    .getByTestId("routine-task");
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
+    .click();
 
 async function open(page: Page, query = ROUTINES) {
   await openFixture(page, query, "light");
@@ -83,27 +87,36 @@ const sent = (page: Page) =>
     ).clawtrateFixture.sent.map((each) => each.type),
   );
 
+/** The Calendar tab, on its Day, 3 days or Week. */
+async function calendarOf(page: Page, span: "Day" | "3 days" | "Week") {
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page).getByRole("radio", { name: span }).click();
+}
+
 const dayHeads = (page: Page) =>
   page.locator(".r-cal-dayhead").evaluateAll((heads) => heads.map((head) => head.textContent));
 
 test.describe("1440", () => {
   test.use(contextFor(size("1440"), "light"));
 
-  test("F-191: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
+  test("F-191 F-758: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
     page,
   }) => {
     await open(page);
     const row = (name: string) => view(page).getByTestId("routine-row").filter({ hasText: name });
     await expect(view(page).getByTestId("routine-row")).toHaveCount(8);
-    await expect(row("Morning digest")).toContainText(
-      "Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done",
+    const main = (name: string) => row(name).locator(".r-row-main");
+    await expect(row("Morning digest")).toContainText("Marlow · Weekdays");
+    await expect(main("Morning digest")).toHaveAccessibleName(
+      /, Weekdays, next run tomorrow 8:00 AM, last today, done$/,
     );
-    await expect(row("Nightly backup check")).toContainText("Last today, failed");
-    await expect(row("Inbox tidy-up")).toContainText("Paused · Fridays at 4:00 PM, New York");
-    await expect(row("Send the draft to Sam")).toContainText("No runs yet");
+    await expect(row("Nightly backup check")).toContainText("Last run failed");
+    await expect(main("Nightly backup check")).toHaveAccessibleName(/last today, failed$/);
+    await expect(view(page).getByRole("region", { name: "Paused" })).toContainText("Inbox tidy-up");
+    await expect(row("Inbox tidy-up")).toContainText("Pip · Fridays");
+    await expect(main("Send the draft to Sam")).toHaveAccessibleName(/no runs yet$/);
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
     await expect(view(page).getByTestId("routine-row")).toHaveCount(3);
-    await expect(view(page).getByTestId("routine-count")).toHaveText("3 routines");
   });
 
   test("F-191: the Routines button is there with no routines and after a failed read, with Try again", async ({
@@ -127,8 +140,10 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("routines-omitted")).toContainText(
       "This Mac has 12 more routines than Clawtrate keeps.",
     );
-    await expect(view(page).getByRole("heading", { name: "ledger" })).toBeVisible();
-    await view(page).getByTestId("routine-row").filter({ hasText: "Ledger export" }).click();
+    // Its bot, which the client does not hold, is named by its id.
+    const ledger = view(page).getByTestId("routine-row").filter({ hasText: "Ledger export" });
+    await expect(ledger).toContainText("ledger · ");
+    await ledger.locator(".r-row-main").click();
     await expect(view(page).getByRole("heading", { name: "Ledger export" })).toBeVisible();
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
@@ -212,7 +227,8 @@ test.describe("1440", () => {
     );
     const facts = view(page).getByTestId("routine-facts");
     await expect(facts).toContainText("ScheduleWeekdays at 8:00 AM");
-    await expect(facts).toContainText("Time zoneNew YorkAmerica/New_York");
+    await expect(facts.getByText("New York", { exact: true })).toBeVisible();
+    await expect(facts).not.toContainText("America/New_York");
     await expect(view(page).getByTestId("routine-next")).toHaveText(
       "Tomorrow, Tue Nov 17, 8:00 AMNew York time",
     );
@@ -225,9 +241,7 @@ test.describe("1440", () => {
     // A cron schedule given no zone is kept in this computer's.
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByTestId("routine-row").filter({ hasText: "Certificate renewal" }).click();
-    await expect(view(page).getByTestId("routine-facts")).toContainText(
-      "Time zoneNew YorkAmerica/New_York",
-    );
+    await expect(facts.getByText("New York", { exact: true })).toBeVisible();
   });
 
   test("F-190: runs say how each ended, with usage, and open their conversation or say why there is none", async ({
@@ -451,18 +465,22 @@ test.describe("1440", () => {
     await expect(rows).toHaveCount(27);
   });
 
-  test("F-193: a routine's latest run in the last day is a row under its bot that opens that run, and stays on it", async ({
+  test("F-193: a routine's latest run in the last day is a row in its bot's tasks that opens that run, and stays on it", async ({
     page,
   }) => {
     await openFixture(page, ROUTINES, "light");
     await onEngine(page);
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     // Isolated agent routines whose latest run finished in the last 24 hours.
     await expect(rail(page, "Otto")).toHaveCount(2);
     await expect(rail(page, "Otto").filter({ hasText: "Nightly backup check" })).toHaveAttribute(
       "data-state",
       "failed",
     );
+    await openBot(page, "Juniper");
+    await expect(page.getByRole("list", { name: "Juniper's tasks" })).toBeVisible();
     await expect(rail(page, "Juniper")).toHaveCount(0);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
@@ -474,7 +492,7 @@ test.describe("1440", () => {
       `(store) => ({ ...store, routines: store.routines.map((each) =>
         each.id === "routine-digest" ? { ...each, lastRunAt: Date.now() - 60000 } : each) })`,
     );
-    await expect(rail(page, "Marlow")).toContainText("5:39 PM");
+    await expect(rail(page, "Marlow").locator(".task-time")).toHaveText("1m");
     await expect(when).toHaveText("Marlow · Today 8:00 AM");
   });
 
@@ -492,6 +510,7 @@ test.describe("1440", () => {
             ? { ...each, lastRunAt: Date.now() - ${startedAgo}, lastEndedAt: Date.now() - ${endedAgo} }
             : each) })`,
       );
+    await openBot(page, "Marlow");
     await ran(25 * hour, 23 * hour);
     await expect(rail(page, "Marlow")).toHaveCount(1);
     await ran(26 * hour, 25 * hour);
@@ -581,8 +600,11 @@ test.describe("1440", () => {
   }) => {
     await openFixture(page, `${ROUTINES}&routinehold=routine-backup`, "light");
     await onEngine(page);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toContainText("Summarise the notes");
+    await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     await expect(view(page).getByRole("heading", { name: "Nightly backup check" })).toBeVisible();
     await expect(view(page)).toContainText("Loading this run…");
@@ -602,8 +624,11 @@ test.describe("1440", () => {
     await openFixture(page, `${ROUTINES}&routinefail=routine-backup`, "light");
 
     await onEngine(page);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+    await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     const error = view(page).getByTestId("read-error");
     await expect(error).toContainText("Couldn't load this run.");
@@ -632,20 +657,20 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const range = page.getByTestId("calendar-range");
     expect(await dayHeads(page)).toHaveLength(7);
     expect((await dayHeads(page))[0]).toBe("Today Nov 16");
-    await expect(range).toHaveText("Today Nov 16 to Sun Nov 22");
+    await expect(range).toHaveText("November 2026");
     await expect(range).toHaveRole("status");
     const next = page.getByRole("button", { name: "Next 7 days" });
     await next.click();
-    expect((await dayHeads(page))[0]).toBe("Mon Nov 23");
+    expect((await dayHeads(page))[0]).toBe("Monday Nov 23");
     await expect(next).toBeFocused();
     const previous = page.getByRole("button", { name: "Previous 7 days" });
     await previous.click();
     await previous.click();
-    expect((await dayHeads(page))[0]).toBe("Mon Nov 9");
+    expect((await dayHeads(page))[0]).toBe("Monday Nov 9");
     await expect(previous).toBeFocused();
     const today = page.getByRole("button", { name: "Today" });
     await today.click();
@@ -659,7 +684,7 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const digest = (day: string) =>
       page.getByRole("button", { name: `Morning digest, Marlow, ${day} 8:00 AM` });
     await digest("Tue Nov 17").focus();
@@ -667,14 +692,14 @@ test.describe("1440", () => {
     await expect(digest("Wed Nov 18")).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(digest("Tue Nov 17")).toBeFocused();
-    await expect(page.getByTestId("calendar-range")).toHaveText("Today Nov 16 to Sun Nov 22");
+    await expect(page.getByTestId("calendar-range")).toHaveText("November 2026");
   });
 
   test("F-197: the calendar is a group of lists named by their dates, with past runs of paused and frequent routines kept", async ({
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const group = page.getByRole("group", { name: "Routines by day" });
     const days = group.getByRole("list");
     await expect(days).toHaveCount(7);
@@ -707,7 +732,7 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await change(
       page,
       `(routines) => {
@@ -748,27 +773,27 @@ test.describe("1440", () => {
       `(routines) => ({ ...routines, routines: routines.routines.filter((each) => each.id === "sweep") })`,
     );
     const days = page.getByRole("group", { name: "Routines by day" }).getByRole("list");
-    await expect(days.nth(3)).toHaveAccessibleName("Thu Nov 19");
-    await expect(days.nth(3)).toHaveAccessibleDescription("");
-    await expect(days.nth(5)).toHaveAccessibleDescription("Nothing scheduled");
+    await expect(days.nth(3)).toHaveAccessibleName("Thursday Nov 19");
+    await expect(days.nth(3)).not.toContainText("Nothing scheduled.");
+    await expect(days.nth(5)).toContainText("Nothing scheduled.");
   });
 
   test("F-197: a failed read of the days' runs says so with Try again, and a partial one says so", async ({
     page,
   }) => {
     await open(page, `${ROUTINES}&calendar=fail`);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const error = page.getByTestId("calendar-error");
     await expect(error).toContainText("Couldn't load the runs on these days.");
     await expect(error.getByRole("button", { name: "Try again" })).toBeVisible();
     await open(page, `${ROUTINES}&calendar=partial`);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await expect(page.getByTestId("calendar-partial")).toContainText(
       "Some runs on these days aren't shown.",
     );
   });
 
-  test("F-193: the bot shortcut opens the selected bot's main conversation from Routines", async ({
+  test("F-193: the bot shortcut opens the selected bot where it was left from Routines", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&bot=otto&task=agent:otto:disk-space&routines=on", "light");
@@ -778,10 +803,10 @@ test.describe("1440", () => {
     // The rail's order is recent activity, so ⌘1 targets the selected bot itself.
     await page.keyboard.press("ControlOrMeta+1");
     await expect(view(page)).toHaveCount(0);
-    // A bot shortcut opens the bot's main conversation, also the open bot's
-    // (docs/design/bot-opens-main.md): Otto has none yet, so it is empty.
-    await expect(page.locator(".title-pill")).toHaveAccessibleName("Otto. Show details.");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Nothing here yet");
+    // A bot shortcut opens the bot where it was left: the task it had open.
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(
+      "Otto, Disk almost full on the media box. Show details.",
+    );
   });
 
   test("the view has Back to the conversation, closes Work, and returns focus to the Routines button", async ({
@@ -803,10 +828,10 @@ test.describe("1100", () => {
   test.use(contextFor(size("1100"), "light"));
   test("F-197: the week keeps all seven days in view", async ({ page }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const columns = page.getByTestId("calendar-day");
     await expect(columns).toHaveCount(7);
-    const scroll = page.locator(".r-cal-scroll");
+    const scroll = page.getByRole("group", { name: "Routines by day" });
     expect(await scroll.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
@@ -832,7 +857,7 @@ test.describe("resizing", () => {
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     await expect(page.locator(".rail")).not.toHaveAttribute("inert");
     await expect(page.locator(".drawer-scrim")).toBeHidden();
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await expect(view(page).getByRole("radio", { name: "Week" })).toBeChecked();
   });
 });
@@ -841,8 +866,10 @@ test.describe("phone", () => {
   test.use(contextFor(size("phone"), "light"));
   test("F-193: a run's title and time are both readable at phone width", async ({ page }) => {
     await open(page);
-    // The phone offers List and Day, and Back goes to the bots.
-    await expect(view(page).getByRole("radio")).toHaveCount(2);
+    // The phone has the three tabs, and Back goes to the bots.
+    await expect(
+      view(page).getByRole("group", { name: "Routine views" }).getByRole("button"),
+    ).toHaveCount(3);
     await expect(view(page).getByRole("button", { name: "Back to bots" })).toBeVisible();
     await view(page).getByTestId("routine-row").filter({ hasText: "Nightly backup check" }).click();
     await view(page).getByTestId("run-row").first().click();

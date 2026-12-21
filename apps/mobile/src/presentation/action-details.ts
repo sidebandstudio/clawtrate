@@ -12,7 +12,6 @@ import {
   actionWords,
   foldLineOf,
   isOpenOutcome,
-  lineOf,
   readableOf,
   tookOf,
   type ActionCall,
@@ -34,6 +33,7 @@ import {
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { REDACTED } from "../host/secrets.ts";
 import { carriesCredential } from "../markdown.ts";
+import { shownLineOf } from "./memory.ts";
 
 /** Any credential this device holds, scrubbed out of a text (`Secrets.redact`). */
 type Redact = (text: string) => string;
@@ -48,7 +48,7 @@ export const ACTION_DETAIL_WORDS = {
   collapsed: "collapsed",
   /** Raw, while the connection is on another gateway than the one the chat was opened on. */
   elsewhere: "This chat was opened on another gateway. What it sent is read only from that one.",
-  elsewhereHere: "This chat was opened on another machine. What it sent can only be read there.",
+  elsewhereHere: "This chat was opened on another computer. What it sent can only be read there.",
 } as const;
 
 // Scrubbing ---------------------------------------------------------------------------
@@ -150,7 +150,7 @@ export function scrubAction<
   R extends { calls: readonly ActionCall[]; text: string; spoken: string },
 >(row: R, ctx: ReadingContext, redact: Redact): R {
   const calls = row.calls.map((call) => redactCall(call, redact));
-  const line = calls.length === 1 ? lineOf(calls[0]!, ctx) : foldLineOf(calls, ctx);
+  const line = calls.length === 1 ? shownLineOf(calls[0]!, ctx) : foldLineOf(calls, ctx);
   return { ...row, calls, text: line.title, spoken: line.spoken };
 }
 
@@ -188,8 +188,8 @@ export type ShownLine = {
 };
 
 /** One scrubbed call's line (7.2, 7.3): a single card's, or a row's in an opened fold. */
-export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
-  const line = lineOf(call, ctx);
+export function callLine(call: ActionCall, ctx: ReadingContext, forgot = false): ShownLine {
+  const line = shownLineOf(call, ctx, forgot);
   const s = line.state;
   const took = tookOf(call);
   // A command line is the object, whole and in one typeface, not its program over the rest.
@@ -218,8 +218,12 @@ export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
 }
 
 /** A card's line: one scrubbed call's, or a fold's of several (7.4). */
-export function cardLine(calls: readonly ActionCall[], ctx: ReadingContext): ShownLine {
-  if (calls.length === 1) return callLine(calls[0]!, ctx);
+export function cardLine(
+  calls: readonly ActionCall[],
+  ctx: ReadingContext,
+  forgot = false,
+): ShownLine {
+  if (calls.length === 1) return callLine(calls[0]!, ctx, forgot);
   const fold = foldLineOf([...calls], ctx);
   const s = fold.state;
   const { STATE_WORDS } = actionWords;
@@ -349,7 +353,7 @@ export function resultToCopy(view: ShownReadable): { text: string; cut: boolean 
 
 /** What "Copy list" puts on the clipboard: a fold's scrubbed actions, each its singular line. */
 export function listToCopy(calls: readonly ActionCall[], ctx: ReadingContext): string {
-  return calls.map((call) => lineOf(call, ctx).title).join("\n");
+  return calls.map((call) => shownLineOf(call, ctx).title).join("\n");
 }
 
 /** One drawn text of a long block holds at most this many lines, and this many characters. */

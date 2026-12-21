@@ -79,7 +79,7 @@ const accountsOf = (list: GatewayAccount[], more: Partial<AccountsState> = {}): 
   readOn: READ,
   labels: true,
   accounts: list,
-  models: [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+  models: [model("codex", "Codex picks"), model("claude", "Claude Code picks")],
   ...more,
 });
 
@@ -105,7 +105,7 @@ const bridgeOf = (state: ClawtrateState) =>
     subscribe: () => () => {},
   }) as unknown as ClawtrateBridge;
 
-/** The dialog as drawn first: New bot on its Account step with `chosen`, or first-bot setup. */
+/** The dialog as drawn first: New bot on its Runs on step with `chosen`, or first-bot setup. */
 function draw(
   {
     engine,
@@ -138,13 +138,12 @@ function draw(
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
+  const state = { ...initialState, accounts, connection };
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: bridgeOf({ ...initialState, accounts, connection }),
+      bridge: bridgeOf(state),
       children: createElement(NewBot, {
-        accounts,
-        bots: [],
-        connection,
+        state,
         info: { readOnly: false } as never,
         first,
         onClose: () => {},
@@ -225,7 +224,7 @@ describe("New bot on the engine", () => {
     expect(create(chosen)).toContain("disabled");
   });
 
-  it("F-034: reopens a draft kept on Connect an account at its Account step, the draft kept", () => {
+  it("F-034: reopens a draft kept on Connect an account at its Runs on step, the draft kept", () => {
     remember("new-bot", {
       draft: {
         name: "Ada",
@@ -239,39 +238,48 @@ describe("New bot on the engine", () => {
     });
     const accounts = accountsOf([]);
     const connection = connectionOf(true);
+    const state = { ...initialState, accounts, connection };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
-        bridge: bridgeOf({ ...initialState, accounts, connection }),
+        bridge: bridgeOf(state),
         children: createElement(NewBot, {
-          accounts,
-          bots: [],
-          connection,
+          state,
           info: { readOnly: false } as never,
           onClose: () => {},
           onCreated: () => {},
         }),
       }),
     ).replaceAll("&#x27;", "'");
-    expect(html).toContain(">Account</h2>");
-    expect(html).toContain("Choose the account Ada runs on.");
-    expect(html).toContain("To run Ada, set up Claude Code or Codex on this Mac.");
+    expect(html).toContain(">Runs on</h2>");
+    expect(html).toContain("Choose the subscription Ada runs on.");
+    expect(html).toContain(">No subscriptions yet</h4>");
+    expect(html).toContain("To run Ada, set up an agent on this Mac.");
     expect(html).not.toContain("Connect an account");
   });
 
   it("shows each account's title and line, why one can't answer, and the model as words", () => {
     const html = draw({ engine: true, chosen: "codex:codex" });
     expect(radios(html)).toEqual([
-      { name: "Your ChatGPT plan, Through Codex on this Mac", checked: true, disabled: false },
+      {
+        name: "Your ChatGPT plan\u00a0·\u00a0Default, Through Codex on this Mac",
+        checked: true,
+        disabled: false,
+      },
       {
         name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
         checked: false,
         disabled: true,
       },
-      { name: "Work, Through Codex on this Mac, Not signed in", checked: false, disabled: true },
+      {
+        name: "Your ChatGPT plan\u00a0·\u00a0Work, Through Codex on this Mac, Not signed in",
+        checked: false,
+        disabled: true,
+      },
+      // #3747: a new bot asks first unless the person lets it work without asking.
+      { name: "Ask me first", checked: true, disabled: false },
+      { name: "Let it work without asking", checked: false, disabled: false },
     ]);
-    expect(html).toContain(
-      '<p class="b-model-plain" data-testid="model-plain">Codex&#x27;s default</p>',
-    );
+    expect(html).toContain('<p class="b-model-plain" data-testid="model-plain">Codex picks</p>');
     expect(html).not.toContain('data-testid="model-select"');
     expect(html).not.toContain('data-testid="effort-select"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
@@ -281,7 +289,9 @@ describe("New bot on the engine", () => {
 
   it("keeps a choice that stopped answering, with Create off and the line that says why", () => {
     const signedOut = draw({ engine: true, chosen: "codex:w1" });
-    expect(radios(signedOut).find((each) => each.checked)?.name).toMatch(/^Work,/);
+    expect(radios(signedOut).find((each) => each.checked)?.name).toMatch(
+      /^Your ChatGPT plan\u00a0·\u00a0Work,/,
+    );
     expect(create(signedOut)).toContain("disabled");
     expect(createLine(signedOut)).toBe(
       "Codex isn't signed in on this Mac, so it can't run this bot.",
@@ -291,10 +301,48 @@ describe("New bot on the engine", () => {
     expect(createLine(missing)).toBe("Claude Code isn't on this Mac, so it can't run this bot.");
   });
 
-  it("says to choose while nothing is, and why when nothing can be", () => {
-    expect(createLine(draw({ engine: true }))).toBe("Choose what this bot runs on.");
+  it("F-472 #3706: Runs on asks once, on the plan that is signed in, with the rest under Other", () => {
+    const html = draw({ engine: true });
+    expect(html).toContain(">Runs on</h2>");
+    expect(html).toContain("Choose the subscription Ada runs on.");
+    expect(html).toContain('role="radiogroup" aria-label="Subscriptions"');
+    expect(html).not.toContain(">Subscriptions</h4>");
+    expect(radios(html).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    // The plans that can't answer, after the one that can.
+    expect(html).toMatch(/codex:codex[\s\S]*<h4 class="b-group">Other<\/h4>[\s\S]*claude:claude/);
+    expect(create(html)).not.toContain("disabled");
+    expect(createLine(html)).toBeNull();
+  });
+
+  it("#3706: New bot starts on the plan the last bot used, and with none signed in chooses nothing", () => {
+    const ready = { ...CLAUDE, status: "ok" };
+    const binding = {
+      botId: "otto",
+      primary: null,
+      provider: "claude",
+      model: "default",
+      account: "claude:claude",
+      mode: "account" as const,
+      fallbacks: null,
+    };
+    const last = draw({ engine: true }, [CODEX, ready], {
+      accounts: { bindings: [binding] as never },
+    });
+    expect(radios(last).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+    // The last bot's plan signed out: the one that is signed in instead.
+    const out = draw({ engine: true }, [CODEX, CLAUDE], {
+      accounts: { bindings: [binding] as never },
+    });
+    expect(radios(out).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    // None signed in: nothing chosen, as before.
+    const none = draw({ engine: true }, [{ ...CODEX, status: "missing" }, CLAUDE]);
+    expect(radios(none).some((each) => each.checked)).toBe(false);
+    expect(create(none)).toContain("disabled");
+  });
+
+  it("says why no subscription can be chosen", () => {
     expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
-      "Neither Claude Code nor Codex is ready on this Mac yet.",
+      "No agent is ready on this Mac yet.",
     );
   });
 
@@ -341,15 +389,15 @@ describe("New bot on the engine", () => {
     const html = draw({ engine: true, chosen: "codex:codex" }, undefined, {
       accounts: {
         models: [
-          listed("default", "Codex's default", ["low", "high"]),
+          listed("default", "Codex picks", ["low", "high"]),
           listed("gpt-a", "GPT A", ["low", "high"]),
           listed("gpt-b", "GPT B", []),
-          model("claude", "Claude Code's default"),
+          model("claude", "Claude Code picks"),
         ],
       },
     }).replaceAll("&#x27;", "'");
-    expect(html).toContain('aria-label="Model: Codex\'s default" data-testid="model-select"');
-    expect(html).toContain('aria-label="Effort: High" data-testid="effort-select"');
+    expect(html).toContain('aria-label="Model: Codex picks" data-testid="model-select"');
+    expect(html).toContain('aria-label="How hard it thinks: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
   });
@@ -359,17 +407,50 @@ describe("first-bot setup on the engine", () => {
   it("lists every account, the one that can answer chosen, the others saying why", () => {
     const html = draw({ engine: true, first: true });
     expect(radios(html)).toEqual([
-      { name: "Your ChatGPT plan, Through Codex on this Mac", checked: true, disabled: false },
+      {
+        name: "Your ChatGPT plan\u00a0·\u00a0Default, Through Codex on this Mac",
+        checked: true,
+        disabled: false,
+      },
       {
         name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
         checked: false,
         disabled: true,
       },
-      { name: "Work, Through Codex on this Mac, Not signed in", checked: false, disabled: true },
+      {
+        name: "Your ChatGPT plan\u00a0·\u00a0Work, Through Codex on this Mac, Not signed in",
+        checked: false,
+        disabled: true,
+      },
     ]);
     expect(create(html)).not.toContain("disabled");
     expect(createLine(html)).toBeNull();
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
+  });
+
+  it("F-627: asks what the bot is for in New bot's field, which may be left empty", () => {
+    const html = draw({ engine: true, first: true });
+    expect(html).toContain('<label for="b-job">What is it for?</label>');
+    const field = /<textarea([^>]*)>([^<]*)<\/textarea>/.exec(html);
+    expect(field?.[1]).toContain('id="b-job"');
+    expect(field?.[1]).toContain('class="input b-job"');
+    expect(field?.[1]).toContain(
+      'placeholder="For example: keeps my reading list and tells me what to read next"',
+    );
+    expect(field?.[2]).toBe("");
+    expect(create(html)).not.toContain("disabled");
+    // What was typed is kept with the name until a bot is made.
+    remember("first-bot", {
+      target: READ.target,
+      url: "ws://127.0.0.1:1/ws",
+      gatewayId: READ.gatewayId,
+      name: "Juniper",
+      job: "Plans my week.",
+      account: null,
+    });
+    expect(draw({ engine: true, first: true })).toMatch(
+      /<textarea[^>]*>Plans my week\.<\/textarea>/,
+    );
   });
 
   it("keeps the person's choice when it stops answering: the other agent never takes its place", () => {
@@ -420,7 +501,7 @@ describe("first-bot setup on the engine", () => {
   it("never shows an empty body: looking for the agents, no manage, or reconnecting", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true, first: true }, undefined, more));
-    expect(said({ accounts: { status: "loading" } })).toBe("Looking for Claude Code and Codex…");
+    expect(said({ accounts: { status: "loading" } })).toBe("Looking for your agents…");
     expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
       "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
     );
@@ -429,8 +510,17 @@ describe("first-bot setup on the engine", () => {
     );
   });
 
-  it("asks the person to choose among several that can answer", () => {
-    const html = draw({ engine: true, first: true }, [CODEX, { ...WORK, status: "ok" }]);
+  it("#3706: starts on the plan signed in, and asks the person to choose among several other programs", () => {
+    const plan = draw({ engine: true, first: true }, [CODEX, { ...WORK, status: "ok" }]);
+    expect(radios(plan).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    expect(create(plan)).not.toContain("disabled");
+    const opencode = (id: string) =>
+      account(id, { title: id, detail: "Through OpenCode on this Mac." });
+    const html = draw(
+      { engine: true, first: true },
+      [opencode("opencode:a"), opencode("opencode:b")],
+      { accounts: { models: [model("opencode", "OpenCode picks")] } },
+    );
     expect(radios(html).some((each) => each.checked)).toBe(false);
     expect(create(html)).toContain("disabled");
     expect(createLine(html)).toBe("Choose what this bot runs on.");
@@ -443,7 +533,7 @@ describe("first-bot setup on the engine", () => {
       ["Your Claude plan, Through Claude Code on this Mac, Not on this Mac", true],
     ]);
     expect(create(html)).toContain("disabled");
-    expect(createLine(html)).toBe("Neither Claude Code nor Codex is ready on this Mac yet.");
+    expect(createLine(html)).toBe("No agent is ready on this Mac yet.");
     // A keyboard reaches the first row, to read its state.
     expect(tabStops(html)).toBe(1);
     expect(html).not.toContain("No account is ready");

@@ -6,7 +6,14 @@ import {
   type Draft,
 } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState } from "react";
-import { Animated, Pressable, View, type ViewStyle } from "react-native";
+import { Pressable, View, type ViewStyle } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { draftCount } from "../presentation/draft-card.ts";
 import { copyAndSay } from "../screens/SelectText.tsx";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -36,19 +43,19 @@ export function DraftCard({ draft }: { draft: Draft }) {
   const folded = discarded && !reading;
   const reduce = useReduceMotion(discarded || controls?.change !== undefined);
   const before = useRef(folded);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   useEffect(() => {
     const changed = before.current !== folded;
     before.current = folded;
     if (reduce || !changed) return;
-    opacity.setValue(0.68);
-    const fade = Animated.timing(opacity, { toValue: 1, duration: 140, useNativeDriver: true });
-    fade.start();
+    opacity.set(0.68);
+    opacity.set(withTiming(1, { duration: 140, easing: Easing.inOut(Easing.ease) }));
     return () => {
-      fade.stop();
-      opacity.setValue(1);
+      cancelAnimation(opacity);
+      opacity.set(1);
     };
   }, [folded, opacity, reduce]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
 
   const [copied, setCopied] = useState(0);
   useEffect(() => {
@@ -86,7 +93,7 @@ export function DraftCard({ draft }: { draft: Draft }) {
   if (folded)
     return (
       <Animated.View
-        style={[frame, wrap, { alignItems: "center", justifyContent: "space-between", opacity }]}
+        style={[frame, wrap, { alignItems: "center", justifyContent: "space-between" }, faded]}
       >
         <Pressable
           testID="draft-folded"
@@ -129,7 +136,7 @@ export function DraftCard({ draft }: { draft: Draft }) {
   );
   const author = draft.replyTo;
   return (
-    <Animated.View testID="draft-card" style={[frame, { gap: S["space-2"], opacity }]}>
+    <Animated.View testID="draft-card" style={[frame, { gap: S["space-2"] }, faded]}>
       {discarded && (
         <Pressable
           accessibilityRole="button"

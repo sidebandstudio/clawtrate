@@ -1,25 +1,52 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  type AnsweredQuestion,
+  boundHistoryBriefs,
+  type BriefRow,
+  type BriefSource,
+  type BriefSummary,
+  type ChatDocument,
+  chatDocument,
   cleanFileName,
   emptyActivity,
   type EngineLine,
   type InterSessionMessage,
-  isShownPictureType,
+  isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
+  type MissedRun,
   MAX_HISTORY_ITEMS,
-  MAX_PICTURE_BYTES,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type RoutineBrief,
   type Run,
   type SentThreadLink,
+  storedRunPrefix,
+  type TaskCall,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
-import { approvalCard, drawnAs, questionCard } from "./cards.ts";
-import type { TaskRecord } from "./record.ts";
-import { type Messaged, runOf } from "./runs.ts";
+import type {
+  AgentRequest,
+  Call,
+  Brief,
+  Message,
+  Task,
+  TaskFile,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
+import { RESTARTED_LINE } from "@clawtrate/engine/wire";
+import {
+  answeredByStanding,
+  answerWords,
+  approvalCard,
+  cardId,
+  drawnAs,
+  questionCard,
+} from "./cards.ts";
+import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -47,10 +74,16 @@ const linksOf = (message: Message): SentThreadLink[] =>
 
 /**
  * Whether a file a bot handed over is drawn as a picture: a type a conversation draws (the engine
- * gives an SVG as text, never as one), at a size it shows. Anything else is a file.
+ * gives an SVG as text, never as one), at a size it draws, whole or from a reduced copy. Anything
+ * else is a file.
  */
-export const isHandedPicture = (file: TaskFile) =>
-  isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
+export const isHandedPicture = (file: TaskFile) => isDrawnPictureSize(file.type, file.size);
+
+/** The document a handed file is one format of, kept only in the shape the client bounds. */
+function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
+  const document = chatDocument(file.document);
+  return document ? { document } : {};
+}
 
 /**
  * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
@@ -73,11 +106,22 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             height: null,
             sizeBytes: file.size,
             ...sent,
+            ...documentOf(file),
           },
         ],
       }
     : {
-        files: [{ artifactId: file.id, name, mimeType: file.type, sizeBytes: file.size, ...sent }],
+        files: [
+          {
+            artifactId: file.id,
+            name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            ...sent,
+            ...(file.updates && { updates: file.updates }),
+            ...documentOf(file),
+          },
+        ],
       };
 }
 
@@ -93,6 +137,10 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "tools-shadowed":
+      return { kind: line.kind, agent: line.agent };
+    case "blocked":
+      return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
       const { botId, name, makeId, job, jobCut, undone } = line;
       return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
@@ -100,6 +148,10 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    case "skill-learned": {
+      const { botId, changeId, name, change, undone } = line;
+      return { kind: line.kind, botId, changeId, name, change, undone };
     }
     default:
       return null;
@@ -142,31 +194,218 @@ function briefOf(record: TaskRecord): string | null {
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
-/** A turn's calls, every item but its thinking, in the engine's order. */
-const callsOf = (record: TaskRecord, turnId: string | null) =>
-  record.items
-    .filter((item) => item.turnId === turnId && item.kind !== "thinking")
-    .sort((a, b) => a.ordinal - b.ordinal);
+const EMPTY_WORK: readonly WorkItem[] = [];
+const EMPTY_REQUESTS: readonly AgentRequest[] = [];
+
+type TurnIndexes = {
+  itemsByTurn: Map<string, WorkItem[]>;
+  callsByTurn: Map<string, WorkItem[]>;
+  requestsByTurn: Map<string, AgentRequest[]>;
+  requestByKey: Map<string, AgentRequest>;
+};
+
+const requestKey = (turnId: string, id: string) => `${turnId}\0${id}`;
+
+function buildTurnIndexes(
+  workItems: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): TurnIndexes {
+  const itemsByTurn = new Map<string, WorkItem[]>();
+  for (let i = 0; i < workItems.length; i += 1) {
+    const item = workItems[i]!;
+    let list = itemsByTurn.get(item.turnId);
+    if (list === undefined) {
+      list = [];
+      itemsByTurn.set(item.turnId, list);
+    }
+    list.push(item);
+  }
+  const callsByTurn = new Map<string, WorkItem[]>();
+  for (const [turnId, list] of itemsByTurn) {
+    if (list.length > 1) list.sort((a, b) => a.ordinal - b.ordinal);
+    let calls: WorkItem[] | null = null;
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      if (item.kind !== "thinking") (calls ??= []).push(item);
+    }
+    if (calls !== null) callsByTurn.set(turnId, calls);
+  }
+  const requestsByTurn = new Map<string, AgentRequest[]>();
+  const requestByKey = new Map<string, AgentRequest>();
+  for (let i = 0; i < requests.length; i += 1) {
+    const request = requests[i]!;
+    if (answeredByStanding(request)) continue;
+    requestByKey.set(requestKey(request.turnId, request.id), request);
+    let list = requestsByTurn.get(request.turnId);
+    if (list === undefined) {
+      list = [];
+      requestsByTurn.set(request.turnId, list);
+    }
+    list.push(request);
+  }
+  return { itemsByTurn, callsByTurn, requestsByTurn, requestByKey };
+}
 
 /**
  * The last call of its turn a bot message began after, as the engine counted them then
  * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
  * kept.
  */
-function followsOf(record: TaskRecord, message: Message): string | undefined {
+function followsOf(
+  callsByTurn: ReadonlyMap<string, readonly WorkItem[]>,
+  message: Message,
+): string | undefined {
   const before = message.callsBefore;
-  if (before === undefined || before === 0 || message.role !== "bot") return undefined;
-  return callsOf(record, message.turnId)[before - 1]?.id;
+  if (before === undefined || before === 0 || message.role !== "bot" || message.turnId === null)
+    return undefined;
+  return callsByTurn.get(message.turnId)?.[before - 1]?.id;
 }
 
-/** `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's. */
-function itemOf(message: Message, brief: boolean, followsCall: string | undefined): TranscriptItem {
+/**
+ * A person's answer to a bot's question (`Message.answers`), as its item draws it: the question,
+ * and the answer in the person's words, both from the question's record. Null when the message
+ * answers none, or the record doesn't hold that question: then the message is drawn as it is.
+ */
+function answerOf(
+  requestByKey: ReadonlyMap<string, AgentRequest>,
+  message: Message,
+): { answers: AnsweredQuestion; words: string } | null {
+  const answers = message.answers;
+  if (message.role !== "person" || answers === undefined) return null;
+  const request = requestByKey.get(requestKey(answers.turnId, answers.requestId));
+  if (request === undefined) return null;
+  const words = answerWords(request) ?? message.text;
+  return { answers: { id: cardId(request), question: request.prompt }, words };
+}
+
+// A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
+// or a section, and what this app can't read never breaks the fold or drops a row.
+type Fields = Record<string, unknown>;
+const fieldsOf = (value: unknown): Fields =>
+  typeof value === "object" && value !== null ? (value as Fields) : {};
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const words = (value: unknown): string => (typeof value === "string" ? value : "");
+const isId = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** The ids a source has, by its kind, each besides `kind`; the routine's `at` is a time. */
+const SOURCE_IDS = {
+  task: ["taskId", "botId"],
+  message: ["messageId", "taskId", "botId"],
+  request: ["turnId", "requestId", "taskId", "botId"],
+  file: ["fileId", "taskId", "botId"],
+} as const;
+
+/**
+ * A source of a brief's row as the app keeps it. One of a kind this app doesn't know, or that
+ * lacks what its kind needs, is `unknown`: it keeps its place, so the row still counts it.
+ */
+function briefSourceOf(value: unknown): BriefSource {
+  const source = fieldsOf(value);
+  const { kind } = source;
+  if (kind === "routine") {
+    const { checkInId, botId, at } = source;
+    return isId(checkInId) && isId(botId) && isCount(at)
+      ? { kind, routineId: checkInId, botId, at }
+      : { kind: "unknown" };
+  }
+  if (kind !== "task" && kind !== "message" && kind !== "request" && kind !== "file")
+    return { kind: "unknown" };
+  const ids = SOURCE_IDS[kind];
+  if (!ids.every((name) => isId(source[name]))) return { kind: "unknown" };
+  return Object.fromEntries([
+    ["kind", kind],
+    ...ids.map((name) => [name, source[name]]),
+  ]) as BriefSource;
+}
+
+/** A row: its words, every source, and the questions it answers; no other action is one. */
+function briefRowOf(value: unknown): BriefRow {
+  const row = fieldsOf(value);
+  return {
+    text: words(row.text),
+    sources: listOf(row.sources).map(briefSourceOf),
+    answers: listOf(row.actions).flatMap((each) => {
+      const { kind, turnId, requestId, taskId } = fieldsOf(each);
+      return kind === "answer" && isId(turnId) && isId(requestId) && isId(taskId)
+        ? [{ turnId, requestId, taskId }]
+        : [];
+    }),
+  };
+}
+
+/** A brief's summary as the engine counted it, with each kind its routine read. */
+function briefSummaryOf(value: unknown): BriefSummary {
+  const read = fieldsOf(value);
+  const summary: BriefSummary = {
+    since: isCount(read.since) ? read.since : 0,
+    bots: isCount(read.bots) ? read.bots : 0,
+  };
+  for (const kind of ["overnight", "questions", "approvals", "failed", "routines"] as const) {
+    const { handed, total } = fieldsOf(read[kind]);
+    if (isCount(handed) && isCount(total)) summary[kind] = { handed, total };
+  }
+  return summary;
+}
+
+/**
+ * A published brief (`Message.brief`) as the app keeps it beside its reply's words: its three
+ * sections, a section a newer engine adds being in its words only. Its routine is null for a brief
+ * with none behind it, and for an id that is not one.
+ */
+export function routineBriefOf(brief: Brief): RoutineBrief {
+  const sections = fieldsOf(brief.sections);
+  const routine: unknown = brief.checkInId;
+  return {
+    routineId: isId(routine) ? routine : null,
+    title: words(brief.title),
+    needsYou: listOf(sections.needsYou).map(briefRowOf),
+    today: listOf(sections.today).map(briefRowOf),
+    overnight: listOf(sections.overnight).map(briefRowOf),
+    read: briefSummaryOf(brief.read),
+  };
+}
+
+/** Older missed runs have just checkInId and text. Leave those words alone. */
+function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
+  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
+  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
+  if (!isId(name)) return null;
+  const date = (at: unknown) =>
+    isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
+  return {
+    kind,
+    routineId: checkInId,
+    name,
+    dueAt: dueAt >= 0 ? date(dueAt) : null,
+    timeZone: words(timeZone),
+    wallAt: date(wallAt),
+  };
+}
+
+/**
+ * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
+ * `answer`: the question it answers and the answer's words (`answerOf`).
+ */
+function itemOf(
+  message: Message,
+  brief: boolean,
+  followsCall: string | undefined,
+  answer: ReturnType<typeof answerOf> = null,
+): TranscriptItem {
   const known = items.get(message);
-  if (known !== undefined && (known.brief === true) === brief && known.followsCall === followsCall)
+  if (
+    known !== undefined &&
+    (known.brief === true) === brief &&
+    known.followsCall === followsCall &&
+    alike(known.answers, answer?.answers)
+  )
     return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
+  const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
     id: message.id,
@@ -175,25 +414,77 @@ function itemOf(message: Message, brief: boolean, followsCall: string | undefine
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: message.text },
+        : { kind: "text", text: answer?.words ?? message.text },
     ],
     model: null,
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.quotes && { quotes: message.quotes }),
+    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
+    ...(missedRun === null ? {} : { missedRun }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
+    ...(answer === null ? {} : { answers: answer.answers }),
+    ...(message.call === undefined ? {} : { callId: message.call.id }),
+    ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
+    ...(message.progress && { progress: true }),
+    ...(bot && typeof message.brief === "object" && message.brief !== null
+      ? { routineBrief: routineBriefOf(message.brief) }
+      : {}),
   };
   items.set(message, item);
   return item;
+}
+
+/**
+ * The answers to the bot's questions that no message of the record holds, as an engine from before
+ * it kept them (schema 48) leaves them: each the person's own item, at the time it was given, or
+ * the question's where that engine kept no time for the answer (before schema 47).
+ */
+function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
+  const kept = new Set(
+    record.messages.flatMap(({ answers }) =>
+      answers ? [cardId({ turnId: answers.turnId, id: answers.requestId })] : [],
+    ),
+  );
+  return record.requests.flatMap((request) => {
+    const words = request.status === "answered" ? answerWords(request) : null;
+    if (request.kind !== "question" || words === null || kept.has(cardId(request))) return [];
+    const id = cardId(request);
+    return [
+      {
+        id: `answer:${id}`,
+        role: "user",
+        timestamp: request.answeredAt ?? request.createdAt,
+        blocks: [{ kind: "text", text: words }],
+        model: null,
+        answers: { id, question: request.prompt },
+      } satisfies TranscriptItem,
+    ];
+  });
+}
+
+/** `shown` with each of `more` in time order: before the first item stamped after it. */
+function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): TranscriptItem[] {
+  const all = [...shown];
+  for (const each of more) {
+    const at = all.findIndex(
+      (item) =>
+        item.timestamp !== null && each.timestamp !== null && item.timestamp > each.timestamp,
+    );
+    all.splice(at === -1 ? all.length : at, 0, each);
+  }
+  return all;
 }
 
 /** A bot by its id and name, as the state lists it. */
@@ -203,22 +494,23 @@ type Named = { id: string; name: string };
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
  * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
  * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
- * is named as `bots` names that bot. The task it came from is `startedBy`'s only when that names
- * the same bot.
+ * is named as `bots` names that bot. The task it came from is its own `fromTask` on a reply that
+ * came back, else `startedBy`'s only when that names the same bot.
  */
 function incomingOf(
   message: Message,
   task: Task | null,
-  bots: readonly Named[],
+  botNames: ReadonlyMap<string, string>,
 ): InterSessionMessage | null {
   if (senderOf(message) !== "bot" || task === null) return null;
-  const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
+  const from =
+    message.fromTask ?? (task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null);
   return {
     itemId: message.id,
     text: message.text,
     sourceSessionKey: from,
     sourceTool: null,
-    senderLabel: bots.find((bot) => bot.id === message.fromBot)?.name ?? null,
+    senderLabel: message.fromBot !== null ? (botNames.get(message.fromBot) ?? null) : null,
     senderAgentId: message.fromBot,
     timestamp: message.createdAt,
   };
@@ -227,22 +519,63 @@ function incomingOf(
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
 type Listed = Readonly<Record<string, readonly { key: string }[]>>;
 
+type ListedIndex = {
+  ownerByTask: Map<string, string>;
+  keysByBot: Map<string, Set<string>>;
+};
+
+const listedIndexCache = new WeakMap<Listed, ListedIndex>();
+const botNameCache = new WeakMap<readonly Named[], Map<string, string>>();
+
+function botNameMap(bots: readonly Named[]): Map<string, string> {
+  let map = botNameCache.get(bots);
+  if (map === undefined) {
+    map = new Map();
+    for (let i = 0; i < bots.length; i += 1) {
+      const bot = bots[i]!;
+      if (!map.has(bot.id)) map.set(bot.id, bot.name);
+    }
+    botNameCache.set(bots, map);
+  }
+  return map;
+}
+
+function listedIndexOf(tasks: Listed): ListedIndex {
+  let index = listedIndexCache.get(tasks);
+  if (index === undefined) {
+    const ownerByTask = new Map<string, string>();
+    const keysByBot = new Map<string, Set<string>>();
+    for (const id of Object.keys(tasks)) {
+      const list = tasks[id]!;
+      const keys = new Set<string>();
+      for (let i = 0; i < list.length; i += 1) {
+        const key = list[i]!.key;
+        keys.add(key);
+        if (!ownerByTask.has(key)) ownerByTask.set(key, id);
+      }
+      keysByBot.set(id, keys);
+    }
+    index = { ownerByTask, keysByBot };
+    listedIndexCache.set(tasks, index);
+  }
+  return index;
+}
+
 /** The handoff confirms the send. Older engines named only the started task. */
 function messagedOf(
   item: WorkItem,
   task: Task | null,
-  bots: readonly Named[],
-  tasks: Listed,
+  botNames: ReadonlyMap<string, string>,
+  listedIndex: ListedIndex,
+  repliedFrom: ReadonlySet<string>,
 ): Messaged | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
-  const botId =
-    item.messagedBotId ??
-    Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
+  const botId = item.messagedBotId ?? listedIndex.ownerByTask.get(taskId);
   if (botId === undefined || task === null || botId === task.botId) return null;
-  const name = bots.find((bot) => bot.id === botId)?.name;
+  const name = botNames.get(botId);
   if (name === undefined && item.messagedBotId === undefined) return null;
-  const listed = name !== undefined && tasks[botId]?.some((each) => each.key === taskId);
+  const listed = name !== undefined && (listedIndex.keysByBot.get(botId)?.has(taskId) ?? false);
   const unavailable =
     item.targetState === "archived" || item.targetState === "gone"
       ? item.targetState
@@ -255,6 +588,7 @@ function messagedOf(
     taskId,
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
+    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
   };
 }
 
@@ -262,11 +596,12 @@ function messagedOf(
  * The task a call of this task's bot started of its own (`start_task`): a call that ended well and
  * names the task it started, when the state lists that task under this task's bot.
  */
-function startedOf(item: WorkItem, task: Task | null, tasks: Listed): string | null {
+function startedOf(item: WorkItem, task: Task | null, listedIndex: ListedIndex): string | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
-  const own = task === null ? undefined : tasks[task.botId];
-  return own?.some((each) => each.key === taskId) ? taskId : null;
+  return task !== null && (listedIndex.keysByBot.get(task.botId)?.has(taskId) ?? false)
+    ? taskId
+    : null;
 }
 
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
@@ -286,11 +621,18 @@ export function wordsOf(message: Message): string {
   return chips ? message.text.slice(0, tail.index) : message.text;
 }
 
-/** A person's message waiting for the turn before it to end: it can still be taken back. */
-function outgoing(message: Message, turn: Turn): OutgoingMessage {
+/**
+ * A person's message waiting for the turn before it to end: it can still be taken back. An answer
+ * to a question is its words alone (`answerOf`).
+ */
+function outgoing(
+  message: Message,
+  turn: Turn,
+  answer: ReturnType<typeof answerOf>,
+): OutgoingMessage {
   return {
     id: message.id,
-    text: wordsOf(message),
+    text: answer?.words ?? wordsOf(message),
     mode: "queue",
     status: "queued",
     runId: turn.id,
@@ -299,52 +641,74 @@ function outgoing(message: Message, turn: Turn): OutgoingMessage {
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.call && { callId: message.call.id }),
   };
 }
 
-/** What the turn is writing now: its latest streamed text, else its stored part of a reply. */
-function writing(record: TaskRecord, turn: Turn): { messageId: string; text: string } | null {
-  const live = Object.values(record.live).filter((piece) => piece.turnId === turn.id);
-  const piece = live.at(-1);
-  if (piece !== undefined) return { messageId: piece.messageId, text: piece.text };
-  const stored = record.messages.findLast(
-    (message) =>
-      message.turnId === turn.id && message.role === "bot" && message.status === "streaming",
+/** A live piece can precede the first write, or show different words from the stored reply. */
+function streamingReply(
+  turn: Turn,
+  messageId: string,
+  text: string,
+  stored: ShownMessage | undefined,
+): ReplyInfo {
+  const reply = { messageId, text, whole: false, first: false };
+  if (
+    !stored?.call ||
+    stored.role !== "bot" ||
+    stored.status !== "streaming" ||
+    stored.taskId !== turn.taskId ||
+    stored.turnId !== turn.id ||
+    !onAttempt(turn, messageId)
+  )
+    return reply;
+  const storedUpTo = Math.min(
+    stored.unchangedUpTo ?? stored.text.length,
+    storedRunPrefix(stored.text, text),
   );
-  return stored === undefined ? null : { messageId: stored.id, text: stored.text };
+  return { ...reply, textCall: { id: stored.call.id, storedUpTo } };
 }
 
 /**
- * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
- * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
- * the engine kept that it began after every call of its turn (`Message.callsBefore`), and no
- * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
- * message is drawn from history alone, once.
+ * The turn's stored reply (without live streaming text): its stored streaming message if any, else
+ * its last message, whole, when history's row is known to be the reply's (`replyRow`).
  */
-function replyOf(
+function staticReplyOf(
   record: TaskRecord,
   turn: Turn,
   drawn: ReadonlySet<string>,
-): { messageId: string; text: string; whole: boolean; first: boolean } | null {
-  const now = writing(record, turn);
-  if (now !== null) return { ...now, whole: false, first: false };
-  const last = record.messages.findLast(
-    (message) => message.turnId === turn.id && message.role === "bot",
-  );
-  if (last === undefined || !drawn.has(turn.messageId)) return null;
+  turnIndexes: TurnIndexes,
+  storedStreaming: ShownMessage | undefined,
+  lastBot: { message: Message; index: number } | undefined,
+  messageFirstIndex: ReadonlyMap<string, number>,
+): ReplyInfo | null {
+  if (storedStreaming !== undefined) {
+    return streamingReply(turn, storedStreaming.id, storedStreaming.text, storedStreaming);
+  }
+  if (lastBot === undefined || !drawn.has(turn.messageId)) return null;
+  const last = lastBot.message;
   const before = last.callsBefore;
   // An engine from before `callsBefore` does not send it: where this client saw it begin, if it did.
   const began = record.begun?.[last.id];
+  const turnItems = turnIndexes.itemsByTurn.get(turn.id) ?? EMPTY_WORK;
+  const turnCalls = turnIndexes.callsByTurn.get(turn.id) ?? EMPTY_WORK;
   const afterCalls =
     before !== undefined
-      ? callsOf(record, turn.id).length <= before
-      : began !== undefined &&
-        record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
-  const from = record.messages.findIndex((message) => message.id === turn.messageId);
-  const at = record.messages.indexOf(last);
-  const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
-  return afterCalls && first ? { messageId: last.id, text: last.text, whole: true, first } : null;
+      ? turnCalls.length <= before
+      : began !== undefined && turnItems.every((item) => item.ordinal <= began);
+  if (!afterCalls) return null;
+  const from = messageFirstIndex.get(turn.messageId) ?? -1;
+  const at = lastBot.index;
+  let first = true;
+  for (let i = from + 1; i < at; i += 1) {
+    if (drawn.has(record.messages[i]!.id)) {
+      first = false;
+      break;
+    }
+  }
+  return first ? { messageId: last.id, text: last.text, whole: true, first } : null;
 }
 
 /**
@@ -355,13 +719,10 @@ function replyOf(
  */
 function gaveBack(
   record: TaskRecord,
-  turn: Turn,
+  steer: Message | undefined,
   work: readonly WorkItem[],
   requests: readonly AgentRequest[],
 ): boolean {
-  const steer = record.messages.findLast(
-    (message) => message.turnId === turn.id && message.status === "steered",
-  );
   const found = steer === undefined ? undefined : record.begun?.[steer.id];
   return (
     work.some(
@@ -399,26 +760,38 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
  * own message the record doesn't hold, stays where the record puts it.
  */
 function inTurnOrder(record: TaskRecord): TaskRecord {
-  const ordinal = new Map(record.messages.map((message) => [message.id, message.ordinal]));
-  const startOf = new Map(record.turns.map((turn) => [turn.id, ordinal.get(turn.messageId)]));
-  const starts = new Set(record.turns.map((turn) => turn.messageId));
-  const ordered: Message[] = [];
+  const ordinal = new Map<string, number>();
+  for (let i = 0; i < record.messages.length; i += 1) {
+    const message = record.messages[i]!;
+    ordinal.set(message.id, message.ordinal);
+  }
+  const startOf = new Map<string, number | undefined>();
+  const starts = new Set<string>();
+  for (let i = 0; i < record.turns.length; i += 1) {
+    const turn = record.turns[i]!;
+    startOf.set(turn.id, ordinal.get(turn.messageId));
+    starts.add(turn.messageId);
+  }
+  let ordered: Message[] | null = null;
   let lastStart = Number.NEGATIVE_INFINITY;
-  let moved = false;
-  for (const message of record.messages) {
+  for (let i = 0; i < record.messages.length; i += 1) {
+    const message = record.messages[i]!;
     const start = message.turnId === null ? undefined : startOf.get(message.turnId);
-    const at =
-      start === undefined || start >= lastStart
-        ? -1
-        : ordered.findIndex((each) => starts.has(each.id) && each.ordinal > start);
-    if (at < 0) ordered.push(message);
-    else {
-      ordered.splice(at, 0, message);
-      moved = true;
+    if (start !== undefined && start < lastStart) {
+      const list: Message[] = ordered ?? record.messages.slice(0, i);
+      const at = list.findIndex((each) => starts.has(each.id) && each.ordinal > start);
+      if (at < 0) {
+        if (ordered !== null) ordered.push(message);
+      } else {
+        list.splice(at, 0, message);
+        ordered = list;
+      }
+    } else if (ordered !== null) {
+      ordered.push(message);
     }
     if (starts.has(message.id)) lastStart = Math.max(lastStart, message.ordinal);
   }
-  return moved ? { ...record, messages: ordered } : record;
+  return ordered !== null ? { ...record, messages: ordered } : record;
 }
 
 /** Whether two values hold the same: one value, or objects whose own values are alike. */
@@ -439,6 +812,252 @@ function alike(a: unknown, b: unknown): boolean {
  */
 const folded = new WeakMap<Turn, { from: unknown; run: Run }>();
 
+type StaticFold = {
+  // Inputs validated by pointer identity before reuse on live-only streaming deltas.
+  turns: TaskRecord["turns"];
+  items: TaskRecord["items"];
+  requests: TaskRecord["requests"];
+  task: TaskRecord["task"];
+  earlier: boolean;
+  begun: TaskRecord["begun"];
+  bots: readonly Named[];
+  tasks: Listed;
+  turnLimitMinutes: number | undefined;
+  // Pre-folded outputs reused across live streaming deltas.
+  record: TaskRecord;
+  turnIndexes: TurnIndexes;
+  outbox: OutgoingMessage[];
+  finalItems: TranscriptItem[];
+  incoming: InterSessionMessage[];
+  questions: Transcript["questions"];
+  approvals: Transcript["approvals"];
+  reactions: Record<string, MessageReaction[]>;
+  staticRuns: Run[];
+  messageFirstIndex: ReadonlyMap<string, number>;
+  storedStreamingByTurn: Map<string, ShownMessage>;
+  gaveBackByTurn: boolean[];
+  messagedByTurn: (Messaged | null)[][];
+  startedByTurn: (string | null)[][];
+  messaged: (item: WorkItem) => Messaged | null;
+  started: (item: WorkItem) => string | null;
+  /** Each turn's replies, its bot messages in order, for what a restart did to it. */
+  repliesByTurn: Map<string, { id: string; ordinal: number }[]>;
+};
+
+const staticFoldCache = new WeakMap<readonly Message[], StaticFold>();
+
+function foldTurn(
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  reply: ReplyInfo | null,
+  messagedList: (Messaged | null)[],
+  startedList: (string | null)[],
+  limit: number | undefined,
+  gave: boolean,
+  messaged: (item: WorkItem) => Messaged | null,
+  started: (item: WorkItem) => string | null,
+): Run {
+  const from = [work, requests, reply, messagedList, startedList, limit, gave];
+  const prev = folded.get(turn);
+  if (prev !== undefined && alike(prev.from, from)) return prev.run;
+  const made = runOf(turn, work, requests, reply, messaged, started);
+  const run = {
+    ...made,
+    ...(limit === undefined ? {} : { turnLimit: limit }),
+    ...(gave ? { gaveBack: true as const } : {}),
+  };
+  folded.set(turn, { from, run });
+  return run;
+}
+
+function staticFoldOf(
+  held: TaskRecord,
+  turnLimitMinutes: number | undefined,
+  bots: readonly Named[],
+  tasks: Listed,
+): StaticFold {
+  const cached = staticFoldCache.get(held.messages);
+  if (
+    cached !== undefined &&
+    cached.turns === held.turns &&
+    cached.items === held.items &&
+    cached.requests === held.requests &&
+    cached.task === held.task &&
+    cached.earlier === held.earlier &&
+    cached.begun === held.begun &&
+    cached.bots === bots &&
+    cached.tasks === tasks &&
+    cached.turnLimitMinutes === turnLimitMinutes
+  ) {
+    return cached;
+  }
+
+  const record = inTurnOrder(held);
+  const turnIndexes = buildTurnIndexes(record.items, record.requests);
+  const botNames = botNameMap(bots);
+  const listedIndex = listedIndexOf(tasks);
+
+  const waiting = new Map<string, Turn>();
+  for (let i = 0; i < record.turns.length; i += 1) {
+    const turn = record.turns[i]!;
+    if (turn.status === "queued") waiting.set(turn.messageId, turn);
+  }
+
+  const outbox: OutgoingMessage[] = [];
+  const shown: TranscriptItem[] = [];
+  const incoming: InterSessionMessage[] = [];
+  const drawn = new Set<string>();
+  const repliedFrom = new Set<string>();
+  const storedStreamingByTurn = new Map<string, ShownMessage>();
+  const lastBotByTurn = new Map<string, { message: Message; index: number }>();
+  const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
+  const lastSteerByTurn = new Map<string, Message>();
+  const messageFirstIndex = new Map<string, number>();
+
+  const brief = briefOf(record);
+  for (let i = 0; i < record.messages.length; i += 1) {
+    const message = record.messages[i]!;
+    if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    if (message.fromTask !== undefined) repliedFrom.add(message.fromTask);
+    if (message.turnId !== null) {
+      if (message.role === "bot") {
+        lastBotByTurn.set(message.turnId, { message, index: i });
+        const replies = repliesByTurn.get(message.turnId) ?? [];
+        replies.push({ id: message.id, ordinal: message.ordinal });
+        repliesByTurn.set(message.turnId, replies);
+        if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
+      }
+      if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
+    }
+
+    const turn = waiting.get(message.id);
+    const from = incomingOf(message, record.task, botNames);
+    // The person's own queued message waits in the outbox, also while nothing runs in its task
+    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A routine's or
+    // another bot's never does: it is theirs, in place.
+    const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
+    if (from !== null) incoming.push(from);
+    if (turn !== undefined && own) {
+      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
+    } else if (message.line && drawnLine(message.line) === null) {
+      // A system line is drawn from its fields, in place: one of a kind this build does not draw
+      // is left out (`drawnLine`).
+      continue;
+    } else if (message.role === "system" && message.text === RESTARTED_LINE) {
+      // The run an earlier engine's restart stopped says so itself (`restarted`).
+      continue;
+    } else if (message.role !== "bot" || message.status !== "streaming") {
+      const item = itemOf(
+        message,
+        message.id === brief,
+        followsOf(turnIndexes.callsByTurn, message),
+        answerOf(turnIndexes.requestByKey, message),
+      );
+      shown.push(item);
+      drawn.add(item.id);
+    }
+  }
+
+  const messaged = (item: WorkItem) =>
+    messagedOf(item, record.task, botNames, listedIndex, repliedFrom);
+  const started = (item: WorkItem) => startedOf(item, record.task, listedIndex);
+
+  const staticRuns: Run[] = [];
+  const gaveBackByTurn: boolean[] = [];
+  const messagedByTurn: (Messaged | null)[][] = [];
+  const startedByTurn: (string | null)[][] = [];
+
+  for (let i = 0; i < record.turns.length; i += 1) {
+    const turn = record.turns[i]!;
+    const work = turnIndexes.itemsByTurn.get(turn.id) ?? EMPTY_WORK;
+    const reqs = turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS;
+    const reply = staticReplyOf(
+      record,
+      turn,
+      drawn,
+      turnIndexes,
+      storedStreamingByTurn.get(turn.id),
+      lastBotByTurn.get(turn.id),
+      messageFirstIndex,
+    );
+    const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
+    const gave = gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
+    const messagedList = work.map(messaged);
+    const startedList = work.map(started);
+    gaveBackByTurn.push(gave);
+    messagedByTurn.push(messagedList);
+    startedByTurn.push(startedList);
+    staticRuns.push(
+      recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          messagedList,
+          startedList,
+          limit,
+          gave,
+          messaged,
+          started,
+        ),
+        turn,
+        repliesByTurn.get(turn.id) ?? [],
+      ),
+    );
+  }
+
+  const botId = record.task?.botId ?? null;
+  const questions: Transcript["questions"] = [];
+  const approvals: Transcript["approvals"] = [];
+  for (let i = 0; i < record.requests.length; i += 1) {
+    const req = record.requests[i]!;
+    if (answeredByStanding(req)) continue;
+    const kind = drawnAs(req);
+    if (kind === "question") questions.push(questionCard(req));
+    else if (kind === "approval") {
+      const card = approvalCard(req, botId);
+      // One the engine's restart closed says so, and only that one (`closedByRestart`).
+      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
+    }
+  }
+  const unkept = unkeptAnswers(record);
+  const finalItems = unkept.length === 0 ? shown : inTime(shown, unkept);
+  const reactions = reactionsOf(record);
+
+  const result: StaticFold = {
+    turns: held.turns,
+    items: held.items,
+    requests: held.requests,
+    task: held.task,
+    earlier: held.earlier,
+    begun: held.begun,
+    bots,
+    tasks,
+    turnLimitMinutes,
+    record,
+    turnIndexes,
+    outbox,
+    finalItems: boundHistoryBriefs(finalItems),
+    incoming,
+    questions,
+    approvals,
+    reactions,
+    staticRuns,
+    messageFirstIndex,
+    storedStreamingByTurn,
+    gaveBackByTurn,
+    messagedByTurn,
+    startedByTurn,
+    repliesByTurn,
+    messaged,
+    started,
+  };
+  staticFoldCache.set(held.messages, result);
+  return result;
+}
+
 /**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
  * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
@@ -452,70 +1071,83 @@ export function transcriptOf(
   bots: readonly Named[] = [],
   tasks: Listed = {},
 ): Transcript {
-  const record = inTurnOrder(held);
-  const waiting = new Map<string, Turn>();
-  for (const turn of record.turns) {
-    if (turn.status === "queued") waiting.set(turn.messageId, turn);
+  const sf = staticFoldOf(held, turnLimitMinutes, bots, tasks);
+  const { record, turnIndexes } = sf;
+
+  let liveByTurn: Map<string, { messageId: string; text: string }> | null = null;
+  for (const id of Object.keys(held.live)) {
+    const piece = held.live[id]!;
+    (liveByTurn ??= new Map()).set(piece.turnId, {
+      messageId: piece.messageId,
+      text: piece.text,
+    });
   }
-  const outbox: OutgoingMessage[] = [];
-  const shown: TranscriptItem[] = [];
-  const incoming: InterSessionMessage[] = [];
-  const brief = briefOf(record);
-  for (const message of record.messages) {
-    const turn = waiting.get(message.id);
-    const from = incomingOf(message, record.task, bots);
-    // The person's own queued message waits in the outbox, also while nothing runs in its task
-    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A routine's or
-    // another bot's never does: it is theirs, in place.
-    const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
-    if (from !== null) incoming.push(from);
-    if (turn !== undefined && own) outbox.push(outgoing(message, turn));
-    // A system line is drawn from its fields, in place: one of a kind this build does not draw
-    // is left out (`drawnLine`).
-    else if (message.line && drawnLine(message.line) === null) continue;
-    else if (message.role !== "bot" || message.status !== "streaming")
-      shown.push(itemOf(message, message.id === brief, followsOf(record, message)));
+
+  let runs: Run[];
+  if (liveByTurn === null) {
+    runs = sf.staticRuns;
+  } else {
+    runs = [...sf.staticRuns];
+    for (let i = 0; i < record.turns.length; i += 1) {
+      const turn = record.turns[i]!;
+      const livePiece = liveByTurn.get(turn.id);
+      if (livePiece === undefined) continue;
+      const work = turnIndexes.itemsByTurn.get(turn.id) ?? EMPTY_WORK;
+      const reqs = turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS;
+      const index = sf.messageFirstIndex.get(livePiece.messageId);
+      const reply = streamingReply(
+        turn,
+        livePiece.messageId,
+        livePiece.text,
+        index === undefined ? undefined : record.messages[index],
+      );
+      const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
+      runs[i] = recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          sf.messagedByTurn[i]!,
+          sf.startedByTurn[i]!,
+          limit,
+          sf.gaveBackByTurn[i]!,
+          sf.messaged,
+          sf.started,
+        ),
+        turn,
+        sf.repliesByTurn.get(turn.id) ?? [],
+      );
+    }
   }
-  const drawn = new Set(shown.map((item) => item.id));
-  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
-  const started = (item: WorkItem) => startedOf(item, record.task, tasks);
-  const runs = record.turns.map((turn) => {
-    const work = record.items
-      .filter((item) => item.turnId === turn.id)
-      .sort((a, b) => a.ordinal - b.ordinal);
-    const requests = record.requests.filter((request) => request.turnId === turn.id);
-    const reply = replyOf(record, turn, drawn);
-    const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-    const gave = gaveBack(record, turn, work, requests);
-    const from = [work, requests, reply, work.map(messaged), work.map(started), limit, gave];
-    const held = folded.get(turn);
-    if (held !== undefined && alike(held.from, from)) return held.run;
-    const made = runOf(turn, work, requests, reply, messaged, started);
-    const run = {
-      ...made,
-      ...(limit === undefined ? {} : { turnLimit: limit }),
-      ...(gave ? { gaveBack: true as const } : {}),
-    };
-    folded.set(turn, { from, run });
-    return run;
-  });
+
   // The turn writing now: one that has not ended, whether or not its text came whole.
-  const active = runs.find(
-    (run, n) => !isTerminal(run.state) && (writing(record, record.turns[n]!)?.text ?? "") !== "",
-  );
-  const botId = record.task?.botId ?? null;
-  const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
+  let active: Run | undefined;
+  if (liveByTurn !== null || sf.storedStreamingByTurn.size > 0) {
+    for (let i = 0; i < runs.length; i += 1) {
+      const run = runs[i]!;
+      if (isTerminal(run.state)) continue;
+      const turnId = record.turns[i]!.id;
+      const text =
+        liveByTurn?.get(turnId)?.text ?? sf.storedStreamingByTurn.get(turnId)?.text ?? "";
+      if (text !== "") {
+        active = run;
+        break;
+      }
+    }
+  }
+
   return {
     ...emptyActivity,
     runs,
-    outbox,
-    questions: requests("question").map(questionCard),
-    approvals: requests("approval").map((request) => approvalCard(request, botId)),
+    outbox: sf.outbox,
+    questions: sf.questions,
+    approvals: sf.approvals,
     approvalAccess: "ready",
     approvalSources: { exec: "ready", plugin: "ready", "system-agent": "ready" },
     sessionKey: key,
     status: record.task === null ? "error" : "ready",
-    items: shown,
+    items: sf.finalItems,
     error: record.task === null ? NO_SUCH_TASK : null,
     hasMore: record.earlier,
     // Older messages there are, but no room to keep them: the screen stops asking and says so.
@@ -524,11 +1156,26 @@ export function transcriptOf(
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
-    interSession: incoming,
+    interSession: sf.incoming,
     mcpTools: {},
-    reactions: reactionsOf(record),
+    reactions: sf.reactions,
     loadedAt,
+    ...callsOf(held.calls),
   };
+}
+
+/** Each record's calls as a transcript shows them: the same calls always give the same list. */
+const shownCalls = new WeakMap<readonly Call[], TaskCall[]>();
+
+/** The task's calls as its transcript carries them; none when the record holds none. */
+function callsOf(calls: readonly Call[] | undefined): { calls?: TaskCall[] } {
+  if (calls === undefined || calls.length === 0) return {};
+  let shown = shownCalls.get(calls);
+  if (shown === undefined) {
+    shown = calls.map(({ taskId: _, botId: __, ...call }) => call);
+    shownCalls.set(calls, shown);
+  }
+  return { calls: shown };
 }
 
 /** What an open task shows before its record arrives. */

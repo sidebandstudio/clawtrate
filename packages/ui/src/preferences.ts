@@ -2,7 +2,8 @@
 // can be missing or throw (private windows, blocked site data), and the app must
 // work without it.
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
+import { appearanceStore, useAppearance } from "./appearance/store.ts";
 
 export function readPreference(key: string): string | null {
   try {
@@ -21,57 +22,27 @@ export function writePreference(key: string, value: string | null): void {
   }
 }
 
-export type ThemeChoice = "system" | "light" | "dark";
-
-/** The theme for a viewer who has chosen none. */
-export const DEFAULT_THEME: ThemeChoice = "dark";
+export const THEME_CHOICES = [
+  ["dark", "Dark"],
+  ["light", "Light"],
+  ["system", "Match the system"],
+] as const;
+export type ThemeChoice = (typeof THEME_CHOICES)[number][0];
 
 /**
- * Theme preference: dark until the viewer picks one. `?theme=` overrides it.
- * The choice is stored and set as `data-theme`; the stylesheet's root is dark,
- * and "system" turns light only where the system asks for light.
+ * The mode: dark until the viewer picks one, `?theme=` overriding it. It lives in the appearance
+ * store with the themes, so every place that shows or changes it agrees.
  */
 export function useTheme(): [ThemeChoice, (choice: ThemeChoice) => void] {
-  const [choice, setChoice] = useState<ThemeChoice>(() => {
-    const fromUrl = new URLSearchParams(globalThis.location?.search ?? "").get("theme");
-    const stored = fromUrl ?? readPreference("theme");
-    return stored === "system" || stored === "light" || stored === "dark" ? stored : DEFAULT_THEME;
-  });
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = choice;
-  }, [choice]);
-
-  const choose = useCallback((next: ThemeChoice) => {
-    writePreference("theme", next);
-    setChoice(next);
-  }, []);
-
-  return [choice, choose];
+  const { mode } = useAppearance();
+  return [mode, appearanceStore().chooseMode];
 }
 
-export type BubbleChoice = "accent" | "neutral";
-
-/**
- * Your messages' fill: the accent, or neutral (`--bg-inverse`). `?bubbles=`
- * overrides the stored choice. Neutral sets `data-bubbles` on the root.
- */
-export function useBubbles(): [BubbleChoice, (choice: BubbleChoice) => void] {
-  const [choice, setChoice] = useState<BubbleChoice>(() => {
-    const fromUrl = new URLSearchParams(globalThis.location?.search ?? "").get("bubbles");
-    return (fromUrl ?? readPreference("bubbles")) === "neutral" ? "neutral" : "accent";
-  });
-  useEffect(() => {
-    const root = document.documentElement;
-    if (choice === "neutral") root.dataset.bubbles = "neutral";
-    else delete root.dataset.bubbles;
-  }, [choice]);
-  const choose = useCallback((next: BubbleChoice) => {
-    writePreference("bubbles", next === "accent" ? null : next);
-    setChoice(next);
-  }, []);
-  return [choice, choose];
-}
+export const BUBBLE_CHOICES = [
+  ["accent", "Accent"],
+  ["neutral", "Neutral"],
+] as const;
+export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
 
 /**
  * A switch kept on this device (conversation.md, 7.11), off by default, stored as

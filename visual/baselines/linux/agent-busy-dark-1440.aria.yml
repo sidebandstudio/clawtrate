@@ -1,0 +1,6 @@
+- alert:
+  - paragraph: Claude Code is busy right now
+  - button "Dismiss this error"
+  - paragraph: Try again in a moment.
+  - button "Try again"
+  - button "Details"

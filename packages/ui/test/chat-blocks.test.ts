@@ -23,7 +23,8 @@ describe("a reply's fenced block", () => {
     expect(html).toContain('data-testid="reply-code" data-plain="true"');
     expect(html).not.toContain("reply-code-head");
     expect(html).toContain('aria-label="Copy the text"');
-    expect(html).toContain("Ship the backup check first.");
+    expect(html).toContain('<span class="command-word">Ship</span>');
+    expect(html.replace(/<[^>]+>/g, "")).toContain("Ship the backup check first.");
     // A plain-text tag is the same text to paste.
     expect(fence("text", "Hello")).toContain('data-plain="true"');
   });

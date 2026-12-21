@@ -12,6 +12,7 @@ import {
   ArrowUpIcon,
   CardFoot,
   CloseIcon,
+  focusField,
   Glyph,
   useRawDisclosure,
   type RawContent,
@@ -42,6 +43,7 @@ import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
 import { engineMachine } from "../format.ts";
+import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
  * Raw for a question: the record as the gateway sent it, which the engine keeps
@@ -96,7 +98,26 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
   };
 }
 
-export function QuestionCardView({ card, domId }: { card: Question; domId: string }) {
+/**
+ * A question's unsent answers, by connection, task and question, kept while its card is away
+ * (another bot, Settings), as a composer's draft is. In memory only; they go once it is answered
+ * or dismissed from here.
+ */
+const keptDrafts = new Map<string, Drafts>();
+
+export function QuestionCardView({
+  card,
+  domId,
+  answerOnly = false,
+}: {
+  card: Question;
+  domId: string;
+  /**
+   * Drawn away from its task, where it is only answered (a brief): no ×, Esc is left to what holds
+   * it, and it is not one of the conversation's own waiting cards.
+   */
+  answerOnly?: boolean;
+}) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
   const name = env.bot?.name ?? "The bot";
@@ -110,6 +131,19 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
     }
     wasPending.current = card.status === "pending";
   }, [card.status]);
+
+  // On the engine an answered or dismissed card leaves the conversation (`withOpenQuestions`):
+  // focus that was in it goes to the composer, where the person carries on, never to the page.
+  useLayoutEffect(
+    () => () => {
+      if (!focusInside.current) return;
+      requestAnimationFrame(() => {
+        const lost = document.activeElement === null || document.activeElement === document.body;
+        if (lost) document.querySelector<HTMLElement>(".composer-input")?.focus();
+      });
+    },
+    [],
+  );
 
   const track = {
     onFocus: () => (focusInside.current = true),
@@ -136,7 +170,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
       >
         {card.questions.map((item) => (
           <div key={item.id} className="question-settled">
-            <h3 className="request-title">{itemTitle(item)}</h3>
+            <h2 className="request-title">{itemTitle(item)}</h2>
             {card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
@@ -176,7 +210,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
         aria-label={unanswerableTitle(name)}
         data-testid="question-card"
       >
-        <h3 className="request-title">{unanswerableTitle(name)}</h3>
+        <h2 className="request-title">{unanswerableTitle(name)}</h2>
         {card.questions.map((item) => {
           const options = optionsLine(item);
           return (
@@ -192,7 +226,16 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
     );
   }
 
-  return <PendingQuestion card={card} domId={domId} name={name} raw={raw} track={track} />;
+  return (
+    <PendingQuestion
+      card={card}
+      domId={domId}
+      name={name}
+      raw={raw}
+      track={track}
+      answerOnly={answerOnly}
+    />
+  );
 }
 
 function PendingQuestion({
@@ -201,19 +244,26 @@ function PendingQuestion({
   name,
   raw,
   track,
+  answerOnly,
 }: {
   card: Question;
   domId: string;
   name: string;
   raw: ReturnType<typeof useRawDisclosure>;
   track: { onFocus: () => void; onBlur: (event: React.FocusEvent) => void };
+  answerOnly: boolean;
 }) {
   const env = useCardEnv();
   const bridge = useBridge();
   const items = card.questions;
   const several = items.length > 1;
   const instant = answersAtOnce(items);
-  const [drafts, setDrafts] = useState<Drafts>({});
+  const draftKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
+  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
+  const setDrafts = (next: Drafts) => {
+    keptDrafts.set(draftKey, next);
+    setDraftsState(next);
+  };
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
   const readOnly = readsOnly(env.connected, env.connection.canAnswer);
@@ -233,6 +283,7 @@ function PendingQuestion({
     const over = card.error;
     // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
     void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+      if (reason === null) keptDrafts.delete(draftKey);
       setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
     });
@@ -259,7 +310,7 @@ function PendingQuestion({
   };
 
   const type = (item: QuestionItem, own: string) =>
-    setDrafts((current) => ({ ...current, [item.id]: typedDraft(own) }));
+    setDrafts({ ...drafts, [item.id]: typedDraft(own) });
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -288,7 +339,8 @@ function PendingQuestion({
   };
 
   // ⌘↵ anywhere in the card sends when the answers are complete, including from a typed field.
-  // Escape clears a typed draft first, and dismisses on the next press.
+  // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
+  // to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
@@ -297,17 +349,19 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
-      event.stopPropagation();
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
-      if (target instanceof HTMLInputElement && id && draftFor(id).own !== "") {
+      if (target instanceof HTMLTextAreaElement && id && draftFor(id).own !== "") {
+        event.stopPropagation();
         type(
           items.find((item) => item.id === id)!,
           "",
         );
         return;
       }
+      if (answerOnly) return;
+      event.stopPropagation();
       dismiss();
     }
   };
@@ -317,7 +371,7 @@ function PendingQuestion({
       className="card request"
       data-kind="question"
       data-state="pending"
-      data-pending="true"
+      data-pending={answerOnly ? undefined : "true"}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -328,8 +382,8 @@ function PendingQuestion({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">{pendingTitle(items, name)}</h3>
-        {!readOnly && (
+        <h2 className="request-title">{pendingTitle(items, name)}</h2>
+        {!readOnly && !answerOnly && (
           <button
             type="button"
             className="icon-button"
@@ -350,10 +404,10 @@ function PendingQuestion({
         return (
           <div className="question" key={item.id} data-question={item.id}>
             {several && (
-              <h4 className="question-title">
+              <h3 className="question-title">
                 <span>{itemCount(number, items.length)}</span>
                 {title}
-              </h4>
+              </h3>
             )}
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
             <ul
@@ -391,10 +445,10 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <label className="own-answer">
-                <span className="visually-hidden">{ownAnswerName(several, number)}</span>
-                <input
-                  type="text"
+              <div className="own-answer" onMouseDown={focusField}>
+                <textarea
+                  rows={1}
+                  aria-label={ownAnswerName(several, number)}
                   placeholder={QUESTION_WORDS.ownAnswer}
                   value={draft.own}
                   readOnly={busy}
@@ -427,7 +481,7 @@ function PendingQuestion({
                     <ArrowUpIcon />
                   </button>
                 )}
-              </label>
+              </div>
             )}
           </div>
         );

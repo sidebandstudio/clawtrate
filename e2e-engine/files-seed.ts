@@ -37,11 +37,11 @@ export async function openBotFolder(page: Page, url: string, bot: string): Promi
   await page.goto(url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Files" }).click();
+  await pane.getByRole("tab", { name: "Library" }).click();
   await pane.getByRole("button", { name: `${bot}'s workspace, all files, by folder` }).click();
   await expect(pane.getByRole("heading", { name: `${bot}'s workspace` })).toBeFocused();
 }

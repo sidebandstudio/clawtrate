@@ -70,6 +70,7 @@
   color: var(--text);
 }
 
+.action-what > .clawtrate-mark,
 .action-what > .icon,
 .action-what > .glyph {
   flex: none;
@@ -82,6 +83,25 @@
   width: 12px;
   height: 12px;
   margin: 2px;
+}
+
+/* Clawtrate's mark on its own tool rows (ClawtrateMark.tsx): still, tinted toward the accent, its
+   baton a shade lighter. The live line draws it moving (conversation.css, "The tool row"). */
+.clawtrate-mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--text-faint) 61%, var(--accent));
+}
+
+.clawtrate-mark > .claw {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.clawtrate-mark .baton {
+  fill: var(--text-muted);
 }
 
 .action-object {
@@ -266,6 +286,11 @@
 .step-node .icon {
   width: 15px;
   height: 15px;
+}
+
+.step-node > .clawtrate-mark {
+  width: 16px;
+  height: 16px;
 }
 
 .step-title {
@@ -456,10 +481,6 @@
   color: var(--text);
 }
 
-.run-failed {
-  color: var(--danger);
-}
-
 /* The gateway's skill notes, folded into the line of the run they follow (F-560): their words on
    the line, cut short on a narrow screen; opened, each note's own text and its undo. */
 .run-line > summary.event-line:has(.run-skill) {
@@ -516,15 +537,43 @@
   margin-top: 4px;
 }
 
+/* A progress note the bot wrote on the way to its answer, quiet among the run's actions. */
+.run-note {
+  max-width: min(640px, 100%);
+  margin: 6px 0;
+  padding: 0 6px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .run-record {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* Leave the keyboard focus ring clear of the dot even with the button pulled back. */
+  gap: 6px 14px;
   margin: 2px 0 4px;
   padding: 0 6px;
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+/* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
+   where the record does when alone or wrapped, and sit the line's gap after the dot. */
+.run-record .button.copy-words {
+  height: 24px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: inherit;
+}
+
+.run-record .copy-words-warning {
+  position: absolute;
+  color: var(--danger);
+}
+
+[data-input="touch"] .run-record .button.copy-words {
+  height: 32px;
 }
 
 /* Readable views particular to a kind. */
@@ -602,6 +651,7 @@
     display: inline;
   }
 
+  .action-sentence .action-what > .clawtrate-mark,
   .action-sentence .action-what > .icon,
   .action-sentence .action-what > .glyph {
     display: inline-block;
@@ -740,4 +790,156 @@
 .action-detail .mono,
 .step-detail .mono {
   font-size: var(--text-xs);
+}
+
+/* A run that called a Clawtrate tool (feed.tsx, `Feeds.toolRuns`): its line is its fold, its
+   actions and the time it worked in one quiet pill, ending in a chevron that points down and turns
+   up as it opens. The tool row's live pill (conversation.css) is the same pill. */
+.run-line[data-fold] > summary.tool-fold {
+  padding: 0;
+  gap: 8px;
+}
+
+.run-line[data-fold] > summary.tool-fold:hover {
+  background: transparent;
+}
+
+/* A fold of one action is its finished row: the mark, its words, then the time and chevron. */
+.tool-fold[data-single] > .clawtrate-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* Held to the conversation's width, so a long row is cut short and its time stays in view. */
+.tool-fold[data-single] {
+  max-width: 100%;
+}
+
+.run-single {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+/* A learned skill's row (SkillLine.tsx): a finished tool row whose pill is its Undo. */
+.skill-line {
+  gap: 8px;
+  max-width: 100%;
+}
+
+.skill-line > .tool-pill {
+  padding: 0 10px;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.tool-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-line) 5%, var(--bg-hover));
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.tool-fold:hover > .tool-pill,
+.run-line[data-fold][open] > summary > .tool-pill {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.tool-pill > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent-line);
+  opacity: 0.9;
+}
+
+.run-line[data-fold] > summary .tool-pill > .chevron {
+  margin-left: -2px;
+  transform: rotate(90deg);
+}
+
+.run-line[data-fold][open] > summary .tool-pill > .chevron {
+  transform: rotate(-90deg);
+}
+
+/* A live row opened (StatusLine.tsx): the action it is on, its name in bold and one plain
+   sentence beside a quiet rule, then the run's earlier actions. */
+.action-now {
+  margin: 2px 0 0;
+}
+
+.action-now > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-faint);
+}
+
+.action-now > summary::-webkit-details-marker {
+  display: none;
+}
+
+.action-now > summary:hover {
+  color: var(--text-muted);
+}
+
+.action-now-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.action-now-name {
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.action-now-sentence {
+  overflow-wrap: anywhere;
+}
+
+.action-now > summary > .chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.action-now[open] > summary > .chevron {
+  transform: rotate(90deg);
+}
+
+.live-earlier {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-now > summary > .chevron {
+    transition: none;
+  }
 }

@@ -17,9 +17,21 @@ import {
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
+  type MemoryChange,
+  type MemoryEntry,
+  type MemoryUnread,
   type MemoryFile,
+  type TurnContext,
 } from "@clawtrate/core";
-import { AGENTS, BOT_NAME_CHANGED, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
+import {
+  BOT_NAME_CHANGED,
+  isKnown,
+  KNOWN_AGENTS,
+  type BotAgent,
+  type BotCommands,
+  type ShellBot,
+} from "@clawtrate/engine/wire";
+import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
@@ -57,10 +69,10 @@ export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
   if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
 }
 
+/** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */
 export function agentOf(provider: string): BotAgent {
-  const agent = AGENTS.find((each) => each === provider);
-  if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
-  return agent;
+  if (!isKnown(provider)) throw new Error(`Bots here run on ${KNOWN_AGENTS.join(" or ")}.`);
+  return provider;
 }
 
 /** No model named: the agent's own default. */
@@ -177,6 +189,7 @@ export const BOT_COMMANDS = {
       model: modelOf(command.model),
       effort: command.effort,
       picture: pictureOf(command.avatar),
+      ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
     });
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
@@ -210,6 +223,28 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, effort: command.effort });
   },
+  async setBotComputer(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.call("computer.set", { botId: command.botId, on: command.on });
+  },
+  async setBotUsesProfile(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, usesProfile: command.on });
+  },
+  async setBotRules(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, rules: command.rules });
+  },
+  async removeAllowedAction(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, action } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    const allowed = (bot.allowed ?? []).filter(
+      (each) => JSON.stringify(each) !== JSON.stringify(action),
+    );
+    await client.command("bot.update", { botId, allowed });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;
@@ -218,6 +253,10 @@ export const BOT_COMMANDS = {
     // Nothing changed: nothing is written.
     if (bot.permissions === permissions) return;
     await client.command("bot.update", { botId, permissions });
+  },
+  async setBotClosedTo(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, closedTo: command.closedTo });
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
@@ -249,6 +288,119 @@ export const BOT_COMMANDS = {
       .filter((file) => isNote(file.name))
       .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
     return { files: memory, notesError: null, truncated: false };
+  },
+  async listMemoryItems(command, { client }) {
+    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
+      items: MemoryEntry[];
+      unread?: MemoryUnread[];
+    };
+    return { items, unread };
+  },
+  async readTurnContext(command, { client }) {
+    return (await client.read("task.context", { botId: command.botId })) as TurnContext;
+  },
+  async changeMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, text } = command;
+    await client.call("bot.memory.item", { botId, id, text });
+  },
+  async undoForgottenMemory(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, turnId, text } = command;
+    await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
+  },
+  async readMemoryChange(command, { client }) {
+    const { botId, turnId, itemId, text } = command;
+    return (await client.read("bot.memory.change", {
+      botId,
+      turnId,
+      itemId,
+      text,
+    })) as MemoryChange;
+  },
+  async undoMemoryChange(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, turnId, itemId, text } = command;
+    const revert = { botId, turnId, itemId, text };
+    await client.call("bot.memory.revert", revert).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
+  },
+  async addMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, scope, taskId, text } = command;
+    await client.call("bot.memory.add", {
+      botId,
+      scope,
+      text,
+      ...(taskId === undefined ? {} : { taskId }),
+    });
+  },
+  // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
+  // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
+  async listBotSkills(command, { client }) {
+    const { botId } = command;
+    const [{ files }, { commands, at }] = (await Promise.all([
+      client.read("bot.files", { botId }),
+      client.read("bot.commands", { botId }),
+    ])) as [{ files: FileEntry[] }, BotCommands];
+    const own = new Map<string, boolean>();
+    for (const { name } of files) {
+      const found = /^(skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/.exec(name);
+      if (found && !own.has(found[2]!)) own.set(found[2]!, found[1] === "skills");
+    }
+    const agent =
+      at === null
+        ? null
+        : commands
+            .filter((each) => each.kind === "skill" && each.source !== "bot" && !own.has(each.name))
+            .map(({ name, description }) => ({ name, description: description ?? null }));
+    return { own: [...own].map(([name, editable]) => ({ name, editable })), agent };
+  },
+  async readBotSkill(command, { client }) {
+    const { name, text, hash, file } = (await client.read("bot.skill", {
+      botId: command.botId,
+      name: command.name,
+    })) as { name: string; text: string; hash: string; file: string };
+    const { description, body } = splitSkill(text);
+    return { name, description, text: body, hash, editable: file.startsWith("skills/") };
+  },
+  async addBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, description, text } = command;
+    await client.call("bot.skill.add", { botId, name, description, text });
+  },
+  async saveBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, description, text, hash } = command;
+    const path = `skills/${name}/SKILL.md`;
+    // The rest of its front matter, as it was when the page read it: the write is held to that hash.
+    const now = await readFile(client, botId, path);
+    if (now.hash !== hash) throw new Error(CHANGED_SINCE_READ);
+    const whole = joinSkill(now.text, name, { description, body: text });
+    await client
+      .call("bot.file.write", { botId, name: path, text: whole, hash })
+      .catch((error: unknown) => {
+        throw error instanceof EngineRefusal && error.reason === STALE
+          ? new Error(CHANGED_SINCE_READ)
+          : error;
+      });
+  },
+  async removeBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name } = command;
+    return (await client.call("bot.skill.remove", { botId, name })) as { archived: string };
+  },
+  async restoreBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, archived } = command;
+    await client.call("bot.skill.undo", { botId, archived });
   },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);

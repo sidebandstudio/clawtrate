@@ -29,20 +29,21 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import { createContext, useContext, useEffect, useState } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
+import { Dot, lineHeight, secondaryLine, Txt, type DotTone } from "./ui.tsx";
 import { phoneMachine } from "../presentation/gateway-state.ts";
+import { sharedMachineLabel } from "../machine.ts";
 
 /** Remember each task's drop for the lifetime of the shell. */
 export function useTaskSync(state: ClawtrateState) {
@@ -135,9 +136,12 @@ export function StatusStrip({
   retry?: TaskRetry | undefined;
   compact?: boolean;
 }) {
-  const { send, redact, engine, engineSession } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, engine, engineSession } = runtime;
   // On the engine, its machine's name, from before the first welcome.
-  const on = engine ? phoneMachine(state.connection, engineSession) : undefined;
+  const on = engine
+    ? (sharedMachineLabel(runtime) ?? phoneMachine(state.connection, engineSession))
+    : undefined;
   const { c } = useTheme();
   const { height, fontScale } = useWindowDimensions();
   const large = stacked(fontScale) && !compact;
@@ -155,19 +159,19 @@ export function StatusStrip({
   useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   const reduceMotion = useReduceMotion(true);
   const visible = strip !== null;
   useEffect(() => {
     if (!visible || reduceMotion) {
-      opacity.setValue(1);
+      opacity.set(1);
       return;
     }
-    opacity.setValue(0.75);
-    const fade = Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true });
-    fade.start();
-    return () => fade.stop();
+    opacity.set(0.75);
+    opacity.set(withTiming(1, { duration: 120, easing: Easing.inOut(Easing.ease) }));
+    return () => cancelAnimation(opacity);
   }, [visible, reduceMotion, opacity]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   const countdown = strip?.countdown ?? false;
   useEffect(() => {
     if (!countdown) return;
@@ -219,11 +223,12 @@ export function StatusStrip({
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        ...secondaryLine(c),
       })}
     >
       {/* Down while closed, up while the message shows under the strip. */}
       <View style={{ transform: [{ rotate: open ? "-90deg" : "90deg" }] }}>
-        <ChevronIcon color={c.text} size={large ? 14 * fontScale : 14} />
+        <ChevronIcon color={c.text} size={14} />
       </View>
     </Pressable>
   );
@@ -241,6 +246,7 @@ export function StatusStrip({
         borderRadius: 999,
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        ...secondaryLine(c),
       })}
     >
       <Txt size={S["text-sm"]} weight="medium">
@@ -251,7 +257,7 @@ export function StatusStrip({
   // One frame whether or not the message is open, so opening it keeps the chevron where it was,
   // focus included.
   return (
-    <Animated.View pointerEvents="box-none" style={{ gap: 6, opacity }}>
+    <Animated.View pointerEvents="box-none" style={[{ gap: 6 }, faded]}>
       <View
         testID="status-strip"
         style={[

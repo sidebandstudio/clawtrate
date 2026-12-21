@@ -17,6 +17,8 @@ import type {
 } from "../adapter.ts";
 import { isoFromSeconds } from "../codex/failure.ts";
 import { startedTaskOf } from "../engine-tools.ts";
+import type { Blocked } from "../rules.ts";
+import { resultText } from "../text.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
@@ -36,12 +38,19 @@ export class Translator {
   readonly #engineTools: string | undefined;
   /** The calls in `#tools` of the engine's own tools. */
   readonly #engineCalls = new Set<string>();
+  /** What the bot's rules refused of a call, and by which rule, by its id; taken once. */
+  readonly #blocked: (toolUseId: string) => Blocked | undefined;
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
 
-  constructor(secrets: Secrets, engineServer?: string) {
+  constructor(
+    secrets: Secrets,
+    engineServer?: string,
+    blocked: (toolUseId: string) => Blocked | undefined = () => undefined,
+  ) {
     this.#secrets = secrets;
     this.#engineTools = engineServer === undefined ? undefined : `mcp__${engineServer}__`;
+    this.#blocked = blocked;
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -54,7 +63,7 @@ export class Translator {
       const id = `${this.#streaming}:${event.index}`;
       const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
       this.#streamed.set(id, raw);
-      const text = this.#secrets.streamed(raw);
+      const text = this.#secrets.streamedFor(id, raw);
       if (text === "" || text === this.#shown.get(id)) return [];
       this.#shown.set(id, text);
       return [{ type: "message", turnId, id, text, streaming: true }];
@@ -74,7 +83,15 @@ export class Translator {
         if (block.type === "text" && message.parent_tool_use_id === null) {
           this.#streamed.delete(id);
           this.#shown.delete(id);
-          events.push({ type: "message", turnId, id, text: block.text, streaming: false });
+          this.#secrets.endStream(id);
+          events.push({
+            type: "message",
+            turnId,
+            id,
+            text: block.text,
+            streaming: false,
+            responseId: messageId,
+          });
         } else if (block.type === "thinking" || block.type === "redacted_thinking") {
           const detail = block.type === "thinking" ? block.thinking.trim() : "";
           const item = {
@@ -128,7 +145,9 @@ export class Translator {
           events.push(started === undefined ? done : { ...done, startedTaskId: started });
         } else {
           const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
-          events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
+          const changed = item.changes ? { ...failed, changes: notApplied(item.changes) } : failed;
+          const blocked = this.#blocked(block.tool_use_id);
+          events.push(blocked === undefined ? changed : { ...changed, blocked });
         }
       }
       return events;
@@ -200,15 +219,6 @@ function describeTool(
   }
 }
 
-function resultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((part: unknown) => (typeof part === "object" && part ? Reflect.get(part, "text") : null))
-    .filter((text): text is string => typeof text === "string")
-    .join("\n");
-}
-
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
@@ -237,6 +247,7 @@ export function failureOf(
   const text = result.subtype === "success" ? result.result : result.errors.join("\n");
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
+  if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
     const resetsAt = isoFromSeconds(limit?.resetsAt);
     return {

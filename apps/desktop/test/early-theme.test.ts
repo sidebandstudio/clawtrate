@@ -1,6 +1,7 @@
 // The theme is set in the page's head, before the stylesheet and the bundle, so a
-// person who chose Light, or Match the system on a light system, never sees a dark
-// first frame. Both entries carry the same script, and their policy allows it.
+// person who chose Light, Match the system on a light system, or a theme from the
+// gallery, never sees a dark first frame. Both entries carry the same script, and
+// their policy allows it.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,9 +24,19 @@ function earlyScript(html: string): string {
 /** Run the script against a stand-in page and say what it set. */
 function run(
   script: string,
-  page: { search?: string; stored?: string | null; systemLight?: boolean; storageThrows?: boolean },
+  page: {
+    search?: string;
+    stored?: string | null;
+    paint?: string | null;
+    systemLight?: boolean;
+    storageThrows?: boolean;
+  },
 ) {
-  const root = { dataset: {} as Record<string, string> };
+  const painted: Record<string, string> = {};
+  const root = {
+    dataset: {} as Record<string, string>,
+    style: { setProperty: (name: string, value: string) => (painted[name] = value) },
+  };
   const meta = { content: "dark" };
   runInNewContext(script, {
     URLSearchParams,
@@ -33,7 +44,8 @@ function run(
     localStorage: {
       getItem: (key: string) => {
         if (page.storageThrows) throw new Error("blocked");
-        return key === "clawtrate.theme" ? (page.stored ?? null) : null;
+        if (key === "clawtrate.theme") return page.stored ?? null;
+        return key === "clawtrate.paint" ? (page.paint ?? null) : null;
       },
     },
     matchMedia: (query: string) => ({
@@ -44,7 +56,13 @@ function run(
       querySelector: (selector: string) => (selector === 'meta[name="color-scheme"]' ? meta : null),
     },
   });
-  return { theme: root.dataset.theme, scheme: meta.content };
+  return { theme: root.dataset.theme, scheme: meta.content, painted };
+}
+
+/** What the script set, without the colours when it painted none. */
+function chosen(...args: Parameters<typeof run>) {
+  const { painted, ...rest } = run(...args);
+  return Object.keys(painted).length ? { ...rest, painted } : rest;
 }
 
 describe.each(ENTRIES)("%s", (entry) => {
@@ -70,38 +88,82 @@ describe.each(ENTRIES)("%s", (entry) => {
   });
 
   it("applies the stored choice, and dark when there is none", () => {
-    expect(run(script, { stored: "light" })).toEqual({ theme: "light", scheme: "light" });
-    expect(run(script, { stored: "dark", systemLight: true })).toEqual({
+    expect(chosen(script, { stored: "light" })).toEqual({ theme: "light", scheme: "light" });
+    expect(chosen(script, { stored: "dark", systemLight: true })).toEqual({
       theme: "dark",
       scheme: "dark",
     });
-    expect(run(script, { systemLight: true })).toEqual({ theme: "dark", scheme: "dark" });
-    expect(run(script, { stored: "sepia", systemLight: true })).toEqual({
+    expect(chosen(script, { systemLight: true })).toEqual({ theme: "dark", scheme: "dark" });
+    expect(chosen(script, { stored: "sepia", systemLight: true })).toEqual({
       theme: "dark",
       scheme: "dark",
     });
-    expect(run(script, { stored: "light", storageThrows: true })).toEqual({
+    expect(chosen(script, { stored: "light", storageThrows: true })).toEqual({
       theme: "dark",
       scheme: "dark",
     });
   });
 
   it("follows the system for Match the system", () => {
-    expect(run(script, { stored: "system", systemLight: true })).toEqual({
+    expect(chosen(script, { stored: "system", systemLight: true })).toEqual({
       theme: "system",
       scheme: "light",
     });
-    expect(run(script, { stored: "system" })).toEqual({ theme: "system", scheme: "dark" });
+    expect(chosen(script, { stored: "system" })).toEqual({ theme: "system", scheme: "dark" });
   });
 
   it("lets the address override the stored choice", () => {
-    expect(run(script, { search: "?theme=light", stored: "dark" })).toEqual({
+    expect(chosen(script, { search: "?theme=light", stored: "dark" })).toEqual({
       theme: "light",
       scheme: "light",
     });
-    expect(run(script, { search: "?scene=main&theme=dark", stored: "light" })).toEqual({
+    expect(chosen(script, { search: "?scene=main&theme=dark", stored: "light" })).toEqual({
       theme: "dark",
       scheme: "dark",
     });
+  });
+
+  it("paints a chosen theme's colours for the appearance shown, and only colours", () => {
+    const paint = JSON.stringify({
+      light: { "--bg": "#f4f7fb", "--text": "#1b1d22" },
+      dark: { "--bg": "#14202c", "bad name": "#000000", "--text": 12 },
+    });
+    expect(run(script, { stored: "light", paint }).painted).toEqual({
+      "--bg": "#f4f7fb",
+      "--text": "#1b1d22",
+    });
+    expect(run(script, { stored: "system", paint }).painted).toEqual({ "--bg": "#14202c" });
+    expect(run(script, { stored: "system", paint, systemLight: true }).painted).toEqual({
+      "--bg": "#f4f7fb",
+      "--text": "#1b1d22",
+    });
+  });
+
+  it("paints only a plain colour: no url(), var(), declarations or long strings from storage", () => {
+    const paint = JSON.stringify({
+      dark: {
+        "--bg": "#14202c",
+        "--bg-hover": "#ffffff0f",
+        "--button-line": "transparent",
+        "--bg-rail": "url(https://example.com/x.png)",
+        "--bg-raised": "var(--bg)",
+        "--text": "#fff; background: url(https://example.com/y)",
+        "--text-muted": "#ffffff}",
+        "--text-faint": `#${"a".repeat(300)}`,
+        "--accent": "red",
+        "--accent-on": "#FFFFFF",
+      },
+    });
+    expect(run(script, { paint }).painted).toEqual({
+      "--bg": "#14202c",
+      "--bg-hover": "#ffffff0f",
+      "--button-line": "transparent",
+    });
+  });
+
+  it("paints nothing from colours it cannot read", () => {
+    for (const paint of ["{not json", "null", "[]", JSON.stringify({ dark: "#000000" })]) {
+      expect(chosen(script, { paint })).toEqual({ theme: "dark", scheme: "dark" });
+    }
   });
 });

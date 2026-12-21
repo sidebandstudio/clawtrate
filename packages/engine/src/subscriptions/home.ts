@@ -68,8 +68,10 @@ export type MadeHomeEnd = "deleted" | "gone" | "kept" | "unchecked";
 
 /**
  * Why it was left: `holds-files`, something is in it; `not-the-folder`, what is at its path is not
- * beyond doubt the folder the engine made (another folder, a link, a parent that is a link, or a
- * folder confirmed in its place); `unreachable`, it or its parent can't be reached.
+ * beyond doubt the folder the engine made (another folder, a link, a parent that is a link, a
+ * folder confirmed in its place, or one the system gives no birth time to prove it by);
+ * `unreachable`, it or its parent can't be reached, or a sign-in on it would not end, so it was
+ * not looked at.
  */
 export type MadeHomeReason = "holds-files" | "not-the-folder" | "unreachable";
 
@@ -83,10 +85,10 @@ const KEPT = (reason: MadeHomeReason): MadeHomeResult => ({
 
 /**
  * Removes a subscription's own folder when it is empty: only at the path the engine gives it, only
- * while it is the very folder the engine made (`made`, its identity when it was made, which a
- * confirm never changes) under a plain parent, never through a link. One removal of an empty
- * folder, never of anything in it: a folder that holds anything, even something that appears while
- * this runs, is kept whole.
+ * while it is beyond doubt the very folder the engine made (`made`, its identity when it was made,
+ * which a confirm never changes; `sameFolder`) under a plain parent, never through a link. One
+ * removal of an empty folder, never of anything in it: a folder that holds anything, even
+ * something that appears while this runs, is kept whole.
  */
 export function removeMadeHome(
   engineHome: string,
@@ -102,7 +104,8 @@ export function removeMadeHome(
   if (!parent.isDirectory()) return KEPT("not-the-folder");
   const found = lstatOrCode(folder);
   if (typeof found === "string") return found === "ENOENT" ? { end: "gone" } : KEPT("unreachable");
-  // A link, a file, or another folder put at the path is not the one the engine made.
+  // A link, a file, another folder put at the path, or one that can't be proven the one the engine
+  // made, is not it.
   if (!found.isDirectory() || !sameFolder(made, found)) return KEPT("not-the-folder");
   try {
     // The folder alone: the system refuses it when anything is in it.
@@ -116,14 +119,6 @@ export function removeMadeHome(
   }
 }
 
-/** `removeMadeHome`'s end alone. */
-export const deleteMadeHome = (
-  engineHome: string,
-  subscriptionId: string,
-  home: string,
-  made: string | null,
-): MadeHomeEnd => removeMadeHome(engineHome, subscriptionId, home, made).end;
-
 /** What is at `path`, not following a link; the system's code when it won't say. */
 function lstatOrCode(path: string): BigIntStats | string {
   try {
@@ -133,21 +128,82 @@ function lstatOrCode(path: string): BigIntStats | string {
   }
 }
 
-/** The kept identity's last two parts against what is at the path, as `ownHome` compares them. */
-function sameFolder(kept: string, found: BigIntStats): boolean {
-  const [ino, birth] = kept.split(":").slice(-2);
-  return ino === String(found.ino) && (birth === "0" || birth === String(found.birthtimeNs));
+/**
+ * Whether a birth time this system gives is the folder's own even where it equals the change time.
+ * A Mac always gives the folder's own. On Linux, Node reads it with `statx`, which gives the
+ * folder's own or 0 where the file system keeps none; only where `statx` can't be used does it
+ * give the change time in its place, and then for every read. So one read whose birth time is not
+ * its change time proves it: `/proc`, which keeps no birth time, read without following a link
+ * (`look`). Where that can't be read or proves nothing, and on any other system, it is not.
+ */
+export function birthTimesOwn(
+  platform: NodeJS.Platform = process.platform,
+  look: () => Pick<BigIntStats, "birthtimeNs" | "ctimeNs"> = () =>
+    lstatSync("/proc", { bigint: true }),
+): boolean {
+  if (platform === "darwin") return true;
+  if (platform !== "linux") return false;
+  try {
+    const found = look();
+    return found.birthtimeNs !== found.ctimeNs;
+  } catch {
+    return false;
+  }
 }
 
+let ownHere: boolean | undefined;
+/** `birthTimesOwn` of this system, read once. */
+const birthTimesOwnHere = (): boolean => (ownHere ??= birthTimesOwn());
+
+/**
+ * Which folder this is beyond its path: its inode, and its birth time, which tells apart a folder
+ * made later that the file system gave the same inode. Not its device, which a remount, a restore
+ * or a new computer changes for the person's own folder. Where the system keeps no birth time,
+ * Node gives 0, or the change time, which moves as files are made inside: so unless the birth time
+ * is known to be the folder's own (`own`, `birthTimesOwn`), one equal to the change time is kept as
+ * 0, and a 0 leaves the inode. The folder's own stays as files are made inside, so it is kept as it
+ * is.
+ */
+export const identityOf = (
+  found: Pick<BigIntStats, "ino" | "birthtimeNs" | "ctimeNs">,
+  own: boolean = birthTimesOwnHere(),
+): string => {
+  const unknown = found.birthtimeNs === found.ctimeNs && !own;
+  return `${found.ino}:${unknown ? 0n : found.birthtimeNs}`;
+};
+
+/**
+ * Whether `found` is, beyond doubt, the folder whose identity was kept: the same inode and the
+ * same birth time, known both when it was kept and now. The kept identity's last two parts, so one
+ * kept with its device in front, as one once was, compares the same. With no birth time to go by,
+ * kept or read, it is not proven, whatever the inode.
+ */
+export function sameFolder(kept: string, found: Pick<BigIntStats, "ino" | "birthtimeNs">): boolean {
+  const [ino, birth] = kept.split(":").slice(-2);
+  return ino === String(found.ino) && found.birthtimeNs > 0n && birth === String(found.birthtimeNs);
+}
+
+/**
+ * The identity of a folder the engine has just made, kept for its removal alone: its birth time as
+ * the system gives it, even where that may be the change time. It is removed only while that time
+ * reads the same, so a change time that has moved since keeps it; no birth time at all is a 0.
+ */
+export const madeIdentityOf = (found: Pick<BigIntStats, "ino" | "birthtimeNs">): string =>
+  `${found.ino}:${found.birthtimeNs > 0n ? found.birthtimeNs : 0n}`;
+
 export interface SubscriptionEffectOptions {
-  /** Ends the sign-in the engine started for a subscription, and waits for its program to end. */
-  readonly endSignIn?: (subscriptionId: string) => Promise<void>;
+  /**
+   * Ends the sign-in the engine started for a subscription, and waits a while for its program to
+   * end: true once it has, or when none ran; false when it had not by the end of that wait.
+   */
+  readonly endSignIn?: (subscriptionId: string) => Promise<boolean>;
 }
 
 /**
  * The effect a removal of a subscription whose folder the engine made queues: a sign-in the engine
- * started for it ended first, then that folder removed when it is empty, once. How it ended is
- * reported, so the record says so after the subscription is gone; it is never tried again.
+ * started for it ended first, then that folder removed when it is empty, once. A sign-in whose
+ * program would not end leaves the folder unlooked at, `unchecked`. How it ended is reported, so
+ * the record says so after the subscription is gone; it is never tried again.
  */
 export function subscriptionEffectHandlers(
   engineHome: string,
@@ -159,13 +215,10 @@ export function subscriptionEffectHandlers(
       const id = String(subscriptionId);
       let result: MadeHomeResult;
       try {
-        await options.endSignIn?.(id);
-        result = removeMadeHome(
-          engineHome,
-          id,
-          String(home),
-          typeof made === "string" ? made : null,
-        );
+        const ended = (await options.endSignIn?.(id)) ?? true;
+        result = ended
+          ? removeMadeHome(engineHome, id, String(home), typeof made === "string" ? made : null)
+          : KEPT("unreachable");
       } catch {
         result = KEPT("unreachable");
       }

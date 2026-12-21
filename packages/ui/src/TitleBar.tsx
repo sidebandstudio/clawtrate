@@ -2,20 +2,21 @@
 // name, the Beta pill on a Beta build only, and the update button. In the
 // one-pane layout the rail's top band shows the same brand and button instead.
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
-import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
+import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
 
 /** The mark, the name and, only when the running copy is a Beta build, the Beta pill. */
-export function Brand({ reading }: { reading: Reading }) {
+export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
   const beta = reading.snapshot?.runningTrack === "nightly";
   return (
     <div className="brand" data-testid="brand">
@@ -28,9 +29,10 @@ export function Brand({ reading }: { reading: Reading }) {
       )}
     </div>
   );
-}
+});
 
 const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
+  check: () => <CheckIcon />,
   download: () => <DownloadIcon />,
   restart: () => <RefreshIcon />,
   clock: () => <ClockIcon />,
@@ -47,19 +49,27 @@ const PANEL_LINES = 4;
  */
 function UpdatePanel({
   id,
+  engineOnly,
+  shown,
+  onShown,
+  result,
   reading,
   onRestart,
 }: {
   id: string;
+  engineOnly: boolean;
+  shown: boolean;
+  onShown: (shown: boolean) => void;
+  result: string | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
 }) {
-  const s = reading.snapshot!;
-  const state = s.state;
-  const capability = restartCapability(s);
+  const s = reading.snapshot;
+  const state = s?.state;
+  const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
-  if (state.kind !== "offered" && state.kind !== "verified") return null;
-  const coming = s.whatsNew?.coming ?? [];
+  const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
+  const coming = s?.whatsNew?.coming ?? [];
   const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
   const keepWorking = capability && keepWorkingLine();
   return (
@@ -68,50 +78,60 @@ function UpdatePanel({
       popover="auto"
       className="update-panel"
       role="dialog"
-      aria-labelledby={`${id}-title`}
+      aria-label={app ? undefined : "Engine update"}
+      aria-labelledby={app ? `${id}-title` : undefined}
+      tabIndex={app ? undefined : -1}
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
-        if ((event.nativeEvent as ToggleEvent).newState === "open") action.current?.focus();
+        const open = (event.nativeEvent as ToggleEvent).newState === "open";
+        onShown(open);
+        if (open) (action.current ?? event.currentTarget).focus();
       }}
     >
-      <h2 id={`${id}-title`}>Clawtrate {versionLabel(state.version, s.selectedTrack)}</h2>
-      {coming.length > 1 && (
-        <p className="update-panel-behind">{coming.length} updates newer than yours</p>
+      {app && (
+        <>
+          <h2 id={`${id}-title`}>Clawtrate {versionLabel(state.version, s.selectedTrack)}</h2>
+          {coming.length > 1 && (
+            <p className="update-panel-behind">{coming.length} updates newer than yours</p>
+          )}
+          {lines.length > 0 && (
+            <ul className="update-panel-lines">
+              {lines.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <div className="update-panel-foot">
+            {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
+            <button
+              ref={action}
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={reading.working || undefined}
+              onClick={(event) => {
+                if (reading.working) return;
+                (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                if (capability) onRestart(capability.offerId);
+                else if (state.kind === "offered") void reading.download(state.offerId);
+              }}
+            >
+              {capability ? "Restart" : "Download"}
+            </button>
+          </div>
+        </>
       )}
-      {lines.length > 0 && (
-        <ul className="update-panel-lines">
-          {lines.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ul>
-      )}
-      <div className="update-panel-foot">
-        {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
-        <button
-          ref={action}
-          type="button"
-          className="button"
-          data-variant="primary"
-          aria-disabled={reading.working || undefined}
-          onClick={(event) => {
-            if (reading.working) return;
-            (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
-            if (capability) onRestart(capability.offerId);
-            else if (state.kind === "offered") void reading.download(state.offerId);
-          }}
-        >
-          {capability ? "Restart" : "Download"}
-        </button>
-      </div>
+      <EngineUpdate engine={reading.engine} quiet={!!app} visible={shown} result={result} />
     </div>
   );
 }
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the update's panel under it; Restarting can't be pressed; every other state
- * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
+ * to Update" open the panel, as do "Engine update" and "Updating engine…". Restarting the app
+ * can't be pressed. Every other state opens Updates. Restart asks first only while something unsent would
+ * be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,
@@ -128,7 +148,15 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const entry = updateEntry(reading.snapshot, reading.pending);
+  const [openPanel, setOpenPanel] = useState<string | null>(null);
+  const result = useEngineResult(openPanel !== null);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine || reading.engineFailed,
+    reading.engineUpdating,
+    result !== null,
+  );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
   const confirming = !!capability && capability.offerId === confirmId;
@@ -141,12 +169,15 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  const engineOnly = !!entry?.state.startsWith("engine");
+  const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
+  if (openPanel && panelKey !== openPanel) setOpenPanel(null);
   if (!entry) return null;
   const restart = (offerId: string) => {
     restartAsked.current = true;
     void reading.restart(offerId);
   };
-  const panelled = entry.press === "panel";
+  const panelled = panelKey !== null;
   return (
     <>
       <button
@@ -181,7 +212,11 @@ export function UpdateButton({
       </button>
       {panelled && (
         <UpdatePanel
-          key={entry.state}
+          key={panelKey}
+          engineOnly={engineOnly}
+          shown={openPanel === panelKey}
+          onShown={(shown) => setOpenPanel(shown ? panelKey : null)}
+          result={result}
           id={panel}
           reading={reading}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
@@ -210,7 +245,12 @@ export function UpdateButton({
  * button is shown. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
-  const entry = updateEntry(reading.snapshot, reading.pending);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine || reading.engineFailed,
+    reading.engineUpdating,
+  );
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({
     state,
@@ -226,7 +266,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 }
 
 /** The two-pane layout's title row. It drags the window everywhere but its button. */
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
@@ -248,4 +288,4 @@ export function TitleBar({
       />
     </header>
   );
-}
+});

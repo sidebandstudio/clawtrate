@@ -1,0 +1,261 @@
+/* The live chat and Adjust's sample share every size, fill and type choice. */
+:root[data-look-font] {
+  --chat-font: var(--font-ui);
+  --chat-gap: var(--space-4);
+  --chat-inset: 15px;
+  --chat-padding: 10px var(--chat-inset);
+  --chat-radius: 15px;
+  --chat-small: 10px;
+  --chat-shadow: 0 1px 6px #00000017;
+  --chat-outline: var(--border);
+  --chat-active: color-mix(in srgb, var(--accent) 15%, var(--bg-rail));
+  --chat-line: inset 0 0 0 1px transparent;
+}
+:root[data-look-font="rounded"] {
+  --chat-font: ui-rounded, "Avenir Next", "Figtree Variable", sans-serif;
+}
+:root[data-look-font="editorial"] {
+  --chat-font: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+}
+:root[data-look-font="mono"] {
+  --chat-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-look-density="compact"] {
+  --chat-gap: 9px;
+  --chat-inset: 12px;
+  --chat-padding: 7px var(--chat-inset);
+}
+:root[data-look-density="airy"] {
+  --chat-gap: 25px;
+  --chat-inset: 18px;
+  --chat-padding: 13px var(--chat-inset);
+}
+:root[data-look-shape="angular"] {
+  --chat-radius: 5px;
+  --chat-small: 4px;
+}
+:root[data-look-shape="round"] {
+  --chat-radius: 24px;
+  --chat-small: 16px;
+}
+:root[data-look-composer="floating"] {
+  --chat-box-shadow: inset 0 0 0 1px var(--border-strong), 0 8px 32px #0003, 0 2px 4px #0001;
+  --chat-box-radius: 29px;
+}
+:root[data-look-composer="bar"] {
+  --chat-box-shadow: inset 0 2px var(--accent);
+  --chat-box-radius: 4px;
+}
+:root[data-look-composer="framed"] {
+  --chat-box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, var(--border));
+  --chat-box-radius: 14px;
+}
+:root[data-look-finish="glass"] {
+  --chat-outline: color-mix(in srgb, var(--text) 17%, transparent);
+  --chat-shadow: 0 6px 25px #0002, 0 1px 2px #0001;
+  --chat-reply: color-mix(in srgb, var(--bg-bubble) 94%, transparent);
+  --chat-box: color-mix(in srgb, var(--bg-raised) 98%, transparent);
+}
+:root[data-look-finish="paper"] {
+  --chat-reply: color-mix(in srgb, var(--bg-bubble) 95%, var(--accent));
+  --chat-shadow: 0 2px 0 var(--bg-rail);
+}
+:root[data-look-rail="stripe"] {
+  --chat-line: inset 3px 0 0 var(--accent);
+  --chat-active: var(--bg-selected);
+}
+:root[data-look-rail="outline"] {
+  --chat-line: inset 0 0 0 1.5px var(--accent);
+  --chat-active: var(--bg-rail);
+}
+:root[data-look-font] .conversation :is(.composer-input, .title-pill-name) {
+  font-family: var(--chat-font);
+}
+:root:is([data-look-density="compact"], [data-look-density="airy"]) .conversation {
+  --chat-continuation-gap: 5px;
+}
+:root[data-look-font] .rail .bot-list :is(.bot, .task),
+.ap-sample-bot {
+  border-radius: var(--chat-small);
+}
+:root[data-look-font] .rail .bot-list .bot[aria-current="true"]:not(:hover),
+:root[data-look-font] .rail .task-list .task[aria-current="true"]::before,
+.ap-sample-bot {
+  background-color: var(--chat-active);
+  box-shadow: var(--chat-line);
+}
+.chat-landscape {
+  contain: strict;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+/* Settings keeps the chat laid out with visibility:hidden. Remove the decorative
+   layer from layout so its intersection observer pauses until the chat returns. */
+.main-pane[data-settings] .conversation > .chat-landscape {
+  display: none;
+}
+.chat-landscape canvas,
+.wallpaper-hold[data-kind="scene"] > canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 71% 52%;
+}
+.chat-landscape::after,
+.wallpaper-hold[data-kind="scene"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--bg-pane) 49%, transparent),
+      transparent 27%,
+      transparent 67%,
+      color-mix(in srgb, var(--bg-pane) 62%, transparent)
+    ),
+    color-mix(in srgb, var(--bg-pane) var(--scene-tint, 46%), transparent);
+}
+/* Keep the same measure while the scene is drawing or the window is hidden. */
+:root[data-look-font]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg
+  .bubble,
+.ap-sample-reply,
+.ap-sample-sent {
+  padding: var(--chat-padding);
+  border-radius: var(--chat-radius);
+  font-family: var(--chat-font);
+  box-shadow:
+    var(--chat-shadow),
+    inset 0 0 0 1px var(--chat-outline);
+}
+:root[data-look-font]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg[data-role="assistant"]
+  .bubble,
+.ap-sample-reply {
+  background-color: var(--bg-bubble);
+}
+:root[data-look-font]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box,
+.ap-sample-box {
+  background-color: var(--bg-raised);
+  border-radius: var(--chat-box-radius);
+  box-shadow: var(--chat-box-shadow);
+}
+:root[data-look-font]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box:focus-within {
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 0 3px var(--bg);
+}
+.conversation:has(> .chat-landscape > canvas) {
+  isolation: isolate;
+}
+:root[data-look-font]
+  .conversation:has(
+    > .chat-landscape:not([data-solid]) > canvas,
+    > .conversation-wallpaper:not([data-contrast="opaque"])
+  )
+  .msg[data-role="assistant"]
+  .bubble,
+.ap-sample:not([data-solid]) .ap-sample-reply {
+  background-color: var(--chat-reply, var(--bg-bubble));
+}
+:root[data-look-font]
+  .conversation:has(
+    > .chat-landscape:not([data-solid]) > canvas,
+    > .conversation-wallpaper:not([data-contrast="opaque"])
+  )
+  .composer-box,
+.ap-sample:not([data-solid]) .ap-sample-box {
+  background-color: var(--chat-box, var(--bg-raised));
+}
+.conversation:has(> .chat-landscape > canvas) :is(.conversation-header button, .title-pill) {
+  background-color: var(--bg-raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.conversation:has(> .chat-landscape > canvas) :is(.conversation-header button, .title-pill):hover {
+  background-color: color-mix(in srgb, var(--bg-raised), var(--text) 6%);
+}
+.conversation:has(> .chat-landscape > canvas)
+  :is(
+    .stamp,
+    .msg-caption,
+    .turn-note,
+    .task-line,
+    .status-line,
+    .event-line,
+    .run-line,
+    .thought,
+    .load-note,
+    .composer-status,
+    .status-thought,
+    .saved-wait,
+    .task-context
+  ) {
+  background: var(--bg-pane);
+  border-radius: var(--chat-small);
+  width: fit-content;
+  box-shadow: 0 0 0 3px var(--bg-pane);
+}
+.conversation:has(> .chat-landscape > canvas)
+  :is(.stamp, .task-line, .event-line[data-side="center"]) {
+  margin-inline: auto;
+}
+.conversation:has(> .chat-landscape > canvas) .turn[data-role="user"] .msg-caption {
+  margin-left: auto;
+}
+.conversation:has(> .chat-landscape > canvas) .empty > div {
+  border-radius: 20px;
+  background: var(--bg-pane);
+  box-shadow: 0 0 32px 28px var(--bg-pane);
+}
+
+.conversation:has(> .chat-landscape > canvas)
+  .notice-shelf:has(:is(.shelf-row, .c-composer-notes > *)) {
+  background: var(--bg-pane);
+  border-radius: 12px;
+}
+
+/* Keep plain commands aligned with the rest of the reply. On a phone, leave
+   room for the Copy touch target and for glyph widths that round up. */
+@media (max-width: 520px) {
+  .conversation:has(> .chat-landscape)
+    .msg[data-role="assistant"]
+    .md
+    > .reply-code[data-plain]
+    > pre {
+    padding-left: 6px;
+    padding-right: 46px;
+  }
+}
+
+/* At the narrowest width the preview tabs and the three touch targets need the
+   entire reply width. Give the preview its own edge and keep the text inset. */
+@media (max-width: 370px) {
+  :root[data-look-font]
+    .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+    .msg[data-role="assistant"]
+    .md
+    > .reply-code[data-page] {
+    margin-inline: calc(-1 * var(--chat-inset));
+    max-width: none;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  .ap-sample :is(.chat-landscape, .conversation-wallpaper) {
+    display: none;
+  }
+  .ap-sample {
+    --chat-reply: var(--bg-bubble);
+    --chat-box: var(--bg-raised);
+  }
+}

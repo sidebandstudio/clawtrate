@@ -33,7 +33,8 @@ vi.mock(import("node:fs"), async (original) => {
   vi.spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
     const folder = fs.statSync(args[0] as string).isDirectory();
     const listener = args.find((arg) => typeof arg === "function") as
-      ((event: string, filename: string | null) => void) | undefined;
+      | ((event: string, filename: string | null) => void)
+      | undefined;
     let closed = false;
     const watcher = Object.assign(new EventEmitter(), {
       close() {
@@ -1612,6 +1613,35 @@ describe.skipIf(process.platform === "win32")(
     afterAll(() => {
       vi.doUnmock("electron");
     });
+    it("F-749: Keep working hands the update to macOS for the next quit", async () => {
+      updater.checkForUpdates.mockImplementation(() => updater.emit("update-downloaded"));
+      updater.quitAndInstall.mockClear();
+      const installer = macInstaller("arm64", async () => null);
+      const preferences = store();
+      const service = await start({ installer, store: preferences });
+      const id = await offer(service);
+      await service.download(id);
+      const choice = vi.fn(() => "keep" as const);
+      expect((await service.restart(id, choice)).snapshot.state.kind).toBe("handed-to-system");
+      expect(choice).toHaveBeenCalledOnce();
+      expect(updater.quitAndInstall).not.toHaveBeenCalled();
+      service.quitting();
+      expect(await preferences.readQuit()).toEqual({ attempt: expect.any(String) });
+      service.shutdown();
+    });
+
+    it("F-749: Cancel leaves the update ready without submitting it", async () => {
+      updater.checkForUpdates.mockClear();
+      const installer = macInstaller("arm64", async () => null);
+      const service = await start({ installer });
+      const id = await offer(service);
+      await service.download(id);
+      const before = service.get();
+      expect((await service.restart(id, () => "cancel")).snapshot).toEqual(before);
+      expect(updater.checkForUpdates).not.toHaveBeenCalled();
+      service.shutdown();
+    });
+
     // The stand-in updater reads what Squirrel would: the feed, then perhaps the archive.
     async function read(feed: string, archive: boolean) {
       const { url } = (await (await fetch(feed)).json()) as { url: string };

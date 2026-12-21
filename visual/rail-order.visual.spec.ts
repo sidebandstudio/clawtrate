@@ -1,5 +1,5 @@
-// Your order (F-624): a bot's row pressed and dragged follows the pointer, a line shows where it
-// will land, and dropping puts it there, kept after a reload; Escape puts it back. Move up and
+// Your order (F-624): a bot's row pressed and dragged lifts and follows the pointer, the others
+// make room where it will land, and dropping puts it there, kept after a reload; Escape puts it back. Move up and
 // Move down in the row's menu do the same without a pointer, said to a screen reader. Pinned bots
 // are ordered among themselves; the rail of pictures drags the same. Once dragged, the sort shows
 // Your order; another sort keeps it, and choosing Your order again brings it back.
@@ -18,16 +18,26 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
-/** A bot's row or pinned picture's place in its list, which carries the landing line. */
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
+/** A bot's row or pinned picture's place in its list, which moves to make room. */
 const item = (page: Page, name: string) =>
   page
-    .locator(".bot-group, .pin-grid > li")
-    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
+    .locator(".bot-group")
+    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}(,|$)`) }) });
+/** How far a row stands from its place while another is dragged: the room it makes. */
+const room = (row: Locator) =>
+  row.evaluate((element) => {
+    const at = new DOMMatrix((element as HTMLElement).style.transform || "none");
+    return { x: Math.round(at.m41), y: Math.round(at.m42) };
+  });
+/** The rows standing away from their places, the one in hand left out. */
+const madeRoom = (page: Page) =>
+  page
+    .locator("[data-drag-item]:not([data-dragged])")
+    .evaluateAll((rows) => rows.filter((row) => (row as HTMLElement).style.transform).length);
 const listOrder = (page: Page) =>
-  page.locator(".bot-list > .bot-group > .bot .bot-name").allTextContents();
-const pinOrder = (page: Page) =>
-  page.locator(".pin-grid .pin .pin-name > span:first-child").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot-head > .bot .bot-name").allTextContents();
+const pinOrder = (page: Page) => page.locator(".pinned-bots .bot-name").allTextContents();
 const sort = (page: Page) => page.getByRole("button", { name: /^Sort bots/ });
 /** What the rail last said to a screen reader. */
 const said = (page: Page) => page.locator(".rail > p.visually-hidden[role='status']");
@@ -68,20 +78,22 @@ const LIST = [
 test.describe("your order, desktop", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-624: a row pressed and dragged follows the pointer, the line shows where it lands, and the drop puts it there, kept after a reload; the sort shows Your order", async ({
+  test("F-624: a row pressed and dragged follows the pointer, the others make room where it lands, and the drop puts it there, kept after a reload; the sort shows Your order", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await expect.poll(() => listOrder(page)).toEqual(LIST);
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Recent activity");
     const before = (await bot(page, "Pip").boundingBox())!;
+    // From one row to the next.
+    const pitch = Math.round(before.y - (await bot(page, "Marlow").boundingBox())!.y);
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
-    // The row follows the pointer; the line is above Juniper.
+    // The row follows the pointer; Juniper and Marlow step down a row to make room above them.
     const during = (await bot(page, "Pip").boundingBox())!;
     expect(during.y).toBeLessThan(before.y - 40);
-    const juniper = item(page, "Juniper");
-    await expect(juniper).toHaveAttribute("data-drop", "before");
-    await expect(page.locator("[data-drop]")).toHaveCount(1);
+    await expect.poll(() => room(item(page, "Juniper"))).toEqual({ x: 0, y: pitch });
+    await expect.poll(() => room(item(page, "Marlow"))).toEqual({ x: 0, y: pitch });
+    expect(await madeRoom(page)).toBe(2);
     await settle(page);
     await pictureOnly(page).toHaveScreenshot("rail-order-drag-dark-1440.png");
     await page.mouse.up();
@@ -94,7 +106,7 @@ test.describe("your order, desktop", () => {
         "Marlow",
         "Quartermaster of the Family Calendar and Errands",
       ]);
-    await expect(page.locator("[data-drop]")).toHaveCount(0);
+    expect(await madeRoom(page)).toBe(0);
     await expect(said(page)).toHaveText("Pip, 2 of 5");
     // Letting go is not also a click: Pip is not opened.
     await expect(bot(page, "Pip")).not.toHaveAttribute("aria-current", "true");
@@ -152,9 +164,9 @@ test.describe("your order, desktop", () => {
   test("F-624: Escape while dragging puts the row back, and nothing moves", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await dragTo(page, bot(page, "Marlow"), bot(page, "Otto"), "top", false);
-    await expect(item(page, "Otto")).toHaveAttribute("data-drop", "before");
+    await expect.poll(() => room(item(page, "Otto"))).not.toEqual({ x: 0, y: 0 });
     await page.keyboard.press("Escape");
-    await expect(page.locator("[data-drop]")).toHaveCount(0);
+    expect(await madeRoom(page)).toBe(0);
     await expect(page.locator("[data-dragged]")).toHaveCount(0);
     await page.mouse.up();
     await expect.poll(() => listOrder(page)).toEqual(LIST);
@@ -320,10 +332,11 @@ test.describe("your order, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto,pip,marlow`);
-    const pin = (name: string) => page.locator(".pin-grid .pin", { hasText: name });
+    const pin = (name: string) => page.locator(".pinned-bots .bot", { hasText: name });
     await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip", "Marlow"]);
-    await dragTo(page, pin("Marlow"), pin("Otto"), "left", false);
-    await expect(item(page, "Otto")).toHaveAttribute("data-drop", "before");
+    await dragTo(page, pin("Marlow"), pin("Otto"), "top", false);
+    // Otto and Pip step down.
+    await expect.poll(async () => (await room(item(page, "Otto"))).y).toBeGreaterThan(20);
     await page.mouse.up();
     await expect.poll(() => pinOrder(page)).toEqual(["Marlow", "Otto", "Pip"]);
     await expect(said(page)).toHaveText("Marlow, 1 of 3");
@@ -343,13 +356,13 @@ test.describe("your order, desktop", () => {
     expect(await kept(page)).toMatchObject({ pinned: ["marlow", "pip", "otto"] });
   });
 
-  test("F-624: in the rail of pictures a picture drags the same, with the line between pictures", async ({
+  test("F-624: in the rail of pictures a picture drags the same, the pictures making room", async ({
     page,
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
-    await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
+    await expect.poll(async () => (await room(item(page, "Juniper"))).y).toBeGreaterThan(20);
     await settle(page);
     await pictureOnly(page).toHaveScreenshot("rail-order-drag-pictures-dark-1440.png");
     await page.mouse.up();
@@ -424,7 +437,7 @@ test.describe("your order and the bots this device leaves out", () => {
       })),
     );
     await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip"]);
-    await page.locator(".pin-grid .pin", { hasText: "Pip" }).click({ button: "right" });
+    await page.locator(".pinned-bots .bot", { hasText: "Pip" }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Move up" }).click();
     await expect.poll(() => pinOrder(page)).toEqual(["Pip", "Otto"]);
     const written = await page.evaluate(
@@ -471,7 +484,7 @@ test.describe("your order, phone", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await showList(page);
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
-    await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
+    await expect.poll(async () => (await room(item(page, "Juniper"))).y).toBeGreaterThan(20);
     await settle(page);
     await pictureOnly(page).toHaveScreenshot("rail-order-drag-dark-phone.png");
     await page.mouse.up();

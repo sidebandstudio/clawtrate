@@ -185,7 +185,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   // The track's row follows the status row in the card.
   await page.keyboard.press("Tab");
   await expect(radio).toBeFocused();
-  const status = page.getByRole("dialog").getByRole("status");
+  const status = page.getByTestId("settings").getByRole("status");
   await expect(status).toHaveText("Downloading Clawtrate 2.0.0… 10%");
   await status.evaluate((node) =>
     new MutationObserver(() => window.updateProbe.mutations++).observe(node, {
@@ -255,6 +255,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   expect(await page.evaluate(() => window.updateProbe.active)).toBe(1);
   await page.evaluate(() => window.updateProbe.emit(12, { kind: "not-checked" }));
   await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: "Check for Updates" }).click();
   await page.evaluate(() => window.updateProbe.emit(13, { kind: "checking" }));
   await page.keyboard.press("Escape");

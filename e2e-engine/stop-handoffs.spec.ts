@@ -98,6 +98,8 @@ test("F-296 F-298: Stop while message_bot waits on a running recipient: that run
       bot_id: odile,
       turn_id: recipientTurn,
       stop: "stopped",
+      // The call waited: its reply is the call's own, and never comes back as a message.
+      reply_back: 0,
     },
   ]);
   expect(e.record("SELECT status, stop_requested FROM turns WHERE id = ?", recipientTurn)).toEqual([
@@ -377,7 +379,7 @@ async function reopen(page: Page, bot: string) {
   await page.reload();
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }

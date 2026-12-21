@@ -196,9 +196,26 @@ describe("the rows", () => {
     const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
     expect(rows(messages).map((row) => [row.first, row.sender, row.time, row.second])).toEqual([
       ["Disk almost full on the media box", "Otto", ago(1), "disk 1"],
-      ["Disk almost full on the media box", "User", ago(2), "<em>Borrow</em> this"],
+      ["Disk almost full on the media box", "You to Otto", ago(2), "<em>Borrow</em> this"],
       ["Disk almost full on the media box", "Otto", ago(3), "disk 3"],
     ]);
+  });
+
+  it("#3234: show a message's table as its words, and VoiceOver hears the same words", () => {
+    const snippet = "At 61%. | What | Before | After | | --- | --- | --- | | Disk | 94% | 61% |";
+    const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe("At 61%. What Before After Disk 94% 61%");
+    expect(row!.spoken).toMatch(/: At 61%\. What Before After Disk 94% 61%$/);
+  });
+
+  it("#3234: keep a command's pipes, shown and heard", () => {
+    for (const snippet of ["cat - | sort", "git log | grep fix | sort | uniq"]) {
+      const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
+      const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+      expect(row!.second).toBe(snippet);
+      expect(row!.spoken.endsWith(`: ${snippet}`)).toBe(true);
+    }
   });
 
   it("are read whole: what each is and where it leads", () => {
@@ -212,7 +229,7 @@ describe("the rows", () => {
       "Bot Otto, Operations",
       `Task Disk almost full on the media box, Otto, ${ago(1)}`,
       `Task Disk plan for Pip, Pip, ${ago(1)}`,
-      `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
+      `Message in Disk almost full on the media box, from you to Otto, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
     ]);
   });
 

@@ -42,7 +42,8 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await open(page);
       await expect(group(page)).toBeVisible();
-      await expect(page.locator("#work-tabpanel-files h3").first()).toHaveText("Sent in chat");
+      // Sent today, so the group is Today.
+      await expect(page.locator("#work-tabpanel-files h3").first()).toHaveText("Today");
       await rest(page);
       await expect(page).toHaveScreenshot(`sent-in-chat-dark-${size.name}.png`);
     });
@@ -168,14 +169,21 @@ test.describe("sent in chat behaviour", () => {
         };
       });
     }, TASK);
-    await expect(group(page).locator(".file-name").last()).toHaveText("old-survey.md");
-    await expect(row(page, "old-survey.md").locator(".file-time")).toHaveText("");
-    await expect(row(page, "old-survey.md")).toHaveAccessibleName(
-      "old-survey.md, Markdown · 900 B",
-    );
+    // With no time, it is folded with the files sent before today.
+    await page.getByRole("button", { name: /^\d+ earlier files?$/ }).click();
+    const earlier = page.getByTestId("sent-earlier");
+    const old = earlier.locator(".file-row").filter({ hasText: "old-survey.md" });
+    await expect(earlier.locator(".file-name").last()).toHaveText("old-survey.md");
+    await expect(old.locator(".file-time")).toHaveText("");
+    await expect(old).toHaveAccessibleName("old-survey.md, Markdown · 900 B");
     // It still opens.
-    await row(page, "old-survey.md").click();
+    await old.click();
     await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
+    // It isn't in the conversation loaded here: Show in chat says so.
+    await reader(page).getByRole("button", { name: "Show in chat" }).click();
+    await expect(page.getByTestId("chat-link-announcer")).toHaveText(
+      "This file isn't in the chat: it is not loaded here, or not kept.",
+    );
     await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
     // Another gateway: the list read on the first is never shown under it.
     await page.evaluate(() => {
@@ -184,6 +192,6 @@ test.describe("sent in chat behaviour", () => {
         connection: { ...(state.connection as object), gatewayId: "another-gateway" },
       }));
     });
-    await expect(row(page, "old-survey.md")).toHaveCount(0);
+    await expect(old).toHaveCount(0);
   });
 });

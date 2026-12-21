@@ -1,0 +1,130 @@
+.conversation:has(> .conversation-wallpaper) {
+  isolation: isolate;
+}
+.conversation-wallpaper {
+  container: wallpaper / inline-size;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: -1;
+}
+.conversation-wallpaper :is(img, canvas),
+.conversation-wallpaper > .moving-video,
+.wallpaper-hold[data-kind="photo"] > img {
+  position: absolute;
+  inset: -9%;
+  width: 118%;
+  max-width: none;
+  height: 118%;
+  object-fit: cover;
+  object-position: center 40%;
+  opacity: calc(var(--picture-strength) * 0.74);
+}
+@container wallpaper (width < 560px) {
+  .conversation-wallpaper :is(img, canvas),
+  .conversation-wallpaper > .moving-video,
+  .wallpaper-hold[data-kind="photo"] > img {
+    opacity: calc(var(--picture-strength) * 0.47);
+  }
+}
+.conversation:has(.transcript-inner[data-empty]) > .conversation-wallpaper :is(img, canvas),
+.conversation:has(.transcript-inner[data-empty]) > .conversation-wallpaper > .moving-video,
+.conversation:has(.transcript-inner[data-empty]) > .wallpaper-hold[data-kind="photo"] > img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: calc(var(--picture-strength) * 0.85);
+}
+.conversation:has(> .conversation-wallpaper) .msg .bubble {
+  padding: 10px 15px;
+  border-radius: 24px;
+  box-shadow:
+    0 6px 25px #0002,
+    0 1px 2px #0001,
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 17%, transparent);
+}
+.conversation:has(> .conversation-wallpaper) .msg[data-role="assistant"] .bubble {
+  background: color-mix(in srgb, var(--bg-bubble) 94%, transparent);
+}
+.conversation:has(> .conversation-wallpaper) .composer-box {
+  background: color-mix(in srgb, var(--bg-raised) 98%, transparent);
+}
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"], > .wallpaper-hold[data-solid])
+  .msg[data-role="assistant"]
+  .bubble {
+  background: var(--bg-bubble);
+}
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"], > .wallpaper-hold[data-solid])
+  .composer-box {
+  background: var(--bg-raised);
+}
+.conversation:has(> .conversation-wallpaper)
+  :is(.stamp, .event-line, .msg-caption, .turn-note, .task-line, .status-line, .empty > div) {
+  background: var(--bg-pane);
+  border-radius: 10px;
+  padding: 4px 9px;
+  max-width: 100%;
+  width: fit-content;
+}
+.conversation:has(> .conversation-wallpaper) :is(.stamp, .task-line) {
+  margin-inline: auto;
+}
+.conversation:has(> .conversation-wallpaper) .turn[data-role="user"] .msg-caption {
+  margin-left: auto;
+}
+.conversation:has(> .conversation-wallpaper) :is(.conversation-header button, .title-pill) {
+  background-color: var(--bg-raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.conversation:has(> .conversation-wallpaper) :is(.conversation-header button, .title-pill):hover {
+  background-color: var(--bg-selected);
+}
+@media (forced-colors: active), (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .conversation-wallpaper,
+  .wallpaper-hold {
+    display: none;
+  }
+}
+
+/* The picture leaving when the theme changes (wallpaper-hold.ts): held still over the wallpaper,
+   styled as it was, until the next one is drawn, then faded out over it. */
+.wallpaper-hold {
+  container: wallpaper / inline-size;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: -1;
+}
+.wallpaper-hold:empty,
+.main-pane[data-settings] .conversation > .wallpaper-hold {
+  display: none;
+}
+.conversation:has(> .wallpaper-hold:not(:empty)) {
+  isolation: isolate;
+}
+/* Keep solid surfaces while either picture needs them. The one coming in has its own check. */
+.conversation:has(> .wallpaper-hold[data-solid]) {
+  --chat-reply: var(--bg-bubble);
+  --chat-box: var(--bg-raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wallpaper-hold[data-fading] {
+    animation: wallpaper-leave 0.24s ease-out forwards;
+  }
+  :is(.chat-landscape, .conversation-wallpaper)[data-arriving] {
+    animation: wallpaper-arrive 0.24s ease-out;
+  }
+}
+@keyframes wallpaper-leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes wallpaper-arrive {
+  from {
+    opacity: 0;
+  }
+}

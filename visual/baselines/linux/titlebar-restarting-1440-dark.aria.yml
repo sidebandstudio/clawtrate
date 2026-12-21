@@ -11,30 +11,45 @@
   - img "Quartermaster of the Family Calendar and Errands, idle"
   - paragraph: Your bots keep working while Clawtrate updates.
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip's chats" [expanded]
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - list "Pip's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Plan the week, unread": Plan the week
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+            - listitem:
+              - button "Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
-      - list "Pip's tasks":
-        - listitem:
-          - button "Plan the week, unread": Plan the week
-        - listitem:
-          - button "Trip to the coast in March, last run failed": Trip to the coast in March
-        - listitem:
-          - button "Birthday dinner"
-        - listitem:
-          - button "Reading list for the spring"
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -43,7 +58,7 @@
   - button "Show work panel"
   - heading "Pip" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Pip anything, or to put work in a task.
+  - paragraph: Ask Pip anything. Bigger work can go in its own task.
   - region "Access":
     - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"

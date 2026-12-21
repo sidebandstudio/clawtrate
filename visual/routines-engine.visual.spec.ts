@@ -9,8 +9,10 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-async function onEngine(page: Page) {
-  await page.evaluate(() => {
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped";
+
+async function onEngine(page: Page, scene?: RunScene) {
+  await page.evaluate((scene) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: ClawtrateBridge & {
         setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -26,16 +28,69 @@ async function onEngine(page: Page) {
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: { type: string }) => {
       const answer = await invoke(command as never);
+      if (command.type === "readRunConversation" && (scene === "waiting" || scene === "file")) {
+        const waiting = scene === "waiting";
+        const item = { role: "assistant", timestamp: null, model: null };
+        return {
+          status: "kept",
+          message: waiting ? "Ask which notes to include." : "Send me yesterday's notes.",
+          messageCut: false,
+          waiting,
+          items: waiting
+            ? []
+            : [
+                {
+                  ...item,
+                  id: "file",
+                  blocks: [{ kind: "text", text: "" }],
+                  files: [
+                    {
+                      artifactId: "notes",
+                      name: "Notes.md",
+                      mimeType: "text/markdown",
+                      sizeBytes: 832,
+                    },
+                  ],
+                },
+                {
+                  ...item,
+                  id: "reply",
+                  blocks: [{ kind: "text", text: "Here are **yesterday's notes**." }],
+                },
+              ],
+          omitted: 0,
+        };
+      }
       if (command.type !== "readRoutineRuns") return answer;
       const { runs, nextOffset } = answer as RoutineRuns;
+      if (scene === "held") {
+        const [latest, previous] = runs;
+        return {
+          nextOffset: null,
+          runs: [
+            {
+              ...latest,
+              status: "skipped",
+              sessionKey: null,
+              error: "the last run is waiting for you.",
+            },
+            { ...previous, manual: false, turn: "running", waiting: true, sessionKey: "notes" },
+          ],
+        };
+      }
       const reasons = {
         error: "That bot is not ready.",
         skipped: "Its last run has not finished.",
       };
       return {
         nextOffset,
-        runs: runs.map((run) => ({
+        runs: runs.map((run, index) => ({
           ...run,
+          ...(scene && run.status === "ok"
+            ? scene === "waiting" && index === 0
+              ? { turn: "running", waiting: true }
+              : { turn: "done" }
+            : {}),
           completion: null,
           error: run.status === "error" || run.status === "skipped" ? reasons[run.status] : null,
           summary: null,
@@ -77,17 +132,21 @@ async function onEngine(page: Page) {
               runningAt: null,
               updatedAt: null,
               enabled: !paused,
+              ...(!paused && scene === "held" ? { lastStatus: "skipped" as const } : {}),
+              ...(!paused && (scene === "waiting" || scene === "held")
+                ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
+                : {}),
               nextRunAt: paused ? null : each.nextRunAt,
             };
           }),
       },
     }));
-  });
+  }, scene);
 }
 
-async function routines(page: Page, phone: boolean) {
+async function routines(page: Page, phone: boolean, scene?: RunScene) {
   await openFixture(page, "scene=main&routines=on&access=admin");
-  await onEngine(page);
+  await onEngine(page, scene);
   if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   await expect(view(page).getByTestId("routine-row")).toHaveCount(2);
@@ -110,9 +169,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("a routine's page", async ({ page }) => {
       await routines(page, phone);
-      await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+      await view(page)
+        .getByTestId("routine-row")
+        .filter({ hasText: "Morning digest" })
+        .locator(".r-row-main")
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
       await expect(view(page).getByTestId("run-row").first()).toBeVisible();
       await picture(page, `routines-engine-page-dark-${size.name}.png`);
     });
+
+    test("F-190: the routine list shows a run waiting for you", async ({ page }) => {
+      await routines(page, phone, "waiting");
+      await picture(page, `routines-waiting-list-dark-${size.name}.png`);
+    });
+
+    test("F-190: Runs shows the waiting chat and why the next run was skipped", async ({
+      page,
+    }) => {
+      await routines(page, phone, "held");
+      await view(page)
+        .getByRole("button", { name: /^Morning digest,/ })
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      await expect(view(page).getByTestId("run-row")).toHaveCount(2);
+      await picture(page, `routines-waiting-runs-dark-${size.name}.png`);
+    });
+
+    for (const scene of ["waiting", "file", "failed", "skipped"] as const) {
+      test(`F-190: a routine run, ${scene}`, async ({ page }) => {
+        await routines(page, phone, scene);
+        await view(page)
+          .getByRole("button", { name: /^Morning digest,/ })
+          .click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
+          .click();
+        const index = scene === "failed" ? 2 : scene === "skipped" ? 3 : 0;
+        await view(page).getByTestId("run-row").nth(index).click();
+        await expect(
+          view(page).getByTestId(index ? "run-not-kept" : "scheduled-message"),
+        ).toBeVisible();
+        await picture(page, `routines-run-${scene}-dark-${size.name}.png`);
+      });
+    }
   });
 }

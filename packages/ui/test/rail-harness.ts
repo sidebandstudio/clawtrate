@@ -1,0 +1,187 @@
+// The real Rail and useSelection over a real in-process engine, drawn with react-test-renderer: the
+// harness the rail's tests share. `setUpRailWorld()` stands in a window, a document and storage for
+// the file's tests.
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { afterAll, beforeAll } from "vitest";
+import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { Rail } from "../src/Rail.tsx";
+import { useSelection } from "../src/selection.ts";
+import type { Peer } from "../../engine-client/test/engine.ts";
+
+export type Instance = {
+  /** The element's tag name, or its component. */
+  type: unknown;
+  props: Record<string, unknown> & { children?: unknown };
+  findAll(predicate: (node: Instance) => boolean): Instance[];
+  findAllByProps(props: Record<string, unknown>): Instance[];
+};
+export type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+export const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+export const storage = new Map<string, string>();
+
+/** A window, a document and storage for this file's tests, taken away after them. */
+export function setUpRailWorld() {
+  const hadWindow = "window" in globalThis;
+  const hadDocument = "document" in globalThis;
+  const hadFrame = "requestAnimationFrame" in globalThis;
+  const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const localStorageStub = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storage.set(key, value);
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
+    clear: () => storage.clear(),
+  };
+  beforeAll(() => {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: localStorageStub,
+    });
+    if (!hadFrame)
+      (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 0;
+    if (!hadWindow) {
+      (globalThis as { window?: unknown }).window = {
+        innerWidth: 1440,
+        innerHeight: 900,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        matchMedia: () => ({
+          matches: false,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }),
+        localStorage: localStorageStub,
+      };
+    }
+    if (!hadDocument) {
+      (globalThis as { document?: unknown }).document = {
+        visibilityState: "visible",
+        activeElement: null,
+        body: {},
+        documentElement: {
+          dataset: {},
+          toggleAttribute: () => {},
+          removeAttribute: () => {},
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getElementById: () => ({}),
+        querySelector: () => null,
+      };
+    }
+  });
+  afterAll(() => {
+    if (!hadDocument) delete (globalThis as { document?: unknown }).document;
+    if (!hadWindow) delete (globalThis as { window?: unknown }).window;
+    if (!hadFrame) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    if (prevLocalStorage) Object.defineProperty(globalThis, "localStorage", prevLocalStorage);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+}
+
+export function bridgeFor(me: Peer): ClawtrateBridge {
+  const invoke = (command: BridgeCommand) => me.apply(command as never);
+  return {
+    getState: () => me.client.state,
+    subscribe: (listener: (state: ClawtrateState) => void) => me.client.store.subscribe(listener),
+    send: async (command: BridgeCommand) => {
+      await invoke(command);
+    },
+    invoke: invoke as ClawtrateBridge["invoke"],
+    info: { kind: "desktop", version: "0.0.0-test", devGateway: null },
+  } as unknown as ClawtrateBridge;
+}
+
+type RailProps = Partial<Parameters<typeof Rail>[0]>;
+
+function RailHarness(props: RailProps) {
+  const state = useClawtrateState();
+  const selection = useSelection(state, true);
+  return createElement(Rail, {
+    bots: selection.listed,
+    knownBotIds: state.bots.map((each) => each.id),
+    tasksByBot: state.tasksByBot,
+    discovery: state.discovery,
+    connection: state.connection,
+    catchingUp: false,
+    selection,
+    onePane: false,
+    onOpen: () => {},
+    onShowList: () => {},
+    onOpenSettings: () => {},
+    onNewBot: () => {},
+    inert: false,
+    interactive: true,
+    sidebar: state.sidebar,
+    ...props,
+  });
+}
+
+/** The rail drawn on `me`'s connection. */
+export async function drawRail(me: Peer, props: RailProps = {}): Promise<Renderer> {
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge: bridgeFor(me),
+        children: createElement(RailHarness, props),
+      }),
+    );
+  });
+  return tree;
+}
+
+export const textOf = (node: Instance): string => {
+  const parts: string[] = [];
+  const walk = (child: unknown): void => {
+    if (typeof child === "string" || typeof child === "number") parts.push(String(child));
+    else if (Array.isArray(child)) child.forEach(walk);
+    else if (child && typeof child === "object" && "props" in child)
+      walk((child as Instance).props.children);
+  };
+  walk(node.props.children);
+  return parts.join("");
+};
+
+export const waitUntil = async (check: () => boolean, label: string, timeoutMs = 4_000) => {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (check()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+};
+
+/** A bot's row in the bot list. */
+export const botRow = (tree: Renderer, botId: string) =>
+  tree.root.findAllByProps({ "data-testid": "bot", "data-bot": botId })[0];
+
+/** Press a bot's row. */
+export const pressBot = (tree: Renderer, botId: string) =>
+  act(async () => {
+    (botRow(tree, botId)!.props.onClick as () => void)();
+  });
+
+/** The task list under the selected bot, even when several bots are unfolded. */
+export const taskBlock = (tree: Renderer) =>
+  tree.root.findAll(
+    (node) =>
+      node.props["data-testid"] === "task-list" &&
+      node.findAllByProps({ "aria-current": "true" }).length > 0,
+  )[0];
+
+/** Elements by class name. */
+export const byClass = (node: Instance, className: string) =>
+  node.findAll((each) => each.props.className === className);

@@ -14,8 +14,7 @@ import { homeModel, taskRows, homeWork, newTaskBots } from "../src/lists.ts";
 import {
   back,
   conversationRoute,
-  created,
-  current,
+  settled,
   HOME,
   recentVisits,
   startedTask,
@@ -143,6 +142,34 @@ describe("F-707: work across bots", () => {
         new Map(),
       ).needs,
     ).toEqual([]);
+  });
+  it("F-721: a waiting approval's row says what the bot wants to do, its call under it", () => {
+    const command = "rm -rf ~/Downloads/old-receipts";
+    const asking = (id: string, createdAt: number, action?: { kind: "command"; command: string }) =>
+      approvalCard(
+        {
+          ...request(id, createdAt),
+          kind: "approval",
+          taskId: "Beds",
+          prompt: command,
+          ...(action === undefined ? {} : { action }),
+        },
+        otto.id,
+      );
+    const here = {
+      ...state,
+      tasksByBot: { Pip: [], Otto: [beds] },
+      transcripts: {
+        Beds: {
+          ...transcript(beds),
+          approvals: [asking("new", 10, { kind: "command", command }), asking("old", 20)],
+        },
+      },
+    };
+    expect(homeWork(here, {}, new Map()).needs.map((row) => [row.preview, row.call])).toEqual([
+      ["Run a command", command],
+      [command, undefined],
+    ]);
   });
   it("orders Recent by activity including typing and keeps all tasks and main chats reachable", () => {
     const here = {
@@ -315,6 +342,6 @@ it("F-706: Back remembers the last five other tasks, without duplicates, and pre
     expect(back(conversationRoute(state, hike, from))).toEqual(list);
     const fresh = { name: "new", botId: pip.id, key: null, from } as const;
     expect(back(fresh)).toEqual(list);
-    expect(back(current(created(fresh, hike.key)(fresh), state))).toEqual(list);
+    expect(back(settled({ ...fresh, key: hike.key }, state))).toEqual(list);
   }
 });

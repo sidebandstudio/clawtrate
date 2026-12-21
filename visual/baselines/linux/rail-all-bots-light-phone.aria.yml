@@ -1,0 +1,22 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - searchbox "Filter bots": mar
+  - button "Clear bot filter"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+          - button "More for Marlow"
+    - listitem:
+      - button "Back to tasks"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- status

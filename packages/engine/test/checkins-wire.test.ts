@@ -61,6 +61,14 @@ describe("check-ins on the wire", () => {
       ok: true,
       value: { runs: [{ status: "sent" }], next: null },
     });
+    // Every routine's runs read at the same scope as one routine's.
+    operator.send({ t: "read", id: "r4", kind: "checkins.runs", payload: {} });
+    expect(await operator.next()).toMatchObject({
+      t: "answer",
+      id: "r4",
+      ok: true,
+      value: { runs: [{ checkInId, name: "Morning", botId: "bot-1", status: "sent" }], next: null },
+    });
     // The scheduler's own read is not open to a client.
     operator.send({ t: "read", id: "r3", kind: "checkins.due", payload: { now: 0 } });
     expect(await operator.next()).toEqual({
@@ -70,4 +78,39 @@ describe("check-ins on the wire", () => {
       reason: "unknown read",
     });
   });
+});
+
+it("#3606: only a manager can read the routine made by a successful create command", async () => {
+  const { port } = await serve(testRecord());
+  const person = await owner(port);
+  person.send({ t: "command", id: "create", kind: "checkin.create", payload: CHECK_IN });
+  const { made } = (await person.next()) as Frame & { made: string[] };
+  person.send({
+    t: "command",
+    id: "pause",
+    kind: "checkin.disable",
+    payload: { checkInId: made[0] },
+  });
+  expect(await person.next()).toMatchObject({ ok: true });
+  person.send({ t: "command", id: "bad", kind: "checkin.create", payload: {} });
+  expect(await person.next()).toMatchObject({ ok: false });
+  const ask = (commandId: string) => ({
+    t: "read",
+    id: commandId,
+    kind: "checkin.created",
+    payload: { commandId },
+  });
+  for (const commandId of ["create", "pause", "bad", "missing"]) {
+    person.send(ask(commandId));
+    expect(await person.next()).toMatchObject({
+      t: "answer",
+      ok: true,
+      value: commandId === "create" ? made[0] : null,
+    });
+  }
+  const operator = await connect(port);
+  operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+  expect(await operator.next()).toMatchObject({ t: "welcome" });
+  operator.send(ask("create"));
+  expect(await operator.next()).toMatchObject({ ok: false, reason: "not allowed" });
 });

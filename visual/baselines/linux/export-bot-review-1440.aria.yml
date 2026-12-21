@@ -1,30 +1,45 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip's chats" [expanded]
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - list "Pip's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Plan the week, unread": Plan the week
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+            - listitem:
+              - button "Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
-      - list "Pip's tasks":
-        - listitem:
-          - button "Plan the week, unread": Plan the week
-        - listitem:
-          - button "Trip to the coast in March, last run failed": Trip to the coast in March
-        - listitem:
-          - button "Birthday dinner"
-        - listitem:
-          - button "Reading list for the spring"
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Show all 5 bots": All 5 bots
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -33,34 +48,40 @@
   - button "Hide work panel" [pressed]
   - heading "Pip" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Pip anything, or to put work in a task.
+  - paragraph: Ask Pip anything. Bigger work can go in its own task.
   - region "Access":
     - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - heading "Pip" [level=2]
   - button "About changing Pip's name"
   - paragraph: planning
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Computer"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
-    - term: What it's for
-    - definition: Plans my week and reminds me of what's coming up.
-    - heading "Model" [level=3]
-    - button "Runs on, openai · Home. Open.": Runs on openai · Home
-    - 'button "Model: gpt-5.5-mini" [disabled]': Model gpt-5.5-mini
-    - 'button "Effort: Low" [disabled]': Effort Low
-    - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes" [disabled]
-    - button "Memory"
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition: Plans my week and reminds me of what's coming up.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes" [disabled]
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, openai · Home. Open.": Runs on openai · Home
+      - 'button "Model: gpt-5.5-mini" [disabled]': gpt-5.5-mini
+      - 'button "How hard it thinks: Low" [disabled]': How hard it thinks Low
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
     - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
@@ -82,7 +103,7 @@
   - definition: PNG, 1 by 1
   - term: Model
   - definition: openai/gpt-5.5-mini · its account, Home, left out
-  - term: Effort
+  - term: How hard it thinks
   - definition: low
   - term: What it's for
   - definition:
@@ -99,16 +120,16 @@
       - checkbox "Personality · 1 line"
       - text: Personality · 1 line
       - button "About Personality"
-  - paragraph: The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.
+  - paragraph: The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.
   - heading "Never in a Clawtrate file" [level=3]
   - list:
     - listitem: Tool permissions and skills
-    - listitem: Memory and About you (MEMORY.md, notes, USER.md)
-    - listitem: Tasks and their transcripts
+    - listitem: Memory, notes and what the bot knows about you
+    - listitem: Tasks and their messages
     - listitem: Routines
     - listitem: Approvals and rules
-    - listitem: Channel routes
-    - listitem: Other files in the workspace folder
+    - listitem: Which messages go to the bot
+    - listitem: Other files in the bot's folder
   - contentinfo:
     - button "Reload from gateway"
     - button "Export file…"

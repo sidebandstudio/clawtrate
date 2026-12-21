@@ -5,10 +5,10 @@
       "id": "openclaw",
       "name": "OpenClaw",
       "sourceUrl": "https://github.com/openclaw/openclaw",
-      "version": "versions 2026.10.6 and 2026.11.13",
+      "version": "versions 2026.10.6, 2026.11.13 and 2026.12.2",
       "license": "MIT",
       "copyright": "Copyright (c) 2026 OpenClaw Foundation",
-      "shipsIn": ["desktop", "mobile"],
+      "shipsIn": ["desktop", "mobile", "engine"],
       "files": [
         {
           "repoPath": "packages/core/src/desktop.ts",
@@ -23,16 +23,6 @@
         {
           "repoPath": "packages/core/test/task-actions.test.ts",
           "upstream": "dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)",
-          "shipsIn": []
-        },
-        {
-          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh",
-          "upstream": "scripts/install-cli.sh (install_node, v2026.11.13)",
-          "shipsIn": []
-        },
-        {
-          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh",
-          "upstream": "scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)",
           "shipsIn": []
         },
         {
@@ -94,6 +84,62 @@
           "repoPath": "packages/import/src/hermes/home.ts",
           "upstream": "extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/engine/src/tools/computer.ts",
+          "upstream": "extensions/cua-computer/src/actions.ts (v2026.12.2)",
+          "shipsIn": ["desktop", "engine"]
+        },
+        {
+          "repoPath": "packages/engine/src/mac/driver.ts",
+          "upstream": "CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)",
+          "shipsIn": ["desktop", "engine"]
+        },
+        {
+          "repoPath": "packages/engine/src/mac/host.ts",
+          "upstream": "extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)",
+          "shipsIn": ["desktop", "engine"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/engine-host.m",
+          "upstream": "CuaDriverHostCoordinator.swift (v2026.12.2)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/console.m",
+          "upstream": "MacDesktopAvailabilityPlatform.swift (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/computer.ts",
+          "upstream": "scripts/stage-cua-driver-macos.sh (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        }
+      ]
+    },
+    {
+      "id": "cua-driver",
+      "name": "Cua Driver",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "version": "0.37.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2025 Cua AI, Inc.",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "apps/desktop/packaging/computer.ts",
+          "upstream": "cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/preview.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/engine-host.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)",
+          "shipsIn": []
         }
       ]
     },
@@ -101,21 +147,11 @@
       "id": "t3code",
       "name": "T3 Code",
       "sourceUrl": "https://github.com/pingdotgg/t3code",
-      "version": "commit 18d1c4db and thread title logic",
+      "version": "commits 18d1c4db and c6ee9f78, and thread title logic",
       "license": "MIT",
       "copyright": "Copyright (c) 2025-2026 T3 Tools Inc.",
       "shipsIn": ["desktop", "mobile"],
       "files": [
-        {
-          "repoPath": "packages/relay-protocol/src/register-proof.ts",
-          "upstream": "packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)",
-          "shipsIn": ["desktop", "mobile"]
-        },
-        {
-          "repoPath": "packages/relay-protocol/test/register-proof.test.ts",
-          "upstream": "packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)",
-          "shipsIn": []
-        },
         {
           "repoPath": "apps/desktop/src/engine/login-path.ts",
           "upstream": "packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)",
@@ -245,6 +281,21 @@
           "repoPath": "packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson",
           "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/ui/src/appearance/colour.ts",
+          "upstream": "themePalette.ts (sRGB and OKLCH conversion, gamut mapping, WCAG contrast, lightness solving and the palette made from a background and an accent, commit c6ee9f78)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/ui/src/appearance/themes.ts",
+          "upstream": "packages/shared/src/themePalettes.ts (the Iris, Ocean, Grove and Ember palettes, and the one named Blossom here, commit c6ee9f78)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/ui/src/appearance/preview.ts",
+          "upstream": "themePreview.ts and ThemePreviewCircles.tsx (a theme's preview circle, commit c6ee9f78)",
+          "shipsIn": ["desktop"]
         }
       ]
     },
@@ -338,22 +389,6 @@
         {
           "repoPath": "packages/agents/src/codex/protocol",
           "upstream": "codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)",
-          "shipsIn": []
-        }
-      ]
-    },
-    {
-      "id": "cacophony",
-      "name": "Cacophony test vectors",
-      "sourceUrl": "https://github.com/haskell-cryptography/cacophony",
-      "version": "commit 8ee9d41e",
-      "license": "Unlicense",
-      "note": "packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.",
-      "shipsIn": [],
-      "files": [
-        {
-          "repoPath": "packages/relay-protocol/test/vectors/cacophony-ik.json",
-          "upstream": "vectors/cacophony.txt (commit 8ee9d41e)",
           "shipsIn": []
         }
       ]
@@ -556,6 +591,41 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "simple-icons-opencode-agent",
+      "name": "OpenCode logo, from Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenCode"],
+      "license": "CC0 1.0",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "lobe-icons-kiro-agent",
+      "name": "Kiro logo, from Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Kiro"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "note": "Lobe Icons publishes its icon paths under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "lobe-icons-github-copilot-agent",
+      "name": "GitHub Copilot logo, from Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/githubcopilot.svg), its one path unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["GitHub Copilot"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "note": "Lobe Icons publishes its icon paths under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",
@@ -577,7 +647,7 @@
     },
     {
       "name": "libatomic, the GCC runtime library",
-      "sourceUrl": "https://gcc.gnu.org/",
+      "sourceUrl": "https://launchpad.net/ubuntu/+source/gcc-12/12-20220319-1ubuntu1",
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "shipsIn": ["desktop"],
       "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."
@@ -597,7 +667,7 @@
           "name": "T3 Code",
           "url": "https://github.com/pingdotgg/t3code",
           "license": "MIT",
-          "credit": "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate."
+          "credit": "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, theme palettes and colour contrast code, and T3 Code card mark ported into Clawtrate."
         }
       ]
     },
@@ -627,18 +697,6 @@
           "url": "https://github.com/remarkjs/react-markdown",
           "license": "MIT",
           "credit": "Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy."
-        },
-        {
-          "name": "Noble cryptography",
-          "url": "https://github.com/paulmillr/noble-curves",
-          "license": "MIT",
-          "credit": "Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing."
-        },
-        {
-          "name": "Noise Protocol Framework and Cacophony",
-          "url": "https://noiseprotocol.org/",
-          "license": "Public domain / Unlicense",
-          "credit": "Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it."
         }
       ]
     },

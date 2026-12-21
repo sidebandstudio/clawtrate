@@ -70,13 +70,39 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
 };
 
 export type ControlAnswer =
-  ({ ok: true } & Record<string, unknown>) | { ok: false; reason: string };
+  | ({ ok: true } & Record<string, unknown>)
+  /** A refusal; an engine closed to apps says more with it (`ClosedControl`). */
+  | ({ ok: false; reason: string } & Record<string, unknown>);
 
-/** What the control socket answers with: the server's owner calls and the engine's own facts. */
-export interface ControlEngine {
+/**
+ * What the control socket answers with: the server's owner calls and the engine's own facts; or,
+ * for an engine not open to apps (`ClosedControl`), its status alone.
+ */
+export type ControlEngine = OpenControl | ClosedControl;
+
+/**
+ * An engine closed to apps: settling after a migration, or held. It answers a status request with
+ * `status()`, which is never `ok`, so an updater that takes `ok` with its version for a start that
+ * came up never takes this one for it; every other request is refused `starting`, so no code is
+ * made, no sharing, tunnel or local network changes, before the engine opens.
+ */
+export interface ClosedControl {
+  status: () => ControlAnswer & { ok: false };
+}
+
+export interface OpenControl {
   port: number;
   engineId: string;
   owner: ServerOwner;
+  /**
+   * This start's own id, and whether the start has finished: the record open, the bots checked,
+   * the turns' runner, the worker and the check-ins started. `update` waits for both before it
+   * calls a new version running, and a new id says the engine started again meanwhile.
+   */
+  start?: string;
+  running?: () => boolean;
+  /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
+  version?: string;
 }
 
 /**
@@ -100,6 +126,11 @@ export async function answerControl(
   }
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
+  if ("status" in engine) {
+    return kind === "status" && keys.length === 0
+      ? engine.status()
+      : { ok: false, reason: "starting" };
+  }
   const owner = engine.owner;
   const lanAsked = rest.lan === true && rest.host === undefined;
   if (kind === "code" && keys.every((key) => key === "host" || key === "lan")) {
@@ -141,11 +172,15 @@ export async function answerControl(
       ok: true,
       port,
       engineId,
-      version: ENGINE_VERSION,
+      version: engine.version ?? ENGINE_VERSION,
       sharing: sharing.on,
       devices: sharing.devices,
       tunnel,
       lan: owner.lan() ?? null,
+      ...(engine.start !== undefined && {
+        start: engine.start,
+        running: engine.running?.() === true,
+      }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {

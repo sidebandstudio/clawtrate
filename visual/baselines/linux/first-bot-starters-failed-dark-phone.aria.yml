@@ -5,7 +5,7 @@
   - button "Show work panel"
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Juniper anything, or to put work in a task.
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
   - region "What Juniper is for":
     - paragraph: Juniper has no job yet.
     - button "Set what it's for"
@@ -28,7 +28,7 @@
           - text: Couldn’t add Sol. The engine didn't confirm it.
           - button "Try again to add Sol": Try again
       - listitem:
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - text: Keeper Ask it about its computer’s disks, logs and backups
         - status: Added
   - contentinfo:
     - button "Open Juniper"

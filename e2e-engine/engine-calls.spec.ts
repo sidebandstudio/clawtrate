@@ -15,8 +15,11 @@ import {
   type GapsEngine,
   type RelayedCall,
 } from "./gaps-engine.ts";
+import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
+import { settingsPage } from "./settings-page.ts";
+import { answeredAs } from "./answers.ts";
 
 let own: GapsEngine;
 test.beforeAll(async () => {
@@ -52,6 +55,20 @@ async function send(page: Page, text: string): Promise<void> {
   await expect(field(page)).toHaveValue("");
 }
 
+/** A thread's link dropped on the composer under the app's own drag type, as a row's drag does. */
+async function dropThread(page: Page, link: string): Promise<void> {
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-clawtrate-thread", data);
+    transfer.setData("text/plain", data);
+    const box = document.querySelector(".composer-box")!;
+    for (const name of ["dragover", "drop"])
+      box.dispatchEvent(
+        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+      );
+  }, link);
+}
+
 /** The bot's task named `title` open, from the rail. */
 async function openTask(page: Page, bot: string, title: string): Promise<void> {
   await page.goto(own.url);
@@ -85,7 +102,7 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
@@ -265,16 +282,19 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   const late = own.turns.at(-1)!.text;
   expect(late).toMatch(answered);
   const choice = answered.exec(late)![1]!;
-  // Both windows see it settled, with the one answer, and the bot's reply to it once.
+  // Both windows see it settled: the card gone, the one answer the person's own message in their
+  // words under its question, and the bot's reply to it once.
   for (const on of [page, other]) {
-    await expect(on.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
+    await answeredAs(on, NEEDED.question, choice);
     await expect(said(on, planning(choice))).toHaveCount(1);
-    await expect(userRows(on).filter({ hasText: "Answer to" })).toHaveCount(1);
+    await expect(userRows(on).filter({ hasText: "Answer to" })).toHaveCount(0);
   }
   const record = await recorded(key, (state) => state.transcripts[key]!);
   expect(
-    record.items.filter((item) => item.role === "user" && answered.test(textOf(item))),
-  ).toHaveLength(1);
+    record.items
+      .filter((item) => item.role === "user" && item.answers !== undefined)
+      .map((item) => [item.answers!.question, textOf(item)]),
+  ).toEqual([[NEEDED.question, choice]]);
   expect(own.turns.slice(turns).map((turn) => turn.text)).toEqual([late]);
   await expect(taskRow(page, "Greenshank", "Needs me")).not.toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(key)).toBe("done");
@@ -297,10 +317,34 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(again).toHaveAccessibleName(/, needs you$/);
   const before = own.turns.length;
   await card.getByRole("button", { name: "Dismiss Greenshank's question" }).click();
-  await expect(card).toHaveAttribute("data-state", "dismissed");
+  // Dismissed, it leaves nothing.
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("question-quote")).toHaveCount(0);
   await expect(again).not.toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(againKey)).toBe("done");
   expect(own.turns.length).toBe(before);
+});
+
+test("F-113: an answer after the agent stops waiting but before its turn ends appears once", async ({
+  page,
+}) => {
+  await botWithTask(page, "Redshank", "Route");
+  await send(page, "Ask a needed question and keep working");
+  const card = page.getByTestId("question-card");
+  await expect(card).toContainText(NEEDED.question);
+  expect(own.relay!.stopWaiting("ask_question")).toBe(1);
+  await expect.poll(() => own.pausing()).toBe(1);
+  try {
+    await card.getByRole("radio", { name: /Lake loop/ }).click();
+    await expect(card).toHaveCount(0);
+  } finally {
+    own.release();
+  }
+  await expect(said(page, planning("Lake loop"))).toBeVisible();
+  await answeredAs(page, NEEDED.question, "Lake loop");
+  await openTask(page, "Redshank", "Route");
+  await expect(said(page, planning("Lake loop"))).toBeVisible();
+  await answeredAs(page, NEEDED.question, "Lake loop");
 });
 
 test("F-649: a task dragged into another bot's chat goes with the message, the bot reads it with the engine's read_task and answers from its contents, and a drop for a task the list doesn't hold adds nothing", async ({
@@ -321,9 +365,8 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   const answer = `The pond is at ${level}.`;
   const { key } = await botWithTask(page, "Phalarope", "Reader");
   await showCommands(page);
-  await botRow(page, "Stilt").hover();
-  await page.getByRole("button", { name: "Show Stilt's tasks" }).click();
-  await taskRow(page, "Stilt", "Pond log").dragTo(page.locator(".composer-box"));
+  // The rail lists the open bot's tasks only: Stilt's task is dragged from its Search result.
+  await dragFromSearch(page, "Pond log");
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond log");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -345,9 +388,22 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
     `Note the pond level ${level}`,
     answer,
   ]);
+  // The run called a Clawtrate tool: its one action is folded under its finished row, which opens
+  // to it, named by the task's title as the engine's record kept it.
+  const fold = transcript(page).locator("details.run-line[data-fold]").last();
+  await expect(fold.locator(":scope > summary")).toHaveAccessibleName(
+    /^Read task “Pond log” · Clawtrate( · \d+:\d\d)?$/,
+  );
   const read = transcript(page).locator('details.card.action[data-call="read"]');
+  await expect(read).toBeHidden();
+  await fold.locator(":scope > summary").click();
+  await expect(fold).toHaveAttribute("open", "");
+  // Its name is its status alone; its state is said after it, as its description (#3376).
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, (done|\S+ seconds)/,
+    "Read task “Pond log” · Clawtrate",
+  );
+  await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(
+    /(^|, )(done|\S+ seconds)$/,
   );
   // The engine keeps the reply written from what was read, and no step of the run failed.
   const run = await recorded(key, (state) => {
@@ -363,18 +419,10 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   await expect(mine.locator(".thread-link")).toHaveText("Pond log");
   await expect(mine).not.toContainText("clawtrate:");
   // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
   const sent = await userRows(page).count();
   const turns = own.turns.length;
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await page.evaluate((data) => {
-    const transfer = new DataTransfer();
-    transfer.setData("application/x-clawtrate-thread", data);
-    const box = document.querySelector(".composer-box")!;
-    for (const name of ["dragover", "drop"])
-      box.dispatchEvent(
-        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
-      );
-  }, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
+  await dropThread(page, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
   await send(page, "Say hello with nothing linked");
   await expect.poll(() => own.turns.length).toBe(turns + 1);

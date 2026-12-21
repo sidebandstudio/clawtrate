@@ -5,6 +5,7 @@ import {
   LabelChangedError,
   MAX_FILE_HITS,
   type FileSearch,
+  type MacView,
   type StepRead,
 } from "@clawtrate/core";
 import { BOT_LABEL_CHANGED, ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
@@ -33,6 +34,69 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async viewMac(command, { client, mine }) {
+    heldToHello(client, command.stamp);
+    const result = await client.call("computer.view", {
+      taskId: mine(command.key),
+      full: command.full,
+      ...(command.view && { view: command.view }),
+    });
+    heldToHello(client, command.stamp);
+    return result as MacView;
+  },
+  async controlMac(command, viewer) {
+    const { client, mine } = viewer;
+    const { remote } = command;
+    const ask = async (take: boolean) => {
+      heldToHello(client, command.stamp);
+      const result = await client.call("computer.control", {
+        take,
+        ...(remote && { taskId: remote.key, view: remote.view }),
+      });
+      heldToHello(client, command.stamp);
+      return result === true;
+    };
+    if (!remote) return ask(command.take);
+    if (!command.take) {
+      // The task may already be closed. A release can only end this connection's own view.
+      if (viewer.mac?.view === remote.view && viewer.mac.key === remote.key) delete viewer.mac;
+      return ask(false);
+    }
+    mine(remote.key);
+    heldToHello(client, command.stamp);
+    const current = {
+      ...remote,
+      leave() {
+        if (viewer.mac !== current) return;
+        delete viewer.mac;
+        void ask(false).catch(() => {});
+      },
+    };
+    // Register before Take control can race closing a window, including while a bot action ends.
+    const previous = viewer.mac;
+    viewer.mac = current;
+    let held = false;
+    try {
+      held = await ask(true);
+      return held;
+    } finally {
+      if (!held && viewer.mac === current) {
+        if (previous) viewer.mac = previous;
+        else delete viewer.mac;
+      }
+    }
+  },
+  async inputMac(command, { client, mine }) {
+    heldToHello(client, command.stamp);
+    const result = await client.call("computer.input", {
+      taskId: mine(command.remote.key),
+      view: command.remote.view,
+      frameId: command.frameId,
+      input: command.input,
+    });
+    heldToHello(client, command.stamp);
+    return result === true;
+  },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
     await client.command("settings.set", { turnLimitMinutes: command.minutes });

@@ -36,13 +36,18 @@ export const SAID = {
   done: "All done.",
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
-  started: "I started a task for the hedge.",
+  started: "I'll start a task for the hedge.",
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
   planned: "I wrote the plan.",
+  readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
+  tidied: "I tidied the plan.",
 } as const;
+
+/** Why the turn that fails after a step failed. */
+export const FAILED = "The model provider is overloaded.";
 
 /** The file the plan's scripts change, at its path in the bot's folder. */
 export const PLAN = "notes/plan.md";
@@ -67,6 +72,13 @@ export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the
  * so the started task works until the check calls `release`.
  */
 export const SWEEP = { title: "Sweep the path", brief: "Sweep the path as a busy run." } as const;
+export const REPORT = {
+  title: "Survey report",
+  brief: "Write the full survey report.",
+  ack: "I'll start the survey task.",
+  progress: "Checking survey notes.",
+  duplicate: "I wrote a second report.",
+} as const;
 
 const work = (
   id: string,
@@ -75,9 +87,57 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
-/** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
-function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
+/**
+ * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
+ * its session was opened to ask first, so a change waits on the person, as an agent's does.
+ */
+function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  if (/\btidy the plan\b/i.test(text))
+    return [
+      ...(asks
+        ? ([
+            {
+              type: "ask",
+              id: "tidy",
+              kind: "approval",
+              prompt: `Change ${PLAN}?`,
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+              action: { kind: "file_change", paths: [PLAN] },
+            },
+          ] satisfies ScriptStep[])
+        : []),
+      work("tidy", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "changed" }],
+      }),
+      { type: "say", pieces: [SAID.tidied] },
+    ];
+  if (text === "Start a task for the survey and put the full report here.")
+    return [
+      { type: "say", pieces: [REPORT.ack] },
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: {
+          title: REPORT.title,
+          message: REPORT.brief,
+          handoff: "here",
+        },
+      },
+      { type: "say", pieces: [REPORT.duplicate] },
+    ];
+  if (text === REPORT.brief)
+    return [
+      { type: "say", pieces: [REPORT.progress] },
+      { type: "pause", ms: 1 },
+      { type: "tool", id: "send", tool: "send_file", input: { path: "survey.txt" } },
+      { type: "say", pieces: [LONG_REPLY] },
+    ];
   if (text === "Show the trail report")
     return [
       {
@@ -88,8 +148,6 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         ],
       },
     ];
-  if (text === "Please attach the original file “report.docx” here, including its comments.")
-    return scriptFor("Please hand over out/report.docx");
   // Refer back to an exact file the test has just read from this engine's record.
   if (text.startsWith("Show the report again: ")) {
     const url = text.slice("Show the report again: ".length);
@@ -113,6 +171,16 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // A Clawtrate tool, then a file change: the run's steps fold under its line once it ends.
+  if (/\bread this task, then write the plan\b/i.test(text))
+    return [
+      { type: "tool", id: "read-own", tool: "read_task", input: {} },
+      work("noted", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "made" }],
+      }),
+      { type: "say", pieces: [SAID.readThenPlanned] },
     ];
   // Each holds its run open after its change, until the check calls `release`.
   if (/\bwrite the plan\b/i.test(text))
@@ -166,6 +234,12 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
       }),
       { type: "say", pieces: [SAID.notes] },
     ];
+  if (/\bfail after a step\b/i.test(text))
+    return [
+      work("read", "command", "cat AGENTS.md", { status: "completed", detail: "# Agents" }),
+      { type: "say", pieces: [SAID.progress] },
+      { type: "end", outcome: "failed", failure: { kind: "other", message: FAILED } },
+    ];
   if (/\bstuck call\b/i.test(text))
     return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];
   if (/\bsteer me, then stay quiet\b/i.test(text))
@@ -183,13 +257,13 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     ];
   if (/\bstart a task\b/i.test(text))
     return [
+      { type: "say", pieces: [SAID.started] },
       {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: HEDGE.brief, title: HEDGE.title },
+        input: { handoff: "task", message: HEDGE.brief, title: HEDGE.title },
       },
-      { type: "say", pieces: [SAID.started] },
     ];
   if (/\bstart a slow task\b/i.test(text))
     return [
@@ -197,7 +271,7 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: SWEEP.brief, title: SWEEP.title },
+        input: { handoff: "background", message: SWEEP.brief, title: SWEEP.title },
       },
       { type: "say", pieces: [SAID.startedSlow] },
     ];
@@ -263,11 +337,12 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
       const script: ScriptStep[][] = [];
       const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
       const session = await agent.openSession(input);
+      const asks = input?.permissionMode === "ask";
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(scriptOf(turn) ?? scriptFor(turn.text));
+          script.push(scriptOf(turn, asks) ?? scriptFor(turn.text));
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

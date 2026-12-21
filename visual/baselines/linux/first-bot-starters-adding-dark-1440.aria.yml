@@ -1,16 +1,29 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Juniper"
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Sol"
+      - list "Bot list":
+        - listitem:
+          - button "Juniper's chats" [expanded]
+          - button "Juniper"
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Sol's chats"
+          - button "Sol"
+          - button "New task with Sol"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -19,7 +32,7 @@
   - button "Show work panel"
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Juniper anything, or to put work in a task.
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
   - region "What Juniper is for":
     - paragraph: Juniper has no job yet.
     - button "Set what it's for"
@@ -40,7 +53,7 @@
         - text: Sol Ask it for a morning brief and regular check-ins
         - status: Added
       - listitem:
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - text: Keeper Ask it about its computer’s disks, logs and backups
         - status "Adding Keeper": Adding…
   - contentinfo:
     - button "Adding starter bots…" [disabled]

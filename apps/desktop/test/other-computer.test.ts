@@ -1,10 +1,12 @@
 // Bots on another computer, over two real engines in this process with the scripted agent: this
 // Mac's, as the app runs it, and "the other computer's", reached on loopback by its setup link.
-import { ScriptedAgent } from "@clawtrate/agents";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import {
   createEngineClient,
   createEngineSession,
+  createStartRecovery,
   engineLink,
+  START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
   type EngineClient,
   type EngineSocket,
@@ -13,7 +15,7 @@ import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
@@ -34,8 +36,8 @@ import {
 import { startHostRuntime } from "../src/host/runtime.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
-const agents = () =>
-  new Map([["codex", new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi"] }]] })]]);
+const agents = (turns: ScriptStep[][] = [[{ type: "say", pieces: ["Hi"] }]]) =>
+  new Map([["codex", new ScriptedAgent({ turns })]]);
 
 /** A stand-in for the system's secure storage: what it seals isn't the text. */
 const fakeBox = (): SecretBox => ({
@@ -91,11 +93,15 @@ async function thisMac() {
 }
 
 /** The other computer's engine, and its owner's client there. */
-async function otherComputer(home = join(tempDir("other-"), "home"), port?: number) {
+async function otherComputer(
+  home = join(tempDir("other-"), "home"),
+  port?: number,
+  turns?: ScriptStep[][],
+) {
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: agents(),
+    agents: agents(turns),
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
@@ -199,6 +205,25 @@ function refusingSocket(reason: "malformed" | "credential" | "revoked" | "protoc
   return socket as unknown as EngineSocket;
 }
 
+/** A machine that can't be reached: the socket fails as it opens. */
+function unreachableSocket(): EngineSocket {
+  const socket = {
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onclose: null as (() => void) | null,
+    onerror: null as (() => void) | null,
+    send() {},
+    close() {},
+  };
+  queueMicrotask(() => {
+    socket.readyState = 3;
+    socket.onerror?.();
+    socket.onclose?.();
+  });
+  return socket as unknown as EngineSocket;
+}
+
 const connectedTo = (runtime: OtherComputerRuntime, name: string) =>
   until(
     runtime.client.store,
@@ -284,6 +309,223 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
+  it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const recovery = createStartRecovery();
+    const window = runtime.session({}, recovery);
+    onTestFinished(() => window.dispose());
+    const stamp = () => {
+      const { gatewayId, target, hello, clientId } = runtime.client.state.connection;
+      return { gatewayId, target, hello, clientId: clientId! };
+    };
+    const startOn = () => {
+      const { gatewayId, target } = runtime.client.state.connection;
+      return recovery.install(
+        recovery.attempt(gatewayId!, target),
+        `import-start:${"2".repeat(32)}`,
+      )!;
+    };
+    const read = (ref: string) => window.apply({ type: "importStarted", ref, stamp: stamp() });
+    const onMac = startOn();
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await expect(read(onMac)).rejects.toThrow(START_ELSEWHERE);
+    const onOther = startOn();
+    expect(await read(onOther)).toEqual({ state: "no-receipt" });
+    await runtime.use("this");
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.status === "connected" && !state.connection.otherComputer?.current,
+    );
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    await expect(read(onOther)).rejects.toThrow(START_ELSEWHERE);
+  });
+
+  it("#3721: two code pairings with matching bot IDs reconnect independently and forget only the revoked engine", async () => {
+    const local = await thisMac();
+    const first = await otherComputer();
+    const second = await otherComputer();
+    await seedOther(first.owner);
+    await seedOther(second.owner);
+    const path = join(tempDir("kept-"), "other");
+    const launch = async () => (await app(local, sealedComputerStore(path, fakeBox()))).runtime;
+    let host = await launch();
+    const here = host.client.state.botHomeId!;
+    expect(host.client.state.botHomes).toBeUndefined();
+    const add = async (other: typeof first) => {
+      expect(await host.connect(await other.link())).toEqual({ kind: "connected" });
+      await until(
+        host.client.store,
+        (state) =>
+          state.connection.gatewayId === other.owner.state.connection.gatewayId &&
+          state.bots.length > 0 &&
+          state.discovery.tasksRead,
+      );
+      return host.client.state.botHomeId!;
+    };
+    const a = await add(first);
+    const b = await add(second);
+    const homes = () => host.client.state.botHomes!;
+    expect(new Set(homes().map((home) => home.id))).toEqual(new Set([here, a, b]));
+    const botId = first.owner.state.bots[0]!.id;
+    expect(second.owner.state.bots[0]!.id).toBe(botId);
+    expect(homes().filter((home) => home.bots.some((bot) => bot.id === botId))).toHaveLength(2);
+    host.client.stop();
+    host = await launch();
+    await until(
+      host.client.store,
+      (state) =>
+        state.botHomes?.length === 3 &&
+        state.botHomes.every((home) => home.connected && home.bots.length),
+    );
+    expect(host.client.state.botHomeId).toBe(b);
+    const select = (homeId: string, allowed = true) =>
+      answerOtherComputerCommand({ type: "useBotHome", homeId }, host, () => allowed);
+    expect(await select(a, false)).toBe(false);
+    expect(await select("gone")).toBe(false);
+    expect(await select(a)).toBe(true);
+    const session = host.session({});
+    onTestFinished(() => session.dispose());
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "First only",
+      label: null,
+    });
+    await until(first.owner.store, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key),
+    );
+    expect(second.owner.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(false);
+    await first.owner.stop();
+    await first.engine.close();
+    const offline = await until(host.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === a && !home.connected),
+    );
+    expect(offline.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    expect(
+      offline.tasksByBot[botId]?.every((task) => task.preview === null && task.sessionId === null),
+    ).toBe(true);
+    expect(await select(b)).toBe(true);
+    expect(await select(a)).toBe(false);
+    expect(host.client.state.connection.gatewayId).toBe(second.owner.state.connection.gatewayId);
+    const back = await otherComputer(first.home, first.engine.port);
+    await host.retryBotHome(a);
+    await until(host.client.store, (state) =>
+      state.botHomes?.some((home) => home.id === a && home.connected),
+    );
+    expect(host.client.state.botHomeId).toBe(b);
+    await back.owner.call("device.revoke", { deviceId: (await back.devices())[0]!.id });
+    await until(host.client.store, (state) => state.botHomes?.length === 2);
+    expect(host.pairings().has(a)).toBe(false);
+    expect(await select(a)).toBe(false);
+    expect(host.client.state.botHomeId).toBe(b);
+    expect(await select(here)).toBe(true);
+    await host.forget(b);
+    expect(host.client.state.botHomes).toBeUndefined();
+    expect(await second.devices()).toHaveLength(0);
+  });
+
+  it("#3721: a machine that drops mid-conversation keeps its question and reply, and the other machine's matching bot stays usable", async () => {
+    const local = await thisMac();
+    const first = await otherComputer(undefined, undefined, [
+      [
+        { type: "ask", id: "ok", kind: "question", prompt: "Water them now?" },
+        { type: "say", pieces: ["Watered."] },
+      ],
+    ]);
+    const second = await otherComputer();
+    await seedOther(first.owner);
+    await seedOther(second.owner);
+    const down = new Set<string>();
+    const live = new Map<string, WebSocket>();
+    const { runtime: host } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      undefined,
+      (url) => {
+        if (down.has(url)) return unreachableSocket();
+        const socket = new WebSocket(url);
+        live.set(url, socket);
+        return socket as unknown as EngineSocket;
+      },
+    );
+    const add = async (other: typeof first) => {
+      expect(await host.connect(await other.link())).toEqual({ kind: "connected" });
+      await until(
+        host.client.store,
+        (state) =>
+          state.connection.gatewayId === other.owner.state.connection.gatewayId &&
+          state.discovery.tasksRead,
+      );
+      return host.client.state.botHomeId!;
+    };
+    const a = await add(first);
+    const b = await add(second);
+    const botId = first.owner.state.bots[0]!.id;
+    expect(second.owner.state.bots[0]!.id).toBe(botId);
+    const select = (homeId: string) =>
+      answerOtherComputerCommand({ type: "useBotHome", homeId }, host, () => true);
+    expect(await select(a)).toBe(true);
+    const session = host.session({});
+    onTestFinished(() => session.dispose());
+    const { key } = await session.apply({ type: "createTask", botId, text: "Roses?", label: null });
+    await session.apply({ type: "openSession", key });
+    const question = await until(host.client.store, (state) =>
+      state.transcripts[key]?.questions.find((card) => card.status === "pending"),
+    );
+
+    const urlA = `ws://${first.host}/ws`;
+    down.add(urlA);
+    live.get(urlA)!.terminate();
+    const offline = await until(host.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === a && !home.connected),
+    );
+    expect(offline.tasksByBot[botId]?.some((task) => task.key === key)).toBe(true);
+    expect(await select(b)).toBe(true);
+    const { key: onB } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Only here",
+      label: null,
+    });
+    await until(second.owner.store, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === onB),
+    );
+    expect(first.owner.state.tasksByBot[botId]?.some((task) => task.key === onB)).toBe(false);
+    expect(second.owner.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(false);
+
+    down.delete(urlA);
+    await host.retryBotHome(a);
+    await until(host.client.store, (state) =>
+      state.botHomes?.some((home) => home.id === a && home.connected),
+    );
+    expect(host.client.state.botHomeId).toBe(b);
+    expect(await select(a)).toBe(true);
+    await session.apply({ type: "openSession", key });
+    await until(host.client.store, (state) =>
+      state.transcripts[key]?.questions.some(
+        (card) => card.id === question.id && card.status === "pending",
+      ),
+    );
+    await session.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: ["Yes"] },
+    });
+    await until(host.client.store, (state) =>
+      state.transcripts[key]?.items.some((item) => JSON.stringify(item).includes("Watered.")),
+    );
+    expect(second.owner.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(false);
+  });
+
   it("keeps the session sealed through a restart of the app", async () => {
     const local = await thisMac();
     const other = await otherComputer();
@@ -304,7 +546,7 @@ describe("bots on another computer", () => {
       name: "studio",
       current: false,
     });
-    expect(again.dialled).toEqual([]);
+    expect(again.dialled).toEqual([`ws://${other.host}/ws`]);
     await again.runtime.use("other");
     await connectedTo(again.runtime, "studio");
 
@@ -482,7 +724,8 @@ describe("bots on another computer", () => {
     const other = await otherComputer();
     const path = join(tempDir("kept-"), "other");
     const box = fakeBox();
-    const first = await app(local, sealedComputerStore(path, box));
+    const store = sealedComputerStore(path, box);
+    const first = await app(local, store);
     expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
     await connectedTo(first.runtime, "studio");
     first.runtime.client.stop();
@@ -498,7 +741,8 @@ describe("bots on another computer", () => {
       (state) =>
         state.connection.status === "error" && state.connection.error?.code === "MALFORMED",
     );
-    await rm(path);
+    // Queue removal behind the first connection's write of the computer's name.
+    await store.save(null);
     await goneSession.apply({ type: "retry" });
     expect(gone.dialled).toHaveLength(1);
     expect(gone.runtime.client.state.connection.wait?.stopped).toBe(true);

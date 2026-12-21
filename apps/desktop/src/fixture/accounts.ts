@@ -188,7 +188,14 @@ export type AccountParams = {
    * this gateway has no bots plugin.
    */
   picturesave:
-    "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
+    | "hold"
+    | "refused"
+    | "unconfirmed"
+    | "release"
+    | "changed"
+    | "nobot"
+    | "config"
+    | null;
   /**
    * How a name or label typed where a bot is shown is answered (bots.md section 25): never, when
    * the page answers it (`heldSaves.get(text)(refused)`, so held saves land in the order a test
@@ -202,7 +209,15 @@ export type AccountParams = {
    * save lands but its answer is lost, and the read after it (Check again) waits for
    * `releaseInstructionsCheck()`.
    */
-  instructions: "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | null;
+  instructions:
+    | "changed"
+    | "unknown"
+    | "unknownlanded"
+    | "refused"
+    | "hold"
+    | "long"
+    | "empty"
+    | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -283,7 +298,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
         (each) => params.get("picturesave") === each,
       ) ?? null,
     instructions:
-      (["changed", "unknown", "unknownlanded", "refused", "hold", "long"] as const).find(
+      (["changed", "unknown", "unknownlanded", "refused", "hold", "long", "empty"] as const).find(
         (each) => each === params.get("instructions"),
       ) ?? null,
     botedit:
@@ -1418,8 +1433,17 @@ const instructionFiles = new Map<string, Record<InstructionFile, string | null>>
 const landedUnanswered = new Set<string>();
 /** Bots whose first save met another writer's version (`instructions=changed`). */
 const changedOnce = new Set<string>();
-function fixtureInstructions(botId: string, long: boolean): Record<InstructionFile, string | null> {
+function fixtureInstructions(
+  botId: string,
+  kind: AccountParams["instructions"],
+): Record<InstructionFile, string | null> {
   let files = instructionFiles.get(botId);
+  if (!files && kind === "empty") {
+    // A bot made with nothing written: Clawtrate's section alone, and an empty personality.
+    files = { "AGENTS.md": withSection(""), "SOUL.md": "" };
+    instructionFiles.set(botId, files);
+  }
+  const long = kind === "long";
   if (!files) {
     const rules = long
       ? "Keep each answer short and say what you changed.\n".repeat(1_600)
@@ -2416,7 +2440,7 @@ export function accountCommand(
         return Promise.reject(
           new Error("This bot was read on another gateway, so nothing was sent."),
         );
-      const files = fixtureInstructions(command.botId, params.instructions === "long");
+      const files = fixtureInstructions(command.botId, params.instructions);
       const read = (name: InstructionFile) =>
         instructionOf(
           {

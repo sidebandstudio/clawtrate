@@ -4,6 +4,8 @@
 // as the gateway sent them (capability map rows 7 and 19, section 5); where the
 // events do not tie two things together, the selector does not either.
 
+import { T3_CODE_TOOLS } from "./actions.ts";
+export { T3_CODE_TOOLS } from "./actions.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
@@ -199,22 +201,6 @@ export type CardInput = {
   linkedRuns?: Record<string, LinkedRun>;
   interSession?: InterSessionMessage[];
 };
-
-/**
- * T3 Code's published tools. A tool-server call is T3 Code's when its own
- * tool is one of these, on any server: by the result's `details.mcpTool`, or
- * before its result by the gateway's map of effective names, which the result
- * overrules. Nothing makes a server as a whole T3 Code.
- */
-export const T3_CODE_TOOLS: readonly string[] = [
-  "t3_project_list",
-  "t3_thread_launch",
-  "t3_thread_send",
-  "t3_thread_read",
-  "t3_thread_wait",
-  "t3_thread_list",
-  "t3_thread_interrupt",
-];
 
 /** A tool-server tool, by its server and its own name. */
 export type McpToolIdentity = { server: string; tool: string };
@@ -435,9 +421,10 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
 
 /**
  * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
- * to that bot, opening that task at the run its message started, when the engine named it. The
- * engine keeps no structured reply and no status, so the card claims neither (`resultStatus` null);
- * the call's result is its own words.
+ * to that bot, opening that task at the run its message started, when the engine named it; replied
+ * once the record has that bot's reply back in this task, which stays its own line, so the card
+ * holds no reply. The engine keeps no status, so the card claims none (`resultStatus` null); the
+ * call's result is its own words.
  */
 function engineMessageCard(
   step: Step,
@@ -464,7 +451,7 @@ function engineMessageCard(
     resultStatus: null,
     error: null,
     deliveryUncertain: false,
-    state: "sent",
+    state: messaged.replied ? "replied" : "sent",
     approvalId: null,
     requestedAt: step.startedAt,
     sentAt: null,

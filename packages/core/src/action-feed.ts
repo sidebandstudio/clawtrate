@@ -14,7 +14,7 @@ import {
   type ActionCall,
   type ReadingContext,
 } from "./actions.ts";
-import { isTerminal, type Run, type Step } from "./runs.ts";
+import { isTerminal, type ClosedCard, type Run, type Step } from "./runs.ts";
 import type { Transcript, TranscriptBlock } from "./types.ts";
 
 /** One reasoning segment, as the engine keeps it. */
@@ -270,6 +270,9 @@ export function callFromStep(
     partial: open || unended ? (step.output?.text ?? null) : null,
     runStopped: run.state === "stopped" || run.state === "cancelled",
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
+    ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
+    ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
+    ...(step.existed === true ? { existed: true as const } : {}),
   };
 }
 
@@ -433,7 +436,7 @@ export function retentionAccount(
 // The run line ------------------------------------------------------------------------
 
 export type RunLine = {
-  /** "Worked for 1m 12s", "Stopped after 40s", "Failed after 12s". */
+  /** "Worked for 1m 12s", "Stopped after 40s", "Couldn't finish after 12s". */
   label: string;
   /** The actions the run reported: those shown and those not kept. */
   actions: number;
@@ -445,6 +448,8 @@ export type RunLine = {
   problems: string[];
   /** The whole line, for its accessible name. */
   text: string;
+  /** How long it worked, in milliseconds, when the gateway reported both ends; else null. */
+  worked: number | null;
 };
 
 /**
@@ -481,9 +486,28 @@ export function actionsLineOf(calls: ActionCall[], ctx: ReadingContext = {}): st
     .join(" · ");
 }
 
+/** The time a run spent waiting on the person's answers, a span two requests share counted once. */
+function waitedFor(cards: readonly ClosedCard[]): number {
+  const spans = cards
+    .flatMap(({ since, answeredAt }) =>
+      since !== null && answeredAt !== undefined && answeredAt > since
+        ? [[since, answeredAt] as const]
+        : [],
+    )
+    .sort((a, b) => a[0] - b[0]);
+  let waited = 0;
+  let reached = -Infinity;
+  for (const [from, to] of spans) {
+    if (to <= reached) continue;
+    waited += to - Math.max(from, reached);
+    reached = to;
+  }
+  return waited;
+}
+
 export function runLineOf(
   run: Pick<Run, "state" | "startedAt" | "endedAt" | "reportedStartAt"> &
-    Partial<Pick<Run, "omittedTools" | "endFromRows">>,
+    Partial<Pick<Run, "omittedTools" | "endFromRows" | "closedCards">>,
   calls: ActionCall[],
   ctx: ReadingContext = {},
   /** What the transcript draws of the run (`retentionAccount`); without it, the engine's count. */
@@ -495,9 +519,11 @@ export function runLineOf(
   // Only times the gateway reported: its lifecycle start, and an end that is not a history row's.
   const start = run.reportedStartAt;
   const end = run.endFromRows ? null : run.endedAt;
+  // The time the run waited on the person is not time it worked.
+  const worked =
+    start === null || end === null ? null : end - start - waitedFor(run.closedCards ?? []);
   // Under a second reads as no duration: "Worked for 0s" looks like a fault.
-  const after =
-    start !== null && end !== null && end - start >= 1000 ? durationWords(end - start) : null;
+  const after = worked !== null && worked >= 1000 ? durationWords(worked) : null;
   const label =
     run.state === "stopped"
       ? RUN_LINE.stopped(after)
@@ -510,5 +536,5 @@ export function runLineOf(
   const text = [label, count, shown, failed ? RUN_LINE.failedCount(failed) : "", ...others]
     .filter(Boolean)
     .join(" · ");
-  return { label, actions: reported, shown: drawn, failed, problems: others, text };
+  return { label, actions: reported, shown: drawn, failed, problems: others, text, worked };
 }

@@ -30,9 +30,11 @@ export const DOCX_WORDS = {
     if (left.includes("macros")) sentences.push("Its macros never run here.");
     return sentences.length ? sentences.join(" ") : null;
   },
-  cut: "This preview shows the first part of the document, the most it draws; Download gives the whole file.",
-  unreadable: "This Word document can't be shown here. Download saves it as it is.",
+  cut: "This preview shows the first part of the document, the most it draws; Save gives the whole file.",
+  unreadable: "This Word document can't be shown here. Save gives the file as it is.",
   /** A picture's text when the document gives it none. */
   picture: "A picture in the document",
   notes: "Notes",
+  /** A sheet's name: one for each page the file breaks to. */
+  page: (n: number, of: number) => `Page ${n} of ${of}`,
 };

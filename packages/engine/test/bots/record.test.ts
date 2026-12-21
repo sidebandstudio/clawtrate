@@ -395,13 +395,14 @@ describe("bots in the record", () => {
     });
   });
 
-  it("shows in the shell only the fields a list needs, with a failure as a code", async () => {
+  it("#3616: the bot shell includes its creation sequence and a failure code", async () => {
     const e = await engine();
     await e.ready();
     await e.command("bot.remove", { botId: "notes" });
     const removed = await e.settle("notes");
     expect(Object.keys(removed ?? {}).sort()).toEqual([
       "agent",
+      "botSequence",
       "checkIns",
       "commandsRev",
       "createdAt",
@@ -421,6 +422,7 @@ describe("bots in the record", () => {
       "renameId",
       "status",
       "subscription",
+      "usesProfile",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
   });
@@ -511,7 +513,7 @@ describe("bots in the record", () => {
 
     await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
     expect(await e.settle("notes")).toMatchObject({ closedTo: ["pens"], failure: null });
-    expect(kept()).toMatchObject({ permissions: "full", closedTo: ["pens"] });
+    expect(kept()).toMatchObject({ permissions: "ask", closedTo: ["pens"] });
     expect(e.row("notes")).toMatchObject({ closed_to_json: '["pens"]' });
     // Another change keeps it.
     await e.command("bot.update", { botId: "notes", model: "m-1" });
@@ -615,6 +617,19 @@ describe("bots in the record", () => {
     expect(shown("pens")).toMatchObject({ status: "ready" });
     expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
     expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
+  });
+
+  it('#3747: a bot made without a choice asks first, and one made with "full" doesn\'t', async () => {
+    const e = await engine();
+    const kept = (id: string) =>
+      JSON.parse(readFileSync(join(e.root, id, "bot.json"), "utf8")) as Frame;
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Pens", permissions: "full" });
+    expect(e.row("notes")).toMatchObject({ permissions: "ask" });
+    expect(kept("notes")).toMatchObject({ permissions: "ask" });
+    expect((await e.settle("notes"))?.permissions).toBe("ask");
+    expect(e.row("pens")).toMatchObject({ permissions: "full" });
+    expect(kept("pens")).toMatchObject({ permissions: "full" });
   });
 
   it("holds a bot's settings in the record: the person's command sets them, a file never does", async () => {
@@ -1009,6 +1024,70 @@ describe("bots in the record", () => {
     finish();
   });
 
+  it("F-762: a read reports a missing folder while a bot change is queued", async () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" });
+    expect(record.view((state) => state.botWorkWaiting(botId))).toBe(true);
+
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const answer = await read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+    expect(answer).toEqual({
+      refused: `Bot's folder is missing. Put it back at ${join(botsRoot, botId)}, or remove Bot.`,
+    });
+    expect(record.view((state) => state.bot(botId)?.status)).toBe("ready");
+
+    // The queued change finds the folder gone too, and its report records it.
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    expect(record.shell().bots.find((bot) => bot.id === botId)).toMatchObject({
+      status: "failed",
+      missingFolder: join(botsRoot, botId),
+    });
+  });
+
+  it.each([
+    [
+      "stays missing when both find the folder gone",
+      false,
+      { status: "failed", failure: "missing" },
+    ],
+    ["makes the bot ready when the second is written", true, { status: "ready", failure: null }],
+  ] as const)("F-762: of two queued changes, the second %s", async (_, putBack, expected) => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" }, "update-1");
+    commit(record, "bot.update", { botId, model: "m-2" }, "update-2");
+    const handlers = botEffectHandlers(record, botsRoot);
+    const change = handlers["bot.change"]!;
+    let runs = 0;
+    handlers["bot.change"] = async (effect) => {
+      // Between the two writes, after the first has found the folder gone.
+      if (++runs === 2 && putBack) {
+        createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+      }
+      return change(effect);
+    };
+    await record.startWorker({ handlers }).drain();
+    expect(runs).toBe(2);
+    expect(record.view((state) => state.bot(botId))).toMatchObject(expected);
+  });
+
+  it("F-762: the resolver words a ready bot's missing folder for a turn while work keeps it ready", () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" });
+    const resolveBot = createBotResolver({ record, botsRoot, rules: "" });
+    expect(resolveBot.missing(botId)).toBe(
+      `Bot's folder is missing. Put it back at ${join(botsRoot, botId)}, or remove Bot.`,
+    );
+    mkdirSync(join(botsRoot, botId));
+    expect(resolveBot.missing(botId)).toBeUndefined();
+    expect(resolveBot.missing("nobody")).toBeUndefined();
+  });
+
   it("writes a bot's file by a call held to the hash read, never through the record", async () => {
     const e = await engine();
     await e.ready();
@@ -1189,8 +1268,9 @@ describe("bots in the record", () => {
       agent: "codex",
       subscription: "codex",
       fast: false,
-      permissions: "full-access",
+      permissions: "ask",
       instructions: "Keeps notes.\n",
+      parts: [{ kind: "job", text: "Keeps notes.\n" }],
       rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();

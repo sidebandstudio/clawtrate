@@ -48,7 +48,8 @@ export interface InstallerSpec {
   readonly starts: string;
 }
 
-export const INSTALLERS: Readonly<Record<BotAgent, InstallerSpec>> = {
+/** The installers the engine runs: only a kind whose line is the engine's (`installedBy`) has one. */
+export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
   claude: {
     url: "https://claude.ai/install.sh",
     hosts: ["claude.ai", "downloads.claude.ai"],
@@ -446,8 +447,6 @@ export const startRecord = (folder: string, starts: string) => {
     },
   };
 };
-
-export type StartRecord = ReturnType<typeof startRecord>;
 
 /** A path that is this person's own, not a link, and not writable by group or others. */
 function ownedPrivately(path: string, kind: "directory" | "file"): boolean {

@@ -1,5 +1,5 @@
 - region "Otto asks for approval. Needs approval.":
-  - heading "Otto asks for approval" [level=3]
+  - heading "Otto asks for approval" [level=2]
   - text: Needs approval
   - paragraph: post to the house noticeboard. Post this week's backup summary to the house noticeboard.
   - group: Show full request

@@ -14,22 +14,23 @@ import {
   type SaveResult,
 } from "@clawtrate/core";
 import { accountName, type CopyOffer } from "./copy-words.ts";
+import { EFFORT_LABEL } from "./words.ts";
 
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
 export const HOLDS_HEADING = "The file will hold exactly this";
 export const CHOOSE_HEADING = "Instructions, if you choose them";
 export const EXPORT_WARNING =
-  "The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.";
+  "The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.";
 export const NEVER_HEADING = "Never in a Clawtrate file";
 export const NEVER_LINES = [
   "Tool permissions and skills",
-  "Memory and About you (MEMORY.md, notes, USER.md)",
-  "Tasks and their transcripts",
+  "Memory, notes and what the bot knows about you",
+  "Tasks and their messages",
   "Routines",
   "Approvals and rules",
-  "Channel routes",
-  "Other files in the workspace folder",
+  "Which messages go to the bot",
+  "Other files in the bot's folder",
 ];
 export const CHANGED_SINCE =
   "The bot changed on the gateway since this was read. Review the new values before saving.";
@@ -76,12 +77,12 @@ export function exportFacts(
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
     ],
-    ["Effort", read.effort ?? "None"],
+    [EFFORT_LABEL, read.effort ?? "None"],
   ];
 }
 
 /** A file's line under its box. */
-/** What a person calls each instruction file, as the bot's Instructions page does. */
+/** What a person calls each instruction file. */
 export const INSTRUCTION_NAMES = {
   "AGENTS.md": "How it works",
   "SOUL.md": "Personality",
@@ -253,8 +254,9 @@ export function settingsRow(
       });
       after =
         engine && check.defaultModel !== null
-          ? `With its model left out, ${file.name} uses ${check.defaultModel}${check.today ? ` (${check.today} today)` : ""} until you choose one, and its effort is left out with it.`
-          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+          ? // The engine's default goes by "Codex picks", which reads on into the bot's model.
+            `With its model left out, ${check.defaultModel} ${file.name}'s model${check.today ? ` (${check.today} today)` : ""} until you choose one, and how hard it thinks is left out with it.`
+          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and how hard it thinks is left out with it.`;
     }
   }
   if (file.effort !== null) {
@@ -267,10 +269,10 @@ export function settingsRow(
             ? "Will be written"
             : check.effort === "refused"
               ? engine
-                ? `${model} doesn't offer that effort here, so it's left out.`
-                : `This gateway does not list that effort for ${model}. Left out.`
-              : "Couldn't check this effort. Left out.";
-    out.push({ what: `Effort: ${file.effort}`, word });
+                ? `${model} doesn't offer that level here, so it's left out.`
+                : `This gateway does not list that level for ${model}. Left out.`
+              : "Couldn't check this level. Left out.";
+    out.push({ what: `${EFFORT_LABEL}: ${file.effort}`, word });
   }
   if (model !== null && check?.model === "listed")
     out.push({ what: "Fallback list: none", word: "Will be written" });

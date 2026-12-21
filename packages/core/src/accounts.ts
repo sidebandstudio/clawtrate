@@ -670,7 +670,13 @@ export type SignInState = {
  * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
 export type MissingStep =
-  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
+  | "identity"
+  | "job"
+  | "preference"
+  | "fallbacks"
+  | "listed"
+  | "task"
+  | "account-model";
 
 export type BotCreationState = {
   name: string;
@@ -979,6 +985,8 @@ const PROVIDER_NAMES: Record<string, string> = {
   minimax: "MiniMax",
   "minimax-portal": "MiniMax",
   "opencode-go": "OpenCode Go",
+  // The engine's agent, which the iPhone names by its provider.
+  opencode: "OpenCode",
   openrouter: "OpenRouter",
   google: "Google",
   mistral: "Mistral",
@@ -1280,13 +1288,6 @@ export function readKeyProviders(view: BotView | undefined): KeyProvider[] {
 
 export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
-}
-
-/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
-export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
-  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
-  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
-  return [...new Set(model?.levels)];
 }
 
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
@@ -1886,7 +1887,13 @@ export function providerNotListed(provider: string): string {
 
 /** The word a bot's account row carries, from what was read. */
 export type AccountWord =
-  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
+  | "bound"
+  | "locked"
+  | "stale"
+  | "no-account"
+  | "gateway"
+  | "default-model"
+  | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
   if (binding.mode === "waiting") return "waiting";

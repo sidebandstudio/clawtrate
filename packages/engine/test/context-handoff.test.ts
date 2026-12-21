@@ -8,6 +8,8 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCapabilities,
+  type AgentCommand,
+  type AgentEvent,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -20,23 +22,34 @@ import {
   SESSION_IDLE_MS,
   startEngine,
 } from "../src/index.ts";
-import { buildHandoff, HISTORY_CLOSE, HISTORY_OPEN } from "../src/turns/handoff.ts";
+import {
+  buildHandoff,
+  cutUnits,
+  HANDOFF_MAX_CHARS,
+  HANDOFF_READ_MESSAGES,
+  HISTORY_CLOSE,
+  HISTORY_OPEN,
+  taskHandoff,
+} from "../src/turns/handoff.ts";
+import { createTask, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
 /**
  * A scripted agent whose every session plays `turns` from its first, with an id of its own, and
- * the text each turn's program got, in order.
+ * the text each turn's program got, in order. Its first `refuse` turns end as they start, failed,
+ * with no prompt sent, as an ACP agent's does when it refuses the turn's model.
  */
 function agent(
   name: string,
   turns: (readonly ScriptStep[])[],
-  options: { capabilities?: Partial<AgentCapabilities>; gone?: boolean } = {},
+  options: { capabilities?: Partial<AgentCapabilities>; gone?: boolean; refuse?: number } = {},
 ) {
   const prompts: string[] = [];
   const opened: OpenSessionInput[] = [];
   let sessions = 0;
+  let refuse = options.refuse ?? 0;
   const capabilities = options.capabilities ?? {};
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -50,9 +63,30 @@ function agent(
         ...(options.gone === undefined ? {} : { gone: options.gone }),
       });
       const session = await scripted.openSession(input);
+      const listeners = new Set<(event: AgentEvent) => void>();
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) => {
+          listeners.add(listener);
+          const off = session.subscribe(listener);
+          return () => {
+            listeners.delete(listener);
+            off();
+          };
+        },
         startTurn: async (turn) => {
+          if (refuse > 0) {
+            refuse -= 1;
+            const { turnId } = turn;
+            const failure = {
+              kind: "model_refused",
+              message: "That model is not offered.",
+            } as const;
+            for (const listener of listeners) {
+              listener({ type: "turn_started", turnId });
+              listener({ type: "turn_ended", turnId, outcome: "failed", failure });
+            }
+            return;
+          }
           await session.startTurn(turn);
           prompts.push(...scripted.prompts.splice(0));
         },
@@ -118,9 +152,9 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     return frame;
   };
   /** Sends `text` and waits for its turn to end. */
-  const send = async (text: string): Promise<Frame> => {
+  const send = async (text: string, quotes?: Frame[]): Promise<Frame> => {
     const before = ((await shown()).turns as Frame[]).length;
-    await command(peer, "message.send", { taskId, text });
+    await command(peer, "message.send", { taskId, text, quotes });
     for (;;) {
       const now = await shown();
       const turns = now.turns as Frame[];
@@ -132,11 +166,27 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
+  /** Sends `text` in another of the bot's tasks and waits for its turn to end. */
+  const sendIn = async (other: string, text: string): Promise<void> => {
+    await command(peer, "message.send", { taskId: other, text });
+    for (;;) {
+      peer.send({ t: "follow", stream: "task", taskId: other });
+      const now = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === other);
+      peer.send({ t: "unfollow", stream: "task", taskId: other });
+      const turns = now.turns as Frame[];
+      if (
+        turns.length > 0 &&
+        turns.every((turn) => turn.status !== "queued" && turn.status !== "running")
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
   const lines = async () =>
     ((await shown()).messages as Frame[])
       .filter((message) => message.role === "system")
       .map((message) => message.text);
-  return { peer, clock, botId, taskId, send, shown, lines };
+  return { peer, clock, botId, taskId, send, sendIn, shown, lines };
 }
 
 /** What a prompt hands over, between its marks, or undefined when it hands over nothing. */
@@ -149,6 +199,7 @@ const handedIn = (prompt: string | undefined): string | undefined => {
 };
 
 const RESUMES = { canResumeAfterRestart: true };
+const REVIEW: AgentCommand = { name: "review", kind: "command", description: "Review changes" };
 
 describe("a task's new agent conversation", () => {
   it("F-723: is handed the conversation so far when the bot moves to another agent, the person's newest message last", async () => {
@@ -202,6 +253,20 @@ describe("a task's new agent conversation", () => {
     expect(items.map((item) => item.status)).toEqual(["completed", "completed"]);
   });
 
+  it("F-778 hands a quote-only message to a replacement session", async () => {
+    const codex = agent("codex", [[say("On Friday.")], [say("Noted.")]], {
+      capabilities: RESUMES,
+      gone: true,
+    });
+    const e = await engine({ codex: codex.adapter });
+    const first = await e.send("When?");
+    const messageId = (first.messages as Frame[]).at(-1)!.id;
+    await e.send("", [{ messageId, at: 3, text: "Friday", comment: "Make it earlier." }]);
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("Check again");
+    expect(handedIn(codex.prompts[2])).toContain("> Quoting Ada:\n> Friday\n\nMake it earlier.");
+  });
+
   it("F-723: is handed the conversation so far when the program says the stored one is gone", async () => {
     const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES, gone: true });
     const e = await engine({ codex: codex.adapter });
@@ -233,7 +298,7 @@ describe("a task's new agent conversation", () => {
     const codex = agent("codex", [[say("Noted.")]]);
     const e = await engine({ codex: codex.adapter });
     await e.send("Remember the launch is on Friday");
-    await command(e.peer, "bot.update", { botId: e.botId, permissions: "ask" });
+    await command(e.peer, "bot.update", { botId: e.botId, permissions: "full" });
     await e.send("When is the launch?");
 
     expect(codex.opened).toHaveLength(2);
@@ -278,6 +343,87 @@ describe("a task's new agent conversation", () => {
   });
 });
 
+describe("a handoff not yet given", () => {
+  it("F-723: is handed over by the conversation that goes on after a command's turn and an idle close", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const offers: ScriptStep = { type: "commands", commands: [REVIEW] };
+    const claude = agent("claude", [[offers, say("Done.")]], { capabilities: RESUMES });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    // Another of the bot's tasks has its new agent list its commands.
+    const other = made(await command(e.peer, "task.create", { botId: e.botId, title: "Other" }));
+    await e.sendIn(other, "Hello");
+
+    // The task's new conversation starts on a command, which goes first and alone: no line yet
+    // says it has the conversation so far, which it hasn't.
+    await e.send("/review main");
+    expect(claude.opened[1]).not.toHaveProperty("resumeSessionId");
+    expect(handedIn(claude.prompts[1])).toBeUndefined();
+    expect(await e.lines()).toEqual([]);
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("When is the launch?");
+
+    // The conversation the command began goes on, and is handed what it was never given.
+    expect(claude.opened[2]?.resumeSessionId).toBe("claude-2");
+    const handed = handedIn(claude.prompts[2])!;
+    expect(handed).toContain("Remember the launch is on Friday");
+    expect(handed).toContain("Noted.");
+    expect(claude.prompts[2]?.endsWith("When is the launch?")).toBe(true);
+    // Now it has it, and the task says so, once.
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+
+    // Given once: the next turn has none.
+    await e.send("Thanks");
+    expect(handedIn(claude.prompts[3])).toBeUndefined();
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+  });
+
+  it("F-723: says it carried the conversation over only once an ordinary turn took it, not at a command", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const offers: ScriptStep = { type: "commands", commands: [REVIEW] };
+    const claude = agent("claude", [[offers, say("Done.")], [say("Friday.")]], {
+      capabilities: RESUMES,
+    });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    const other = made(await command(e.peer, "task.create", { botId: e.botId, title: "Other" }));
+    await e.sendIn(other, "Hello");
+
+    await e.send("/review main");
+    expect(await e.lines()).toEqual([]);
+    // The same session's next, ordinary turn takes it: the line comes then.
+    await e.send("When is the launch?");
+    expect(claude.opened).toHaveLength(2);
+    expect(handedIn(claude.prompts[2])).toContain("Remember the launch is on Friday");
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+  });
+
+  it("F-723: stays for the next turn when a turn ended before its prompt was sent", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("Friday.")], [say("Yes.")]], {
+      capabilities: RESUMES,
+      refuse: 1,
+    });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    const refused = await e.send("When is the launch?");
+    expect((refused.turns as Frame[]).at(-1)?.status).toBe("failed");
+    expect(claude.prompts).toEqual([]);
+
+    // The same session's next turn is handed it.
+    await e.send("When is the launch, again?");
+    expect(claude.opened).toHaveLength(1);
+    const handed = handedIn(claude.prompts[0])!;
+    expect(handed).toContain("Remember the launch is on Friday");
+    expect(claude.prompts[0]?.endsWith("When is the launch, again?")).toBe(true);
+    await e.send("Sure?");
+    expect(handedIn(claude.prompts[1])).toBeUndefined();
+  });
+});
+
 describe("a handoff's words", () => {
   it("F-723: are guarded, so no message closes it early, and name the files the work touched", () => {
     const text = buildHandoff({
@@ -303,5 +449,114 @@ describe("a handoff's words", () => {
     expect(text).toContain(
       "Files your work in this task made, changed or removed: site/index.html (made), notes.md (changed), and more.",
     );
+  });
+});
+
+describe("a handoff's budget", () => {
+  /** Text heavy in combining marks: each grapheme is a letter and twenty marks, 21 code units. */
+  const heavy = (graphemes: number) => `e${"\u0301".repeat(20)} `.repeat(graphemes);
+
+  it("F-723: is counted in code units, so text heavy in combining marks stays under the cap", () => {
+    const entries = Array.from({ length: 30 }, (_, index) => ({
+      id: `m${index}`,
+      who: index === 0 ? "The person" : `The bot ${heavy(300)}`,
+      text: heavy(4000),
+      at: Date.UTC(2026, 11, 14, 8, index),
+      files: [heavy(300)],
+    }));
+    const text = buildHandoff({
+      intro: "What was said.",
+      entries,
+      earlier: false,
+      files: Array.from({ length: 25 }, () => heavy(300)),
+      moreFiles: true,
+      timeZone: "UTC",
+      readTask: true,
+    })!;
+    expect(text.length).toBeLessThanOrEqual(HANDOFF_MAX_CHARS);
+    expect(text.endsWith(HISTORY_CLOSE)).toBe(true);
+    // Something was still kept: the opening request, cut, at its place.
+    expect(text).toContain("[The person, 2026-12-14 08:00]");
+  });
+
+  it("F-723: cuts between graphemes, its mark counted, never past its bound", () => {
+    for (const max of [1, 2, 21, 22, 23, 200, 4000]) {
+      const cut = cutUnits(heavy(500), max);
+      expect(cut.length).toBeLessThanOrEqual(max);
+      expect(cut.endsWith("…")).toBe(true);
+      // No mark is left without its letter.
+      expect(cut.replace(/\s+/gu, "").replace("…", "")).toMatch(/^(e\u0301{20})*$/u);
+    }
+    expect(cutUnits("short", 10)).toBe("short");
+  });
+
+  it("F-723: keeps a person's opening request past the messages read, read on its own", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    let at = 2000;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `c-${++at}`, kind, payload, at });
+    /** A person's message and the bot's reply, each given to the program. */
+    const exchange = (text: string, reply: string) => {
+      const sent = commit("message.send", { taskId, text });
+      const turnId = String(
+        sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+      );
+      commit("turn.begin", { turnId });
+      commit("turn.hand", { turnId, told: [] });
+      commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
+      commit("turn.end", { turnId, status: "finished" });
+    };
+    exchange("Plan the bakery's Saturday orders", "On it.");
+    for (let index = 0; index < HANDOFF_READ_MESSAGES / 2 + 5; index++) {
+      exchange(`Update ${index}`, `Noted ${index}.`);
+    }
+    const last = commit("message.send", { taskId, text: "What is this task for?" });
+    const before = String(
+      last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
+    );
+    const handed = taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
+    expect(handed).toContain("Plan the bakery's Saturday orders");
+    // Kept first, ahead of the newest, with the newest kept too and those between left out.
+    expect(handed.indexOf("Plan the bakery's")).toBeLessThan(handed.indexOf("Noted 104."));
+    expect(handed).toContain("are left out here");
+    expect(handed).not.toContain("What is this task for?");
+  });
+
+  it("F-723: hands the opening request over once when it is also the first message read", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    let at = 2000;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `c-${++at}`, kind, payload, at });
+    const exchange = (text: string, reply: string) => {
+      const sent = commit("message.send", { taskId, text });
+      const turnId = String(
+        sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+      );
+      commit("turn.begin", { turnId });
+      commit("turn.hand", { turnId, told: [] });
+      commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
+      commit("turn.end", { turnId, status: "finished" });
+    };
+    // A chat brought over from another app, then its line, just before the messages read.
+    const brought = commit("import.messages", {
+      taskId,
+      entries: [{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 }],
+      line: { importId: "i1", product: "openclaw" },
+    });
+    expect(brought.receipt.status).toBe("accepted");
+    exchange("Plan the bakery's Saturday orders", "On it.");
+    for (let index = 0; index < HANDOFF_READ_MESSAGES / 2 - 1; index++) {
+      exchange(`Update ${index}`, `Noted ${index}.`);
+    }
+    const last = commit("message.send", { taskId, text: "What is this task for?" });
+    const before = String(
+      last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
+    );
+    const handed = taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
+    expect(handed.split("Plan the bakery's Saturday orders")).toHaveLength(2);
+    expect(handed).toContain("Noted 98.");
+    expect(handed).not.toContain("Old chat");
   });
 });
