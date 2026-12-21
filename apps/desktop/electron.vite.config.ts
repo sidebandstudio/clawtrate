@@ -1,5 +1,6 @@
 import { requireOrdinaryBuild } from "../../packages/engine/scripts/computer-build.ts";
 import react from "@vitejs/plugin-react";
+import { interfaceFont } from "./src/renderer/interface-font.ts";
 import { pageDefines } from "../../packages/engine/pages/build.ts";
 import { defineConfig } from "electron-vite";
 import { engineDefines, updateDefines, withCommit } from "./packaging/update-defines.ts";
@@ -70,7 +71,7 @@ export default defineConfig({
   renderer: {
     root: "src/renderer",
     define: await pageDefines(true),
-    plugins: [react()],
+    plugins: [react(), interfaceFont("file")],
     build: {
       minify: true,
       cssMinify: true,
