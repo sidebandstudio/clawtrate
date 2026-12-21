@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
-import { startAccountsEngine } from "./accounts-engine.ts";
+import { COMPUTER, startAccountsEngine } from "./accounts-engine.ts";
 
 type AccountsEngine = Awaited<ReturnType<typeof startAccountsEngine>>;
 
@@ -115,13 +115,14 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
       await expect(letter).toContainText(words);
     await expect(letter.getByRole("heading", { level: 3 })).toHaveText(EMAIL.subject);
 
-    // The paired app shows the same email, says who can approve it, and offers no Send.
+    // The paired app shows the same email, says where it can be sent from, and offers no Send:
+    // only Don't send.
     const away = transcript(second).getByTestId("mail-card");
     await expect(away.getByRole("heading", { level: 2 })).toHaveText("Waiting for approval");
     await expect(away).toContainText(
-      `Only the person who connected ${DESK} can approve this email.`,
+      `Only Clawtrate on ${COMPUTER}, where ${DESK} was connected, can send this email.`,
     );
-    await expect(away.getByRole("button")).toHaveCount(0);
+    await expect(away.getByRole("button")).toHaveText(["Don’t send"]);
     expect(google.fake.sent).toEqual([]);
 
     // The owner sends it: once, exactly as shown, and both apps read Sent from the record.
@@ -202,6 +203,44 @@ test("#4108: an email changed after it was shown is voided and needs a new appro
       { outcome: "ok", item_count: 1 },
       { outcome: "failed", item_count: 0 },
     ]);
+  } finally {
+    await engine.remove();
+    await google.close();
+  }
+});
+
+test("#4108: an engine that stops while Gmail holds the email reads Not confirmed when it starts again, and never sends it again", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, send } = await withAccount();
+  try {
+    await send("ask");
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    const card = transcript(page).getByTestId("mail-card");
+    await say(page, SEND);
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+
+    // Gmail takes the email and has not answered when the engine stops.
+    google.fake.holdSend = true;
+    await card.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sending…");
+    await expect.poll(() => google.fake.sent.length).toBe(1);
+    await engine.restart();
+    google.fake.holdSend = false;
+
+    // Started again on the same record, the app reads what the engine settled.
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not confirmed");
+    await expect(card).toContainText(
+      "Gmail didn't say whether it went. Check Sent in Gmail before sending it again.",
+    );
+    await expect(card.getByRole("button")).toHaveCount(0);
+
+    await engine.close();
+    expect(recorded(engine)).toEqual(["unconfirmed"]);
+    expect(google.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
+    expect(google.fake.sent).toHaveLength(1);
   } finally {
     await engine.remove();
     await google.close();

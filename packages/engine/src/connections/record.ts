@@ -2,9 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Decider, Payload, Projector } from "../types.ts";
 import type {
+  AgentRequest,
   ConnectionCapability,
   ConnectionGrant,
   ConnectionScope,
+  MailSend,
   MailState,
   ShellConnection,
 } from "../wire/frames.ts";
@@ -60,9 +62,12 @@ export function mailbox(address: unknown): address is string {
 export const connectedAccounts = (scopes: readonly string[], deviceId: string | undefined) =>
   scopes.includes("owner") && deviceId === undefined;
 
-/** Why anyone else's answer to an email from `address` is refused. */
-export const mailNotYours = (address: string) =>
-  `Only the person who connected ${address} can approve this email.`;
+/**
+ * Why anyone else's Send for an email from `address` is refused: where it can be sent from, the
+ * engine's computer by its name, `machine`, or by what it is when its name isn't known.
+ */
+export const mailNotYours = (address: string, machine: string | undefined) =>
+  `Only Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
 
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {
@@ -209,6 +214,27 @@ const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
   sending: ["sent", "not-sent", "unconfirmed", "voided", "refused"],
 };
 
+/** The event that records what became of an email: its request, with the email's new state. */
+function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
+  return {
+    kind: "request.changed",
+    taskId: request.taskId,
+    payload: {
+      turnId: request.turnId,
+      requestId: request.id,
+      kind: request.kind,
+      prompt: request.prompt,
+      options: request.options,
+      // Still open while nobody answered: the card closes with this, its answer kept.
+      status: request.status === "open" ? "dismissed" : "answered",
+      action: {
+        ...request.action,
+        mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
+      },
+    },
+  };
+}
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // Keep a refusal receipt even when sign-in stopped before there was an account.
   "connection.unavailable": () => unavailable,
@@ -303,28 +329,20 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       (next === "sent") !== (typeof receipt === "string" && receipt !== "")
     )
       return { refused: "That email can't change that way." };
-    return {
-      events: [
-        {
-          kind: "request.changed",
-          taskId: request.taskId,
-          payload: {
-            turnId: request.turnId,
-            requestId: request.id,
-            kind: request.kind,
-            prompt: request.prompt,
-            options: request.options,
-            // Still open while nobody answered: the card closes with this, its answer kept.
-            status: request.status === "open" ? "dismissed" : "answered",
-            action: {
-              ...request.action,
-              mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
-            },
-          },
-        },
-      ],
-      effects: [],
-    };
+    return { events: [mailChanged(request, mail, next as MailState, at)], effects: [] };
+  },
+
+  /**
+   * At start, before any app is let in: an email the record holds as sending had its call end with
+   * the process before Gmail's answer was recorded. It may have gone, so it is never sent again:
+   * it ends as not confirmed.
+   */
+  "mail.restarted"(state, { at }) {
+    const events = state.sendingMail().map((request) => {
+      const mail = request.action!.mail!;
+      return mailChanged(request, mail, "unconfirmed", at);
+    });
+    return { events, effects: [] };
   },
 
   "grant.set"(state, { payload }) {

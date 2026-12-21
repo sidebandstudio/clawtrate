@@ -14,12 +14,25 @@ export function mailShown(card: Pick<Approval, "status">, mail: ApprovalMail): M
   return card.status === "pending" ? "waiting" : "ended";
 }
 
-/** Each state's title and its one grey line. */
+/**
+ * The computer an email can be sent from, by the name the app shows for the engine's computer
+ * (`machineName`); undefined when that name isn't known.
+ */
+const knownMachine = (machine: string | undefined): string | undefined =>
+  machine === undefined || machine === "your computer" || machine === "this computer"
+    ? undefined
+    : machine;
+
+/**
+ * Each state's title and its one grey line. `machine` is the engine's computer as the app names it,
+ * where the person who connected the account sends from.
+ */
 export function mailWords(
   shown: MailShown,
   mail: Pick<ApprovalMail, "from">,
   bot: string,
   mine: boolean,
+  machine?: string,
 ): { title: string; line: string } {
   const { from } = mail;
   switch (shown) {
@@ -28,7 +41,7 @@ export function mailWords(
         ? { title: "Send this email?", line: `${bot} asks to send it from ${from}.` }
         : {
             title: "Waiting for approval",
-            line: `Only the person who connected ${from} can approve this email.`,
+            line: `Only Clawtrate on ${knownMachine(machine) ?? "this bot's computer"}, where ${from} was connected, can send this email.`,
           };
     case "sending":
       return { title: "Sending…", line: "Approved. Waiting for Gmail to confirm it." };

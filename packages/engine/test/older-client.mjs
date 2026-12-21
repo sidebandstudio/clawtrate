@@ -34,6 +34,8 @@
 //                outcome and the routine as the app read it first
 //   cards <words>  each request card the task shows: its words and what it offers, and whether the
 //                words given appear anywhere the app holds
+//   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
+//                release, as a phone or another computer; answered with the card's id
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -139,6 +141,37 @@ for await (const line of createInterface({ input: process.stdin })) {
         await ready;
         await phone.command("bot.remove", { botId: arg });
         out({ removed: arg });
+      } finally {
+        phone.stop();
+      }
+    } else if (what === "decline") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        const held = createEngineSession(phone);
+        await held.apply({ type: "openSession", key: taskId });
+        const waiting = () =>
+          phone.state.transcripts[taskId]?.approvals?.find((card) => card.status === "pending");
+        for (let tries = 0; waiting() === undefined; tries++) {
+          if (tries > 400) throw new Error("No approval card waits on the paired copy.");
+          await new Promise((done) => setTimeout(done, 25));
+        }
+        const card = waiting();
+        await held.apply({
+          type: "resolveApproval",
+          key: taskId,
+          approvalId: card.id,
+          decision: "deny",
+          expiresInDays: null,
+        });
+        out({ declined: card.id, thrown });
       } finally {
         phone.stop();
       }

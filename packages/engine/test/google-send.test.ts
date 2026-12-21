@@ -8,8 +8,8 @@ import { expect, it, onTestFinished } from "vitest";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { googleAccounts } from "../src/connections/accounts.ts";
-import { connectedAccounts } from "../src/connections/record.ts";
+import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
+import { connectedAccounts, mailNotYours } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
@@ -47,8 +47,14 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
     });
   });
 
-/** An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. */
-async function setup() {
+/** The computer the engine says it runs on. */
+const STUDIO = "studio";
+
+/**
+ * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
+ * may stand between the bot's tools and the account.
+ */
+async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
@@ -69,7 +75,7 @@ async function setup() {
     botsRoot: root,
     home,
     clock,
-    google: accounts.use!,
+    google: options.use ? options.use(accounts.use!) : accounts.use!,
   });
   onTestFinished(() => endpoint.close());
   const runner = createTurnRunner({
@@ -90,6 +96,7 @@ async function setup() {
     clock,
     readers: endpoint.readers(),
     callers: accounts.callers,
+    computer: { host: STUDIO, os: "macOS 26.1", arch: "arm64" },
   });
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
@@ -214,6 +221,23 @@ async function setup() {
   const release = () => {
     for (const resolve of held.splice(0)) resolve();
   };
+  /** Another computer or a phone, paired by a code the owner made: every scope a device gets. */
+  let codes = 0;
+  const pair = async (name: string) => {
+    const id = `code-${++codes}`;
+    me.send({ t: "call", id, kind: "device.code.create", payload: {} });
+    let made: Frame;
+    do made = await me.next();
+    while (made.id !== id);
+    const { code } = (made as { value: { code: string } }).value;
+    const device = await connect(server.port);
+    device.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+    expect(await device.next()).toMatchObject({
+      t: "welcome",
+      scopes: ["read", "operate", "manage"],
+    });
+    return device;
+  };
   return {
     ...remote,
     path,
@@ -232,6 +256,7 @@ async function setup() {
     answer,
     send,
     release,
+    pair,
     worker,
   };
 }
@@ -376,7 +401,7 @@ it("#4108: any change voids the approval: a Send for another version is refused,
   ]);
 });
 
-it("#4108: only the person who connected the account approves: a paired device, operate alone, a manager and Always allow are refused", async () => {
+it("#4108: only the person who connected the account sends: a paired device, operate alone, a manager and Always allow are refused Send", async () => {
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");
   const { taskId, call } = await s.working();
@@ -385,30 +410,26 @@ it("#4108: only the person who connected the account approves: a paired device, 
   const request = await opened;
 
   // A paired device holds every scope a device gets, manage among them: it is not the person.
-  s.me.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
-  let made: Frame;
-  do made = await s.me.next();
-  while (made.id !== "code");
-  const { code } = (made as { value: { code: string } }).value;
-  const phone = await connect(s.server.port);
-  phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
-  expect(await phone.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
+  const phone = await s.pair("Phone");
   const mail = (request.payload.action as { mail: MailSend }).mail;
-  const notYours = `Only the person who connected ${DESK} can approve this email.`;
-  for (const [kind, payload] of [
-    ["request.answer", { answer: { optionId: "send" }, digest: mail.digest }],
-    ["request.answer", { answer: { optionId: "decline" } }],
-    ["request.skip", {}],
-  ] as const)
-    expect(await s.answer(phone, kind, request, payload)).toMatchObject({
-      ok: false,
-      reason: notYours,
-    });
+  expect(
+    await s.answer(phone, "request.answer", request, {
+      answer: { optionId: "send" },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({
+    ok: false,
+    reason: `Only Clawtrate on ${STUDIO}, where ${DESK} was connected, can send this email.`,
+  });
   // The rule itself: only the owner's own credential, never a device or a narrower scope.
   expect(connectedAccounts(["read", "operate"], undefined)).toBe(false);
   expect(connectedAccounts(["read", "operate", "manage"], "device-1")).toBe(false);
   expect(connectedAccounts(["read", "operate", "manage", "owner"], "device-1")).toBe(false);
   expect(connectedAccounts(["read", "operate", "manage", "owner"], undefined)).toBe(true);
+  // Where it can be sent from, by its computer's name, or by what it is when that isn't known.
+  expect(mailNotYours(DESK, undefined)).toBe(
+    `Only Clawtrate on this bot's computer, where ${DESK} was connected, can send this email.`,
+  );
 
   // Not even the person may allow it for good.
   expect(
@@ -434,7 +455,142 @@ it("#4108: only the person who connected the account approves: a paired device, 
   });
   expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
   expect(s.fake.sent).toEqual([]);
-  expect(s.history()).toEqual([{ capability: "send", outcome: "denied", count: 0 }]);
+});
+
+it("#4108: a paired device's Don't send is taken and nothing goes, as is its skip, while its Send is still refused", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const phone = await s.pair("Phone");
+  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+
+  let opened = s.asked(taskId);
+  let reply = call(email);
+  let request = await opened;
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  const send = { answer: { optionId: "send" }, digest: mail.digest };
+  expect(await s.answer(phone, "request.answer", request, send)).toMatchObject({ ok: false });
+  // Not for good, from a device either.
+  expect(
+    await s.answer(phone, "request.answer", request, {
+      answer: { optionId: "decline", always: true },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await s.answer(phone, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: "The person chose not to send this email. Nothing was sent.",
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  // Declined, it can't be sent after, by anyone.
+  expect(await s.send(request)).toMatchObject({ ok: false });
+
+  // A skip from the device ends the next one the same way.
+  opened = s.asked(taskId);
+  reply = call(email);
+  request = await opened;
+  expect(await s.answer(phone, "request.skip", request)).toMatchObject({ ok: true });
+  expect((await reply).text).toBe("The person chose not to send this email. Nothing was sent.");
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4108: a refused Send is kept in the access log once for each email and device, with nothing of the email", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const phone = await s.pair("Phone");
+  const laptop = await s.pair("Laptop");
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    subject: "Harbour supper",
+    body: "lighthouse-key",
+  });
+  const request = await opened;
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  const send = { answer: { optionId: "send" }, digest: mail.digest };
+  for (let press = 0; press < 5; press++)
+    expect(await s.answer(phone, "request.answer", request, send)).toMatchObject({ ok: false });
+  // The email's own entry, still waiting, then the phone's one refusal.
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "pending", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  for (let press = 0; press < 3; press++)
+    expect(await s.answer(laptop, "request.answer", request, send)).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "denied", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: an error after the approval leaves the email not sent, never sending", async () => {
+  // The account's check fails once the email is approved, before it goes to Gmail.
+  let looks = 0;
+  const s = await setup({
+    use: (use) => ({
+      ...use,
+      stopping(connectionId) {
+        if (++looks === 2) throw new Error("The account could not be looked at.");
+        return use.stopping(connectionId);
+      },
+    }),
+  });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(true);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+});
+
+it("#4108: at start, an email the record holds as sending ends as not confirmed, and no other", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  // Each in a task of its own, so none replaces another.
+  const ask = async () => {
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+    return opened;
+  };
+  const mark = (request: StoredEvent, state: string, receipt?: string) =>
+    s.commit("mail.state", {
+      turnId: request.payload.turnId,
+      requestId: request.payload.requestId,
+      state,
+      ...(receipt && { receipt }),
+    }).receipt.status;
+  const sending = await ask();
+  expect(mark(sending, "sending")).toBe("accepted");
+  const sent = await ask();
+  expect(mark(sent, "sending")).toBe("accepted");
+  expect(mark(sent, "sent", "sent-1")).toBe("accepted");
+  const waiting = await ask();
+  const state = (request: StoredEvent) =>
+    s.mailOf(String(request.taskId), String(request.payload.requestId))?.state;
+  expect([state(sending), state(sent), state(waiting)]).toEqual(["sending", "sent", "waiting"]);
+
+  expect(s.commit("mail.restarted", {}).receipt.status).toBe("accepted");
+  expect([state(sending), state(sent), state(waiting)]).toEqual(["unconfirmed", "sent", "waiting"]);
+  // Once settled, a later start changes nothing.
+  expect(s.commit("mail.restarted", {}).events).toEqual([]);
 });
 
 it("#4108: Send is Off or Ask, never Allow: Off refuses before Gmail, Off while waiting sends nothing, and nothing sets Allow", async () => {

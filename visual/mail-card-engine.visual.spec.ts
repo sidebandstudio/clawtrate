@@ -2,7 +2,8 @@
 // the engine records for it, at 1440 and at phone width, dark then light. The transcript is the
 // engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts). Send is
 // offered only to the owner's own app, and its press names the email the card shows; a paired
-// device sees who can approve, with no Send. Every address is a stand-in at example.com.
+// device sees where it can be sent from, with Don't send alone. Every address is a stand-in at
+// example.com.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
@@ -95,17 +96,31 @@ function record(status: string, state: MailSend["state"], answer: unknown = null
   };
 }
 
-/** The task as the engine folds `held`, on a connection with `scopes`. */
-async function show(page: Page, held: TaskRecord, scopes: string[], theme: "dark" | "light") {
+/**
+ * The task as the engine folds `held`, on a connection with `scopes`, to an engine on `computer`
+ * as the app names it: "this Mac" to its owner, its name to a paired device.
+ */
+async function show(
+  page: Page,
+  held: TaskRecord,
+  scopes: string[],
+  theme: "dark" | "light",
+  computer = scopes.includes("owner") ? "this Mac" : "Studio",
+) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
-    ({ task, folded, scopes }) => {
+    ({ task, folded, scopes, computer }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state: ClawtrateState) => ({
         ...state,
-        connection: { ...state.connection, scopes },
+        connection: {
+          ...state.connection,
+          scopes,
+          computer,
+          canApprove: scopes.includes("operate"),
+        },
         transcripts: {
           ...state.transcripts,
           [task]: {
@@ -117,7 +132,7 @@ async function show(page: Page, held: TaskRecord, scopes: string[], theme: "dark
         },
       }));
     },
-    { task: TASK, folded, scopes },
+    { task: TASK, folded, scopes, computer },
   );
   return page.getByTestId("transcript").getByTestId("mail-card");
 }
@@ -138,7 +153,7 @@ const STATES = [
     held: () => record("open", "waiting"),
     scopes: DEVICE,
     title: "Waiting for approval",
-    line: `Only the person who connected ${FROM} can approve this email.`,
+    line: `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
   },
   {
     name: "approved",
@@ -198,6 +213,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           );
           const buttons = card.locator(".request-actions button");
           if (state.name === "waiting") await expect(buttons).toHaveText(["Send", "Don’t send"]);
+          else if (state.name === "waiting-elsewhere")
+            await expect(buttons).toHaveText(["Don’t send"]);
           else await expect(buttons).toHaveCount(0);
           await picture(card, `mail-card-${state.name}-${theme}-${size.name}.png`);
         });
@@ -223,6 +240,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect
         .poll(async () => (await sent())[1])
         .toEqual(expect.objectContaining({ decision: "deny", shownDigest: null }));
+    });
+
+    test("#4108: on another device Don't send names no email, and with its computer's name unknown the card says this bot's computer", async ({
+      page,
+    }) => {
+      const card = await show(page, record("open", "waiting"), DEVICE, "dark", "this computer");
+      await expect(card.locator(".mail-line")).toHaveText(
+        `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
+      );
+      await expect(card.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+      await card.getByRole("button", { name: "Don’t send" }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            return clawtrateFixture.sent.filter(
+              (command: BridgeCommand) => command.type === "resolveApproval",
+            );
+          }),
+        )
+        .toEqual([expect.objectContaining({ decision: "deny", shownDigest: null })]);
     });
   });
 }

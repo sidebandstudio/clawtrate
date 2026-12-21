@@ -169,6 +169,8 @@ export function sendGmail(use: GoogleUse) {
       const replaced = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
+      // The email was handed to Gmail: from here, an end without its answer may have sent it.
+      let handed = false;
       const mark = (state: MailState, receipt?: string) =>
         requestId !== undefined &&
         context.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) });
@@ -265,6 +267,7 @@ export function sendGmail(use: GoogleUse) {
         }
         let sent: string;
         try {
+          handed = true;
           sent = await use.api.send(token, again.raw, signal);
         } catch (error) {
           const status = error instanceof GoogleRefused ? error.status : 0;
@@ -285,6 +288,12 @@ export function sendGmail(use: GoogleUse) {
         log("ok", 1);
         return `Sent the email from ${from}. Gmail confirmed it.`;
       } catch (error) {
+        // An approved email never stays sending: not sent before Gmail had it, else not confirmed.
+        // The record refuses this for an email in any other state. One closing with the engine
+        // takes nothing now, and the next start settles it (`mail.restarted`).
+        try {
+          mark(handed ? "unconfirmed" : "not-sent");
+        } catch {}
         log(error instanceof ToolRefusal ? "blocked" : "failed");
         throw error;
       }

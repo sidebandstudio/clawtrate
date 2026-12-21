@@ -44,7 +44,17 @@ export function ApprovalCard({
   const [details, setDetails] = useState(false);
   const pending = useRef(false);
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);
-  if (card.action?.mail) return <MailCard card={card} mail={card.action.mail} bot={bot} />;
+  if (card.action?.mail)
+    return (
+      <MailCard
+        card={card}
+        mail={card.action.mail}
+        bot={bot}
+        taskKey={taskKey}
+        opened={opened}
+        enabled={enabled}
+      />
+    );
   const prompt = card.plugin?.title ?? "";
   const headline = card.action ? approvalHeadline(card.action, prompt) : null;
   const title = redact(headline?.words ?? prompt);

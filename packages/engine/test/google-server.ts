@@ -46,6 +46,8 @@ export async function googleServer() {
     sendAnswer: undefined as Record<string, unknown> | undefined,
     /** Drops the connection once a send is taken, before any answer, as a network failure does. */
     dropSend: false,
+    /** Takes a send and never answers it, as while Gmail has not answered yet. */
+    holdSend: false,
     apiStatus: 200,
     /** Each Calendar or Gmail request, as its method and path. */
     api: [] as string[],
@@ -118,6 +120,7 @@ export async function googleServer() {
         for await (const chunk of req) body += chunk;
         fake.sent.push((JSON.parse(body) as { raw: string }).raw);
         if (fake.dropSend) return void req.socket.destroy();
+        if (fake.holdSend) return;
         return send(200, fake.sendAnswer ?? { id: "sent-" + fake.sent.length, threadId: "thread" });
       }
       if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {

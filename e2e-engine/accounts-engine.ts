@@ -186,7 +186,7 @@ export async function startAccountsEngine(
   };
 
   try {
-    const engine = await startEngine({
+    const started = {
       home,
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
@@ -203,7 +203,8 @@ export async function startAccountsEngine(
         home: join(dir, "person"),
         canRun: () => true,
       },
-    });
+    } satisfies Parameters<typeof startEngine>[0];
+    let engine = await startEngine(started);
     stops.push(() => engine.close());
     // The last shell the owner was sent: its sequence is what the owner has reviewed.
     let shellSequence = 0;
@@ -357,6 +358,14 @@ export async function startAccountsEngine(
 
       close,
       remove,
+      /**
+       * Stops the engine alone, while the apps on it stay open, and starts it again on the same
+       * home and port: they connect to it again.
+       */
+      async restart() {
+        await engine.close();
+        engine = await startEngine({ ...started, port: engine.port });
+      },
       /** Rows of the engine's record, read once `close` has stopped it. */
       record(sql: string, ...params: (string | number | null)[]) {
         const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });

@@ -1,12 +1,14 @@
 // An email a bot asks to send (`send_gmail`): the exact email, whole, in one card, and what became
 // of it as the engine recorded it. Send goes only from the app of the person who connected the
-// account, and names the email it showed; anywhere else the card says who can send it. "Sent" is
-// drawn only when the engine recorded Gmail's receipt.
+// account, and names the email it showed; anywhere else the card says where it can be sent from,
+// and offers Don't send to a device that answers cards. "Sent" is drawn only when the engine
+// recorded Gmail's receipt.
 
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
 import { useState } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend } from "./mail-words.ts";
+import { engineMachine } from "../format.ts";
 import { metaLine } from "../work/artifact.ts";
 
 export function MailCardView({
@@ -23,8 +25,10 @@ export function MailCardView({
   const [failed, setFailed] = useState(false);
   const mine = maySend(env.connection.scopes);
   const shown = mailShown(card, mail);
-  const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine);
-  const offered = shown === "waiting" && mine;
+  const machine = engineMachine(env.connection);
+  const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine, machine);
+  // Declining sends nothing: any device that answers cards may.
+  const declinable = shown === "waiting" && (mine || env.connection.canApprove);
   const decide = async (decision: ApprovalDecision) => {
     setBusy(true);
     setFailed(false);
@@ -89,17 +93,19 @@ export function MailCardView({
           </ul>
         )}
       </article>
-      {offered && (
+      {declinable && (
         <div className="request-actions">
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            disabled={disabled}
-            onClick={() => void decide("allow-once")}
-          >
-            Send
-          </button>
+          {mine && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              disabled={disabled}
+              onClick={() => void decide("allow-once")}
+            >
+              Send
+            </button>
+          )}
           <button
             type="button"
             className="button"

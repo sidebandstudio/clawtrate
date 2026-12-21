@@ -33,6 +33,7 @@ import {
 } from "./wire/frames.ts";
 import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
 import { connectedAccounts, mailNotYours } from "./connections/record.ts";
+import { DECLINE, MAIL_SEND } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -45,6 +46,7 @@ import {
   type ServerFrame,
 } from "./wire/protocol.ts";
 import type {
+  AgentRequest,
   AskEndKind,
   RefusalKind,
   BotPurged,
@@ -344,6 +346,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
+  /** Each email and device whose refused Send is in the account's access log: one entry each. */
+  const refusedSends = new Set<string>();
+  /**
+   * A Send refused because the caller is not the person who connected the account: kept in the
+   * account's access log, with nothing of the email, once for each email and device, so pressing it
+   * again pushes no older entry out of the log.
+   */
+  const refusedSend = (request: AgentRequest, from: string, deviceId: string | undefined) => {
+    const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
+    if (refusedSends.has(key)) return;
+    const target = record.view((state) => {
+      const connectionId = state.connectionFor(from)?.id;
+      const botId = state.task(request.taskId)?.botId;
+      return connectionId && botId ? { connectionId, botId } : undefined;
+    });
+    if (target === undefined) return;
+    refusedSends.add(key);
+    const finish = record.beginConnectionAccess({ ...target, capability: "send" });
+    finish({ outcome: "blocked", count: 0, itemIds: [] });
+  };
   // The record's own reads, then the caller's.
   /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
   const closeDevices = (which: (deviceId: string) => boolean): void =>
@@ -524,15 +546,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
-      // An email a bot asks to send is answered only by the person who connected its account.
-      if (kind === "request.answer" || kind === "request.skip") {
+      // An email a bot asks to send goes only from the app of the person who connected its
+      // account. Declining or skipping sends nothing, so any device that answers cards may.
+      if (kind === "request.answer") {
         const { turnId, requestId } = payload;
-        const mail =
+        const request =
           typeof turnId === "string" && typeof requestId === "string"
-            ? record.view((state) => state.request(turnId, requestId)?.action?.mail)
+            ? record.view((state) => state.request(turnId, requestId))
             : undefined;
-        if (mail !== undefined && !connectedAccounts(scopes, deviceId))
-          return { t: "result", id, ok: false, reason: mailNotYours(mail.from) };
+        const mail = request?.action?.mail;
+        const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
+        if (request && mail && chosen !== DECLINE && !connectedAccounts(scopes, deviceId)) {
+          if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+          const machine = options.computer?.host;
+          return { t: "result", id, ok: false, reason: mailNotYours(mail.from, machine) };
+        }
       }
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;

@@ -249,6 +249,7 @@ type TurnView = Pick<
   | "itemStartedTask"
   | "request"
   | "openRequests"
+  | "sendingMail"
   | "unfinishedTurns"
   | "attempt"
   | "firstAttempt"
@@ -355,6 +356,14 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
+        .map(toRequest),
+    sendingMail: () =>
+      db
+        .prepare(
+          `SELECT * FROM requests WHERE json_extract(action_json, '$.mail.state') = 'sending'
+           ORDER BY rowid`,
+        )
+        .all()
         .map(toRequest),
     unfinishedTurns: () =>
       db
