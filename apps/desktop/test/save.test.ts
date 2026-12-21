@@ -3,12 +3,13 @@
 // The main process's own `save` handler runs here as the app registers it,
 // with Electron's modules replaced: what a page hands it is written exactly,
 // and it holds no more than a reader sends, for one dialog at a time.
-import { MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
+import { botFileName, MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import type * as Os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -33,6 +34,12 @@ const electron = vi.hoisted(() => ({
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
 }));
+vi.mock("node:os", async (load) => ({
+  ...(await load<typeof Os>()),
+  userInfo: () => ({ homedir: electron.appDir, username: "tester" }),
+  hostname: () => "test-computer",
+}));
+
 // Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
 vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof LowPower>()),
@@ -230,6 +237,60 @@ describe("saving a file the Work pane holds", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("#312: Windows save names avoid devices and trailing dots without changing ordinary names", () => {
+    for (const [name, expected] of [
+      ["Aux.pdf", "file.pdf"],
+      ["part\r\nname.txt", "part__name.txt"],
+      ["CON.text.docx", "file.text.docx"],
+      ["com1.clawtrate-bot.json", "file.clawtrate-bot.json"],
+      ["PRN", "file"],
+      ["CONIN$.txt", "file.txt"],
+      ["conout$", "file"],
+      ["Nul .txt", "file.txt"],
+      ["lpt9... ", "file"],
+      ["COM².log", "file.log"],
+      ["LPT0", "file"],
+      ["report.pdf. . ", "report.pdf"],
+      [" . . ", "file"],
+      ["console.pdf", "console.pdf"],
+      ["com10.txt", "com10.txt"],
+      ["notes.aux.txt", "notes.aux.txt"],
+      ["Plan for Friday (final).docx", "Plan for Friday (final).docx"],
+    ] as const)
+      expect(safeFileName(name, "win32"), name).toBe(expected);
+    expect(safeFileName("Aux.pdf", "darwin")).toBe("Aux.pdf");
+    expect(safeFileName("CON.text.docx", "linux")).toBe("CON.text.docx");
+    expect(safeFileName("notes. ", "darwin")).toBe("notes.");
+  });
+
+  it("#312: the Windows save name stays valid at the 255-character limit", () => {
+    expect(safeFileName(`CON${" ".repeat(252)}x`, "win32")).toBe("file");
+    expect(safeFileName(`${"a".repeat(254)}. .`, "win32")).toBe("a".repeat(254));
+    expect(safeFileName("a".repeat(254) + "🌙", "win32")).toBe("a".repeat(254));
+    const suffix = `.${"a".repeat(246)}.docx`;
+    const name = safeFileName(`CON${suffix}`, "win32");
+    expect(name.length).toBeLessThanOrEqual(255);
+    expect(name.endsWith(suffix)).toBe(true);
+  });
+
+  it("#312: saves under a full-length name without making the temporary name too long", async () => {
+    const dir = folder();
+    const name = "a".repeat(251) + ".txt";
+    const target = join(dir, name);
+    expect(await writeExactly(real, target, bytes)).toEqual({ status: "saved", name });
+    expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
+    const replacement = Uint8Array.of(3, 1, 4);
+    async function* pieces() {
+      yield replacement;
+    }
+    expect(await writePieces({ ...real, open }, target, replacement.length, pieces())).toEqual({
+      status: "saved",
+      name,
+    });
+    expect(new Uint8Array(readFileSync(target))).toEqual(replacement);
+    expect(readdirSync(dir)).toEqual([name]);
+  });
+
   it("offers a plain file name, never a folder", () => {
     expect(safeFileName("../../etc/passwd")).toBe("passwd");
     expect(safeFileName("a\u0000b:c.md")).toBe("a_b_c.md");
@@ -270,6 +331,16 @@ describe("the main process's save handler", () => {
   });
   afterAll(() => {
     for (const dir of electron.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("#312: the save dialog keeps the full bot export suffix on Windows", async () => {
+    const pending = save(page(), botFileName("COM1"), new ArrayBuffer(1));
+    await dialogOpened();
+    const name =
+      process.platform === "win32" ? "file.clawtrate-bot.json" : "com1.clawtrate-bot.json";
+    expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, name));
+    answer({ canceled: true });
+    expect(await pending).toEqual({ status: "cancelled" });
   });
 
   it("F-319: writes exactly the bytes the page handed over, where the dialog chose", async () => {
@@ -489,6 +560,17 @@ describe("the main process's save handler", () => {
         expect(readdirSync(dir), why).toEqual(["kept.bin"]);
         expect(readFileSync(target, "utf8"), why).toBe("earlier");
       }
+    });
+
+    it("#312: the save dialog keeps every extension of a file a bot handed over on Windows", async () => {
+      const served = serving(4, [piece(4, 1)]);
+      const pending = saveHanded(await opened(), named("../CON.text.docx"));
+      await dialogOpened();
+      const name = process.platform === "win32" ? "file.text.docx" : "CON.text.docx";
+      expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, name));
+      answer({ canceled: true });
+      expect(await pending).toEqual({ status: "cancelled" });
+      expect(served.reads()).toBe(0);
     });
 
     it("reads nothing when the dialog is cancelled", async () => {

@@ -49,18 +49,28 @@ const MAX_NAME_CHARS = 255;
 
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
+// Windows reserves the part before the first dot, even with spaces before the dot.
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?=\.|$)/i;
+
 /** A name safe to offer in the save dialog: no folders, no control characters. */
-export function safeFileName(raw: unknown): string {
+export function safeFileName(raw: unknown, platform: NodeJS.Platform = process.platform): string {
   const name = typeof raw === "string" ? raw : "";
   const cleaned = basename(name.replaceAll("\\", "/"))
     .replace(/[<>:"|?*]/g, "_")
-    .replace(/./gu, (char) =>
+    .replace(/./gsu, (char) =>
       char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f ? "_" : char,
     )
     .replace(/^\.+$/, "")
     .trim()
-    .slice(0, MAX_NAME_CHARS);
-  return cleaned || "file";
+    .slice(0, MAX_NAME_CHARS)
+    .replace(/[\uD800-\uDBFF]$/u, "");
+  if (platform !== "win32") return cleaned || "file";
+
+  const windows = cleaned.replace(/[. ]+$/, "");
+  const suggested = windows.replace(WINDOWS_DEVICE, "file");
+  // Replacing a three-letter device can put the name over the limit. Keep the whole suffix.
+  if (suggested.length > MAX_NAME_CHARS) return windows.replace(WINDOWS_DEVICE, "_");
+  return suggested || "file";
 }
 
 /** What is at `path` now: absent, a digest of its bytes, or present but not read. */
@@ -74,9 +84,9 @@ async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" |
   }
 }
 
-/** A new name beside `target`, for the bytes until they are all there. */
+/** The chosen name can already fill a whole path component. Keep the temporary name short. */
 const besideOf = (target: string) =>
-  join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.part`);
+  join(dirname(target), `.clawtrate-${randomBytes(16).toString("hex")}.part`);
 
 /** Write `data` to `target` exactly, and say what is there afterwards when it fails. */
 export async function writeExactly(
