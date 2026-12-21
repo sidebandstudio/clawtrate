@@ -6,10 +6,11 @@ import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX 
 import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
+import { useClawtrateSelector } from "./bridge.tsx";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { keepWorkingLine, restartCapability } from "./update-restart.ts";
+import { keepWorkingLine, restartCapability, restartStopsLine } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
 import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
@@ -88,7 +89,11 @@ function UpdatePanel({
   const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
   const coming = s?.whatsNew?.coming ?? [];
   const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
-  const keepWorking = capability && keepWorkingLine();
+  // Read again as runs start and end, while the panel is open too.
+  const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
+  const stopsNow = useClawtrateSelector(restartStopsLine);
+  const keepWorking = capability && keepWorkingNow;
+  const stops = capability && stopsNow;
   return (
     <div
       id={id}
@@ -121,6 +126,7 @@ function UpdatePanel({
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
+            {stops && <p className="update-panel-keep">{stops}</p>}
             <button
               ref={action}
               type="button"
