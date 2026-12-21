@@ -96,6 +96,12 @@ export const KNOWN = [
 
 // The lists below are git pathspecs, read with :(glob).
 
+/**
+ * The packages' unit tests and their helpers. No app or engine ships them, so a folder in a
+ * job's list leaves them out. A job that loads one names the file.
+ */
+export const PACKAGE_TESTS = "packages/*/test/**";
+
 /** The engine and the packages only it uses. The screenshot fixture also loads their visual dependencies below. */
 export const ENGINE_PACKAGE_PATHS = [
   "packages/engine/**",
@@ -194,6 +200,7 @@ export const WINDOWS_PACKAGE_PATHS = [
   "e2e-packaged/**",
   "e2e-engine/bot-folder.ts",
   "e2e-engine/handed.ts",
+  "packages/core/test/sent-attachments-rows.ts",
 ];
 export const WINDOWS_PATHS = [
   ...WINDOWS_SHARED,
@@ -205,6 +212,11 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/windows-secure-storage.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
+  "packages/agents/test/windows-attachments.test.ts",
+  "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/files.test.ts",
+  "packages/engine/test/helpers.ts",
+  "packages/engine/test/socket.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -247,6 +259,12 @@ export const OLDER_CLIENT_PATHS = [
   "vitest.older-clients.config.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
+  "packages/engine/test/helpers.ts",
+  "packages/engine/test/older-client.mjs",
+  "packages/engine/test/older-clients-prepare.sh",
+  "packages/engine/test/older-clients.connected.ts",
+  "packages/engine/test/older-releases.json",
+  "packages/engine/test/socket.ts",
 ];
 
 /** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
@@ -313,16 +331,8 @@ export const NO_TYPECHECK_PATHS = [
   ".npmrc",
 ];
 
-// Windows runs these package tests directly. They do not change either installer.
-const WINDOWS_PACKAGE_TESTS = [
-  "packages/agents/test/windows-attachments.test.ts",
-  "packages/engine/test/windows-attachments.test.ts",
-  "packages/engine/test/files.test.ts",
-];
-const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
-
-// Neither browser suite loads the native builds or unit tests. The engine
-// suite shares two temp helpers with the unit tests, listed below.
+// Neither browser suite loads the native builds or unit tests. Each suite's
+// shared list names the test helpers it does load.
 const NO_BROWSER_PATHS = [
   ...OTHER_WORKFLOW_PATHS,
   ".github/scripts/stale-drafts.mjs",
@@ -342,15 +352,22 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
-  // The browser suites import fixtures from these folders, never test entries.
-  PACKAGE_TEST,
-  // The engine client's test peers run only under Vitest.
-  "packages/engine-client/test/**/*.ts",
+  PACKAGE_TESTS,
+];
+
+/** The made-up files and designs the screenshot tests and their fixture draw. */
+export const VISUAL_SHARED_PATHS = [
+  "packages/core/test/big-picture-fixture.ts",
+  "packages/core/test/guides-published.ts",
+  "packages/ui/test/docx-fixtures.ts",
+  "packages/ui/test/pptx-fixtures.ts",
+  "packages/ui/test/studio-design.ts",
+  "packages/ui/test/xlsx-fixtures.ts",
 ];
 
 /**
  * Paths the screenshot tests and their fixture never reach: `test/ci-plan.test.ts` walks the
- * fixture's and specs' imports to prove none of these is loaded.
+ * fixture's and specs' imports to prove none of these (outside `VISUAL_SHARED_PATHS`) is loaded.
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
@@ -388,6 +405,13 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "packages/core/test/big-picture-fixture.ts",
+  "packages/core/test/sent-attachments-rows.ts",
+  "packages/engine/test/google-server.ts",
+  "packages/import/test/make-home.ts",
+  "packages/import/test/openclaw-tables.ts",
+  "packages/ui/test/docx-fixtures.ts",
+  "packages/ui/test/studio-design.ts",
 ];
 
 /**
@@ -430,13 +454,18 @@ const anyOf = (globs: readonly string[]) => {
   return (path: string) => tests.some((test) => test(path));
 };
 
-const inMacos = anyOf(MACOS_PATHS);
-const inMacPackage = anyOf(DESKTOP_PACKAGE_PATHS);
-const isPackageTest = globMatcher(PACKAGE_TEST);
-const inWindows = anyOf(WINDOWS_PATHS);
-const inWindowsPackage = anyOf(WINDOWS_PACKAGE_PATHS);
-const inEngine = anyOf(ENGINE_PATHS);
-const inOlderClients = anyOf(OLDER_CLIENT_PATHS);
+const isPackageTest = globMatcher(PACKAGE_TESTS);
+const jobInputs = (globs: readonly string[]) => {
+  const listed = anyOf(globs);
+  return (path: string) => (isPackageTest(path) ? globs.includes(path) : listed(path));
+};
+
+const inMacos = jobInputs(MACOS_PATHS);
+const inMacPackage = jobInputs(DESKTOP_PACKAGE_PATHS);
+const inWindows = jobInputs(WINDOWS_PATHS);
+const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
+const inEngine = jobInputs(ENGINE_PATHS);
+const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
 const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
 const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
@@ -446,7 +475,8 @@ const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
 const knownPath = (file: string) => DOCS.test(file) || KNOWN.includes(file.split("/")[0]!);
 
 const needsVisual = (file: string) =>
-  !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
+  VISUAL_SHARED_PATHS.includes(file) ||
+  (!inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file)));
 
 /** The website specs open the files on disk. An app or fixture edit keeps all shards. */
 export function siteOnly(files: readonly string[] | null | undefined) {
@@ -772,13 +802,10 @@ export function plan(run: Run): Decision {
     code.find((file) => !inNoTypecheck(file)),
   );
   set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
-  // Keep shared fixtures and the connected suite. Only unit test entries
-  // are absent from the shipped packages and released-client checks.
-  const inputs = code.filter((file) => !isPackageTest(file));
-  set("older", inputs.find(inOlderClients));
-  set("macos", inputs.find(inMacos));
-  set("macos-package", inputs.find(inMacPackage));
-  set("engine", inputs.find(inEngine));
+  set("older", code.find(inOlderClients));
+  set("macos", code.find(inMacos));
+  set("macos-package", code.find(inMacPackage));
+  set("engine", code.find(inEngine));
   // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
     "e2e-engine",
@@ -786,11 +813,8 @@ export function plan(run: Run): Decision {
       (file) => !inMobile(file) && (!inNoE2eEngine(file) || E2E_ENGINE_SHARED_PATHS.includes(file)),
     ),
   );
-  set(
-    "windows",
-    inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
-  );
-  set("windows-package", inputs.find(inWindowsPackage));
+  set("windows", code.find(inWindows));
+  set("windows-package", code.find(inWindowsPackage));
   set("visual", code.find(needsVisual));
   return decided;
 }
