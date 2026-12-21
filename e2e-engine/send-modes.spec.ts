@@ -137,7 +137,7 @@ test("F-061: Send when it's done holds a message on the shelf and runs it once t
   await expect(page.getByTestId("announcer")).toHaveText("Sends when it's done");
   const row = shelf(page).filter({ hasText: "And then the roses" });
   await expect(row).toContainText("Sends when it's done");
-  await expect(row.getByRole("button")).toHaveText(["Edit", "Tell it now", "Cancel"]);
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   // Not sent while the turn goes on: it is not in the conversation.
   await expect(said(page, "And then the roses")).toHaveCount(0);
 
