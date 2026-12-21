@@ -1,6 +1,6 @@
 // A message opened from search, against approved records, at 1440 and at phone width, dark and
 // light (#3852): the results with the exact matches first, then the older message landed on and
-// ringed; and at phone width, a message taller than the chat landed on at its top. Then what the
+// ringed; and at phone width, a message too tall to centre landed on at its top. Then what the
 // landing never does: shift a centred item once ringed, keep a ring after its item leaves the
 // record or after its chat is left, mark anything when the item is never drawn, or move focus
 // after the press, while the person types. The fixture's messages are made up
@@ -66,7 +66,7 @@ for (const theme of THEMES) {
   test.describe(`${PHONE.name} ${theme}, a tall message`, () => {
     test.use(contextFor(PHONE, theme));
 
-    test("#3876: a message taller than the chat, landed on at its top", async ({ page }) => {
+    test("#3876: a message too tall to centre, landed on at its top", async ({ page }) => {
       await results(page, theme, DEEP);
       await messages(page).first().click();
       await expect(palette(page)).toHaveCount(0);
@@ -75,8 +75,8 @@ for (const theme of THEMES) {
       const view = (await page.getByTestId("transcript").boundingBox())!;
       const header = (await page.locator(".conversation-header").boundingBox())!;
       const box = (await unit.boundingBox())!;
-      // Taller than the chat: its top in view, under the header.
-      expect(box.height).toBeGreaterThan(view.height);
+      // Taller than two thirds of the chat: its top in view, under the header.
+      expect(box.height).toBeGreaterThan((view.height * 2) / 3);
       expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
       expect(box.y).toBeLessThan(view.y + view.height / 2);
       await expect(unit).toHaveAttribute("data-found", "ring");

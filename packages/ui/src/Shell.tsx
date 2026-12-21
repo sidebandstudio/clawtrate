@@ -1599,8 +1599,12 @@ export function Shell({
       if (from.key !== taskKey) selection.selectTask(from.botId, from.key);
       openDetail({ composer: true });
     });
+    // The composer, its caret after the draft: what is typed next goes on from it.
     const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input") ?? null;
-    if (canFocus(composer)) composer.focus();
+    if (!canFocus(composer)) return;
+    composer.focus();
+    if (composer instanceof HTMLTextAreaElement)
+      composer.setSelectionRange(composer.value.length, composer.value.length);
   }, [landed, taskKey, selection, openDetail]);
   const backToPlace =
     palette === "search" && landed?.from && landed.key === taskKey ? backFromFound : null;
