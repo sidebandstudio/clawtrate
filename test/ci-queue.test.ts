@@ -15,7 +15,7 @@ const push = {
   GITHUB_RUN_ATTEMPT: "1",
 };
 const checkout = () => `${head} ${base}`;
-const engineJobs = ["macos", "windows", "engine", "test", "e2e-engine"] as const;
+const engineJobs = ["macos", "windows", "engine", "older", "test", "e2e-engine"] as const;
 const wanted = [...engineJobs, "visual"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
@@ -30,11 +30,11 @@ const names = ["changes", "check", ...Object.values(QUEUE_JOBS).flat()];
 const jobs = names.map((name) => {
   const unit = /^test \((\d+)\)$/.exec(name);
   const visual = /^visual-linux \((\d+)\)$/.exec(name);
-  const command = visual
-    ? `pnpm visual --reporter=list,github (twinless ${visual[1]}/16)`
-    : unit
-      ? `pnpm test --shard=${unit[1]}/8`
-      : "pnpm e2e:engine";
+  let command = "pnpm e2e:engine";
+  if (name === "older-clients")
+    command = 'bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
+  if (visual) command = `pnpm visual --reporter=list,github (twinless ${visual[1]}/16)`;
+  if (unit) command = `pnpm test --shard=${unit[1]}/8`;
   const steps = [{ name: "Run " + command, status: "completed", conclusion: "success" }];
   return { ...passed, name, run_id: run.id, steps };
 });
@@ -91,8 +91,22 @@ it("#2761: even a complete queue run leaves the remaining light scenes required 
   expect(decided.why.visual).toContain("queue-run");
 });
 
-it("#2761: a green job must have run the full shard's test command", async () => {
-  for (const name of ["test (2)", "e2e-engine (5)", "visual-linux (7)"]) {
+it("#2761: main uses the queue's released-client checks only for the first verified push", async () => {
+  const input = { event: "push", files: ["packages/engine/test/older-releases.json"] };
+  const decided = plan(input);
+  const jobs = queueCandidates(input, decided.plan);
+  expect(jobs).toContain("older");
+  const url = await passedQueueRun(push, jobs, actions(), checkout);
+  expect(url).toBeDefined();
+  useQueueChecks(decided, jobs, url!);
+  expect(decided.plan.older).toBe(false);
+  expect(decided.why.older).toContain(url!);
+  for (const event of ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
+    expect(plan({ ...input, event }).plan.older, event).toBe(true);
+});
+
+it("#2761: a green job must have run the full test command", async () => {
+  for (const name of ["older-clients", "test (2)", "e2e-engine (5)", "visual-linux (7)"]) {
     const job = jobs.find((j) => j.name === name)!;
     const step = job.steps[0]!;
     for (const steps of [
