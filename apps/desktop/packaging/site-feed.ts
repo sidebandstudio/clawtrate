@@ -66,6 +66,13 @@ import {
 } from "./beta-files.ts";
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName } from "./feed.ts";
+import {
+  checkWindowsFeed,
+  WINDOWS_FEED_NAME,
+  WINDOWS_FOLDER,
+  WINDOWS_SIGNATURE_NAME,
+  windowsInstallerAddress,
+} from "./windows-feed.ts";
 import { ENGINE_FEED_LIMIT, ENGINE_PACKAGE_LIMIT } from "./update-defines.ts";
 
 export interface ReleaseRow {
@@ -552,6 +559,82 @@ export async function writeEngineFeed(
   return tag;
 }
 
+/** The Windows installer a beta's Windows feed names, as the site serves it. */
+export interface WindowsBeta {
+  tag: string;
+  url: string;
+  size: number;
+  sha256: string;
+}
+
+/**
+ * Writes the Windows feed and its signature, byte for byte, to updates/channel/beta/windows/, from
+ * the newest published beta whose Windows files all check out, and returns that beta's installer;
+ * null, writing nothing, when no beta has them. A beta's Windows files are its feed, its signature
+ * and the installer: GitHub's digest of each, the signature by one of `keys`, the feed as the app
+ * takes it, for the release's version, naming the installer's release address and the size and
+ * SHA-512 of the bytes it serves. A beta whose files fall short is passed over for the one before
+ * it, so a missing or partial Windows upload never stops the site and never moves the Windows
+ * feed. Only the Mac feeds and pages decide whether the site deploys.
+ */
+export async function writeWindowsFeed(
+  site: string,
+  get: Get,
+  rows: readonly ReleaseRow[],
+  keys: readonly string[] = UPDATE_KEYS,
+  warn: (line: string) => void = console.warn,
+): Promise<WindowsBeta | null> {
+  const betas = rows
+    .map((row) => ({ row, version: publishedBeta(row) }))
+    .filter((each) => each.version?.length === 3)
+    .sort((a, b) =>
+      isNewer(a.version!, b.version!) ? -1 : isNewer(b.version!, a.version!) ? 1 : 0,
+    );
+  for (const { row } of betas) {
+    const tag = row.tag_name;
+    const version = tag.slice(1);
+    const asset = (name: string) => row.assets.find((candidate) => candidate.name === name);
+    const feedAsset = asset(WINDOWS_FEED_NAME);
+    const signatureAsset = asset(WINDOWS_SIGNATURE_NAME);
+    const installer = asset(artifactName(version, "win-x64"));
+    if (!feedAsset && !signatureAsset && !installer) continue;
+    try {
+      if (!feedAsset || !signatureAsset || !installer)
+        throw new Error("does not carry all three Windows files");
+      const url = windowsInstallerAddress(version);
+      if (
+        installer.state !== "uploaded" ||
+        installer.browser_download_url !== url ||
+        !installer.digest?.startsWith("sha256:")
+      )
+        throw new Error(`does not hold ${installer.name} at ${url}`);
+      const feed = await releaseBytes(get, tag, feedAsset);
+      const signature = await releaseBytes(get, tag, signatureAsset);
+      const checked = checkWindowsFeed({ feed, signature, keys, version });
+      const served = await streamedDigests(get, url);
+      const named = checked.files["win-x64"];
+      if (
+        served.size !== named.size ||
+        served.sha512 !== named.sha512 ||
+        installer.size !== named.size ||
+        installer.digest !== `sha256:${served.sha256}`
+      )
+        throw new Error(`serves an installer other than the one its Windows feed names`);
+      const folder = join(site, WINDOWS_FOLDER);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "feed.json"), feed);
+      writeFileSync(join(folder, "feed.json.sig"), signature);
+      // What the betas add, as beside the Mac feed, for the app to read inside a check (F-554).
+      const notes = join(site, BETA_FOLDER, WHATS_NEW_FILE);
+      if (existsSync(notes)) cpSync(notes, join(folder, WHATS_NEW_FILE));
+      return { tag, url, size: named.size, sha256: served.sha256 };
+    } catch (error) {
+      warn(`The Windows files of ${tag} are passed over: ${(error as Error).message}.`);
+    }
+  }
+  return null;
+}
+
 /** The site's public origin, used when generating sitemap.xml. */
 export const SITE_ORIGIN = "https://clawtrate.dev";
 /** The generated sitemap file, which a site source may not hold. */
@@ -631,7 +714,7 @@ export async function assembleSite(
   pin: string | null = LEGACY_BETA_PIN,
   keys: readonly string[] = UPDATE_KEYS,
   now: Date = new Date(),
-): Promise<{ tag: string; engine: string | null }> {
+): Promise<{ tag: string; engine: string | null; windows: WindowsBeta | null }> {
   if (!existsSync(join(source, "index.html")))
     throw new Error(`${source}/index.html does not exist: there is no site to deploy.`);
   for (const name of FEED_FOLDERS)
@@ -657,6 +740,7 @@ export async function assembleSite(
     if (!tag)
       throw new Error("No published beta: the download page cannot be filled, so nothing deploys.");
     const engine = await writeEngineFeed(work, get, rows, keys);
+    const windows = await writeWindowsFeed(work, get, rows, keys);
     const latest = JSON.parse(
       readFileSync(join(work, BETA_FOLDER, LATEST_MAC_NAME), "utf8"),
     ) as LatestMac;
@@ -700,7 +784,7 @@ export async function assembleSite(
       );
     mkdirSync(output, { recursive: true });
     cpSync(work, output, { recursive: true });
-    return { tag, engine };
+    return { tag, engine, windows };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -718,11 +802,14 @@ export async function main(
     console.error("usage: node apps/desktop/packaging/site-feed.ts <site source> <output folder>");
     return 2;
   }
-  const { tag, engine } = await assembleSite(source, output, get, env.GITHUB_TOKEN, pin);
+  const { tag, engine, windows } = await assembleSite(source, output, get, env.GITHUB_TOKEN, pin);
   const pinned = pin === null ? "" : `v${pin}`;
   // The deploy job checks every beta served is still published before deploying them.
   if (env.GITHUB_OUTPUT)
-    appendFileSync(env.GITHUB_OUTPUT, `tag=${tag}\npinned=${pinned}\nengine=${engine ?? ""}\n`);
+    appendFileSync(
+      env.GITHUB_OUTPUT,
+      `tag=${tag}\npinned=${pinned}\nengine=${engine ?? ""}\nwindows=${windows?.tag ?? ""}\n`,
+    );
   console.log(
     pinned
       ? `The site, its Beta feed and its download page are from ${tag}. The legacy Beta feed is pinned to ${pinned}.`
@@ -730,6 +817,11 @@ export async function main(
   );
   console.log(
     engine ? `The engine feed is from ${engine}.` : "No beta carries the engine: no engine feed.",
+  );
+  console.log(
+    windows
+      ? `The Windows feed is from ${windows.tag}.`
+      : "No beta carries checked Windows files: no Windows feed.",
   );
   return 0;
 }
