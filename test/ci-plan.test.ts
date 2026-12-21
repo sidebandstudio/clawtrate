@@ -30,7 +30,7 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
-import { NATIVE_JOBS, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
+import { NATIVE_JOBS, OLDER_STEP, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
 import { needsChrome } from "../.github/scripts/warm-preview.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
@@ -829,13 +829,24 @@ describe("ci.yml", () => {
     }
   });
 
-  it("#2761: full unit and engine matrices do the same work on the queue and main", () => {
+  it("#2761: the queue and main run the same unit, engine and released-client checks", () => {
     // The matrix expressions and commands are checked against ci.yml below.
     const units = unitJobs({ event: "push", files: ["package.json"] });
     expect(units.paths).toEqual([]);
     expect(QUEUE_JOBS.test).toEqual(units.shards.map((n) => `test (${n})`));
     expect(QUEUE_JOBS["e2e-engine"]).toEqual([1, 2, 3, 4, 5, 6].map((n) => `e2e-engine (${n})`));
-    for (const id of ["test", "e2e-engine"]) {
+    expect(QUEUE_JOBS.older).toEqual(["older-clients"]);
+    const released = workflow.jobs["older-clients"]!;
+    const connected = released.steps.filter((step) =>
+      step.run?.includes("pnpm test:older-clients"),
+    );
+    expect(connected).toHaveLength(1);
+    const step = connected[0]!;
+    expect("Run " + step.run!.split("\n")[0]).toBe(OLDER_STEP);
+    expect(step.run).toContain("ran.numPassedTests");
+    expect(step).not.toHaveProperty("continue-on-error");
+    expect(released).not.toHaveProperty("continue-on-error");
+    for (const id of ["test", "e2e-engine", "older-clients"]) {
       const job = workflow.jobs[id]!;
       expect(job.name).toBeUndefined();
       expect(JSON.stringify(job), id).not.toMatch(
