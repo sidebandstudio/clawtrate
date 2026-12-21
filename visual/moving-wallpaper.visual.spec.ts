@@ -881,10 +881,10 @@ test.describe("moving wallpaper behaviour", () => {
       await expect(html).toHaveAttribute("data-scene-frame", "full");
       await slowed(page, rate, async () => {
         await held(page);
-        // A seek can truncate a fractional microsecond when the same time
-        // goes back through the media clock (1.008700 s comes back as 1.008699).
-        const micros = (seconds: number) => Math.round(seconds * 1_000_000);
-        expect(micros((await video(page)).time)).toBeGreaterThanOrEqual(micros(was) - 1);
+        // The time given to the new video goes through the media clock, which keeps whole
+        // microseconds and can drop some on the way (4.181900 s came back as 4.181898). The same
+        // place to the millisecond: a restart from the start, or a jump, is far past that.
+        expect((await video(page)).time).toBeCloseTo(was, 3);
       });
     });
 
