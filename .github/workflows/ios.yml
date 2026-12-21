@@ -6,7 +6,7 @@ name: iOS
 #   the engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
 # - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
-#   each within 180 minutes. A run by hand can name one check instead.
+#   each within 180 minutes. A run by hand can name checks to run together instead.
 #
 # Every check runs on Clawtrate's own engine, so no Simulator job installs OpenClaw. The nightly
 # does not gate merges: it keeps its failures in one open issue until a later run passes.
@@ -42,11 +42,11 @@ on:
         type: boolean
         default: false
       check:
-        description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and # ' , - . / : ; alone."
+        description: "Run checks in one Simulator job. Join unique title prefixes with ' + ' (up to 400 characters). Run F-724 alone."
         type: string
         default: ""
       duo:
-        description: Run the named check on iPhone Duo, folded, for its pictures there. Checks whose title starts with F-622 always do.
+        description: Run the named checks on iPhone Duo, folded.
         type: boolean
         default: false
 
@@ -73,15 +73,15 @@ jobs:
       check: ${{ steps.check.outputs.check }}
     steps:
       # The characters the checks' titles use, and no line break, so the start can't add a line of
-      # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
+      # its own to the output. jobs.ts checks each prefix against the titles on the chosen device.
       - id: check
         if: inputs.check
         env:
           CHECK: ${{ inputs.check }}
         run: |
-          form="^[A-Za-z0-9 #',./:;-]+$"
+          form="^[A-Za-z0-9 #',./:;+-]+$"
           if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then
-            echo "::error::The check input must be 1 to 400 letters, digits, spaces or # ' , - . / : ; characters."
+            echo "::error::The check input must be 1 to 400 letters, digits, spaces or # ' , - . / : ; + characters."
             exit 1
           fi
           echo "check=$CHECK" >> "$GITHUB_OUTPUT"
@@ -115,7 +115,7 @@ jobs:
           retention-days: 3
 
   # Each job boots and seeds its own device. A pull request runs PR_CHECKS, a
-  # named check runs alone, and full runs split ENGINE_JOBS and Duo across Macs.
+  # named set shares one job, and full runs split ENGINE_JOBS and Duo across Macs.
   simulator:
     needs: [resolve, build]
     if: >-
@@ -251,8 +251,7 @@ jobs:
             .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")
             | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
           ' > /dev/null
-      # The named check's pattern, before anything is built: jobs.ts lists the checks with Vitest
-      # and fails, saying why, unless the input starts exactly one check's title.
+      # List the titles once and check every prefix before building.
       - id: one
         if: needs.resolve.outputs.check
         env:
@@ -262,7 +261,7 @@ jobs:
             export CLAWTRATE_IOS_FORM=duo
           fi
           if ! pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK"); then
-            echo "::error::The check input must start exactly one check's title; the log says what it started."
+            echo "::error::Check each title prefix in the log before starting another build."
             exit 1
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"

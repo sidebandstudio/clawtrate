@@ -213,6 +213,17 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
     expect(() => checkPattern("", titles)).toThrow(`"" starts 4 iOS checks' titles`);
   });
 
+  it("#2761: named iPhone checks share one job only when each names a different check for that build", () => {
+    const titles = ["A: first", "A: next", "B. fast", "B1 fast", "on the engine: F-724: words"];
+    expect(selected(checkPattern("B. + A: n", titles), titles)).toEqual(["A: next", "B. fast"]);
+    expect(() => checkPattern("B. + Gone", titles)).toThrow('"Gone" starts no');
+    expect(() => checkPattern("B. + A:", titles)).toThrow('"A:" starts 2');
+    expect(() => checkPattern("B. + B. fast", titles)).toThrow("twice");
+    expect(() => checkPattern("B. + ", titles)).toThrow();
+    expect(() => checkPattern("B. + on the engine:", titles)).toThrow("F-724");
+    expect(selected(checkPattern("on the engine: F-724", titles), titles)).toEqual([titles[4]]);
+  });
+
   it("matches a shell's or a regular expression's characters only as themselves", () => {
     const titles = [
       "a.b one",
