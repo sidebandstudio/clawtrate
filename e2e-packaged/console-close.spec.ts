@@ -132,9 +132,20 @@ Add-Content -LiteralPath ${quoted(record)} -Value ("window {0} {1}" -f $PID, [in
   );
 }
 
-/** The app's processes, each named by this launch's data folder in its command line. */
-const appProcesses = (userData: string): WindowsProcess[] =>
-  windowsProcesses().filter(({ command }) => command.includes(userData));
+/**
+ * The app's processes, each named by this launch's data folder in its command line. A list that
+ * timed out is asked for again: this spec runs first, and the run's first list can take longer than
+ * its 5 seconds on a slow runner (#1209).
+ */
+function appProcesses(userData: string): WindowsProcess[] {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return windowsProcesses().filter(({ command }) => command.includes(userData));
+    } catch (error) {
+      if (tries === 3 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    }
+  }
+}
 const isMain = ({ command }: WindowsProcess) => !/\s--type=/.test(command);
 const isEngine = ({ command }: WindowsProcess) =>
   /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command);
@@ -171,10 +182,14 @@ let page: Page;
 let main: WindowsProcess;
 let engine: WindowsProcess;
 
-/** The helper's next line, read as JSON; a refusal fails the test with its reason. */
-async function next<T>(): Promise<T> {
-  const line = await Promise.race([said.next(), sleep(60_000).then(() => null)]);
-  if (line === null) throw new Error("the helper said nothing for a minute");
+/**
+ * The helper's next line within `ms`, read as JSON; a refusal fails the test with its reason. Its
+ * first line waits on PowerShell compiling its helper, which can take tens of seconds on a runner's
+ * first compile while the antivirus looks at it.
+ */
+async function next<T>(ms: number): Promise<T> {
+  const line = await Promise.race([said.next(), sleep(ms).then(() => null)]);
+  if (line === null) throw new Error(`the helper said nothing for ${ms / 1000} seconds`);
   if (line.done) throw new Error("the helper said nothing more");
   const value = JSON.parse(line.value) as T | Refused;
   if (typeof value === "object" && value !== null && "refused" in value)
@@ -197,7 +212,7 @@ const answers = (url: string) =>
   });
 
 test.beforeAll(async () => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate console-")));
   mkdirSync(join(dir, "setup"), { recursive: true });
   const sandbox = writeSandbox({
@@ -236,7 +251,7 @@ test.beforeAll(async () => {
   );
   helper.stderr.resume();
   said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
-  console_ = await next<Console>();
+  console_ = await next<Console>(120_000);
 
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(userData)}`);
   await expect
@@ -270,11 +285,13 @@ test.afterAll(async () => {
 });
 
 test("#312: an agent program the engine starts opens no console window", async () => {
+  // The stand-in compiles its helper as it starts, which can be slow on a runner's first compile.
+  test.setTimeout(150_000);
   // The window follows the engine's shell once it shows, and the engine then looks at Codex.
   await expect
     .poll(() => readFileSync(record, { encoding: "utf8", flag: "a+" }), {
       message: "the Codex stand-in reported its console",
-      timeout: 60_000,
+      timeout: 120_000,
     })
     .toMatch(/^window \d+ -?\d+\r?$/m);
   const said = readFileSync(record, "utf8");
@@ -297,7 +314,7 @@ test("#312: started from a console, the app keeps running with its engine after 
   expect(await answers(connection.gatewayUrl!), "the engine answers before the close").toBe(true);
 
   helper.stdin.write("close\n");
-  const closed = await next<Closed>();
+  const closed = await next<Closed>(60_000);
   // The console really closed: its launcher got the close event, and its host is gone.
   const { held, ...ended } = closed;
   expect(ended, `the console ${console_.window}, which held ${held.join(", ")}`).toEqual({
