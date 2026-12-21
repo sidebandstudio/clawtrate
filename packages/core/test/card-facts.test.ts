@@ -296,6 +296,9 @@ describe("an uncertain recipient outcome stays uncertain (D6)", () => {
       linkedRuns: linked("completed", false),
     });
     expect(after.botMessages[0]!.state).toBe("recipient-outcome-unknown");
+    // A stopped recipient whose end was only inferred is not recipient-stopped.
+    const stopped = select(acceptedSend(), { linkedRuns: linked("stopped", false) });
+    expect(stopped.botMessages[0]!.state).toBe("recipient-outcome-unknown");
   });
 });
 

@@ -32,6 +32,36 @@ describe("F-563: which sessions another tool opened, from the row alone", () => 
     }
   });
 
+  it("reads the gateway's route class or an HTTP API key only when no provenance is recorded", () => {
+    for (const classification of [
+      "explicit",
+      "tui",
+      "hook",
+      "node",
+      "harness",
+      "voice",
+      "dreaming",
+      "system",
+      "heartbeat",
+      "acp",
+      "cron",
+    ]) {
+      expect(isOtherToolSession({ key: "agent:pip:x", classification }), classification).toBe(true);
+    }
+    for (const key of [
+      "agent:pip:openai-user:client-1",
+      "agent:pip:openai:5f1c6a0e-0000-4000-8000-000000000000",
+      "agent:pip:openresponses-user:c",
+      "agent:pip:openresponses:5f1c",
+    ]) {
+      expect(isOtherToolSession({ key }), key).toBe(true);
+    }
+    expect(isOtherToolSession({ sessionKey: "agent:pip:openai-user:c" })).toBe(true);
+    // A blank key gives way to the session key, as the list reads a row's key.
+    const blank = { key: " ", sessionKey: "agent:pip:openai-user:c", agentId: "pip" };
+    expect(isOtherToolSession(blank)).toBe(true);
+  });
+
   it("never the bot's main session, nor a row Clawtrate can't place", () => {
     // A main session the gateway names main: what started its latest turn does not matter.
     expect(isOtherToolSession({ key: MAIN, classification: "main", createdVia: "cron" })).toBe(

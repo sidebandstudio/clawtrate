@@ -3,6 +3,7 @@
 // the parity rows they support.
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { stopAsked } from "./client-harness.ts";
 import {
   activeRun,
   applyAgentEvent,
@@ -279,6 +280,113 @@ describe("run states: the §5.6 table (F-468)", () => {
     ).activity;
     expect(only(activity)).toMatchObject({ state: "completed", pendingCards: [] });
     expect(only(activity).closedCards).toMatchObject([{ id: "ap-1", reason: "run-ended" }]);
+  });
+
+  it("running or waiting to stopping; pending cards close as cancelled (F-097)", () => {
+    let { activity } = play([
+      A("run-1", 1, "lifecycle", { phase: "start" }),
+      A("run-1", 2, "lifecycle", { phase: "waiting-approval", approvalId: "ap-1" }),
+    ]);
+    activity = applyQuestionRequested(activity, questionRecord("ask_1"), ctx());
+    activity = stopAsked(activity, "run-1", 3_000);
+    expect(only(activity)).toMatchObject({
+      state: "stopping",
+      stopRequestedAt: 3_000,
+      pendingCards: [],
+    });
+    // Held until the stop takes, so a refused Stop can restore them.
+    expect(only(activity).suspendedCards.map((card) => card.id)).toEqual(["ap-1", "ask_1"]);
+    const stopped = play([C("run-1", 9, "aborted", {})], activity).activity;
+    expect(only(stopped).closedCards.map((card) => card.reason)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+    // The gateway then cancels the question because the run was aborted.
+    activity = applyQuestionResolved(activity, { id: "ask_1", status: "cancelled" });
+    expect(activity.questions[0]!.status).toBe("cancelled");
+  });
+
+  it("stopping to stopped when the gateway confirms; a tool in flight fails as Aborted (F-097, F-099, F-299)", () => {
+    let { activity } = play(toolRun().slice(0, 6));
+    activity = stopAsked(activity, "run-1", 3_000);
+    activity = play(
+      [
+        A("run-1", 7, "tool", {
+          phase: "result",
+          name: "ls",
+          toolCallId: "call_1",
+          isError: true,
+          result: { content: [{ type: "text", text: "Aborted" }], details: {} },
+        }),
+        C("run-1", 8, "aborted", { stopReason: "rpc" }),
+        A("run-1", 9, "lifecycle", { phase: "end", status: "cancelled", aborted: true }),
+      ],
+      activity,
+    ).activity;
+    const run = only(activity);
+    expect(run).toMatchObject({ state: "stopped", finishedBeforeStop: false });
+    // Completed steps stay; the reasoning segment is closed, the tool is failed.
+    expect(run.steps.map((step) => [step.kind, step.status, step.error])).toEqual([
+      ["reasoning", "done", null],
+      ["tool", "failed", "Aborted"],
+    ]);
+  });
+
+  it("stopping to completed when the run finished before the stop took effect (F-419)", () => {
+    let { activity } = play(toolRun().slice(0, 11));
+    activity = stopAsked(activity, "run-1", 3_000);
+    activity = play(toolRun().slice(11), activity).activity;
+    expect(only(activity)).toMatchObject({ state: "completed", finishedBeforeStop: true });
+  });
+
+  it("running, waiting or stopping to failed on a gateway error (F-102)", () => {
+    const viaChat = play([
+      A("run-1", 1, "lifecycle", { phase: "start" }),
+      C("run-1", 2, "error", { errorMessage: "⚠️ Coder Slow Task failed", errorKind: "tool" }),
+    ]).activity;
+    expect(only(viaChat)).toMatchObject({
+      state: "failed",
+      error: { message: "⚠️ Coder Slow Task failed", kind: "tool" },
+    });
+
+    let waiting = play([
+      A("run-1", 1, "lifecycle", { phase: "start" }),
+      A("run-1", 2, "lifecycle", { phase: "waiting-approval", approvalId: "ap-1" }),
+    ]).activity;
+    waiting = play(
+      [
+        A("run-1", 3, "lifecycle", {
+          phase: "error",
+          error: "provider timeout",
+          executionSettled: true,
+        }),
+      ],
+      waiting,
+    ).activity;
+    expect(only(waiting)).toMatchObject({
+      state: "failed",
+      error: { message: "provider timeout" },
+    });
+    expect(only(waiting).closedCards[0]!.reason).toBe("run-failed");
+
+    let stopping = play([A("run-1", 1, "lifecycle", { phase: "start" })]).activity;
+    stopping = stopAsked(stopping, "run-1", 3_000);
+    stopping = play([C("run-1", 2, "error", { errorMessage: "boom" })], stopping).activity;
+    expect(only(stopping).state).toBe("failed");
+  });
+
+  it("a terminal state is final: later events never change it", () => {
+    let { activity } = play(toolRun());
+    const before = only(activity);
+    activity = play(
+      [
+        C("run-1", 20, "error", { errorMessage: "late" }),
+        A("run-1", 21, "thinking", { text: "late", delta: "late" }),
+        A("run-1", 22, "lifecycle", { phase: "waiting-approval" }),
+      ],
+      activity,
+    ).activity;
+    expect(only(activity)).toBe(before);
   });
 });
 
@@ -1071,6 +1179,13 @@ describe("question cards", () => {
     ]);
     // A question for a run not seen yet brings the run in, waiting.
     expect(only(activity).state).toBe("waiting");
+  });
+
+  it("does not reopen a stopping run", () => {
+    let { activity } = play([A("run-1", 1, "lifecycle", { phase: "start" })]);
+    activity = stopAsked(activity, "run-1", 3_000);
+    activity = applyQuestionRequested(activity, questionRecord("ask_1"), ctx());
+    expect(only(activity)).toMatchObject({ state: "stopping", pendingCards: [] });
   });
 });
 

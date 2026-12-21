@@ -4,11 +4,14 @@
 // and at the end a visible spawn's as 2026.11.10 returns them.
 
 import { describe, expect, it } from "vitest";
-import { mapSessionRow } from "../src/mapping.ts";
+import { mapHistory, mapSessionRow } from "../src/mapping.ts";
 
 const PARENT = "agent:pip:main";
 const CHILD = "agent:pip:dashboard:0fcf7cc4-7434-467a-bae5-d830db7970f5";
 const CREATED = 1_795_561_934_434;
+const FIRST_RUN = "abf230f7-891f-4c19-9ef0-00c2c8a180b6";
+const BRIEF =
+  "Compare the lake loop and the ridge trail on the trail map, and say which suits a relaxed Saturday.";
 
 /** The child's row in `sessions.list`, as the gateway lists a visible spawn. */
 function spawnRow(extra: Record<string, unknown> = {}) {
@@ -34,6 +37,51 @@ function spawnRow(extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
+
+/** A user row as `chat.history` gives it: the gateway names the person as its sender. */
+function userRow(text: string, timestamp: number, key: string | null, extra = {}) {
+  return {
+    role: "user",
+    content: text,
+    timestamp,
+    ...(key ? { idempotencyKey: key } : {}),
+    __openclaw: {
+      senderId: "gateway-owner",
+      senderName: "Sam",
+      id: `row-${timestamp}`,
+      ...(key ? { idempotencyKey: key } : {}),
+    },
+    ...extra,
+  };
+}
+
+function botRow(text: string, timestamp: number, runId: string) {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    timestamp,
+    __openclaw: { runId, id: `reply-${timestamp}` },
+  };
+}
+
+const spawnedHistory = [
+  userRow(BRIEF, CREATED + 30, `${FIRST_RUN}:user`),
+  botRow("The lake loop suits a relaxed Saturday.", CREATED + 1_100, FIRST_RUN),
+  // The follow-up the bot sent with sessions_send: the gateway's assistant row with provenance.
+  {
+    role: "assistant",
+    content: "Also say which route has more shade.",
+    timestamp: CREATED + 5_700,
+    provenance: { kind: "inter_session", sourceSessionKey: PARENT, sourceTool: "sessions_send" },
+    __openclaw: { idempotencyKey: "7d544a52:user", id: "forwarded" },
+  },
+  botRow("The ridge trail has more shade.", CREATED + 6_500, "7d544a52"),
+  // The person writes in the task afterwards.
+  userRow("Thanks, book the lake loop.", CREATED + 9_000, "b1c2d3e4:user", {
+    provenance: { kind: "external_user" },
+  }),
+  botRow("Booked.", CREATED + 9_500, "b1c2d3e4"),
+];
 
 describe("F-565: a task a bot started, from its session row", () => {
   it("F-565: names the task it came from and that task's bot", () => {
@@ -100,5 +148,103 @@ describe("F-565: a task a bot started, from its session row", () => {
         }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("F-565: the bot's brief in a task it started", () => {
+  const briefs = (messages: unknown[]) =>
+    mapHistory(messages, { startedAt: CREATED })
+      .filter((item) => item.brief)
+      .map((item) => (item.blocks[0]?.kind === "text" ? item.blocks[0].text : ""));
+
+  it("F-565: the first row the task stored is the brief; the person's later message is theirs", () => {
+    const items = mapHistory(spawnedHistory, { startedAt: CREATED });
+    const users = items.filter((item) => item.role === "user");
+    expect(users.map((item) => [item.brief ?? false, item.blocks[0]])).toEqual([
+      [true, { kind: "text", text: BRIEF }],
+      [false, { kind: "text", text: "Thanks, book the lake loop." }],
+    ]);
+  });
+
+  it("F-565: in a forked task the copied rows stay the person's and the brief is marked", () => {
+    const forked = [
+      userRow("#text", CREATED - 6_348, "405b825a:user"),
+      botRow("A plain reply.", CREATED - 1_247, "405b825a"),
+      userRow("Put this in a task.", CREATED - 685, "227d6af7:user"),
+      userRow(BRIEF, CREATED + 332, `${FIRST_RUN}:user`),
+      botRow("The lake loop.", CREATED + 1_424, FIRST_RUN),
+    ];
+    expect(briefs(forked)).toEqual([BRIEF]);
+    // A reset row copied from the requester keeps its earlier time, like the rows around it.
+    const copiedReset = {
+      role: "system",
+      timestamp: CREATED - 7_000,
+      content: "",
+      __openclaw: { kind: "reset", id: "reset-0" },
+    };
+    expect(briefs([copiedReset, ...forked])).toEqual([BRIEF]);
+  });
+
+  it("F-565: nothing is marked in a task no bot started", () => {
+    expect(mapHistory(spawnedHistory).some((item) => item.brief)).toBe(false);
+  });
+
+  it("F-565: a message the person sends before the bot's first reply is theirs", () => {
+    const queued = [
+      userRow(BRIEF, CREATED + 30, `${FIRST_RUN}:user`),
+      userRow("Also check the shade.", CREATED + 500, "q1:user"),
+      botRow("The lake loop, and it has shade.", CREATED + 1_100, FIRST_RUN),
+    ];
+    expect(briefs(queued)).toEqual([BRIEF]);
+  });
+
+  it("F-565: after a reset, the person's next message is theirs", () => {
+    // The gateway's reset keeps the task's createdVia, createdAt and spawnedBy, and writes a
+    // reset row; a reset that starts a new transcript by itself (daily, idle) writes none.
+    const reset = {
+      role: "system",
+      timestamp: CREATED + 60_000,
+      content: "",
+      __openclaw: { kind: "reset", id: "reset-1" },
+    };
+    const afterReset = [reset, userRow("#text", CREATED + 60_050, "r1:user")];
+    expect(briefs(afterReset)).toEqual([]);
+    // A reset within seconds of the task's start: its row, not the time, ends the search.
+    const soonAfter = [
+      { ...reset, timestamp: CREATED + 5_000 },
+      userRow("#text", CREATED + 5_050, "r1:user"),
+    ];
+    expect(briefs(soonAfter)).toEqual([]);
+    const untimedReset = [
+      { ...reset, timestamp: undefined },
+      userRow("#text", CREATED + 50, "r1:user"),
+    ];
+    expect(briefs(untimedReset)).toEqual([]);
+    const nextDay = [
+      userRow("Morning.", CREATED + 3_600_000, "r2:user"),
+      botRow("Morning.", CREATED + 3_601_000, "r2"),
+    ];
+    expect(briefs(nextDay)).toEqual([]);
+  });
+
+  it("F-565: a first row stored later than its task was made is not the brief", () => {
+    expect(briefs([userRow(BRIEF, CREATED + 30_001, `${FIRST_RUN}:user`)])).toEqual([]);
+    expect(briefs([userRow(BRIEF, CREATED + 30_000, `${FIRST_RUN}:user`)])).toEqual([BRIEF]);
+  });
+
+  it("F-565: nothing is marked when the first row is not a turn's own input, or has no time", () => {
+    const keyless = [userRow(BRIEF, CREATED + 30, null), ...spawnedHistory.slice(1)];
+    expect(briefs(keyless)).toEqual([]);
+    const untimed = [{ ...spawnedHistory[0], timestamp: undefined }, ...spawnedHistory.slice(1)];
+    // A row with no time ends the search: the person's later message is not the brief, even one
+    // queued before the bot's first reply.
+    expect(briefs(untimed)).toEqual([]);
+    const untimedThenQueued = [
+      { ...spawnedHistory[0], timestamp: undefined },
+      userRow("Also check the shade.", CREATED + 500, "q1:user"),
+    ];
+    expect(briefs(untimedThenQueued)).toEqual([]);
+    const replyFirst = [botRow("Hello.", CREATED + 10, FIRST_RUN), ...spawnedHistory];
+    expect(briefs(replyFirst)).toEqual([]);
   });
 });
