@@ -93,4 +93,4 @@ In CI a failed test runs once more. Each runner's summary on the run's page name
 
 ## End-to-end tests on the engine
 
-`pnpm e2e:engine` starts the web preview host on its own engine in a temporary home with the scripted agent and runs the specs under `e2e-engine/`. Traces and screenshots from failed runs go to `test-results/`.
+`pnpm e2e:engine` builds the web preview once and runs the specs under `e2e-engine/` with up to three local workers. Each worker starts with its own host, temporary engine home and scripted agent. A run with a spec path, a shard or CI uses one worker by default. Use `pnpm e2e:engine --workers=1` to run the whole suite in order. Failed runs save traces and screenshots in `test-results/`.

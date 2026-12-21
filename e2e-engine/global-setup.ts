@@ -6,6 +6,7 @@
 // instance, so a run killed outright is cleaned up by the next one: its host stopped once its
 // runner is proven gone, then its engine's home and temporary folders removed.
 
+import type { FullConfig } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -85,10 +86,10 @@ export async function startEngineHost(
   return { child: started.host, url };
 }
 
-export default async function globalSetup() {
+export default async function globalSetup({ workers }: FullConfig) {
   recoverDeadRuns(RECORDS, removeEngineHome);
-  const record = engineRecord((process.env.CLAWTRATE_E2E_RUN ??= randomBytes(4).toString("hex")));
-  const teardown = async () => cleanUpEngine(record);
+  const cleanup = new DisposableStack();
+  const record = cleanup.adopt(engineRecord(process.env.CLAWTRATE_E2E_RUN), cleanUpEngine);
   try {
     const staticDir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
     record.dirs.push(staticDir);
@@ -111,11 +112,20 @@ export default async function globalSetup() {
       ],
       { cwd: ROOT, stdio: "ignore" },
     );
-    process.env.CLAWTRATE_E2E_URL = (await startEngineHost(record, staticDir)).url;
+    // Share the read-only build. Each host has its own bots, record and home.
+    // Dispose in reverse order so the build is the last thing removed.
+    const hosts = [];
+    for (let i = 0; i < workers; i++) {
+      const owner = i === 0 ? record : cleanup.adopt(engineRecord(), cleanUpEngine);
+      const { url } = await startEngineHost(owner, staticDir);
+      hosts.push({ run: owner.run, url });
+    }
+    process.env.CLAWTRATE_E2E_HOSTS = JSON.stringify(hosts);
+    process.env.CLAWTRATE_E2E_URL = hosts[0]!.url;
     process.env.CLAWTRATE_E2E_STATIC = staticDir;
   } catch (error) {
-    await teardown();
+    cleanup.dispose();
     throw error;
   }
-  return teardown;
+  return () => cleanup.dispose();
 }
