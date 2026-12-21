@@ -2,9 +2,10 @@
 // runs its own program with its own sign-in, and what it reports lands in the home's record. A home
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
+import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
+import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -2217,28 +2218,34 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(await turn("t1")).toMatchObject({ ok: true });
     const url = new URL(server.url);
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
-    const status = new Promise<number>((resolve, reject) => {
-      const req = request(
-        {
-          host: url.hostname,
-          port: url.port,
-          path: url.pathname,
-          method: "POST",
-          headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
-        },
-        (response) => resolve(response.statusCode!),
-      );
-      req.on("error", reject);
-      req.write(body.slice(0, 10));
-      // The first turn ends and the next starts while the rest of its body is still to come.
-      void (async () => {
-        await new Promise((wait) => setTimeout(wait, 50));
-        expect(await at.call("s1", "interrupt")).toMatchObject({ ok: true });
-        expect(await turn("t2")).toMatchObject({ ok: true });
-        req.end(body.slice(10));
-      })();
+    const reading = Promise.withResolvers<void>();
+    const started = channel("http.server.request.start");
+    const watch = (message: unknown) => {
+      const { request } = message as { request: IncomingMessage };
+      if (request.headers.host === url.host) request.once("readable", reading.resolve);
+    };
+    started.subscribe(watch);
+    const status = Promise.withResolvers<number>();
+    const req = request(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${server.bearerToken}` },
     });
-    expect(await status).toBe(403);
+    onTestFinished(() => {
+      started.unsubscribe(watch);
+      req.destroy();
+    });
+    req.on("error", status.reject);
+    req.on("response", (response) => {
+      response.resume();
+      status.resolve(response.statusCode!);
+    });
+    req.write(body.slice(0, 10));
+    // The proxy has taken the turn before it reads the first bytes of the body.
+    expect(await Promise.race([reading.promise, status.promise])).toBeUndefined();
+    expect(await at.call("s1", "interrupt")).toMatchObject({ ok: true });
+    expect(await turn("t2")).toMatchObject({ ok: true });
+    req.end(body.slice(10));
+    expect(await status.promise).toBe(403);
     expect(at.heard.some((each) => each.kind === "tool")).toBe(false);
   });
 
