@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { approvalCard, questionCard } from "../../../packages/engine-client/src/fold/cards.ts";
 import { createDrafts, draftKey } from "../src/drafts.ts";
-import { homeModel, taskRows, homeWork, newTaskBots } from "../src/lists.ts";
+import { homeModel, taskRows, homeWork, needsList, newTaskBots } from "../src/lists.ts";
 import {
   back,
   conversationRoute,
@@ -170,6 +170,102 @@ describe("F-707: work across bots", () => {
       ["Run a command", command],
       [command, undefined],
     ]);
+  });
+  it("#3783: a waiting row leads with the request the engine names and says what answering changes, before its cards load", () => {
+    const here = {
+      ...state,
+      tasksByBot: {
+        Pip: [
+          {
+            ...hike,
+            waitingSince: 9,
+            asking: {
+              requestId: "q1",
+              kind: "question" as const,
+              prompt: "Which  trail\n today?",
+              createdAt: 4,
+            },
+          },
+        ],
+        Otto: [
+          {
+            ...beds,
+            asking: {
+              requestId: "a1",
+              kind: "approval" as const,
+              prompt: "Water the beds",
+              createdAt: 6,
+              action: { kind: "file_change" as const, paths: ["/garden/beds.md"] },
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      homeWork(here, {}, new Map()).needs.map((row) => [row.key, row.preview, row.change, row.at]),
+    ).toEqual([
+      ["Hike", "Which trail today?", "Your answer lets Pip go on.", 4],
+      ["Beds", "Water the beds", "Allowing changes beds.md.", 6],
+    ]);
+  });
+  it("#3783: of a task's loaded cards, only the one it waits on says what answering changes", () => {
+    const here = {
+      ...state,
+      tasksByBot: {
+        Pip: [
+          {
+            ...hike,
+            asking: {
+              requestId: "turn:second",
+              kind: "question" as const,
+              prompt: "second",
+              createdAt: 30,
+            },
+          },
+        ],
+        Otto: [],
+      },
+      transcripts: {
+        Hike: {
+          ...transcript(hike),
+          questions: [questionCard(request("first", 10)), questionCard(request("second", 30))],
+        },
+      },
+    };
+    expect(homeWork(here, {}, new Map()).needs.map((row) => [row.preview, row.change])).toEqual([
+      ["first", undefined],
+      ["second", "Your answer lets Pip go on."],
+    ]);
+  });
+  it("#3783: a request no longer waiting stays quiet while its task is listed, open approvals first, past three folded", () => {
+    const work = homeWork(state, {}, new Map());
+    const asking = (requestId: string, kind: "question" | "approval") => ({
+      requestId,
+      kind,
+      prompt: `Ask ${requestId}`,
+      createdAt: 1,
+    });
+    const went = (botId: string, taskKey: string, requestId: string) => ({
+      asking: asking(requestId, "question"),
+      botId,
+      botName: botId,
+      taskKey,
+      taskTitle: taskKey,
+    });
+    const settled = [went("Pip", "Hike", "old"), went("Pip", "Gone", "gone")];
+    const listed = needsList(state, work.needs, settled, false);
+    expect(listed.shown.map((row) => [row.key, row.badge, row.settled, row.preview])).toEqual([
+      ["Beds", "Approval", undefined, "Ready"],
+      ["Hike", "Question", undefined, "Ready"],
+      ["Hike", null, "old", "Ask old"],
+    ]);
+    expect(listed.shown[2]).not.toHaveProperty("change");
+    expect(listed.folds).toBe(false);
+    const many = [1, 2, 3, 4].map((at) => ({ ...work.needs[0]!, key: `Beds${at}` }));
+    const folded = needsList(state, [work.needs[1]!, ...many], settled, false);
+    expect(folded.shown.map((row) => row.key)).toEqual(["Beds1", "Beds2", "Beds3", "Beds4"]);
+    expect(folded).toMatchObject({ hidden: 2, folds: true });
+    expect(needsList(state, [work.needs[1]!, ...many], settled, true).shown).toHaveLength(6);
   });
   it("orders Recent by activity including typing and keeps all tasks and main chats reachable", () => {
     const here = {
