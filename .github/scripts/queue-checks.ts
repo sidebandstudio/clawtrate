@@ -14,8 +14,11 @@ export const QUEUE_JOBS = {
   older: ["older-clients"],
   test: shards("test", 8),
   client: shards("test", 5),
+  desktop: shards("test", 4),
+  phone: shards("test", 3),
   "e2e-engine": shards("e2e-engine", 6),
   visual: shards("visual-linux", 16),
+  lint: ["lint"],
 };
 type QueueJob = keyof typeof QUEUE_JOBS;
 const SHA = /^[0-9a-f]{40}$/;
@@ -37,13 +40,21 @@ function testStep(name: string, units: readonly string[]) {
 const checkout = () =>
   execFileSync("git", ["show", "-s", "--format=%H %P", "HEAD"], { encoding: "utf8" }).trim();
 
-/** A link to the successful queue run, or no evidence. Never use a PR run or a branch tip. */
+function oneStep(steps: unknown, name: string, conclusion = "success") {
+  if (!Array.isArray(steps)) return false;
+  const found = steps.filter((s) => s.name === name);
+  return (
+    found.length === 1 && found[0].status === "completed" && found[0].conclusion === conclusion
+  );
+}
+
+/** The successful queue run and the jobs it proves. Never use a PR run or a branch tip. */
 export async function passedQueueRun(
   env: NodeJS.ProcessEnv,
   wanted: readonly QueueJob[],
   request = fetch,
   revision = checkout,
-): Promise<string | undefined> {
+): Promise<{ url: string; jobs: QueueJob[] } | undefined> {
   const { GITHUB_SHA: head, PUSH_BASE: base } = env;
   if (
     !wanted.length ||
@@ -99,16 +110,15 @@ export async function passedQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
-    const units = wanted.includes("client") ? QUEUE_JOBS.client : QUEUE_JOBS.test;
-    if (
-      (wanted.includes("client") || wanted.includes("test")) &&
-      jobs.filter((job) => job.name.startsWith("test (")).length !== units.length
-    )
+    const selection = wanted.find(
+      (key) => key === "client" || key === "desktop" || key === "phone" || key === "test",
+    );
+    const units = selection ? QUEUE_JOBS[selection] : [];
+    if (selection && jobs.filter((job) => job.name.startsWith("test (")).length !== units.length)
       return;
-    const names = ["changes", "check", ...wanted.flatMap((key) => [...QUEUE_JOBS[key]])];
-    for (const name of names) {
+    const confirmed = (name: string) => {
       const matches = jobs.filter((job) => job.name === name);
-      if (matches.length !== 1) return;
+      if (matches.length !== 1) return false;
       const [job] = matches;
       if (
         job.run_id !== run.id ||
@@ -117,23 +127,31 @@ export async function passedQueueRun(
         job.status !== "completed" ||
         job.conclusion !== "success"
       )
-        return;
+        return false;
+      // Only main can save these tools. Leave lint on main after a cold install.
+      if (name === "lint")
+        return (
+          oneStep(job.steps, "Run actions/cache/restore@v6") &&
+          oneStep(
+            job.steps,
+            "Run pnpm install --filter . --frozen-lockfile --ignore-scripts",
+            "skipped",
+          ) &&
+          oneStep(job.steps, "Run node tools/lint.ts")
+        );
       // The job can pass even if a step was skipped. Verify the command on
       // every shard. The visual step also records its selection and shard.
       const step = testStep(name, units);
-      if (step) {
-        const { steps } = job;
-        if (!Array.isArray(steps)) return;
-        const found = steps.filter((s) => s.name === step);
-        if (
-          found.length !== 1 ||
-          found[0].status !== "completed" ||
-          found[0].conclusion !== "success"
-        )
-          return;
-      }
+      return !step || oneStep(job.steps, step);
+    };
+    if (!confirmed("changes") || !confirmed("check")) return;
+    const verified: QueueJob[] = [];
+    for (const key of wanted) {
+      if (QUEUE_JOBS[key].every(confirmed)) verified.push(key);
+      else if (key !== "lint") return;
     }
-    return `https://github.com/${REPO}/actions/runs/${run.id}`;
+    if (!verified.length) return;
+    return { url: `https://github.com/${REPO}/actions/runs/${run.id}`, jobs: verified };
   } catch {
     return;
   }

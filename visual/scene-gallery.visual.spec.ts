@@ -72,6 +72,34 @@ test.describe("light and weather", () => {
     return frame;
   };
 
+  test("#4075: full drawings and weather need no JPEG until the first crop", async ({ page }) => {
+    await page.addInitScript(() => {
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, format, quality) {
+        if (format === "image/jpeg" && this.width === 1800 && this.height === 1200) {
+          const root = document.documentElement.dataset;
+          root.encodes = String(Number(root.encodes ?? 0) + 1);
+        }
+        return encode.call(this, done, format, quality);
+      };
+    });
+    await openFixture(page, scene);
+    await useTheme(page, "Sundown");
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+    await useTheme(page, "Ocean");
+    await snowMoving(chat(page).locator(".scene-frame"));
+    await appearance(page);
+    await adjust(page).click();
+    await press(page, "Scene");
+    const sample = sheet(page).locator(".ap-sample");
+    await expect(sample.locator(".chat-landscape > canvas")).toBeVisible();
+    await expect(sample.locator(".scene-motion")).toHaveCount(2);
+    await expect(html(page)).not.toHaveAttribute("data-encodes", /.*/);
+    await choose(page, "Framing", "Left");
+    await expect(sample.locator(".scene-portrait").first()).toBeVisible();
+    await expect(html(page)).toHaveAttribute("data-encodes", "1");
+  });
+
   for (const mode of ["dark", "light"] as const)
     for (const rate of [6, 30])
       test.describe(`the gallery's own, painted in the chat at 1440, ${rate}x`, () => {

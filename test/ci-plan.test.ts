@@ -19,10 +19,12 @@ import {
   OLDER_CLIENT_PATHS,
   plan,
   PR_WORKFLOWS,
+  queueCandidates,
   siteOnly,
   SWITCHES,
   TESTED_DOCS,
   unitJobs,
+  useQueueChecks,
   verdict,
   visualLight,
   visualShards,
@@ -138,6 +140,23 @@ describe("the plan", () => {
       "apps/desktop/test/mac/retire-host.ts",
     ])
       expect(pr([file]).macos, file).toBe(true);
+  });
+
+  it("#4076: new desktop host modules run on both platforms and web preview modules stay separate", () => {
+    for (const file of ["helper.ts", "devices/queue.ts"]) {
+      expect(pr(["apps/desktop/src/host/" + file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "e2e-engine": true,
+        macos: true,
+        windows: true,
+      });
+      expect(pr(["apps/desktop/src/web-host/" + file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "e2e-engine": true,
+      });
+    }
   });
 
   it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
@@ -573,6 +592,27 @@ describe("what the skipped jobs run", () => {
     expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
   });
 
+  it("#2761: the queue and main cover each phone and desktop test once after an iPhone edit", () => {
+    const files = ["apps/mobile/src/App.tsx"];
+    const phone = unitJobs({ event: "merge_group", files });
+    expect(QUEUE_JOBS.phone).toEqual(phone.shards.map((n) => `test (${n})`));
+    const run = { event: "push", files };
+    const decision = plan(run);
+    useQueueChecks(decision, queueCandidates(run, decision.plan), "verified");
+    const rest = decision.remainingUnits!;
+    expect(rest.shards).toHaveLength(6);
+    const included = rest.paths.map(globMatcher);
+    const excluded = rest.exclude!.map(globMatcher);
+    const queued = phone.paths.filter((path) => !path.startsWith("!")).map(globMatcher);
+    for (const file of tests) {
+      const before = queued.some((match) => match(file)) && !phone.paths.includes("!" + file);
+      const after = included.some((match) => match(file)) && !excluded.some((match) => match(file));
+      expect(Number(before) + Number(after), file).toBe(1);
+    }
+    for (const path of ["test/visual-light.test.ts", "test/visual-pictures.test.ts"])
+      expect(rest.paths).toContain(path);
+  });
+
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
     const source = "apps/mobile/test/composer.test.ts";
     const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
@@ -590,7 +630,7 @@ describe("what the skipped jobs run", () => {
     }
   });
 
-  it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
+  it("#2761: desktop changes keep every phone test that reads the changed files", () => {
     const files = [
       "packages/ui/src/Composer.tsx",
       "packages/ui/src/styles/app.css",
@@ -602,13 +642,13 @@ describe("what the skipped jobs run", () => {
     ];
     const run = { event: "pull_request" as const, files };
     const units = unitJobs(run);
-    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
-    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    expect(units.shards).toEqual([1, 2, 3, 4]);
+    expect(QUEUE_JOBS.desktop).toEqual(units.shards.map((n) => `test (${n})`));
     // Main can exclude these exact patterns only because the queue includes every match.
     expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
     const host = "apps/desktop/src/host/google.ts";
     expect(unitJobs({ ...run, files: [host] })).toEqual(units);
-    expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
+    expect(unitJobs({ ...run, files: ["packages/ui/src/appearance/scene.ts"] })).toEqual(units);
     expect(unitJobs({ event: "merge_group", files })).toEqual(units);
     expect(plan(run).plan).toMatchObject({ typecheck: true, visual: true, "e2e-engine": true });
     const matches = units.paths.map(globMatcher);
@@ -617,6 +657,8 @@ describe("what the skipped jobs run", () => {
     // Some checks read styles, docs or the source tree from disk without an import.
     for (const file of [
       "apps/mobile/test/design.test.ts",
+      "apps/mobile/test/bot-files.test.ts",
+      "apps/mobile/test/own-pictures.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
@@ -626,7 +668,51 @@ describe("what the skipped jobs run", () => {
     ])
       expect(selected(file), file).toBe(true);
     const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("apps/mobile/test/held-tasks.test.ts");
+    const inputs = reached(omitted, { packages: true });
+    expect(
+      [...inputs].filter((file) => unitJobs({ ...run, files: [host, file] }) === units),
+    ).toEqual([]);
+    // The phone also compares the two apps' words and colours by reading source files.
+    for (const path of inputs) {
+      if (!path.startsWith("apps/mobile/") || !/\.tsx?$/.test(path)) continue;
+      const source = readFileSync(join(ROOT, path), "utf8");
+      if (!/["'](?:node:)?fs(?:\/promises)?["']/.test(source)) continue;
+      const references = source
+        .split("\n")
+        .filter(
+          (line) =>
+            /packages\/ui\/|apps\/desktop\/|\.\.\/desktop\//.test(line) &&
+            !/\bfrom\s+["']/.test(line),
+        );
+      expect(references, path).toEqual([]);
+    }
+    const push = { ...run, event: "push" };
+    const decision = plan(push);
+    useQueueChecks(decision, queueCandidates(push, decision.plan), "verified");
+    expect(decision.remainingUnits).toEqual({
+      shards: [1, 2, 3, 4, 5],
+      paths: [],
+      exclude: units.paths,
+    });
+  });
+
+  it("#2761: shared logic and mixed client edits still check both apps", () => {
+    const run = { event: "pull_request", files: ["packages/ui/src/format.ts"] };
+    const units = unitJobs(run);
+    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    for (const file of [
+      "apps/mobile/src/App.tsx",
+      "packages/engine-client/src/client.ts",
+      ...run.files,
+    ])
+      expect(unitJobs({ ...run, files: ["apps/desktop/src/host/google.ts", file] })).toEqual(units);
+    expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
+    const matches = units.paths.map(globMatcher);
+    const omitted = tests.filter((file) => !matches.some((match) => match(file)));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
+    expect(omitted).not.toContain("apps/mobile/test/held-tasks.test.ts");
     const inputs = reached(omitted, { packages: true });
     expect(
       [...inputs].filter((file) =>
@@ -918,7 +1004,7 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: pull requests and queued changes reuse compiler work and still check every project", () => {
+  it("#2761: main reuses compiler work on the first push attempt and still checks every project", () => {
     const steps = workflow.jobs.typecheck!.steps;
     const check = steps.findIndex((step) => step.run === "pnpm typecheck");
     expect(steps[check]).toEqual({ run: "pnpm typecheck" });
@@ -926,12 +1012,15 @@ describe("ci.yml", () => {
     const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
     expect(steps[check - 1]).toMatchObject({
       uses: expect.stringMatching(/^actions\/cache\/restore@/),
-      if: "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
+      if:
+        "github.event_name == 'pull_request' || github.event_name == 'merge_group' || " +
+        "(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')",
       with: {
         path,
         key:
           prefix +
-          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || github.sha }}",
+          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || " +
+          "(github.event_name == 'push' && github.event.before) || github.sha }}",
         "restore-keys": prefix,
       },
     });

@@ -220,9 +220,10 @@ interface Started {
   helper: ChildProcessWithoutNullStreams;
   said: AsyncIterator<string>;
 }
-/** A launch whose helper reported its console. */
+/** A launch whose helper reported its console and whose app opened its port. */
 interface Launch extends Started {
   console: Console;
+  port: number;
 }
 const launches: Started[] = [];
 
@@ -291,7 +292,10 @@ async function launchFromConsole(
   const said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
   const started: Started = { dir, userData, record, exe, helper, said };
   launches.push(started);
-  return Object.assign(started, { console: await next<Console>(started, 120_000) });
+  return Object.assign(started, {
+    console: await next<Console>(started, 120_000),
+    port: await debuggingPort(userData),
+  });
 }
 
 /** The processes on the launch's console now, the launcher's own included. */
@@ -340,9 +344,7 @@ async function finish(launch: Started): Promise<string[]> {
 
 /** The app's page over its debugging port, once it shows its bots. */
 async function appPage(launch: Launch): Promise<{ browser: Browser; page: Page }> {
-  const browser = await chromium.connectOverCDP(
-    `http://127.0.0.1:${await debuggingPort(launch.userData)}`,
-  );
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${launch.port}`);
   await expect
     .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
     .toBeGreaterThan(0);
@@ -365,13 +367,27 @@ const answers = (url: string) =>
     socket.onerror = () => resolve(false);
   });
 
+// Filled so the relauncher's command line, this one with its executable and type before it, is
+// past what CreateProcess takes while this one is not: by half of what the relauncher adds each way.
+const padded = (exe: string) =>
+  LONGEST_COMMAND_LINE - Math.floor((argument(exe).length + RELAUNCHER_TYPE.length) / 2);
+
 let first: Launch;
+let fallback: PromiseSettledResult<Launch>;
 let browser: Browser | undefined;
 let page: Page;
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  first = await launchFromConsole({ codex: true });
+  // These two launches have separate consoles, profiles and engines. Wait for both
+  // helpers even on failure, so teardown cannot race one that is still starting.
+  const [normal, paddedStart] = await Promise.allSettled([
+    launchFromConsole({ codex: true }),
+    launchFromConsole({ padded }),
+  ]);
+  if (normal.status === "rejected") throw normal.reason;
+  first = normal.value;
+  fallback = paddedStart;
   ({ browser, page } = await appPage(first));
 });
 
@@ -449,48 +465,10 @@ test("#312: started from a console, the app keeps running with its engine after 
     .toEqual([]);
 });
 
-test("#312: a launch Electron logs to standard error stays in its console, one logging to a file leaves", async () => {
-  test.setTimeout(300_000);
-  // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
-  // after `--` is an argument, not a switch.
-  const cases = [
-    [["--enable-logging"], true],
-    [["--enable-logging", "--log-file=日志.log"], true],
-    [["--enable-logging=file"], false],
-    [["--", "--enable-logging"], false],
-  ] as const;
-  // Each launch has its own console and profile. Wait for all four starts
-  // even on failure so teardown cannot race a launcher. Close them in order.
-  const starts = await Promise.allSettled(
-    cases.map(async ([args, stays]) => {
-      const launch = await launchFromConsole({ args: [...args] });
-      await debuggingPort(launch.userData);
-      return { launch, args, stays };
-    }),
-  );
-  for (const start of starts) {
-    if (start.status === "rejected") throw start.reason;
-    const { launch, args, stays } = start.value;
-    const mains = appProcesses(launch.userData).filter(isMain);
-    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-    // The debugging port can open before Windows will let us close the window.
-    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
-    const list = await lookAt(launch);
-    expect(
-      list.includes(mains[0]!.pid),
-      `the app launched with ${args.join(" ")} is on its console`,
-    ).toBe(stays);
-    expect(await finish(launch)).toEqual([]);
-  }
-});
-
 test("#312: a launch whose copy can't start carries on in its console, with its engine", async () => {
   test.setTimeout(180_000);
-  // Filled so the relauncher's command line, this one with its executable and type before it, is
-  // past what CreateProcess takes while this one is not: by half of what the relauncher adds each way.
-  const padded = (exe: string) =>
-    LONGEST_COMMAND_LINE - Math.floor((argument(exe).length + RELAUNCHER_TYPE.length) / 2);
-  const launch = await launchFromConsole({ padded });
+  if (fallback.status === "rejected") throw fallback.reason;
+  const launch = fallback.value;
   const { browser: second, page: shown } = await appPage(launch);
   try {
     const mains = appProcesses(launch.userData).filter(isMain);
@@ -509,4 +487,38 @@ test("#312: a launch whose copy can't start carries on in its console, with its 
     await second.close().catch(() => {});
   }
   expect(await finish(launch)).toEqual([]);
+});
+
+test("#312: a launch Electron logs to standard error stays in its console, one logging to a file leaves", async () => {
+  test.setTimeout(300_000);
+  // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
+  // after `--` is an argument, not a switch.
+  const cases = [
+    [["--enable-logging"], true],
+    [["--enable-logging", "--log-file=日志.log"], true],
+    [["--enable-logging=file"], false],
+    [["--", "--enable-logging"], false],
+  ] as const;
+  // Each launch has its own console and profile. Wait for all four starts
+  // even on failure so teardown cannot race a launcher. Close them in order.
+  const starts = await Promise.allSettled(
+    cases.map(async ([args, stays]) => {
+      const launch = await launchFromConsole({ args: [...args] });
+      return { launch, args, stays };
+    }),
+  );
+  for (const start of starts) {
+    if (start.status === "rejected") throw start.reason;
+    const { launch, args, stays } = start.value;
+    const mains = appProcesses(launch.userData).filter(isMain);
+    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+    // The debugging port can open before Windows will let us close the window.
+    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
+    const list = await lookAt(launch);
+    expect(
+      list.includes(mains[0]!.pid),
+      `the app launched with ${args.join(" ")} is on its console`,
+    ).toBe(stays);
+    expect(await finish(launch)).toEqual([]);
+  }
 });

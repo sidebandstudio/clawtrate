@@ -491,6 +491,40 @@ for (const width of [390, 1440])
     });
   }
 
+test("#4073: every crop shares one drawing until the outgoing frame is gone", async ({ page }) => {
+  await open(page, "custom-00112233445566ff");
+  const drawings = (frame: string) =>
+    page
+      .locator(".conversation " + frame)
+      .evaluate((node) => [
+        ...new Set(
+          [
+            ...node.querySelectorAll<HTMLElement>(
+              ".scene-horizon, .scene-periphery, .scene-portrait, .scene-ground, .scene-middle",
+            ),
+          ].map((item) => item.style.backgroundImage),
+        ),
+      ]);
+  const current = await drawings(".chat-landscape .scene-frame");
+  expect(current.map((image) => image.startsWith('url("blob:'))).toEqual([true]);
+  const src = current[0]!.slice(5, -2);
+  const readable = () =>
+    page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      return image.decode().then(
+        () => image.naturalWidth,
+        () => 0,
+      );
+    }, src);
+  await startFade(page, "Ocean");
+  expect(await drawings(".wallpaper-hold .scene-still")).toEqual(current);
+  expect(await readable()).toBe(1800);
+  await finishFades(page);
+  await settled(page, true);
+  expect(await readable()).toBe(0);
+});
+
 test("#3586: while another photo loads, the first keeps its framing and solid surfaces", async ({
   page,
 }) => {

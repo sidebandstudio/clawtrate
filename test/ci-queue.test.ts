@@ -54,69 +54,155 @@ it("#2761: main repeats small unit selections, single specs and unpaired visual 
     return queueCandidates(input, plan(input).plan);
   };
   const engine = ["packages/engine/src/index.ts"];
-  expect(candidates(engine)).toEqual(engineJobs);
-  expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["client", "e2e-engine", "visual"]);
-  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual([]);
-  expect(candidates(["visual/one.visual.spec.ts"])).toEqual([]);
-  expect(candidates(["site/index.html"])).toEqual(["test"]);
-  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([]);
+  expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
+  expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
+    "desktop",
+    "e2e-engine",
+    "visual",
+    "lint",
+  ]);
+  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint"]);
+  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual(["lint"]);
+  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["lint"]);
+  expect(candidates(["site/index.html"])).toEqual(["test", "lint"]);
+  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual(["lint"]);
   const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
   const darkOnly = { event: "push", files: [dark] };
-  expect(candidates([dark])).toEqual([]);
+  expect(candidates([dark])).toEqual(["lint"]);
   expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
     "visual",
+    "lint",
   ]);
   expect(candidates(["visual/one.visual.spec.ts", "visual/two.visual.spec.ts"])).toEqual([
     "visual",
+    "lint",
   ]);
-  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual([]);
-  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual([]);
-  expect(candidates(["README.md"])).toEqual([]);
-  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual([]);
-  expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual(["e2e-engine"]);
+  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint"]);
+  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual(["lint"]);
+  expect(candidates(["README.md"])).toEqual(["lint"]);
+  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["lint"]);
+  expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual([
+    "e2e-engine",
+    "lint",
+  ]);
   expect(candidates(["unrecognized/index.ts"])).toEqual([]);
   expect(candidates(null)).toEqual([]);
   for (const event of ["merge_group", "pull_request", "workflow_dispatch", "schedule"])
     expect(candidates(engine, event)).toEqual([]);
 });
 
-it("#2761: main runs every unit test outside the five verified client shards", async () => {
-  const files = ["packages/engine-client/test/helper.ts"];
-  const input = { files, event: "push" };
+it("#2761: main reuses whole-tree lint only when the queue restored the tools and ran lint", async () => {
+  const input = { event: "push", files: ["packages/engine/src/index.ts"] };
   const decided = plan(input);
-  const selected = queueCandidates(input, decided.plan);
-  expect(selected).toEqual(["client"]);
-  expect(decided.remainingUnits).toBeUndefined();
-  const client = jobs
-    .filter((job) => ["changes", "check", ...QUEUE_JOBS.client].includes(job.name))
-    .map((job) => ({
-      ...job,
-      steps: job.steps.map((step) => ({ ...step, name: step.name.replace("/8", "/5") })),
-    }));
-  const proof = (batch: typeof jobs) =>
-    passedQueueRun(
+  const candidates = queueCandidates(input, decided.plan);
+  const step = (name: string, conclusion = "success") => ({
+    name,
+    status: "completed",
+    conclusion,
+  });
+  const restore = step("Run actions/cache/restore@v6");
+  const install = step("Run pnpm install --filter . --frozen-lockfile --ignore-scripts", "skipped");
+  const lint = step("Run node tools/lint.ts");
+  const job = { ...passed, run_id: run.id, name: "lint", steps: [restore, install, lint] };
+  const proof = (...extra: unknown[]) => {
+    const records = [...jobs, ...extra];
+    return passedQueueRun(
       push,
-      selected,
-      actions(runs, { jobs: batch, total_count: batch.length }),
+      candidates,
+      actions(runs, { total_count: records.length, jobs: records }),
       checkout,
     );
-  const url = await proof(client);
-  expect(url).toBeDefined();
-  useQueueChecks(decided, selected, url!);
-  expect(decided.plan.test).toBe(true);
-  expect(decided.why.test).toContain(url!);
-  expect(decided.remainingUnits).toEqual({
-    shards: [1, 2, 3, 4],
-    paths: [],
-    exclude: unitJobs({ event: "merge_group", files }).paths,
-  });
-  expect(await proof(jobs)).toBeUndefined();
-  expect(await proof(client.slice(0, -1))).toBeUndefined();
-  for (const job of client.slice(2)) {
-    const replace = (step: Partial<(typeof job.steps)[number]>) =>
-      client.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
-    expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
-    expect(await proof(replace({ name: job.steps[0]!.name.replace("/5", "/8") }))).toBeUndefined();
+  };
+  const checked = await proof(job);
+  expect(checked?.jobs).toEqual([...engineJobs, "lint"]);
+  useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.plan.lint).toBe(false);
+  expect(decided.why.lint).toContain(checked!.url);
+  expect(decided.plan.typecheck).toBe(true);
+
+  // A cold cache or missing lint evidence must not discard verified test and package results.
+  for (const extra of [
+    [],
+    [job, job],
+    [{ ...job, head_sha: base }],
+    [{ ...job, run_attempt: 2 }],
+    [{ ...job, run_id: 22 }],
+    [{ ...job, conclusion: "skipped" }],
+    [{ ...job, steps: null }],
+  ])
+    expect((await proof(...extra))?.jobs).toEqual(engineJobs);
+  for (const part of job.steps) {
+    const rest = job.steps.filter((s) => s !== part);
+    const opposite = part === install ? "success" : "skipped";
+    for (const steps of [
+      rest,
+      [...job.steps, part],
+      [...rest, { ...part, status: "in_progress" }],
+      [...rest, { ...part, conclusion: opposite }],
+    ])
+      expect((await proof({ ...job, steps }))?.jobs).toEqual(engineJobs);
+  }
+  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]) {
+    const change = { ...input, files: [...input.files, file] };
+    expect(queueCandidates(change, plan(change).plan)).not.toContain("lint");
+  }
+  for (const event of ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
+    expect(plan({ ...input, event }).plan.lint, event).toBe(true);
+});
+
+it("#2761: a partial unit run needs every shard of the expected selection on the same attempt", async () => {
+  for (const [key, file, count] of [
+    ["desktop", "apps/desktop/test/helper.ts", 5],
+    ["client", "packages/engine-client/test/helper.ts", 4],
+    ["phone", "apps/mobile/src/App.tsx", 6],
+  ] as const) {
+    const files = [file];
+    const input = { files, event: "push" };
+    const decided = plan(input);
+    const selected = queueCandidates(input, decided.plan);
+    expect(selected).toEqual([key, "lint"]);
+    expect(decided.remainingUnits).toBeUndefined();
+    const units = unitJobs({ event: "merge_group", files });
+    const batch = jobs
+      .filter((job) => ["changes", "check", ...QUEUE_JOBS[key]].includes(job.name))
+      .map((job) => ({
+        ...job,
+        steps: job.steps.map((step) => ({
+          ...step,
+          name: step.name.replace("/8", "/" + units.shards.length),
+        })),
+      }));
+    const proof = (records: typeof jobs) =>
+      passedQueueRun(
+        push,
+        selected,
+        actions(runs, { jobs: records, total_count: records.length }),
+        checkout,
+      );
+    const checked = await proof(batch);
+    expect(checked?.jobs).toEqual([key]);
+    useQueueChecks(decided, checked!.jobs, checked!.url);
+    expect(decided.plan.lint).toBe(true);
+    expect(decided.plan.test).toBe(true);
+    expect(decided.why.test).toContain(checked!.url);
+    expect(decided.remainingUnits!.shards).toHaveLength(count);
+    if (key === "client" || key === "desktop") {
+      expect(decided.remainingUnits!.paths).toEqual([]);
+      expect(decided.remainingUnits!.exclude).toEqual(units.paths);
+    }
+    expect(await proof(jobs)).toBeUndefined();
+    expect(await proof(batch.slice(0, -1))).toBeUndefined();
+    for (const job of batch.slice(2)) {
+      const replace = (step: Partial<(typeof job.steps)[number]>) =>
+        batch.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
+      expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
+      expect(
+        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+$/, "/8") })),
+      ).toBeUndefined();
+      expect(
+        await proof(batch.map((j) => (j === job ? { ...j, run_attempt: 2 } : j))),
+      ).toBeUndefined();
+    }
   }
 });
 
@@ -137,11 +223,11 @@ it("#2761: main uses the queue's released-client checks only for the first verif
   const decided = plan(input);
   const jobs = queueCandidates(input, decided.plan);
   expect(jobs).toContain("older");
-  const url = await passedQueueRun(push, jobs, actions(), checkout);
-  expect(url).toBeDefined();
-  useQueueChecks(decided, jobs, url!);
+  const checked = await passedQueueRun(push, jobs, actions(), checkout);
+  expect(checked).toBeDefined();
+  useQueueChecks(decided, checked!.jobs, checked!.url);
   expect(decided.plan.older).toBe(false);
-  expect(decided.why.older).toContain(url!);
+  expect(decided.why.older).toContain(checked!.url);
   for (const event of ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
     expect(plan({ ...input, event }).plan.older, event).toBe(true);
 });
@@ -169,8 +255,8 @@ it("#2761: a green job must have run the full test command", async () => {
 
 it("#2761: main links the passing queue run for this commit and every selected job", async () => {
   const request = actions();
-  const url = await passedQueueRun(push, wanted, request, checkout);
-  expect(url).toBe(`https://github.com/${repo}/actions/runs/85`);
+  const url = `https://github.com/${repo}/actions/runs/85`;
+  expect(await passedQueueRun(push, wanted, request, checkout)).toEqual({ url, jobs: wanted });
   const api = `https://api.github.com/repos/${repo}/actions`;
   const options = { signal: expect.any(AbortSignal), redirect: "error" };
   expect(request.mock.calls).toEqual([
@@ -179,7 +265,7 @@ it("#2761: main links the passing queue run for this commit and every selected j
   ]);
   const mac = jobs.filter((j) => ["changes", "check", "macos", "macos-package"].includes(j.name));
   const subset = actions(runs, { total_count: mac.length, jobs: mac });
-  expect(await passedQueueRun(push, ["macos"], subset, checkout)).toBe(url);
+  expect(await passedQueueRun(push, ["macos"], subset, checkout)).toEqual({ url, jobs: ["macos"] });
 });
 
 it("#2761: PRs, merge groups, reruns and mismatched checkouts never look up queue results", async () => {
