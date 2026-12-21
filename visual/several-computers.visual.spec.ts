@@ -1,6 +1,6 @@
 // Settings › Computers with several computers, each its own entry: two machines added over SSH and
 // one computer added with a setup code; adding a second machine beside the first; removing the one
-// in use, which leaves the others and says which went; another computer's page; and a setup running
+// in use, which leaves the others with This Mac in use; another computer's page; and a setup running
 // in another window. The host is the desktop app; the machine commands are
 // the test's, answered as the host would. Every name is made up.
 import { test, type Locator, type Page } from "@playwright/test";
@@ -585,6 +585,33 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
     await row(list, "mac-mini").locator(".mh-open").click();
     await expect(list.getByTestId("machine-page")).toBeVisible();
     await expect(page.getByTestId("machine-remove")).toHaveCount(0);
+    expect(await calls(page)).toEqual([]);
+  });
+
+  test("#3973: Remove while another window sets a computer up says so, and removes nothing", async ({
+    page,
+  }) => {
+    await open(page, "dark", MACHINES);
+    await inUse(page, "homelab");
+    const settings = await computersAgain(page);
+    await row(settings, "homelab").locator(".mh-open").click();
+    const remove = settings.getByRole("button", { name: /^Remove Clawtrate from homelab/ });
+    // A setup that starts once the sheet is open: its Remove says so and runs nothing.
+    await remove.click();
+    const sheet = page.getByTestId("machine-remove");
+    await setUpElsewhere(page);
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet.getByTestId("setup-elsewhere")).toHaveText(
+      "A computer is being set up in another window.",
+    );
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await expect(sheet).toHaveCount(0);
+    // Pressed on the page while it runs: the line, and no sheet.
+    await remove.click();
+    await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
+      "A computer is being set up in another window.",
+    );
+    await expect(sheet).toHaveCount(0);
     expect(await calls(page)).toEqual([]);
   });
 
