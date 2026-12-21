@@ -322,7 +322,6 @@ const NO_BROWSER_PATHS = [
   "e2e-packaged/**",
   "e2e-updates/**",
   "test/**",
-  "tools/brand/**",
   "tools/credits/**",
   "tools/lint.ts",
   "tools/typecheck.ts",
@@ -347,6 +346,11 @@ const NO_BROWSER_PATHS = [
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
+  // The scene checks use the PNG reader, independently of the asset generators.
+  "tools/brand/*",
+  "tools/brand/src/make-*.ts",
+  "tools/brand/src/strip-logo.ts",
+  "tools/brand/test/**",
   "site/install.sh",
   "e2e/**",
   "e2e-engine/**",
@@ -368,6 +372,7 @@ export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
  */
 export const NO_E2E_ENGINE_PATHS = [
   ...NO_BROWSER_PATHS,
+  "tools/brand/**",
   "site/**",
   "visual/**",
   "playwright.visual.config.ts",

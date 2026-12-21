@@ -202,6 +202,13 @@ describe("the plan", () => {
       expect(browserSpec({ event, files: [file] }, () => true)).toBe("");
   });
 
+  it("#2761: scene checks follow the PNG reader independently of icon generation", () => {
+    const reader = "tools/brand/src/png.ts";
+    expect(pr([reader])).toMatchObject({ visual: true, "e2e-engine": false });
+    expect(siteOnly([reader, "site/index.html"])).toBe(false);
+    expect(pr(["tools/brand/src/make-icons.ts"]).visual).toBe(false);
+  });
+
   it("#2761: a website change runs its browser checks without starting the app suite", () => {
     for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
       expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
