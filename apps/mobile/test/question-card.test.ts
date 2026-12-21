@@ -34,7 +34,13 @@ import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
-import { engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
+import {
+  engineChat,
+  paced,
+  PAUSE,
+  type EngineChat,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -926,13 +932,17 @@ describe("a task's files on iPhone, on the engine", () => {
    */
   async function setup(
     screen: Screen = {},
-    given: { files?: Record<string, string | Uint8Array>; turns?: ScriptStep[][] } = {},
+    given: {
+      files?: Record<string, string | Uint8Array>;
+      turns?: ScriptStep[][];
+      clock?: ReturnType<typeof paced>["clock"];
+    } = {},
   ) {
     const files = given.files ?? { [NOTE]: content, "guide.md": "# Guide\n" };
-    const chat = await engineChat([
-      [changes("w1", Object.keys(files)), DONE],
-      ...(given.turns ?? []),
-    ]);
+    const chat = await engineChat(
+      [[changes("w1", Object.keys(files)), DONE], ...(given.turns ?? [])],
+      given.clock ? { agent: { clock: given.clock } as never } : {},
+    );
     const folder = join(chat.home, "bots", chat.botId);
     const write = (path: string, text: string | Uint8Array, changedAt?: number) => {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -1009,6 +1019,39 @@ describe("a task's files on iPhone, on the engine", () => {
     await barPress("back");
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(focused).toHaveBeenCalledExactlyOnceWith("chat-more");
+  });
+
+  it("F-321 F-448: a file the running turn changes is marked on its row and the open file is read again, then marked as the last run's", async () => {
+    const pace = paced();
+    const { chat, drawn, write } = await setup(
+      {},
+      { turns: [[changes("w2", [NOTE]), PAUSE, DONE]], clock: pace.clock },
+    );
+    await open(drawn);
+    await waitForScreen(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
+    const before = reads(chat, "task.files.file").length;
+    // The agent writes the file in Otto's folder, then reports the change, and the turn goes on.
+    write(NOTE, "The file changed.");
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Change the notes.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await waitForScreen(() =>
+      all(drawn, "task-file-text").some((node) => textOf(node) === "The file changed."),
+    );
+    expect(reads(chat, "task.files.file").length).toBeGreaterThan(before);
+    expect(chat.task().status).toBe("running");
+    await back(drawn, "this task's files");
+    expect(noteRow(drawn)!.props.accessibilityLabel).toContain("Changed this run");
+    await act(() => pace.next());
+    await waitForScreen(() =>
+      String(noteRow(drawn)?.props.accessibilityLabel).includes("Changed last run"),
+    );
   });
 
   it("F-618: swipes from the reader through its folders and info to chat without reading or focusing previews", async () => {

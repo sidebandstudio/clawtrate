@@ -19,6 +19,8 @@ import { deferred, memoryStorage, sleep, until } from "../../../packages/core/te
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { historyStamps } from "../src/bot-files.ts";
+import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
@@ -463,13 +465,27 @@ describe("sending on the engine (F-106)", () => {
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
+    scroll.scrollTo.mockClear();
+    scroll.scrollToEnd.mockClear();
+    input.focus.mockClear();
     chat.held.hold();
-    await sendText(drawn, "Check the disk");
+    // F-068: typing never moves the conversation.
+    for (const text of ["C", "Check", "Check the", "Check the disk"]) await type(drawn, text);
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
     // At once, before the engine answers: in the raised fill.
     expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
     await settle(() => sentOn(chat).length === 1);
     expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
     await act(() => chat.held.release());
+    // F-068: once the engine has it, the chat goes to the end and the focus, VoiceOver's too, is
+    // back in the field.
+    await settle(() => native.focused.length === 1);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    expect(input.focus).toHaveBeenCalled();
+    expect(native.focused).toEqual([input]);
     // The turn ends: the engine's record of it stands in its place.
     await settle(() => outboxOf(chat).length === 0);
     expect(yours(drawn)).toEqual(["turn-user: Check the disk"]);
@@ -500,6 +516,19 @@ describe("sending on the engine (F-106)", () => {
     await settle(() => outboxOf(chat).length === 0 && yours(drawn).length === 1);
     expect(yours(drawn)).toEqual(["turn-user: Try this"]);
     expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("typed as Stop now during a run, it stops the turn and is not sent as words", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat);
+    await sendText(drawn, "Take your time");
+    await settle(() => chat.task().status === "running");
+    await sendText(drawn, "Stop now");
+    await settle(() => chat.sent("turn.stop").length === 1);
+    expect(field(drawn).props.value).toBe("");
+    await act(() => sleep(20));
+    expect(chat.sent("turn.stop")).toHaveLength(1);
+    expect(sentOn(chat)).toEqual(["Take your time"]);
   });
 });
 
@@ -596,6 +625,65 @@ describe("drafts on the engine (F-073)", () => {
     expect(new Set(native.values)).toEqual(new Set([""]));
     await drawn.update({ live: chat.key });
     expect(field(drawn).props.value).toBe("Mine");
+  });
+
+  it("words iOS ends the app on before the engine answers come back to their task's field, never sent by themselves, with a line", async () => {
+    const chat = await engineChat([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Checked again."] }],
+    ]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    // The engine's answer never reaches this launch.
+    chat.held.hold();
+    await sendText(drawn, "Check the disk");
+    await type(drawn, "And then");
+    expect(field(drawn).props.value).toBe("And then");
+    await settle(() => sentOn(chat).length === 1);
+    await act(() => sleep(20));
+    // iOS ends the app: nothing of it runs after, and the next launch reads what the store kept.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    // The next launch: another client of the engine and app over that store.
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      readOn: historyStamps({
+        getState: next.client.store.get,
+        subscribe: next.client.store.subscribe,
+      }).of,
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, {
+      runtime,
+      commands,
+    });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk\nAnd then");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    await act(() => sleep(30));
+    const theirs = () =>
+      next.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "message.send")
+        .map((frame) => (frame.payload as { text: string }).text);
+    expect(theirs()).toEqual([]);
+    // Sent again by the person, it goes once, and the line goes with it.
+    await press(one(back, "send"));
+    await settle(() => theirs().length === 1);
+    expect(theirs()).toEqual(["Check the disk\nAnd then"]);
+    expect(all(back, "composer-returned")).toHaveLength(0);
   });
 });
 

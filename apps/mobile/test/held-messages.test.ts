@@ -898,6 +898,101 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(DARK["accent-soft"]).not.toBe(LIGHT["accent-soft"]);
   });
 
+  it("F-067: a reply on its way opens on a file-only parent, whose name is plain text, and counts only once the engine has it", async () => {
+    // A name in markdown's link syntax: the parent shows it as words, never as a link.
+    const fileName = "[notes](example.com).txt";
+    const chat = await engineChat([
+      [{ type: "say", pieces: ["Got the file."] }],
+      [{ type: "say", pieces: ["Reading it."] }],
+    ]);
+    const bytes = Buffer.from("Disk notes\n");
+    const file = chat.files.add({ fileName, mimeType: "text/plain" }, bytes.byteLength, () =>
+      bytes.toString("base64"),
+    ).id;
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "",
+      mode: "auto",
+      attachmentIds: [file],
+    });
+    await settle(() => chat.task().status === "done" && chat.task().preview === "Got the file.");
+    const drawn = await drawEngine(chat);
+    await hold(drawn, one(drawn, "turn-user-files"));
+    await choose("Reply");
+    await type(drawn, "Please read this file");
+    chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => sentOn(chat).length === 2);
+    expect(all(drawn, "thread-count-link")).toHaveLength(0);
+    await press(one(drawn, "reply-quote"));
+    expect(textOf(one(drawn, "thread-parent"))).toBe(fileName);
+    expect(one(drawn, "thread-parent").findAllByProps({ accessibilityRole: "link" })).toHaveLength(
+      0,
+    );
+    expect(textOf(one(drawn, "thread-outgoing"))).toBe("Please read this file");
+    expect(textOf(one(drawn, "reply-thread"))).toContain("0 replies");
+    await act(() => chat.held.release());
+    await settle(() => textOf(one(drawn, "reply-thread")).includes("1 reply"));
+    await press(one(drawn, "thread-close"));
+    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("1 reply");
+  });
+
+  it("F-067: on a connection that only reads, a reply whose parent is outside the loaded page shows the engine's excerpt of it, and closes on leaving the chat", async () => {
+    const chat = await engineChat([
+      [{ type: "say", pieces: ["Which volume?"] }],
+      [{ type: "say", pieces: ["Checking."] }],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: `Is the disk full? My token is ${SECRET}`,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => chat.task().status === "done" && chat.task().preview === "Which volume?");
+    const parent = itemOf(chat, "user").messageId!;
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "The first one",
+      mode: "auto",
+      attachmentIds: [],
+      replyToId: parent,
+    });
+    await settle(() => chat.task().status === "done" && chat.task().preview === "Checking.");
+    // A task longer than a page (FOLLOW_PAGE) leaves the parent in the earlier history: the chat
+    // holds the reply and what the engine kept of what it answers.
+    const paged = (state: ClawtrateState): ClawtrateState => {
+      const transcript = state.transcripts[chat.key]!;
+      return {
+        ...state,
+        connection: { ...state.connection, canWrite: false },
+        transcripts: {
+          ...state.transcripts,
+          [chat.key]: {
+            ...transcript,
+            hasMore: true,
+            items: transcript.items.filter((item) => item.messageId !== parent),
+          },
+        },
+      };
+    };
+    const drawn = await drawEngine(chat, { state: paged });
+    await press(one(drawn, "reply-quote"));
+    expect(all(drawn, "thread-parent")).toHaveLength(0);
+    expect(all(drawn, "thread-write")).toHaveLength(0);
+    expect(textOf(one(drawn, "thread-preview"))).toBe(`Is the disk full? My token is ${REDACTED}`);
+    const words = textOf(one(drawn, "reply-thread"));
+    expect(words).toContain("Quoted excerpt");
+    expect(words).toContain("no longer in the loaded history");
+    expect(words).not.toContain(SECRET);
+    await drawn.update({ state: paged, covered: true });
+    await drawn.update({ state: paged });
+    expect(all(drawn, "reply-thread")).toHaveLength(0);
+    expect(drawn.commands.some((command) => command.type === "sendMessage")).toBe(false);
+  });
+
   it("F-673: opening a discarded draft's folded line keeps the draft open through reaction reads, new reactions, new messages and reconnect", async () => {
     const draftReply =
       "Here is a reply.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\nThanks, we can meet at three.\n\nEnd draft\n\nWant it shorter?";
