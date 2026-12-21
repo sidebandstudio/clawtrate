@@ -352,7 +352,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
    * opened after all. `ended`: a session's, whose close ends the call at once, so nothing here
-   * waits on a session that is gone.
+   * waits on a session that is gone. `answered`: run as a yes is heard, before anything heard
+   * after it.
    */
   const call = (
     link: Link,
@@ -360,6 +361,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     wait = CALL_WAIT_MS,
     late?: () => void,
     ended?: AbortSignal,
+    answered?: () => void,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (link.closed) return reject(new Error(MACHINE_GONE));
@@ -381,7 +383,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ended?.removeEventListener("abort", closed);
       };
       link.calls.set(id, {
-        resolve: (value) => (settle(), resolve(value)),
+        resolve: (value) => (settle(), answered?.(), resolve(value)),
         reject: (error) => (settle(), reject(error)),
       });
       link.send({ ...body, id });
@@ -574,13 +576,19 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      * side can't know, such as a turn running there, so it ends here and is closed there.
      */
     /** `ended`: the session's, or for a turn's start that turn's, which the session's end ends too. */
-    const ask = (name: string, given?: object, ended = remote.calls.signal) =>
+    const ask = (
+      name: string,
+      given?: object,
+      ended = remote.calls.signal,
+      answered?: () => void,
+    ) =>
       call(
         link,
         { kind: "call", sid, call: name, ...(given && { input: given }) },
         CALL_WAIT_MS,
         undefined,
         ended,
+        answered,
       ).then(
         () => {},
         (error: unknown) => {
@@ -605,16 +613,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         remote.turn = { id: turn.turnId, calls, taken: false };
         // Its start ends with the turn, or the session: one the machine ran to its end took it,
         // answered or not.
-        await ask("start", turn, AbortSignal.any([remote.calls.signal, calls.signal])).then(
-          () => {
-            if (remote.turn?.id === turn.turnId) remote.turn.taken = true;
-          },
-          (error: unknown) => {
-            if (remote.ran === turn.turnId) return;
-            endTurn();
-            throw error;
-          },
-        );
+        // Taken as its answer is heard: its end may come in the same moment.
+        const taken = () => {
+          if (remote.turn?.id === turn.turnId) remote.turn.taken = true;
+        };
+        const ended = AbortSignal.any([remote.calls.signal, calls.signal]);
+        await ask("start", turn, ended, taken).catch((error: unknown) => {
+          if (remote.ran === turn.turnId) return;
+          endTurn();
+          throw error;
+        });
       },
       async steerTurn(steer) {
         if ((steer.files?.length ?? 0) > 0) throw new Error(NO_FILES_THERE);

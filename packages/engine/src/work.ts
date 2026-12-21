@@ -395,6 +395,10 @@ const isJoined = (kept: Record<string, unknown>): boolean => {
   }
 };
 
+/** The same join: a link or a session made for one is never another's. */
+const sameJoin = (a: Joined | undefined, b: Joined): boolean =>
+  a?.id === b.id && a.engineId === b.engineId;
+
 const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
   const kept = readKept<WorkState>(
     join(home, WORK_FILE),
@@ -732,6 +736,8 @@ export interface Work {
   open(
     asked: WorkSessionAsked,
     own?: WorkSessionOwn,
+    /** The join its link was made for: refused unless it is still this computer's. */
+    joined?: Joined,
   ): Promise<{
     session: AgentSession;
     permissionMode?: PermissionMode;
@@ -761,7 +767,7 @@ export function startWork(options: WorkOptions): Work {
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
   let opening = 0;
   /** The link, once the home has welcomed it. */
-  let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
+  let link: { socket: WebSocket; joined: Joined; leaving: boolean } | undefined;
   let wake = (): void => {};
   /** The turns the home runs over the link it is linked by now. */
   let serving: Served | undefined;
@@ -771,8 +777,23 @@ export function startWork(options: WorkOptions): Work {
    * events back, and its tool requests through this computer's proxy. Every session it opened ends
    * with the link.
    */
-  const serve = (send: (body: object) => void): Served => {
+  const serve = (send: (body: object) => void, joined: Joined): Served => {
     const opened = new Map<string, Serving>();
+    /**
+     * Read as each open, turn, steer or answer comes, not left to the watcher: a link made for a
+     * join left, or since replaced, ends with its sessions, and runs nothing.
+     */
+    const ours = (): WorkState => {
+      const state = now();
+      const kept = state?.home;
+      if (!sameJoin(kept, joined) || kept?.leaving === true) {
+        // Tells the home of a Leave, or ends a link whose join is gone, before anything answers.
+        check();
+        throw new Said(NOT_JOINED);
+      }
+      if (state?.on !== true) throw new Said(SWITCH_OFF);
+      return state;
+    };
     const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
     let ended = false;
     const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
@@ -808,9 +829,11 @@ export function startWork(options: WorkOptions): Work {
       if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
         throw new Said(REFUSED);
       }
+      ours();
       if (opened.size >= MAX_SESSIONS) await closeOldestIdle();
       // Asked again with its id while that close waited: the first takes it.
       if (opened.has(sid)) throw new Said(REFUSED);
+      ours();
       if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       if (!isText(instructions) || !(names === undefined || isNames(names))) {
         throw new Said(REFUSED);
@@ -862,6 +885,7 @@ export function startWork(options: WorkOptions): Work {
             secrets: [proxy.server.bearerToken],
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
+          joined,
         );
       } catch (error) {
         proxy?.close();
@@ -927,8 +951,7 @@ export function startWork(options: WorkOptions): Work {
       if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
       const stopping = call === "interrupt" || call === "close";
-      const state = stopping ? undefined : now();
-      if (!stopping && state?.on !== true) throw new Said(SWITCH_OFF);
+      const state = stopping ? undefined : ours();
       // Read as each turn, steer or answer comes, whether or not the folder was watched.
       if (state !== undefined && pastLimit(held.mode, state.limit)) {
         void session.close().catch(() => {});
@@ -1033,7 +1056,11 @@ export function startWork(options: WorkOptions): Work {
       void session.close().catch(() => {});
     }
     if (link === undefined) return;
-    if (joined === undefined || joined.id !== link.id || !(on || joined.leaving === true)) {
+    if (
+      joined === undefined ||
+      !sameJoin(joined, link.joined) ||
+      !(on || joined.leaving === true)
+    ) {
       return link.socket.terminate();
     }
     if (joined.leaving === true && !link.leaving) {
@@ -1104,8 +1131,8 @@ export function startWork(options: WorkOptions): Work {
           log?.("The engine there is not the one this computer joined; it was not linked.");
           return socket.terminate();
         }
-        link = { socket, id: joined.id, leaving: false };
-        serving = serve((body) => sendWork(socket, body));
+        link = { socket, joined, leaving: false };
+        serving = serve((body) => sendWork(socket, body), joined);
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
@@ -1167,9 +1194,10 @@ export function startWork(options: WorkOptions): Work {
 
   const work: Work = {
     done,
-    async open(asked, own = {}) {
+    async open(asked, own = {}, joined) {
       const state = readWork(home);
       if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
+      if (joined !== undefined && !sameJoin(state.home, joined)) throw new Said(NOT_JOINED);
       if (!state.on) throw new Said(SWITCH_OFF);
       if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
         throw new Said("That is not a bot's id.");
@@ -1241,8 +1269,8 @@ export function startWork(options: WorkOptions): Work {
       if (
         signal.aborted ||
         still?.on !== true ||
-        still.home?.id !== state.home.id ||
-        still.home.leaving
+        !sameJoin(still.home, state.home) ||
+        still.home?.leaving
       ) {
         await session.close();
         throw new Said(SWITCH_OFF);

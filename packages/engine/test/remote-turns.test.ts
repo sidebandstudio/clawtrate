@@ -1598,6 +1598,15 @@ describe("the home's remote adapter", () => {
     expect(at.seen.at(-1)).toEqual({ type: "turn_ended", turnId: "t2", outcome: "finished" });
   });
 
+  it("#2531: a turn whose start was answered and that ended in the same moment finishes", async () => {
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    at.link.receive({ kind: "answer", id: at.sent.at(-1)!.id, ok: true });
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    await starting;
+    expect(at.seen.at(-1)).toEqual({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+  });
+
   it("#2531: sends no start for a session already closed", async () => {
     const at = await opened();
     void at.session.close();
@@ -1717,6 +1726,26 @@ describe("a machine's own checks, whatever its home asks", () => {
     await at.call("one-more", "start", { turnId: "t-one-more", text: "Hi", files: [] });
     expect(await at.open("too-many")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
     expect(agent.opened).toHaveLength(MAX_SESSIONS + 1);
+  });
+
+  it("#2531: a home this computer left runs and opens nothing more here, though no watcher saw it leave", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Done."] }]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const file = join(at.work, JOINED_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    // Left, not yet confirmed: the link stays only to say so.
+    writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: false });
+    // Confirmed, and another home joined: the former home's link is no longer this computer's.
+    const other = { address: "ws://127.0.0.1:1", engineId: OTHER_ENGINE, ...SESSION };
+    writeFileSync(file, JSON.stringify({ ...other, id: "00000000-0000-4000-8000-000000000002" }), {
+      mode: 0o600,
+    });
+    void at.open("s2");
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(agent.opened).toHaveLength(1);
   });
 
   it("#2531: takes a session's id once though both asks for it wait on an idle close", async () => {
