@@ -34,17 +34,14 @@ export function shardConfig(
     throw new Error("Expected CLAWTRATE_PLAYWRIGHT_SHARD to be a shard like 2/6");
   const current = Number(match[1]);
   const total = Number(match[2]);
+  // Light scenes can be a small part of a long file. The visual config
+  // checks the test count after filtering, then Playwright splits the tests.
+  if (suite === "visual" && !spec && light === "twins") return { shard: { current, total } };
   const dir = join(ROOT, suite);
   const files = globSync("**/*.spec.ts", { cwd: dir, exclude: ["baselines/**", "linux/**"] })
     .map((file) => suite + "/" + file.replaceAll("\\", "/"))
     .filter((file) => !spec || file === spec);
   if (spec && !files.length) throw new Error(`Unknown ${suite} spec`);
-  // Light scenes can be a small part of a long file. Let Playwright divide
-  // the matching tests evenly once it has applied the title filter.
-  if (suite === "visual" && !spec && light === "twins") {
-    if (total > files.length) throw new Error("Expected at least one test file per shard");
-    return { shard: { current, total } };
-  }
   const times = JSON.parse(readFileSync(join(dir, "durations.json"), "utf8")) as Record<
     string,
     number

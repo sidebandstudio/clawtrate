@@ -76,6 +76,10 @@ function lightTwins(): RegExp {
       (title) => /\blight\b/.test(title) && titles.has(title.replace(/\blight\b/g, "dark")),
     ),
   );
+  if ("shard" in selection && selection.shard && selection.shard.total > twins.size)
+    throw new Error(
+      `Cannot divide ${twins.size} matching light tests across ${selection.shard.total} shards`,
+    );
   return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
 }
 

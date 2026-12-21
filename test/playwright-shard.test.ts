@@ -33,7 +33,11 @@ for (const [suite, total] of [
 }
 
 test("#2761: only the remaining light jobs split the filtered tests", () => {
-  expect(shardConfig("visual", "2/5", "", "twins")).toEqual({ shard: { current: 2, total: 5 } });
+  const total = tracked("visual/*.spec.ts", "visual/**/*.spec.ts").length + 1;
+  expect(shardConfig("visual", `2/${total}`, "", "twins")).toEqual({
+    shard: { current: 2, total },
+  });
+  expect(() => shardConfig("visual", `2/${total}`, "", "twinless")).toThrow();
   expect(shardConfig("visual", "2/5", "", "twinless").testMatch).toBeDefined();
   expect(shardConfig("e2e-engine", "2/5", "", "twins").testMatch).toBeDefined();
   const spec = tracked("visual/*.spec.ts")[0]!;
@@ -49,6 +53,6 @@ test("#2761: long files start on separate shards and equal durations ignore dire
 
 test("#2761: an invalid or empty shard fails before loading a browser", () => {
   for (const shard of ["", "1", "1/0", "0/6", "7/6", "2/6extra", "1/999999999"]) {
-    expect(() => shardConfig("visual", shard, "")).toThrow();
+    expect(() => shardConfig("visual", shard, "", "")).toThrow();
   }
 });
