@@ -1240,6 +1240,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 73,
+    // The line a make says once its bot's creation settles: that it was made, or that it could
+    // not be. A make from before has its line already.
+    sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
+  },
+  {
+    version: 74,
     // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
     sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
   },
