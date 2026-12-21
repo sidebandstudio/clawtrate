@@ -149,7 +149,7 @@
       - text: Model
       - button "About this task's model"
     - 'button "Model: dev-1"': dev-1
-    - 'button "Effort: Medium"': Effort Medium
+    - 'button "How hard it thinks: Medium"': How hard it thinks Medium
     - text: "Fast mode Set for this task. Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode" [checked]
     - term: Last activity

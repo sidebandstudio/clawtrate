@@ -121,7 +121,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await away(page, { status: "reconnecting", wait: gaveUp });
       await expect(strip(page)).toContainText("Can't reach homelab");
-      await expect(strip(page)).toContainText("Check that the machine is online.");
+      await expect(strip(page)).toContainText("Check that the computer is online.");
       await expect(strip(page)).not.toHaveAttribute("data-scene");
       await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
       // The rail's foot, where it shows beside the chat.

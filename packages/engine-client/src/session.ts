@@ -26,6 +26,7 @@ import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
+import { HELP_COMMANDS } from "./commands/help.ts";
 import { IMPORT_COMMANDS } from "./commands/imports.ts";
 import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
@@ -116,6 +117,7 @@ export const ANSWERED: Handlers = {
   ...MENU_COMMANDS,
   ...ROUTINE_COMMANDS,
   ...CALL_COMMANDS,
+  ...HELP_COMMANDS,
 };
 
 export function createEngineSession(

@@ -141,6 +141,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
+  replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

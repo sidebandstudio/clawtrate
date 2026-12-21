@@ -8,6 +8,7 @@ import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { CONNECTION_PROJECTORS, connectionView } from "./connections/record.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
@@ -136,6 +137,7 @@ const toMessage = (
   text: String(row.text),
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
+  ...(row.status === "steered" ? { handed: row.handed_at != null } : {}),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),
@@ -151,6 +153,9 @@ const toMessage = (
         })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
+  ...(row.missed_run_json == null
+    ? {}
+    : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
@@ -167,6 +172,7 @@ const toMessage = (
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
+  ...(row.progress === 1 ? { progress: true as const } : {}),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
 });
 
@@ -282,6 +288,7 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     ...checkInView(db),
     ...briefView(db),
     ...callView(db),
+    ...connectionView(db),
     ...subscriptionView(db),
     ...settingsView(db),
   };
@@ -332,6 +339,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    const { line, missedRun } = event.payload;
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)
@@ -340,8 +348,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json, quotes_json, call_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -357,7 +365,7 @@ export const PROJECTORS: Record<string, Projector> = {
       files.length === 0 ? null : JSON.stringify(files),
       links.length === 0 ? null : JSON.stringify(links),
       event.payload.byClient === true ? 1 : 0,
-      event.payload.line == null ? null : JSON.stringify(event.payload.line),
+      line == null ? null : JSON.stringify(line),
       // Only a message a client sent keeps the command that sent it.
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
@@ -366,6 +374,7 @@ export const PROJECTORS: Record<string, Projector> = {
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
+      missedRun == null ? null : JSON.stringify(missedRun),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
@@ -375,7 +384,9 @@ export const PROJECTORS: Record<string, Projector> = {
     // follow the same read rule as its other answers, based on who follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
     if (late && event.payload.role === "person")
-      db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+      db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
+        event.taskId,
+      );
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson =
       event.payload.role === "person" && event.payload.checkInId === undefined && !late;
@@ -463,5 +474,6 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BRIEF_PROJECTORS,
   ...CALL_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
+  ...CONNECTION_PROJECTORS,
   ...SETTINGS_PROJECTORS,
 };

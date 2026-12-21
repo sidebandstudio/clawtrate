@@ -57,7 +57,7 @@ describe("F-049 what the file will hold", () => {
       ["Label", "Garden"],
       ["Picture", "PNG, 128 by 128"],
       ["Model", "openai/gpt-5.5-mini · its account, Home, left out"],
-      ["Effort", "medium"],
+      ["How hard it thinks", "medium"],
     ]);
     expect(exportFacts(read({ picture: { kind: "outside" } }), accounts, null)[2]).toEqual([
       "Picture",
@@ -192,7 +192,7 @@ describe("F-265 the review of what Add Bot will create", () => {
       title: "Settings · 3 to write",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Will be written" },
-        { what: "Effort: medium", word: "Will be written" },
+        { what: "How hard it thinks: medium", word: "Will be written" },
         { what: "Fallback list: none", word: "Will be written" },
       ],
       after: null,
@@ -204,20 +204,20 @@ describe("F-265 the review of what Add Bot will create", () => {
       title: "Settings · 0 to write",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Not available here, left out" },
-        { what: "Effort: medium", word: "Left out with the model" },
+        { what: "How hard it thinks: medium", word: "Left out with the model" },
       ],
       after:
-        "With its model left out, Wren uses the gateway's default model, scripted/dev-1, until you choose one, and its effort is left out with it.",
+        "With its model left out, Wren uses the gateway's default model, scripted/dev-1, until you choose one, and how hard it thinks is left out with it.",
     });
   });
 
   it("F-265 an effort the model doesn't offer, or can't be checked, is left out", () => {
     expect(settingsRow(file, check({ effort: "refused" })).lines[1]).toEqual({
-      what: "Effort: medium",
-      word: "This gateway does not list that effort for openai/gpt-5.5. Left out.",
+      what: "How hard it thinks: medium",
+      word: "This gateway does not list that level for openai/gpt-5.5. Left out.",
     });
     expect(settingsRow(file, check({ effort: "unknown" })).lines[1]!.word).toBe(
-      "Couldn't check this effort. Left out.",
+      "Couldn't check this level. Left out.",
     );
   });
 
@@ -254,7 +254,7 @@ describe("F-265 the review's settings while the models are read, and when the re
       title: "Settings · Reading this gateway's models…",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Checking…" },
-        { what: "Effort: medium", word: "Checking…" },
+        { what: "How hard it thinks: medium", word: "Checking…" },
       ],
       after: null,
     });

@@ -131,7 +131,7 @@
     - alert:
       - paragraph: Otto's turn reached its 50 minute limit
       - button "Dismiss this error"
-      - paragraph: Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off.
+      - paragraph: Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off.
       - button "Try again"
     - status
   - button "Attach files"

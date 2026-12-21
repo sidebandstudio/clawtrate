@@ -294,6 +294,27 @@
   transform: none;
 }
 
+/* An app offer's release notes can push Update engine below a short window. */
+.update-panel:has(.engine-update) {
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  scroll-padding-block: 16px;
+}
+
+.update-panel:has(.engine-scene) {
+  --panel-width: min(456px, calc(100vw - 24px));
+}
+
+/* The single update fills the pane. A panel sharing space with an app offer keeps
+   the usual row alignment, as does the card in Settings. */
+.update-panel .engine-update[data-scene]:only-child .settings-card-text {
+  text-align: center;
+}
+
+.update-panel .engine-update[data-scene]:only-child .settings-actions {
+  justify-content: center;
+}
+
 @starting-style {
   .update-panel:popover-open {
     opacity: 0;

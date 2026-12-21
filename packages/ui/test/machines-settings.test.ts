@@ -98,6 +98,8 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         onDetails: null,
         onRemove: () => {},
         onClose: () => {},
+        phoneAsk: 0,
+        onPhoneAsked: () => {},
       }),
     }),
   ).replaceAll("&#x27;", "'");

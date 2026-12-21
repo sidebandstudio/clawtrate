@@ -27,8 +27,6 @@ import { ROUTINE_SAID, UNDO } from "../src/routines/words.ts";
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): unknown; act(work: () => void | Promise<void>): Promise<void> };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const tides = {
   id: "tides",
   botId: "otto",

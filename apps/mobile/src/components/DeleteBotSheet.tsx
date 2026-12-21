@@ -151,7 +151,7 @@ export function DeleteBotSheet({
   };
   const read = phase.at === "confirm" || phase.at === "deleting" ? phase.read : null;
   const view = phase.at === "result" ? resultView(name, phase.outcome, on) : null;
-  const offer = deleteOffer(bot, state.connection, { readOnly: false });
+  const offer = deleteOffer(bot, state.connection);
   const offered = read !== null && read.listed && (busy || offer === "ready");
   const option = read && folderOption(name, read, on);
   const ticked = removeFolder && !!option?.enabled;

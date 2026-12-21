@@ -31,6 +31,7 @@ import {
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
   botPathFacts,
+  folderIdentity,
   listBotFiles,
   listBotFolder,
   listBots,
@@ -61,8 +62,11 @@ import { splitSkill } from "./skill-file.ts";
 import {
   addItem,
   changeItem,
+  type ChangeRef,
   listMemory,
+  memoryChange,
   restore,
+  revert,
   seeMemory,
   writtenByPerson,
 } from "../memory/index.ts";
@@ -94,6 +98,7 @@ function report(
     const { requestId, makeId } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
+      ...(work === "remove" && { removedBy: effect.payload.removedBy }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
@@ -187,7 +192,8 @@ export function botEffectHandlers(
       const botId = text(payload, "botId");
       await closeBot(botId);
       try {
-        return { entry: removeBot(botsRoot, botId, payload.at as number) };
+        const { createdAt } = heldNow(botId);
+        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt) };
       } catch (error) {
         // A failed bot is always removed: what its create left is cleared, anything else stays.
         if (payload.failed !== true) throw error;
@@ -225,8 +231,17 @@ export function botEffectHandlers(
  */
 export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
   const { record, botsRoot, at = Date.now() } = options;
+  record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = listBots(botsRoot);
-  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const present = bots.map((bot) => bot.id);
+  for (const { folder, reason } of notBots) {
+    // The listing rejects a valid bot under another id just as it rejects broken settings.
+    if (reason === "invalid") {
+      const row = record.view((state) => state.bot(folder));
+      if (row && isOffered(row.agent) && folderIdentity(botsRoot, row) === "missing") continue;
+    }
+    present.push(folder);
+  }
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",
@@ -235,11 +250,15 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
-function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
+function folderChanged(
+  record: EngineRecord,
+  botId: string,
+  identity: ReturnType<typeof folderIdentity>,
+): void {
   record.commit({
     id: `bot-folder:${randomUUID()}`,
     kind: "bot.folder",
-    payload: { botId, missing },
+    payload: { botId, missing: identity === "missing", unverified: identity === "unverified" },
     at: Date.now(),
   });
 }
@@ -247,12 +266,8 @@ function folderChanged(record: EngineRecord, botId: string, missing: boolean): v
 /** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure !== "missing") return;
-  try {
-    if (readBot(botsRoot, botId).createdAt === row.createdAt) folderChanged(record, botId, false);
-  } catch {
-    // Still gone, or not a bot: it stays missing.
-  }
+  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
+    folderChanged(record, botId, "own");
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -331,7 +346,11 @@ export function createBotResolver(options: {
   const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
     const settings = current(botId);
     if (settings === undefined) return undefined;
-    const usesProfile = record.view((state) => state.bot(botId)?.usesProfile === true);
+    const row = record.view((state) => state.bot(botId));
+    if (!row) return undefined;
+    const identity = folderIdentity(botsRoot, row);
+    if (look && identity !== "own") folderChanged(record, botId, identity);
+    if (identity === "missing") return undefined;
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
@@ -341,11 +360,11 @@ export function createBotResolver(options: {
       parts = turnParts(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
-        ...(usesProfile && profile !== undefined && { profile }),
+        ...(row.usesProfile && profile !== undefined && { profile }),
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
-        folderChanged(record, botId, true);
+        folderChanged(record, botId, "missing");
       return undefined;
     }
     return {
@@ -382,6 +401,19 @@ const payloadText = (payload: Payload, key: string): string => {
   const value = payload[key];
   if (typeof value !== "string") throw new BotError("invalid", `the request names its ${key}`);
   return value;
+};
+
+/** Which replacement of a bot a request is about: its turn, its call's work item, and its text. */
+const changeRef = (payload: Payload): ChangeRef => {
+  const { itemId } = payload;
+  if (itemId !== undefined && typeof itemId !== "string") {
+    throw new BotError("invalid", "the request names its itemId");
+  }
+  return {
+    turnId: payloadText(payload, "turnId"),
+    ...(itemId === undefined ? {} : { itemId }),
+    title: payloadText(payload, "text"),
+  };
 };
 
 /** A request about one ready bot; any other bot is refused the same, whatever its folder holds. */
@@ -535,17 +567,22 @@ export function botReaders(options: {
         // A folder put back under the same name must still belong to this bot.
         const own = row.failure === "missing" ? row.createdAt : undefined;
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own);
-        if (row.failure === "missing") folderChanged(record, botId, false);
+        if (row.failure === "missing") folderChanged(record, botId, "own");
         return { value };
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
-          if (row.status === "ready") folderChanged(record, botId, true);
+          if (row.status === "ready") folderChanged(record, botId, "missing");
           return missing();
         }
         return refusalOf(error);
       }
     },
     "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
+    // One item the bot replaced in a turn, by its call's work item (`itemId`), or else the text it
+    // replaced it with while that tells it apart.
+    "bot.memory.change": aboutReadyBot(record, (botId, payload) =>
+      memoryChange(options, botId, changeRef(payload)),
+    ),
     // What the bot gets when its next turn starts in the task, its main one when none is named.
     async "task.context"(payload: Payload) {
       const { botId, taskId: asked } = payload;
@@ -727,6 +764,14 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       restore(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
+      return {};
+    }),
+    // Undo of a bot's `replace_memory`: refused, with what it reads now, once it changed since.
+    "bot.memory.revert": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      revert(options, botId, changeRef(payload), Date.now());
       return {};
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload) => {

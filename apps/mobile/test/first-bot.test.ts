@@ -56,8 +56,6 @@ vi.mock("../src/reads-store.ts", () => ({
     set: (key: string, value: string) => settings.set(key, value),
   },
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const text = "What is taking up disk space?";
 const account = (provider: string): GatewayAccount => ({
   id: provider + ":plan",

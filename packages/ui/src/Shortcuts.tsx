@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 
 /** Every keyboard shortcut the window has, written for the Mac (conversation.md, section 15). */
 export const SHORTCUTS: Array<[keys: string, does: string]> = [
-  ["↵", "Send, steer or hold, as the mode word says"],
+  ["↵", "Send now, after or wait, as the mode word says"],
   ["⇧↵", "New line"],
-  ["⌥↵", "Queue after this turn"],
+  ["⌥↵", "Send when it's done"],
   ["⇧⌘↵", "Start as new task"],
   ["⌘↵", "Send from anywhere in the window"],
   ["⌘.", "Stop"],

@@ -17,7 +17,6 @@ import {
   linkOffered,
   markWords,
   pinWords,
-  SETTLE_MENU_WORDS,
   SETTLED_WORDS,
   settleNote,
   settleWords,
@@ -150,7 +149,7 @@ export const archivedTaskActions = (writes: boolean): ArchivedMenuItem[] =>
   archivedMenuItems(writes);
 
 export const archivedTaskWords = (action: ArchivedMenuItem) =>
-  action === "restore" ? SETTLE_MENU_WORDS.restore : TASK_MENU_WORDS.delete;
+  action === "restore" ? TASK_MENU_WORDS.restore : TASK_MENU_WORDS.delete;
 
 /** The sheet for a settled task: its title, then Reopen and Delete. */
 export function archivedSheet(task: ArchivedTask, actions: ArchivedMenuItem[]): TaskSheet {

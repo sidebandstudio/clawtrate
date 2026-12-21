@@ -1,0 +1,27 @@
+- list "Bot list":
+  - listitem:
+    - button "Otto's chats"
+    - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+  - listitem:
+    - button "Juniper's chats"
+    - button "Juniper, 3 tasks, unread, research": Juniper research
+  - listitem:
+    - button "Marlow's chats"
+    - button "Marlow, editing": Marlow editing
+  - listitem:
+    - button "Pip's chats" [expanded]
+    - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - list "Pip's tasks":
+      - listitem:
+        - button "Main"
+      - listitem:
+        - button "Plan the week, unread": Plan the week
+      - listitem:
+        - button "Trip to the coast in March, last run failed": Trip to the coast in March
+      - listitem:
+        - button "Birthday dinner"
+      - listitem:
+        - button "Show 1 more"
+  - listitem:
+    - button "Quartermaster of the Family Calendar and Errands's chats"
+    - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands

@@ -1,0 +1,220 @@
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { memoryKeychain } from "../src/connections/keychain.ts";
+import type { GoogleToken } from "../src/connections/google.ts";
+import { scopeUrl, type GoogleScope } from "../src/wire/frames.ts";
+
+const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const key = { ...pair.publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "test" };
+const encoded = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
+
+/** Both the browser and the token client stay on this test's loopback server. */
+export async function googleServer() {
+  const clientId = randomUUID();
+  const keychain = memoryKeychain<GoogleToken>();
+  const fake = {
+    address: "test@example.com",
+    subject: randomUUID(),
+    claims: {} as Record<string, unknown>,
+    badSignature: false,
+    noIdToken: false,
+    paths: [] as string[],
+    granted: undefined as GoogleScope[] | undefined,
+    consent: true,
+    expires: 3600,
+    /** 0 drops the connection, as a network failure does. */
+    refreshStatus: 200,
+    revokeStatus: 200,
+    authorizations: [] as URLSearchParams[],
+    exchanges: 0,
+    refreshes: 0,
+    revocations: 0,
+    secrets: [] as string[],
+    beforeRevoke: async () => {},
+    /** Runs before a refresh is answered, and before a Calendar or Gmail request is answered. */
+    beforeRefresh: async () => {},
+    beforeApi: async () => {},
+    /** Calendar and Gmail stand-ins. A list is answered whole, whatever its request asks. */
+    events: [] as Record<string, unknown>[],
+    messages: [] as Record<string, unknown>[],
+    /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
+    stored: {} as Record<string, string>,
+    drafts: [] as string[],
+    apiStatus: 200,
+    /** Each Calendar or Gmail request, as its method and path. */
+    api: [] as string[],
+  };
+  let code = "";
+  const offline = new Set<string>();
+  let access = "";
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    fake.paths.push(url.pathname);
+    const send = (status: number, data: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+    };
+    const bad = () =>
+      send(400, { error: "invalid_request", error_description: fake.secrets.join(" ") });
+    if (url.pathname === "/authorize") {
+      const query = url.searchParams;
+      if (
+        query.get("client_id") !== clientId ||
+        query.get("code_challenge_method") !== "S256" ||
+        !query.get("code_challenge") ||
+        query.get("response_type") !== "code" ||
+        query.get("prompt") !== "consent" ||
+        query.get("access_type") !== "offline" ||
+        !query.get("state") ||
+        !query.get("nonce") ||
+        !query.get("scope")?.startsWith("openid email ") ||
+        query.has("client_secret")
+      )
+        return bad();
+      const redirect = new URL(query.get("redirect_uri")!);
+      if (redirect.hostname !== "127.0.0.1" || redirect.protocol !== "http:") return bad();
+      fake.authorizations.push(query);
+      redirect.searchParams.set("state", query.get("state")!);
+      code = "returned-" + randomUUID();
+      fake.secrets.push(code);
+      if (fake.consent) redirect.searchParams.set("code", code);
+      else redirect.searchParams.set("error", "access_denied");
+      res.writeHead(302, { location: redirect.href }).end();
+      return;
+    }
+    if (url.pathname === "/keys") return send(200, { keys: [key] });
+    if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
+      fake.api.push(`${req.method} ${url.pathname}`);
+      if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      await fake.beforeApi();
+      if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
+      const tail = url.pathname.split("/").at(-1)!;
+      const find = (items: Record<string, unknown>[]) => {
+        const item = items.find((each) => each.id === decodeURIComponent(tail));
+        return item ? send(200, item) : send(404, {});
+      };
+      if (req.method === "GET" && url.pathname === "/calendar/v3/calendars/primary/events")
+        return send(200, { items: fake.events });
+      if (req.method === "GET" && url.pathname.startsWith("/calendar/v3/calendars/primary/events/"))
+        return find(fake.events);
+      if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
+        return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
+      const apart = /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (req.method === "GET" && apart) {
+        const data = fake.stored[decodeURIComponent(apart[1]!)];
+        return data === undefined ? send(404, {}) : send(200, { data, size: data.length });
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
+        return find(fake.messages);
+      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        fake.drafts.push((JSON.parse(body) as { message: { raw: string } }).message.raw);
+        return send(200, { id: "draft-" + fake.drafts.length });
+      }
+      return send(404, {});
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const form = new URLSearchParams(body);
+    if (req.method !== "POST" || url.search || form.has("client_secret")) return bad();
+    if (url.pathname === "/revoke") {
+      if (!offline.has(form.get("token") ?? "")) return bad();
+      fake.revocations++;
+      await fake.beforeRevoke();
+      return send(fake.revokeStatus, { error: "invalid_token" });
+    }
+    if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();
+    const query = fake.authorizations.at(-1)!;
+    let refresh: string | undefined;
+    const renewing = form.get("grant_type") === "refresh_token";
+    if (renewing) {
+      if (!offline.has(form.get("refresh_token") ?? "")) return bad();
+      fake.refreshes++;
+      await fake.beforeRefresh();
+      if (fake.refreshStatus === 0) return void req.socket.destroy();
+      if (fake.refreshStatus !== 200)
+        return send(fake.refreshStatus, {
+          error: fake.refreshStatus === 401 ? "invalid_token" : "invalid_grant",
+          error_description: fake.secrets.join(" "),
+        });
+    } else {
+      fake.exchanges++;
+      const verifier = form.get("code_verifier") ?? "";
+      fake.secrets.push(verifier);
+      if (
+        form.get("grant_type") !== "authorization_code" ||
+        !code ||
+        form.get("code") !== code ||
+        form.get("redirect_uri") !== query.get("redirect_uri") ||
+        verifier.length < 43 ||
+        createHash("sha256").update(verifier).digest("base64url") !== query.get("code_challenge")
+      )
+        return bad();
+      code = "";
+      refresh = "offline-" + randomUUID();
+      offline.add(refresh);
+      fake.secrets.push(refresh);
+    }
+    access = "access-" + randomUUID();
+    fake.secrets.push(access);
+    let idToken: string | undefined;
+    if (!renewing && !fake.noIdToken) {
+      const header = encoded({ alg: "RS256", kid: key.kid });
+      const payload = encoded({
+        iss: "https://accounts.google.com",
+        aud: clientId,
+        sub: fake.subject,
+        exp: Math.floor(Date.now() / 1000) + 300,
+        nonce: query.get("nonce"),
+        email: fake.address,
+        email_verified: true,
+        ...fake.claims,
+      });
+      const data = header + "." + payload;
+      const signature = sign("RSA-SHA256", Buffer.from(data), pair.privateKey);
+      if (fake.badSignature) signature[0] = signature[0]! ^ 1;
+      idToken = data + "." + signature.toString("base64url");
+      fake.secrets.push(idToken);
+    }
+    send(200, {
+      id_token: idToken,
+      access_token: access,
+      token_type: "Bearer",
+      expires_in: fake.expires,
+      ...(!renewing && { refresh_token: refresh }),
+      scope: fake.granted?.map(scopeUrl).join(" ") ?? (renewing ? undefined : query.get("scope")),
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const testOrigin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  async function redirect(url: string) {
+    if (new URL(url).origin !== testOrigin) throw new Error();
+    const response = await fetch(url, { redirect: "manual" });
+    const location = new URL(response.headers.get("location")!);
+    if (location.hostname !== "127.0.0.1") throw new Error();
+    return location;
+  }
+  return {
+    fake,
+    google: { testOrigin, clientId, groups: ["mail", "calendar"] as const, keychain },
+    redirect,
+    browser: {
+      testOrigin,
+      async open(url: string) {
+        const result = await fetch(await redirect(url), { redirect: "error" });
+        if (!result.ok) throw new Error();
+      },
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}

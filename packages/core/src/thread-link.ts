@@ -137,6 +137,8 @@ export function taskLinkMarkdown(
 export const THREAD_LINK_WORDS = {
   gone: "No longer available",
   elsewhere: "On another gateway",
+  /** `elsewhere` on the engine: another computer's engine. */
+  computer: "On another computer",
 } as const;
 
 /**

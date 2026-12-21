@@ -31,7 +31,7 @@ import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
@@ -82,7 +82,7 @@ export function OutgoingBubble({
       // Until the gateway's record shows it joined the run (docs/research/steer-stop.md); once it
       // did, it is the person's message like any other, with no caption.
       if (message.mode === "steer" && message.steer !== "joined")
-        caption = <span>Steer requested</span>;
+        caption = <span>Telling it now…</span>;
       break;
     case "awaiting-access":
     case "sending":
@@ -176,7 +176,7 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
+ * cut off keeps its text. A failure's is captioned "Couldn't finish", as its card says; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   const botName = useMessageEnv()?.botName;
@@ -257,7 +257,7 @@ function WholeReply({ id, children }: { id: string; children: ReactNode }) {
 export function IncompleteCaption() {
   return (
     <div className="msg-caption" data-testid="incomplete">
-      <span>Incomplete</span>
+      <span>Couldn't finish</span>
     </div>
   );
 }
@@ -550,7 +550,7 @@ function RunEndingCard({
         <div>
           {ending.timeouts !== null ? (
             <p>
-              <b>Stopped after {ending.timeouts} tool calls in a row timed out.</b> The machine{" "}
+              <b>Stopped: {ending.timeouts} steps in a row got no answer.</b> The computer{" "}
               {bot.name} works on may not be responding. Completed actions are not undone.
             </p>
           ) : ending.followUp ? (
@@ -762,10 +762,8 @@ function RunEndingCard({
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin =
-    connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
-  const canAsk =
-    connection?.status === "connected" && !connection.fullPairing && !bridge.info?.readOnly;
+  const canAdmin = connection?.status === "connected" && connection.canAdmin;
+  const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
     !computerUseResult || computerUseResult === "unconfirmed"
@@ -886,8 +884,7 @@ function RunEndingCard({
     if (!requestId) return;
     if ((await copyRequestId(requestId)) === "copied") announce("Copied request ID");
     else {
-      // The clipboard refused: the id is shown in Raw and selected for a manual copy.
-      showRaw(true);
+      // The clipboard refused: the id above the button is selected for a manual copy.
       requestAnimationFrame(() => {
         if (requestRef.current) selectContents(requestRef.current);
       });
@@ -1081,6 +1078,10 @@ function RunEndingCard({
               type="button"
               className="button"
               data-size="sm"
+              // A way that leads (a refused model) stays the card's first choice.
+              data-variant={
+                error.retryLeads && (tryFirst || ways.length === 0) ? "primary" : undefined
+              }
               disabled={
                 changingComputerUse ||
                 retrying ||
@@ -1117,31 +1118,18 @@ function RunEndingCard({
               Turn it back on
             </button>
           )}
-          {requestId && helpButton}
           {(helpable || showDetails) && (
             <span className="turn-error-actions-group">
-              {requestId ? (
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  data-variant="quiet"
-                  onClick={() => void copyRequest()}
-                >
-                  <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
-                </button>
-              ) : (
-                helpButton
-              )}
+              {helpButton}
               {showDetails && (
                 <button
                   type="button"
-                  className="button"
-                  data-size="sm"
+                  className="unfold"
                   aria-expanded={rawOpen}
                   onClick={() => showRaw(!rawOpen)}
                 >
                   {details ? "Details" : "Raw"}
+                  <ChevronIcon className="unfold-chevron" />
                 </button>
               )}
             </span>
@@ -1156,6 +1144,14 @@ function RunEndingCard({
               <pre className="code-block" ref={requestRef} data-testid="request-id" tabIndex={0}>
                 {requestId}
               </pre>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => void copyRequest()}
+              >
+                <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
+              </button>
             </>
           )}
           {details && <p className="code-block">{details}</p>}

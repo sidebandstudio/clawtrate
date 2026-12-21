@@ -11,6 +11,7 @@ import { rowGesture, swipeRow } from "./row-gestures.ts";
 import { impactAsync, selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
@@ -117,8 +118,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 beforeEach(() => {
   native.announced = [];
   native.copied = [];
@@ -162,6 +161,7 @@ async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn>
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onOpenChat: () => {},
         onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
@@ -189,13 +189,6 @@ const button = (drawn: Drawn, label: string) =>
   drawn.renderer.root.find(
     (node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === label,
   );
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** The bots Home shows as tiles and as rows. */
@@ -298,15 +291,17 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
       swipeRow(drawn.renderer, "bot-otto", dx, canceled);
     const halfway = -SWIPE_ACTION_WIDTH / 2;
     // A finger on Otto's row that has gone past the slop; `to` moves it, `lift` lets go.
-    const finger = () => {
+    const finger = async () => {
       const gesture = rowGesture(drawn.renderer, "bot-otto");
       const at = (dx: number) => ({
         handlerTag: 1,
         allTouches: [{ absoluteX: 300 + dx, absoluteY: 100 }],
       });
-      gesture.onTouchesDown(at(0));
-      gesture.onTouchesMove(at(-20));
-      gesture.onActivate();
+      await act(async () => {
+        gesture.onTouchesDown(at(0));
+        gesture.onTouchesMove(at(-20));
+        gesture.onActivate();
+      });
       return {
         to: (dx: number) => gesture.onUpdate({ absoluteX: 300 + dx }),
         lift: (dx: number, velocityX = 0) =>
@@ -320,7 +315,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     expect(has(drawn, "swipe-hide-otto")).toBe(false);
     expect(impactAsync).not.toHaveBeenCalled();
 
-    const held = finger();
+    const held = await finger();
     held.to(halfway);
     expect(impactAsync).not.toHaveBeenCalled();
     held.to(halfway - 1);
@@ -334,7 +329,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     expect(impactAsync).toHaveBeenCalledTimes(1);
 
     // A flick opens the row short of the point: its one impact comes as it lets go.
-    const flicked = finger();
+    const flicked = await finger();
     flicked.to(-20);
     expect(impactAsync).toHaveBeenCalledTimes(1);
     await flicked.lift(-20, -1000);

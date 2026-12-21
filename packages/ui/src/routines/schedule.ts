@@ -5,7 +5,14 @@
 // clocks skip does not run that day, and a time the clock passes twice runs
 // once, the first time. What cannot be computed is drawn only at its next run.
 
-import type { Bot, Routine, RoutineRun, RoutineSchedule } from "@clawtrate/core";
+import {
+  validTimeZone,
+  type Bot,
+  type MissedRun,
+  type Routine,
+  type RoutineRun,
+  type RoutineSchedule,
+} from "@clawtrate/core";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -89,14 +96,51 @@ export function zonedTime(
 const clock = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
 
+/** Calendar days in the schedule's zone, including days the clocks change. */
+function daysBetween(at: Parts, today: Parts): number {
+  return Math.round(
+    (Date.UTC(at.year, at.month - 1, at.day) - Date.UTC(today.year, today.month - 1, today.day)) /
+      DAY,
+  );
+}
+
+/** The scheduled day in the routine's zone, even when the computer came back another day. */
+function missedDay(at: number, clockZone: string, now: number, zone: string | null): string {
+  // The engine's local date can differ from the viewer's reconstruction of the same instant.
+  const days = zone === null ? null : daysBetween(partsIn(at, clockZone), partsIn(now, zone));
+  if (days === 0) return "today";
+  if (days === -1) return "yesterday";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: clockZone,
+    ...(days !== null && days < 0 && days >= -7
+      ? { weekday: "long" }
+      : { month: "short", day: "numeric" }),
+  }).format(at);
+}
+
+export function awayAt(computer: string, dueAt: number, timeZone: string): string {
+  return `${computer} was away at ${clock(dueAt, timeZone)}.`;
+}
+
+export function missedRunWords(
+  { name, dueAt, timeZone, wallAt }: MissedRun,
+  now: number,
+  computer: string,
+): string | null {
+  const zone = validTimeZone(timeZone);
+  // wallAt encodes the local fields in UTC so a change to time-zone rules can't move the run.
+  const clockZone = wallAt == null ? zone : "UTC";
+  const at = wallAt ?? dueAt;
+  if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
+  const day = missedDay(at, clockZone, now, zone);
+  return `“${name}” didn't run ${day}: ${awayAt(computer, at, clockZone)}`;
+}
+
 /** "today 8:00 AM", "tomorrow 8:00 AM", "Fri 9:00 AM", "Nov 20 9:00 AM", "Jan 1, 2035 9:00 AM", in `tz`. */
 export function when(ms: number, now: number, tz: string): string {
   const at = partsIn(ms, tz);
   const today = partsIn(now, tz);
-  const days = Math.round(
-    (Date.UTC(at.year, at.month - 1, at.day) - Date.UTC(today.year, today.month - 1, today.day)) /
-      DAY,
-  );
+  const days = daysBetween(at, today);
   const time = clock(ms, tz);
   if (days === 0) return `today ${time}`;
   if (days === 1) return `tomorrow ${time}`;

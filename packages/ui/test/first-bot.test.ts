@@ -165,7 +165,7 @@ it("first setup on the engine, with every account unavailable, doesn't open or o
     accounts: [account("claude:plan", { status: "missing" })],
     models: [catalog("claude", "default")],
   };
-  const info = { kind: "desktop", version: "test", devGateway: null } as const;
+  const info = { kind: "desktop", version: "test" } as const;
   const bridge: ClawtrateBridge = {
     desktopUpdates: noDesktopUpdates,
     info,
@@ -181,9 +181,7 @@ it("first setup on the engine, with every account unavailable, doesn't open or o
       createElement(BridgeProvider, {
         bridge,
         children: createElement(NewBot, {
-          accounts,
-          bots: [],
-          connection: on,
+          state: { ...initialState, accounts, connection: on },
           info,
           first: true,
           onClose: () => {},

@@ -8,15 +8,16 @@
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
 // and a message from another bot is its "Message from" card, or line where it started no run here
-// (presentation/messaged.ts). History's row of its reply, read before then, gives up
-// the reply's text where its place ties it to the run (`replyRow`), as on the
+// (presentation/messaged.ts). A message the engine marks as a progress note is a `progress` row,
+// which the chat folds into its run's work beside the actions (#3742). History's row of its
+// reply, read before then, gives up the reply's text where its place ties it to the run (`replyRow`), as on the
 // desktop: the reply is drawn once, as the live text. An ended run's reply stays
 // the live text until history holds a row at its place (`replyAwaited`), so it
 // never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
 // turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
-// that only repeats its error is left to its card. A reply a failure cut off says "Incomplete"; one
+// that only repeats its error is left to its card. A reply a failure cut off says "Couldn't finish"; one
 // a stop cut off is left to the stop's note. Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
@@ -115,6 +116,11 @@ export type ChatRow =
       cut?: "local" | "gateway";
     }
   | { kind: "thought"; id: string; thought: Thought; revision: number }
+  /**
+   * A bot's words on the way to its answer, as the engine marks them (`TranscriptItem.progress`):
+   * drawn in its run's work, beside its actions, never as the reply.
+   */
+  | { kind: "progress"; id: string; text: string; runId?: string; followsCall?: string }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -291,17 +297,11 @@ export function runningWords(
           transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
-    // Text that streams with no tool running is the bot writing, not thinking.
-    const writing =
-      link.connected &&
-      view.callId === null &&
-      run.text.trim() !== "" &&
-      view.phrase === actionWords.PHRASES.thinking;
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
     return {
-      text: writing ? actionWords.PHRASES.writing : phrase,
+      text: phrase,
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
@@ -602,14 +602,23 @@ function rowsOf(
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-      turn.push({
-        kind: "bot",
-        id: group.key,
-        text: group.ref.text,
-        ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
-        ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
-        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
-      });
+      if (item.progress)
+        turn.push({
+          kind: "progress",
+          id: group.key,
+          text: group.ref.text,
+          ...(item.runId ? { runId: item.runId } : {}),
+          ...(item.followsCall ? { followsCall: item.followsCall } : {}),
+        });
+      else
+        turn.push({
+          kind: "bot",
+          id: group.key,
+          text: group.ref.text,
+          ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+          ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+          ...(group.ref.cut ? { cut: group.ref.cut } : {}),
+        });
     } else if (group.type === "thought") {
       thought(group.thought);
     } else if (group.type === "action") {

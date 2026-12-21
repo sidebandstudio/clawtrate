@@ -719,6 +719,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     const on = {
       at: 1,
       since: 1,
+      clientId: "first",
       target: undefined as number | undefined,
       listed: null as string[] | null,
       /** The connection the bot list was read on, when not the one live now. */
@@ -734,6 +735,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
         ...(on.at === 0 ? { status: "reconnecting" } : {}),
         ...(on.target === undefined ? {} : { target: on.target }),
         canAdmin: on.canAdmin,
+        clientId: on.clientId,
       };
       return {
         connection: now,
@@ -1391,6 +1393,103 @@ describe("where a bringing over is shown, and what it says it did", () => {
       ...(importId ? { importId } : {}),
     });
 
+    it("#3114: a lost host reply leaves the window able to check every retained notice", async () => {
+      const installed: string[] = [];
+      const checked: string[] = [];
+      const run = bridged((step) => {
+        if (step.type === "importStart") {
+          installed.push(step.ref!);
+          return Promise.reject(new HostReplyLost());
+        }
+        if (step.type === "importStarted") {
+          checked.push(step.ref!);
+          return Promise.resolve(read("no-receipt"));
+        }
+        return undefined;
+      });
+      for (let i = 0; i < 4; i++) {
+        run.hold.start("home", "openclaw", [BOT]);
+        await settle();
+        if (i === 0) {
+          run.move(1, 2);
+          await settle();
+          expect(checked).toEqual([installed[0]]);
+        }
+      }
+      expect(new Set(installed).size).toBe(4);
+      run.move(1, 3);
+      await settle();
+      expect(checked.slice(1)).toEqual(installed.slice(1));
+      expect(run.hold.starts.map((start) => start.state)).toEqual([
+        "preventable",
+        "preventable",
+        "preventable",
+      ]);
+    });
+
+    it("#3135: a replacement client with matching counters needs its own read before Prevent", async () => {
+      const { run, steps, waiting } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), "wait", "wait"],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      expect(run.hold.starts[0]?.state).toBe("preventable");
+      run.on.clientId = "second";
+      run.move(1, 2);
+      expect(run.hold.starts[0]?.state).toBe("unknown");
+      await run.hold.prevent(1);
+      expect(steps.map((step) => step.type)).toEqual(["importStarted", "importStarted"]);
+      expect(steps[1]?.stamp).toMatchObject({ clientId: "second" });
+      run.on.clientId = "third";
+      run.move(1, 2);
+      waiting[0]!();
+      await settle();
+      expect(run.hold.starts[0]?.state).toBe("unknown");
+      waiting[1]!();
+      await settle();
+      expect(run.hold.starts[0]?.state).toBe("preventable");
+    });
+
+    it("#3134: after the newer result is cleared the older import can be followed, stopped and undone", async () => {
+      let stopped = false;
+      const run = bridged((step) => {
+        if (step.type === "importStart")
+          return Promise.resolve({
+            importId: null,
+            unconfirmed: true,
+            ref: step.bots![0] === BOT.source ? REF : "b".repeat(32),
+          });
+        if (step.type === "importStarted")
+          return Promise.resolve(read("started", step.ref === REF ? "older" : "newer"));
+        if (step.type === "importStop") stopped = true;
+        if (step.type === "importResult" && step.importId === "older")
+          return Promise.resolve({
+            ...doneAs("older", [BOT.source]),
+            status: stopped ? "stopped" : "running",
+          });
+        return undefined;
+      });
+      run.hold.start("first", "openclaw", [BOT]);
+      await settle();
+      run.hold.start("second", "openclaw", [SCOUT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      expect(run.hold.run?.result?.id).toBe("newer");
+      expect(of(run.calls, "importResult older")).toEqual([]);
+      expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
+      run.hold.clear();
+      await settle();
+      expect(run.hold.run).toMatchObject({ home: "first", current: "older", bots: [BOT] });
+      run.hold.stop();
+      await settle();
+      expect(of(run.calls, "importStop")).toEqual(["1 importStop older"]);
+      expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
+      expect(of(run.calls, "importUndo")).toEqual(["1 importUndo newer", "1 importUndo older"]);
+    });
+
     it("reads it once on the way back to its machine, never on the connection it went on, and offers Prevent only there", async () => {
       const { run, steps } = recovering({
         [`importStarted ${REF}`]: [new Error("Not connected to the engine."), read("no-receipt")],
@@ -1404,7 +1503,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
       run.move(1, 2);
       await settle();
       expect(steps).toEqual([
-        { type: "importStarted", ref: REF, stamp: { gatewayId: "machine-1", target: 1, hello: 2 } },
+        {
+          type: "importStarted",
+          ref: REF,
+          stamp: { gatewayId: "machine-1", target: 1, hello: 2, clientId: "first" },
+        },
       ]);
       expect(run.hold.starts).toMatchObject([{ state: "unknown" }]);
       // Another machine reads nothing; back again, on a new connection, it is read.

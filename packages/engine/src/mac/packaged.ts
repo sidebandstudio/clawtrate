@@ -1,103 +1,45 @@
-import { lstatSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { COMPUTER_USE, type ComputerHost, type ComputerSession } from "../computer.ts";
-import { startDriver } from "./driver.ts";
-import { macComputer } from "./host.ts";
-import { macPipe, screenPreview } from "./preview.ts";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { COMPUTER_USE, type ComputerHost } from "../computer.ts";
+import { ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION, TEAM_ID_PATTERN } from "../version.ts";
+import { macConnection } from "./connection.ts";
+import { isMacSource, withMacArchive } from "./download.ts";
+import { MAC_COMPUTER_LINK } from "./enabled.ts";
+import { linkedComputer } from "./linked.ts";
 
-function executable(path: string) {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  return entry?.isFile() && (entry.mode & 0o111) !== 0;
-}
-
-function availability(reply: string) {
-  switch (reply) {
-    case "ready":
-    case "accessibility":
-    case "recording":
-    case "locked":
-    case "display":
-      return reply;
-    default:
-      return "failed" as const;
-  }
-}
-
-/** Only the packaged serve command. No PATH lookup, user setting or client-supplied location. */
+/** Only a selected Mac package can wake the installed app. Inspection and downloads
+ * are lazy. A service start cannot trigger a permission prompt or an installation. */
 export function packagedMac(
   platform: NodeJS.Platform,
   node: string,
   script: string,
 ): { computerHost?: ComputerHost } {
+  if (!COMPUTER_USE || !MAC_COMPUTER_LINK || platform !== "darwin") return {};
   const lib = dirname(script);
   if (
-    !COMPUTER_USE ||
-    platform !== "darwin" ||
+    !isAbsolute(script) ||
+    basename(lib) !== "lib" ||
     script !== join(lib, "engine.mjs") ||
+    !ENGINE_TEAM_ID ||
+    !TEAM_ID_PATTERN.test(ENGINE_TEAM_ID) ||
     node !== join(lib, "node")
   )
     return {};
-  const bin = join(lib, "computer.noindex", "Clawtrate.app", "Contents", "MacOS");
-  const helper = join(bin, "Clawtrate");
-  const driver = join(bin, "cua-driver");
-  if (!executable(helper) || !executable(driver)) return {};
-
-  const preview = screenPreview(helper);
-  function session(viewer: boolean): ComputerSession {
-    const probe = macPipe(helper, "check");
-    const host = macComputer(
-      async (botInput) => {
-        const reply = await probe.read(botInput ? "i" : "?");
-        const result = botInput && reply === "dialog" ? reply : availability(reply);
-        // Reopen after a missed grant. The old process can cache an earlier denial.
-        if (result !== "ready") probe.close();
-        return result;
-      },
-      (signal) => startDriver(driver, signal, { helper }),
-      viewer
-        ? undefined
-        : async (permission) => {
-            await probe.read(permission === "recording" ? "r" : "a");
-            probe.close();
-          },
-      viewer,
-    );
-    return {
-      perform: host.perform,
-      close() {
-        probe.close();
-        host.close();
-      },
-    };
+  let origin: string;
+  try {
+    origin = new URL(ENGINE_FEED).origin;
+  } catch {
+    return {};
   }
-  const host = session(false);
-  const setup = macPipe(helper, "check");
-  return {
-    computerHost: {
-      controller: () => session(true),
-      async perform(action, signal) {
-        const result = await host.perform(action, signal);
-        if (action.action === "screenshot" && result.status === "failed")
-          return { status: "capture-failed" };
-        return result;
-      },
-      async prepareCapture(signal) {
-        if (signal.aborted) return { status: "capture-failed" };
-        signal.addEventListener("abort", setup.close, { once: true });
-        try {
-          const status = availability(await setup.read("s"));
-          return { status: status === "failed" ? "capture-failed" : status };
-        } finally {
-          signal.removeEventListener("abort", setup.close);
-          setup.close();
-        }
-      },
-      preview: preview.read,
-      closePreview: preview.close,
-      close() {
-        setup.close();
-        host.close();
-      },
-    },
+  const source = { origin, version: ENGINE_VERSION, arch: process.arch };
+  if (!isMacSource(source) || ENGINE_FEED !== origin + "/engine/feed.json") return {};
+  const connection = macConnection(lib, ENGINE_TEAM_ID);
+  const computerHost = linkedComputer(async (signal) => {
+    const status = await connection.inspect(signal);
+    return { status: status === "missing" ? "failed" : status };
+  }, connection.open);
+  computerHost.installation = {
+    inspect: connection.inspect,
+    install: (signal) => withMacArchive(source, signal, connection.install),
   };
+  return { computerHost };
 }

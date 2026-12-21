@@ -1,7 +1,7 @@
 // A bot's rules on iPhone, in a system grouped form: what the engine stops the bot from doing,
-// whether each holds, what can be added, and the only files it may change. The words are the
-// Mac's (`packages/ui/src/bots/rule-words.ts`).
-import type { Bot, BotRulesChange, WorkspaceEntry } from "@clawtrate/core";
+// whether each holds, what it does without asking, what can be added, and the only files it may
+// change. The words are the Mac's (`packages/ui/src/bots/rule-words.ts`).
+import type { AllowedAction, Bot, BotRulesChange, WorkspaceEntry } from "@clawtrate/core";
 import {
   Button as UIButton,
   Form,
@@ -33,6 +33,9 @@ import {
 import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import {
+  ALLOWED_LABEL,
+  allowedLead,
+  allowedRow,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   RULES_APART,
@@ -109,12 +112,17 @@ export function ProfileRules({
     };
   }, [send, bot.id]);
 
-  const write = (rules: BotRulesChange | null, said: string) => {
+  const change = (
+    command:
+      | { type: "setBotRules"; rules: BotRulesChange | null }
+      | { type: "removeAllowedAction"; action: AllowedAction },
+    said: string,
+  ) => {
     const now = client.store.get();
     if (!shown || !now.connection.canAdmin) return;
     setBusy(true);
     setFailure(undefined);
-    send({ type: "setBotRules", botId: bot.id, rules, stamp: editStamp(now, shown) })
+    send({ ...command, botId: bot.id, stamp: editStamp(now, shown) })
       .then(() => {
         setPicked(null);
         AccessibilityInfo.announceForAccessibility(said);
@@ -122,6 +130,8 @@ export function ProfileRules({
       .catch((error: unknown) => setFailure(refusalWords(error, redactExcerpt)))
       .finally(() => setBusy(false));
   };
+  const write = (rules: BotRulesChange | null, said: string) =>
+    change({ type: "setBotRules", rules }, said);
 
   const rows = ruleRows(bot.rules, agent, name);
   const files = picked ?? bot.rules?.writeOnly ?? [];
@@ -210,6 +220,54 @@ export function ProfileRules({
             })
           )}
         </Section>
+        {bot.allowed !== undefined ? (
+          <Section
+            title={ALLOWED_LABEL}
+            footer={
+              <Words color="text-muted" sub>
+                {allowedLead(name)}
+              </Words>
+            }
+            modifiers={[surface]}
+          >
+            {bot.allowed.map((action, index) => {
+              const row = allowedRow(action);
+              return (
+                <SwipeActions key={`${action.kind}:${row.detail}`} modifiers={[surface]}>
+                  <VStack
+                    testID={`profile-allowed-${index}`}
+                    alignment="leading"
+                    spacing={2}
+                    modifiers={[frame({ maxWidth: Infinity, alignment: "leading" })]}
+                  >
+                    <Words>{row.title}</Words>
+                    <UIText
+                      modifiers={[
+                        font({ textStyle: "subheadline", design: "monospaced" }),
+                        foregroundStyle(c["text-muted"]),
+                      ]}
+                    >
+                      {redactExcerpt(row.detail)}
+                    </UIText>
+                  </VStack>
+                  <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                    <UIButton
+                      label="Remove"
+                      systemImage="trash"
+                      role="destructive"
+                      onPress={() =>
+                        change(
+                          { type: "removeAllowedAction", action },
+                          `${name} asks again next time`,
+                        )
+                      }
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              );
+            })}
+          </Section>
+        ) : null}
         <Section
           title="Add a rule"
           {...(bot.tools === undefined

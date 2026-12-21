@@ -23,7 +23,10 @@ type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
+  keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
+}));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -39,7 +42,11 @@ vi.mock("react-native", async () => {
       createElement("TextInput", { ...props, ref }),
     ),
     Keyboard: {
-      addListener: () => ({ remove: () => {} }),
+      addListener: (event: string, run: (event: unknown) => void) => {
+        const heard = { event, run };
+        native.keyboard.add(heard);
+        return { remove: () => native.keyboard.delete(heard) };
+      },
       metrics: () => undefined,
       dismiss: () => {},
     },
@@ -90,8 +97,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const ASK = "Plan Saturday";
 const BOT_TEXT = "Saturday looks dry.";
 const ROUTE = "Which route should I plan for Saturday?";
@@ -123,10 +128,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const focus = vi.fn();
 const scrollToEnd = vi.fn();
+const scrollTo = vi.fn();
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
-        scrollTo: () => {},
+        scrollTo,
         scrollToEnd,
         measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
       }
@@ -452,7 +458,8 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("F-705: a session grant is never offered as a one-time approval", async () => {
     const { renderer, transcript } = await asked(approval("acceptForSession"));
-    expect(transcript().approvals[0]?.allowedDecisions).toEqual(["allow-always", "deny"]);
+    expect(transcript().approvals[0]?.allowedDecisions).toEqual(["deny"]);
+    expect(all(renderer, "approval-always")).toHaveLength(0);
     expect(all(renderer, "approval-approve")).toHaveLength(0);
     expect(all(renderer, "approval-deny")).toHaveLength(1);
   });
@@ -502,8 +509,11 @@ describe("a bot's question card in a chat on the engine", () => {
     const text = (node: ReactTestInstance) =>
       node.findAll((each) => each.type === ("Text" as never)).map((each) => each.children.join(""));
     expect(text(one(renderer, "approval-title"))).toEqual(["Run a command"]);
-    expect(text(one(renderer, "approval-call"))).toEqual([command]);
     expect(all(renderer, "approval-reason")).toHaveLength(0);
+    // The command itself is one step down, behind Details.
+    expect(all(renderer, "approval-call")).toHaveLength(0);
+    await press(one(renderer, "approval-details"));
+    expect(text(one(renderer, "approval-call"))).toEqual([command]);
     await press(one(renderer, "approval-approve"));
     await settle(() => transcript().approvals[0]?.status === "allowed");
     const folded = one(renderer, "approval-folded");
@@ -522,8 +532,34 @@ describe("a bot's question card in a chat on the engine", () => {
       } as ScriptStep,
     ]);
     expect(textOf(one(renderer, "approval-title"))).toBe("Run a command");
-    expect(textOf(one(renderer, "approval-call"))).toBe(command);
     expect(textOf(one(renderer, "approval-reason"))).toBe(reason);
+    await press(one(renderer, "approval-details"));
+    expect(textOf(one(renderer, "approval-call"))).toBe(command);
+  });
+
+  it("#3705: Allow once, Always allow and Don't allow; Always allow leaves one line that links to Rules", async () => {
+    const command = "git status";
+    const { renderer, chat, transcript } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: command,
+        action: { kind: "command", command, exact: true },
+      } as ScriptStep,
+    ]);
+    expect(textOf(one(renderer, "approval-approve"))).toBe("Allow once");
+    expect(textOf(one(renderer, "approval-always"))).toBe("Always allow");
+    expect(textOf(one(renderer, "approval-deny"))).toBe("Don't allow");
+    await press(one(renderer, "approval-always"));
+    await settle(() => transcript().approvals[0]?.status === "allowed");
+    expect(chat.sent("request.answer")).toMatchObject([
+      { answer: { optionId: "accept", always: true } },
+    ]);
+    await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("success");
+    expect(all(renderer, "approval-folded")).toHaveLength(0);
+    expect(textOf(one(renderer, "approval-always-line"))).toContain(
+      `Always allowed. ${chat.bot().name} runs git status without asking.`,
+    );
   });
 
   it("F-113: in a long turn each card goes where it came, an open one at the end, and an answer is your message where you gave it", async () => {
@@ -616,6 +652,51 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(scrollToEnd).not.toHaveBeenCalled();
   });
 
+  it("#3824: the keyboard risen to answer at the chat's end brings the question and its choices into view, and leaves a reader's place above it", async () => {
+    const { renderer } = await asked();
+    const transcript = one(renderer, "transcript");
+    const scrolled = (y: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1000 },
+            layoutMeasurement: { height: 700 },
+          },
+        }),
+      );
+    // The card's row is the last 450 points of the content, its question above the end's view.
+    let row = one(renderer, "question-card").parent!;
+    while (!row.props.onLayout) row = row.parent!;
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript.props.onContentSizeChange(390, 1000);
+      row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height: 450 } } });
+    });
+    const risen = async () => {
+      scrollTo.mockClear();
+      await act(async () => {
+        for (const { event, run } of native.keyboard)
+          if (event === "keyboardWillShow") run({ endCoordinates: { height: 336 } });
+      });
+      await act(async () => {
+        for (const { event, run } of native.keyboard) if (event === "keyboardDidShow") run({});
+      });
+    };
+    await focusField(renderer);
+    expect(one(renderer, "answer-bar")).toBeDefined();
+    await scrolled(300);
+    await risen();
+    expect(scrollTo).toHaveBeenCalledOnce();
+    const { y } = scrollTo.mock.calls[0]![0] as { y: number };
+    expect(y).toBeLessThan(550);
+    expect(y).toBeGreaterThan(550 - 200);
+    // Read up into the choices, the reader keeps the place the keyboard finds them at.
+    await scrolled(450);
+    await risen();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
     expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);
@@ -645,13 +726,13 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(pickers.asked).toEqual(["files"]);
     await press(one(renderer, "send"));
     // The engine has the message and its file at once, and keeps it queued behind the turn
-    // that asks: the row says Queued, with its file under it and Cancel.
+    // that asks: the row says Sends when it's done, with its file under it and Cancel.
     await settle(() => transcript().outbox[0]?.status === "queued");
     expect(chat.sent("message.send")).toHaveLength(3);
     expect(chat.sent("message.send")[2]).toMatchObject({ text: "Take these too" });
     expect((chat.sent("message.send")[2] as { files?: unknown[] }).files).toHaveLength(1);
     expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(
-      "Take these too, Queued",
+      "Take these too, Sends when it's done",
     );
     expect(
       one(renderer, "outgoing").findAll((node) => node.type === ("SentFiles" as never)),
@@ -746,7 +827,9 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     expect(all(renderer, "outgoing-takeBackMessage")).toHaveLength(0);
     expect(all(renderer, "outgoing-cancelQueued")).toHaveLength(0);
     await act(() => chat.held.release());
-    await act(() => going);
+    await act(async () => {
+      await going;
+    });
     expect(chat.sent("message.send").at(-1)).toMatchObject({ replyTo: parent });
     // The engine's own row: a reply's words can't come back without the message it answers.
     await settle(() => transcript().outbox[0]?.status === "queued");

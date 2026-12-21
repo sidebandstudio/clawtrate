@@ -72,7 +72,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph: Effort changed to High · from the next turn
+    - paragraph: How hard it thinks changed to High · from the next turn
     - status
   - button "Attach files"
   - textbox "Message Otto"

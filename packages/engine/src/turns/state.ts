@@ -49,13 +49,16 @@ const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 
     'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
+/** The model the turn's latest attempt asked for; null with none. */
+const MODEL = `(SELECT model FROM turn_attempts WHERE turn_attempts.turn_id = turns.id
+    ORDER BY generation DESC LIMIT 1)`;
 
 /**
  * The turns' rows as `toTurn` reads them, each with its `handed`, its handoffs a Stop reached, its
  * retry, and on a retry's turn the turn it tries again.
  */
 export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json,
-  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of FROM turns`;
+  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model FROM turns`;
 
 /**
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
@@ -85,6 +88,7 @@ export const toTurn = (row: Row): Turn => ({
   ...(row.failure_choice == null ? {} : { failureChoice: String(row.failure_choice) }),
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
+  ...(row.model == null ? {} : { model: String(row.model) }),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
@@ -548,6 +552,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(forwardedAnswer, Number(ordinal), messageId);
     }
     queueTurn(db, event, value(event, "turnId"), messageId);
+    // Given before (a steer sent now clears the mark until it is tried, `message.steered`): it
+    // stays given in its own turn.
+    if (event.payload.handed === true) {
+      db.prepare("UPDATE messages SET handed_at = COALESCE(handed_at, ?) WHERE id = ?").run(
+        event.occurredAt,
+        messageId,
+      );
+    }
   },
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
@@ -710,10 +722,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "messageId"),
     );
   },
+  /**
+   * A waiting message sent now into the running turn. Its handover mark is cleared, as a steer's
+   * is before it is given: `message.handed` sets it again for this steer, as a client's fold does.
+   */
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
     db.prepare(
-      "UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ? WHERE id = ?",
+      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL
+       WHERE id = ?`,
     ).run(
       value(event, "turnId"),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
@@ -779,6 +796,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },
+  "message.progress"(db, event) {
+    const mark = db.prepare("UPDATE messages SET progress = ? WHERE id = ? AND task_id = ?");
+    for (const id of event.payload.messageIds as string[])
+      mark.run(event.payload.progress === true ? 1 : null, id, event.taskId);
+  },
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
     attemptTo(db, turnId, "accepted", event.occurredAt);
@@ -834,6 +856,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
+    const action = event.payload.action as RequestAction | undefined;
+    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+      db.prepare(
+        "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
+      ).run(JSON.stringify(action), ...key);
+      return;
+    }
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,

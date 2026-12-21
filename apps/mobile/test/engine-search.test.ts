@@ -9,7 +9,8 @@
 import { MAX_SEARCH_QUERY_CHARS, type BridgeCommand } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { waitForScreen as settle, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -96,8 +97,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const SECRET = "device-token-7f3a9c2e";
 const ASK = "Is the disk full?";
 const REPLY = "Clear the transcode cache in the grotto.";
@@ -107,9 +106,8 @@ beforeEach(() => {
   native.focused = [];
   native.reduceMotion = false;
   native.fades = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /**
  * An engine with Otto's task "Disk almost full", where you asked and Otto answered, and Pip's "Plan
@@ -196,13 +194,6 @@ const type = (renderer: ReactTestRenderer, text: string) =>
   act(async () => one(renderer, "search-field").props.onChangeText(text));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 
 describe("the search screen on the engine", () => {
   it("opens with its field named Search, the keyboard up, and a centered hint", async () => {

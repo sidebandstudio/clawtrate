@@ -395,6 +395,7 @@ export function AddSkillPage({
         <input
           className="input"
           type="text"
+          autoFocus
           value={skill}
           maxLength={255}
           placeholder="tide-table"

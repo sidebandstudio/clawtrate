@@ -57,7 +57,7 @@ async function socketReady(path: string): Promise<boolean> {
 export async function startDriver(
   binary: string,
   signal: AbortSignal,
-  host: { appId: string } | { helper: string },
+  host: { appId: string; paired?: true },
 ): Promise<Driver> {
   signal.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), "ct-"));
@@ -69,32 +69,31 @@ export async function startDriver(
     CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
     CUA_DRIVER_RS_UPDATE_CHECK: "false",
   };
-  const child =
-    "helper" in host
-      ? spawn(host.helper, ["driver", home], {
-          stdio: ["pipe", "ignore", "ignore"],
-          env: { PATH: "/usr/bin:/bin" },
-        })
-      : spawn(
-          binary,
-          [
-            "serve",
-            "--embedded",
-            "--parent-liveness-stdio",
-            "--no-permissions-gate",
-            "--socket",
-            socket,
-            "--host-bundle-id",
-            host.appId,
-            "--permission-mode",
-            "unrestricted",
-            "--dangerously-bypass-approvals",
-          ],
-          {
-            stdio: ["pipe", "ignore", "ignore"],
-            env: { ...env, CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid) },
-          },
-        );
+  const child = spawn(
+    binary,
+    [
+      "serve",
+      "--embedded",
+      "--parent-liveness-stdio",
+      "--no-permissions-gate",
+      "--socket",
+      socket,
+      "--host-bundle-id",
+      host.appId,
+      "--permission-mode",
+      "unrestricted",
+      "--dangerously-bypass-approvals",
+    ],
+    {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: {
+        ...env,
+        CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid),
+        // Only the checked app child may surface Apple's direct-capture confirmation.
+        ...(host.paired && { CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1" }),
+      },
+    },
+  );
   const client = new Client({ name: "clawtrate", version: "1" });
   const session = randomUUID();
   const ended = new AbortController();
@@ -120,7 +119,7 @@ export async function startDriver(
       timeout: 15000,
     });
     if (
-      "helper" in host &&
+      host.paired &&
       name === "get_desktop_state" &&
       result.isError === true &&
       Array.isArray(result.content) &&

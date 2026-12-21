@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readFileSync } from "node:fs";
 import { arch } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { findDeveloperDir } from "./xcode.ts";
 
 export const APP_DIR = join(import.meta.dirname, "..");
@@ -39,6 +39,16 @@ function run(
   }
 }
 
+// Only the hosted pod install needs the archive retries. Leave developers'
+// curl and the rest of the build alone.
+export function podEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.GITHUB_ACTIONS !== "true") return env;
+  return {
+    ...env,
+    PATH: [join(import.meta.dirname, "pods"), env.PATH].filter(Boolean).join(delimiter),
+  };
+}
+
 export function build(configuration: Configuration = "Release"): string {
   const developerDir = findDeveloperDir();
   mkdirSync(BUILD_DIR, { recursive: true });
@@ -64,7 +74,7 @@ export function build(configuration: Configuration = "Release"): string {
     "pod",
     ["install"],
     join(APP_DIR, "ios"),
-    env,
+    podEnvironment(env),
     join(BUILD_DIR, "pod-install.log"),
   );
   run(

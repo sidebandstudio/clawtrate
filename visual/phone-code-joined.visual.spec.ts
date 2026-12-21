@@ -118,7 +118,7 @@ async function open(page: Page, use: Use) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator(`[data-machine="${use.machine}"] .mh-open`).click();

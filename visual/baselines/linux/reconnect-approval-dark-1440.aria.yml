@@ -134,11 +134,11 @@
       - paragraph: Expires in 25 minutes; the command is not run if it does.
     - 'group "Otto, blocked: Reconnecting. Last seen waiting for an answer."': Reconnecting. Last seen waiting for an answer · 1 action
     - status
-  - status: Can't reach this bot's machine right now.
+  - status: Can't reach this bot's computer right now.
   - text: Otto wants to run a command
   - button "Review"
   - button "Attach files"
   - textbox "Answer above, or message Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status: Reconnecting
 - status

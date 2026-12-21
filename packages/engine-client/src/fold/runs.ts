@@ -269,7 +269,7 @@ export function runOf(
     anchorItemId: turn.messageId,
     anchorKeyed: true,
     phase: null,
-    model: null,
+    model: turn.model ?? null,
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
@@ -304,8 +304,7 @@ export function runOf(
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
               : {}),
-            // A refused model's own words from its program, beside the engine's line.
-            ...(turn.failureKind === "model-refused" &&
+            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""
               ? { detail: turn.failureDetail }
@@ -319,6 +318,8 @@ export function runOf(
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What a message sent now does: steer this turn, or wait for one of its own.
+    ...(turn.status === "running" ? { steerable: turn.canSteer && !turn.stopRequested } : {}),
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }

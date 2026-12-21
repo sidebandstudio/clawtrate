@@ -1,5 +1,5 @@
 import type * as ChildProcess from "node:child_process";
-import type { Readable, Writable } from "node:stream";
+import type { Writable } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 import { pageRuntime } from "../pages/build.ts";
 import { previewInChrome } from "../src/tools/page-preview.ts";
@@ -82,12 +82,13 @@ vi.mock("node:child_process", async (importOriginal) => {
         browser.why.push(...lines.filter((each) => STOPPED.test(each)));
       };
       let line = "";
-      (child.stdio[2] as Readable).on("data", (chunk) => {
+      const stderr = child.stderr!;
+      stderr.on("data", (chunk) => {
         const lines = (line + String(chunk)).split("\n");
         line = lines.pop()!;
         said(lines.filter(Boolean));
       });
-      (child.stdio[2] as Readable).on("end", () => {
+      stderr.on("close", () => {
         if (line) said([line]);
       });
       /** The preview's commands not yet answered, by id. */
@@ -154,6 +155,9 @@ vi.mock("node:child_process", async (importOriginal) => {
         }
       });
       child.on("exit", (code, signal) => {
+        // A helper can inherit this diagnostic pipe. Waiting for it delays the
+        // child's close event and spends the next browser's time on the old one.
+        stderr.destroy();
         browser.exit = String(code ?? signal);
         note(`exit ${browser.exit}${onItsOwn(browser) ? ", on its own" : ""}`);
       });

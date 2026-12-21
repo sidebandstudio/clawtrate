@@ -104,6 +104,8 @@ export function RailDialog({
   };
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
+    // Enter or Escape that ends a text composition belongs to the input method.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -274,17 +276,18 @@ export function RenameField({
         autoComplete="off"
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
+          // The rail's arrow keys belong to the rows, not the field.
+          event.stopPropagation();
+          // Enter or Escape that ends a text composition belongs to the input method.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
             void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
-            event.stopPropagation();
             settled.current = true;
             onDone(false);
           }
-          // The rail's arrow keys belong to the rows, not the field.
-          event.stopPropagation();
         }}
         onBlur={() => {
           if (!error) void commit();

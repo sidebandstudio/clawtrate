@@ -56,8 +56,6 @@ vi.mock("../src/runtime.ts", async (load) => ({
   ...(await load<typeof MobileRuntime>()),
   useRuntime: runtime,
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 type Turn = Parameters<typeof transcriptOf>[1]["turns"][number];
 const KEY = "t1";
 const OPENED = { gatewayId: "engine-1", target: 1 };
@@ -180,7 +178,7 @@ async function drawn(handed: boolean, on?: typeof OPENED) {
         { value: themeFor("dark") },
         createElement(TurnError, {
           row,
-          env: { taskKey: KEY, bot: "Ada", opened: OPENED },
+          env: { taskKey: KEY, botId: "ada", bot: "Ada", opened: OPENED },
           onToggle() {},
         }),
       ),
@@ -224,5 +222,17 @@ describe("a failed turn's card on the engine, on iPhone: its presses", () => {
     const { sent, press } = await drawn(true);
     await press("turn-error-dismiss");
     expect(sent).toEqual([]);
+  });
+});
+
+describe("#1649: Get help on a failed turn's card, on iPhone", () => {
+  it("#1649: a failed run's card offers Get help on the engine, and none on a gateway", () => {
+    const transcript = stateWith(true).transcripts[KEY]!;
+    const card = (on?: string) =>
+      endingRows(transcript.runs[0]!, transcript, "Ada", true, [], on).find(
+        (each): each is TurnErrorRow => each.kind === "turn-error",
+      );
+    expect(card("Garden Mac")?.help).toBe(true);
+    expect(card(undefined)?.help).toBe(false);
   });
 });

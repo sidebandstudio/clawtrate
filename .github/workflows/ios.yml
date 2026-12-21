@@ -2,8 +2,8 @@ name: iOS
 
 # What runs when:
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
-#   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
-#   engine packages the phone runs on, or a file the checks import from elsewhere
+#   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow,
+#   the engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
 # - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
@@ -15,12 +15,24 @@ on:
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
+      # These TypeScript tests, their helpers and the two typecheck configs run in CI.
+      - "!apps/mobile/test/**/*.ts"
+      - "!apps/mobile/tsconfig.node.json"
+      - "!apps/mobile/tsconfig.render.json"
       - "packages/engine*/**"
+      - "!packages/engine*/test/**/*.ts"
+      # The Simulator starts a scripted engine from source. It uses no Mac driver,
+      # packaged engine or released client.
+      - "!packages/engine/src/mac/**/*.ts"
+      - "!packages/engine/scripts/build.ts"
+      - "!packages/engine/scripts/computer-build.ts"
+      - "!packages/engine/third-party-notices.txt"
+      - "!packages/engine/test/older-client.mjs"
+      - "!packages/engine/test/older-clients-prepare.sh"
+      - "!packages/engine/test/older-releases.json"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
-      - "tools/dev-gateway/src/**"
+      - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
-      - "apps/desktop/src/host/runtime.ts"
-      - "apps/desktop/src/host/engine-runtime.ts"
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
@@ -40,6 +52,10 @@ on:
 
 permissions:
   contents: read
+
+# On this runner iOS 27.0 stalls (#1479) and 27.1 only offers the Duo.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 # A newer push to a pull request replaces the older run; nightly and hand-started runs keep
 # their own.
@@ -94,7 +110,7 @@ jobs:
     timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
+      CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
       # F-724's check builds with the notification extension (apps/mobile/config/with-briefs.mjs).
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
@@ -256,7 +272,7 @@ jobs:
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
-      # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
+      # Keep the screenshots and screen hierarchies for a few days.
       # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -265,25 +281,13 @@ jobs:
           path: |
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
-            apps/mobile/build/maestro/logs/gateway.log
-            apps/mobile/build/maestro/logs/provider.log
-            apps/mobile/build/maestro/logs/ordinary/gateway.log
-            apps/mobile/build/maestro/logs/ordinary/provider.log
-            apps/mobile/build/maestro/logs/profile/gateway.log
-            apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
       # and it writes nothing into that folder but <name>-light.png and <name>-dark.png, taken
       # with simctl or converted from the app switcher's snapshot iOS saved: no flow, command list
-      # or log. A picture is the app's screen as a check left it, or the switcher's picture of it:
-      # the development gateway's sample bots and tasks, the messages the checks add, the
-      # addresses they type (loopback ports, a documentation address and, for a protected
-      # address, this runner's own network address) and this run's pairing request. Some show the
-      # Connect screen after a token was typed, its field masked. That token belongs to the job's
-      # own development gateway, started for it on this runner and reset when it ends. Every other
-      # address is one the checks open on this runner, or one nothing answers.
+      # or log. The checks use sample data on the runner's scripted engine.
       - if: ${{ !cancelled() && inputs.shots }}
         uses: actions/upload-artifact@v7
         with:

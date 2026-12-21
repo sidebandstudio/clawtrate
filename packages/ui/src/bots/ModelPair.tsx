@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Select, type SelectRow } from "./parts.tsx";
-import { levelWord, modelsOf, providerName, todayNote } from "./words.ts";
+import { EFFORT_LABEL, levelWord, modelsOf, providerName, todayNote } from "./words.ts";
 
 /** One Refresh, as this screen holds it: under way, or what it found. */
 export type HeldRefresh = { status: "looking" } | ModelRefresh;
@@ -319,7 +319,7 @@ export function ModelPair({
         />
         {!noEffort && (
           <Select
-            label="Effort"
+            label={EFFORT_LABEL}
             value={levels.length > 0 && effort ? effort : "Not offered"}
             choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
             onChoose={onEffort}

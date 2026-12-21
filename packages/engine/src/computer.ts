@@ -1,6 +1,11 @@
 /** Keep Mac packaging, the desktop host and the standalone engine in sync. */
 export const COMPUTER_USE: boolean = true;
 
+// Local processes share the Mac's monotonic clock. A wall-clock adjustment or a
+// delayed delivery to the app must never extend a frame's lifetime.
+export const FRAME_MS = 1200;
+export const macTime = () => Number(process.hrtime.bigint() / 1_000_000n);
+
 export type Point = { x: number; y: number };
 
 /** A Mac host accepts only these operations on its own primary display. */
@@ -27,7 +32,7 @@ export type ComputerPreview =
 
 /** Ending a run discards its picture and stops its driver. */
 export interface ComputerSession {
-  perform(action: ComputerAction, signal: AbortSignal): Promise<ComputerResult>;
+  perform(action: ComputerAction, signal: AbortSignal, until?: number): Promise<ComputerResult>;
   close(): void;
 }
 
@@ -38,6 +43,11 @@ export type ComputerActivity = (
 ) & { stop(): void };
 
 export interface ComputerHost extends ComputerSession {
+  /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
+  installation?: {
+    inspect(signal: AbortSignal): Promise<"ready" | "missing" | "locked" | "display" | "failed">;
+    install(signal: AbortSignal): Promise<void>;
+  };
   /** A windowless host can stop use at the Mac, even between pictures. */
   activity?(current: ComputerActivity | null): void;
   /** One status-only capture after the person grants Screen Recording. */
@@ -49,4 +59,17 @@ export interface ComputerHost extends ComputerSession {
   controller?(): ComputerSession;
   /** A standalone viewer can outlive any one bot driver. */
   closePreview?(): void;
+}
+
+/** Both a viewer and a bot can start a session. Neither may treat a failed check as absence. */
+export async function inspectInstallation(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+) {
+  try {
+    if (!signal.aborted) return await installation.inspect(signal);
+  } catch {
+    // The installer may include local paths in an error.
+  }
+  return "failed" as const;
 }

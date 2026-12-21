@@ -17,6 +17,7 @@ import {
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
+  type MemoryChange,
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
@@ -188,6 +189,7 @@ export const BOT_COMMANDS = {
       model: modelOf(command.model),
       effort: command.effort,
       picture: pictureOf(command.avatar),
+      ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
     });
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
@@ -232,6 +234,16 @@ export const BOT_COMMANDS = {
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, rules: command.rules });
+  },
+  async removeAllowedAction(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, action } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    const allowed = (bot.allowed ?? []).filter(
+      (each) => JSON.stringify(each) !== JSON.stringify(action),
+    );
+    await client.command("bot.update", { botId, allowed });
   },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
@@ -296,6 +308,25 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, turnId, text } = command;
     await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
+  },
+  async readMemoryChange(command, { client }) {
+    const { botId, turnId, itemId, text } = command;
+    return (await client.read("bot.memory.change", {
+      botId,
+      turnId,
+      itemId,
+      text,
+    })) as MemoryChange;
+  },
+  async undoMemoryChange(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, turnId, itemId, text } = command;
+    const revert = { botId, turnId, itemId, text };
+    await client.call("bot.memory.revert", revert).catch((error: unknown) => {
       throw error instanceof EngineRefusal && error.reason === STALE
         ? new Error(CHANGED_SINCE_READ)
         : error;

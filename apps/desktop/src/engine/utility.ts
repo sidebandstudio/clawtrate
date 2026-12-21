@@ -2,6 +2,8 @@
 // them: an Electron utility process the main process starts (`process.ts`). It takes its start, the
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
+import { join } from "node:path";
+import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
@@ -35,6 +37,8 @@ export interface EngineStart {
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
   useComputer?: true;
+  /** Only a desktop host that owns the session can answer its local Stop. */
+  computerActivity?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -112,9 +116,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome, useComputer } = (data ?? {}) as Partial<
-    Record<keyof EngineStart, unknown>
-  >;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
+    {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -123,6 +126,7 @@ function readStart(data: unknown): EngineStart | null {
     ...(port === undefined ? {} : { port: port as number }),
     agents: readAgents(agents),
     ...(useComputer === true && { useComputer: true as const }),
+    ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
     reachesHome: reachesHome === true,
   };
 }
@@ -130,7 +134,15 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash" | "clock"
+  | "google"
+  | "computerHost"
+  | "computer"
+  | "importFrom"
+  | "setUp"
+  | "tunnel"
+  | "lan"
+  | "trash"
+  | "clock"
 >;
 
 /**
@@ -262,7 +274,7 @@ export function serveEngine(
         programs,
         {
           ...machine(start.reachesHome, programs),
-          ...(start.useComputer && { computerHost: computerOnPort(main) }),
+          ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
         },
         fileNotRemovedTo(main),
       );
@@ -311,7 +323,11 @@ if (parentPort !== undefined) {
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
+    (reachesHome, programs) => ({
+      ...fromThisComputer(reachesHome, process.env, programs),
+      ...(reachesHome &&
+        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"))),
+    }),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

@@ -34,7 +34,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";
@@ -242,6 +242,13 @@ export const ENGINE_INSTRUCTIONS = "# Agents\n\nLook after the garden, one bed a
 export const ENGINE_WORKER = "Shows its work in the garden.";
 export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
+/**
+ * The job of a bot whose agent says a progress note before each of its two commands, then
+ * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ */
+export const ENGINE_NARRATOR = "Says what it does as it goes.";
+export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
+export const ENGINE_NARRATED = "The garden is looked after one bed at a time.";
 /** The job of a bot whose agent reads its instructions, then says so. */
 export const ENGINE_LOOKER = "Reads up before it digs.";
 export const ENGINE_LOOKED = "I read my instructions.";
@@ -250,10 +257,11 @@ export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
 /**
  * The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. It asks
- * as Claude Code's adapter does: the command itself, and what it is.
+ * as Claude Code's adapter does: the exact command, with its description as the reason.
  */
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
+export const ENGINE_APPROVE_REASON = "Clear the old build before the next one.";
 
 /**
  * The job of a bot whose turn calls the engine's `make_bot` with `ENGINE_MADE`, refused in any task
@@ -277,6 +285,14 @@ export const ENGINE_KEPT = "I'll remember that you accepted an internship.";
 export const ENGINE_FORGETTER = "Lets go of what is no longer true.";
 export const ENGINE_FORGOTTEN = "Likes oat milk in coffee.";
 export const ENGINE_LET_GO = "I've let that go.";
+/**
+ * The job of a bot whose turn replaces `ENGINE_WAS` in its own memory with `ENGINE_NOW`, with the
+ * engine's `replace_memory`, then says `ENGINE_CORRECTED`.
+ */
+export const ENGINE_CORRECTOR = "Keeps the club's meeting time right.";
+export const ENGINE_WAS = "The club meets on Mondays at noon.";
+export const ENGINE_NOW = "The club meets on Mondays at five.";
+export const ENGINE_CORRECTED = "I've corrected that.";
 
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
@@ -315,6 +331,18 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
   [
+    ENGINE_NARRATOR,
+    [
+      [
+        say(ENGINE_NOTES[0]),
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        say(ENGINE_NOTES[1]),
+        ran("listed", "ls", "AGENTS.md\nSOUL.md\nskills"),
+        say(ENGINE_NARRATED),
+      ],
+    ],
+  ],
+  [
     ENGINE_RULER,
     [
       [
@@ -351,6 +379,20 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
           input: { scope: "bot", item: ENGINE_FORGOTTEN },
         },
         say(ENGINE_LET_GO),
+      ],
+    ],
+  ],
+  [
+    ENGINE_CORRECTOR,
+    [
+      [
+        {
+          type: "tool",
+          id: "replace-memory",
+          tool: "replace_memory",
+          input: { scope: "bot", item: ENGINE_WAS, text: ENGINE_NOW },
+        },
+        say(ENGINE_CORRECTED),
       ],
     ],
   ],
@@ -410,7 +452,12 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
             { id: "accept", label: "Allow" },
             { id: "decline", label: "Deny" },
           ],
-          action: { kind: "command", command: ENGINE_TO_APPROVE },
+          action: {
+            kind: "command",
+            command: ENGINE_TO_APPROVE,
+            reason: ENGINE_APPROVE_REASON,
+            exact: true,
+          },
         },
         say("Cleared."),
       ],
@@ -1030,12 +1077,14 @@ export const ENGINE_NEWEST = "99.0.0";
  * `ENGINE_NEWEST`, and it refuses the update itself as on an engine not installed from a release,
  * which this one isn't.
  */
-const behindUpdate: StartUpdate = async (args) =>
-  JSON.stringify(
-    args.includes("--check")
-      ? { available: ENGINE_NEWEST, current: "0.1.0" }
-      : { refused: "not-packaged" },
-  );
+function behindUpdate(finish: Promise<void>): StartUpdate {
+  return async (args) => {
+    if (args.includes("--check"))
+      return JSON.stringify({ available: ENGINE_NEWEST, current: "0.1.0" });
+    await finish;
+    return JSON.stringify({ refused: "not-packaged" });
+  };
+}
 
 /**
  * An engine of a check's own, started where the check runs, whose update program is the stand-in
@@ -1045,6 +1094,7 @@ const behindUpdate: StartUpdate = async (args) =>
 export async function serveBehindEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-behind-"));
   const credential = randomBytes(32).toString("base64url");
+  const finish = Promise.withResolvers<void>();
   try {
     const engine = await startEngine({
       home: join(home, "engine"),
@@ -1052,12 +1102,14 @@ export async function serveBehindEngine() {
       agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
-      update: behindUpdate,
+      update: behindUpdate(finish.promise),
     });
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
+      finishUpdate: finish.resolve,
       close: async () => {
+        finish.resolve();
         await engine.close();
         rmSync(home, { recursive: true, force: true });
       },
@@ -1361,7 +1413,7 @@ export function engineMemory(url: string, credential: string, botId: string) {
   });
 }
 
-/** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
+/** Sends the task a message as its owner, as Enter (`auto`) or Send when it's done (`queue`) sends it. */
 export function engineSend(
   url: string,
   credential: string,

@@ -59,11 +59,18 @@ const keptChoices = (json: string | null): PushChoices => {
 const turned = <T>(list: readonly T[], item: T, on: boolean) =>
   on ? list.filter((each) => each !== item) : list.includes(item) ? list : [...list, item];
 
+// The extension has one key on this phone. Turning previews off on one machine
+// must keep a reconnect on another from registering a fresh key.
+const previewSettings = new WeakMap<PushHost, Store<boolean>>();
+
 export function createPush(
-  { sender, system, briefs }: PushHost,
+  host: PushHost,
   engine: Pick<EngineClient, "call" | "store" | "onShell">,
   kept: Pick<ReadsStore, "get" | "set">,
+  engineId?: string,
 ): Push {
+  const { sender, system, briefs } = host;
+  const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
   // shortcut: registers once per launch and keeps the address in memory; keep it across launches
   // once the sender replaces a known address's token (design 2.3).
   let address: Promise<string> | null = null;
@@ -86,8 +93,10 @@ export function createPush(
       throw error;
     }));
   const permission = createStore<Permission | null>(null);
-  const words = createStore(briefs !== null && kept.get(SHOW_WORDS) === "on");
-  const choices = createStore(keptChoices(kept.get(CHOICES)));
+  const words =
+    previewSettings.get(host) ?? createStore(briefs !== null && kept.get(SHOW_WORDS) === "on");
+  previewSettings.set(host, words);
+  const choices = createStore(keptChoices(kept.get(choicesKey)));
   const tell = async (answer: Permission) => {
     if (answer === "granted") {
       const registered = await addressNow();
@@ -123,7 +132,7 @@ export function createPush(
   writeNames();
   const keep = (next: PushChoices) => {
     choices.set(next);
-    kept.set(CHOICES, JSON.stringify(next));
+    kept.set(choicesKey, JSON.stringify(next));
   };
   const choose = (next: PushChoices) => {
     keep(next);

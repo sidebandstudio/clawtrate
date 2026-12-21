@@ -1,13 +1,14 @@
 // A request to show part of a bot's settings from outside the Work pane: "Change model",
-// "Change account" and "Connect an account" under a message the gateway couldn't run (#663), and
-// "Set what it's for" under a bot with no job (#1444), open the pane's Settings tab on that part.
+// "Change account" and "Connect an account" under a message the gateway couldn't run (#663),
+// "Set what it's for" under a bot with no job (#1444), and Rules after "Always allow" (#3705), open
+// the pane's Settings tab on that part.
 // The shell registers how it opens the pane; the tab shows the newest request it has not shown
 // yet, as `usage/navigation.ts` does for the Usage page. One press and the part is open (#1647):
 // the job's field, the model menu or the Change account page, not only the focus moved to it.
 
 import { useSyncExternalStore } from "react";
 
-export type BotSettingsPart = "model" | "account" | "connect" | "job";
+export type BotSettingsPart = "model" | "account" | "connect" | "job" | "rules";
 export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: number };
 
 let request: BotSettingsRequest | null = null;
@@ -59,6 +60,11 @@ export function settlement(
     return row === "usable"
       ? { focus: "[data-bs-job]", press: true }
       : { focus: null, press: false };
+  }
+  // The Rules page, from the chat's line after "Always allow": its heading.
+  if (request.part === "rules") {
+    const heading = usable("[data-bs-focus]");
+    return heading ? { focus: heading, press: false } : null;
   }
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");

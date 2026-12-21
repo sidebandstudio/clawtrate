@@ -199,7 +199,9 @@ export function RunsOnSheet({
                         {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                         <span className="b-choice-text">
                           <span className="b-choice-title">
-                            <span className="b-choice-name">{own ?? agentName(account)}</span>
+                            <span className="b-choice-name">
+                              {subscriptionName(account, accounts.accounts)}
+                            </span>
                           </span>
                           {shown && (
                             <span className="b-choice-sub">

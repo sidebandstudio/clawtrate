@@ -14,6 +14,7 @@ import {
   isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
+  type MissedRun,
   MAX_HISTORY_ITEMS,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
@@ -36,7 +37,14 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
-import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
+import {
+  answeredByStanding,
+  answerWords,
+  approvalCard,
+  cardId,
+  drawnAs,
+  questionCard,
+} from "./cards.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
@@ -188,6 +196,7 @@ const items = new WeakMap<Message, TranscriptItem>();
 
 const EMPTY_WORK: readonly WorkItem[] = [];
 const EMPTY_REQUESTS: readonly AgentRequest[] = [];
+const NO_MCP_TOOLS: Transcript["mcpTools"] = Object.freeze({});
 
 type TurnIndexes = {
   itemsByTurn: Map<string, WorkItem[]>;
@@ -226,6 +235,7 @@ function buildTurnIndexes(
   const requestByKey = new Map<string, AgentRequest>();
   for (let i = 0; i < requests.length; i += 1) {
     const request = requests[i]!;
+    if (answeredByStanding(request)) continue;
     requestByKey.set(requestKey(request.turnId, request.id), request);
     let list = requestsByTurn.get(request.turnId);
     if (list === undefined) {
@@ -358,6 +368,23 @@ export function routineBriefOf(brief: Brief): RoutineBrief {
   };
 }
 
+/** Older missed runs have just checkInId and text. Leave those words alone. */
+function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
+  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
+  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
+  if (!isId(name)) return null;
+  const date = (at: unknown) =>
+    isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
+  return {
+    kind,
+    routineId: checkInId,
+    name,
+    dueAt: dueAt >= 0 ? date(dueAt) : null,
+    timeZone: words(timeZone),
+    wallAt: date(wallAt),
+  };
+}
+
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`).
@@ -379,6 +406,7 @@ function itemOf(
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
+  const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
     id: message.id,
@@ -393,6 +421,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(brief ? { brief: true as const } : {}),
@@ -402,12 +431,14 @@ function itemOf(
     ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
+    ...(missedRun === null ? {} : { missedRun }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
     ...(answer === null ? {} : { answers: answer.answers }),
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
+    ...(message.progress && { progress: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),
@@ -841,11 +872,18 @@ function foldTurn(
   return run;
 }
 
+function keepRows<T>(previous: T[] | undefined, next: T[]): T[] {
+  return previous?.length === next.length && next.every((row, i) => alike(previous[i], row))
+    ? previous
+    : next;
+}
+
 function staticFoldOf(
   held: TaskRecord,
   turnLimitMinutes: number | undefined,
   bots: readonly Named[],
   tasks: Listed,
+  previous: Transcript | undefined,
 ): StaticFold {
   const cached = staticFoldCache.get(held.messages);
   if (
@@ -983,6 +1021,7 @@ function staticFoldOf(
   const approvals: Transcript["approvals"] = [];
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
+    if (answeredByStanding(req)) continue;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
     else if (kind === "approval") {
@@ -1007,9 +1046,9 @@ function staticFoldOf(
     turnLimitMinutes,
     record,
     turnIndexes,
-    outbox,
-    finalItems: boundHistoryBriefs(finalItems),
-    incoming,
+    outbox: keepRows(previous?.outbox ?? cached?.outbox, outbox),
+    finalItems: keepRows(previous?.items ?? cached?.finalItems, boundHistoryBriefs(finalItems)),
+    incoming: keepRows(previous?.interSession ?? cached?.incoming, incoming),
     questions,
     approvals,
     reactions,
@@ -1039,8 +1078,9 @@ export function transcriptOf(
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
   tasks: Listed = {},
+  previous?: Transcript,
 ): Transcript {
-  const sf = staticFoldOf(held, turnLimitMinutes, bots, tasks);
+  const sf = staticFoldOf(held, turnLimitMinutes, bots, tasks, previous);
   const { record, turnIndexes } = sf;
 
   let liveByTurn: Map<string, { messageId: string; text: string }> | null = null;
@@ -1126,7 +1166,7 @@ export function transcriptOf(
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
     interSession: sf.incoming,
-    mcpTools: {},
+    mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
@@ -1159,7 +1199,7 @@ export function loadingTranscript(key: string): Transcript {
     live: null,
     linkedRuns: {},
     interSession: [],
-    mcpTools: {},
+    mcpTools: NO_MCP_TOOLS,
     loadedAt: null,
   };
 }

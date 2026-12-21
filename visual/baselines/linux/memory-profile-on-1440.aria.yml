@@ -160,7 +160,7 @@
       - heading "Model" [level=3]
       - button "Runs on, openai · Work. Open.": Runs on openai · Work
       - 'button "Model: gpt-5.5"': gpt-5.5
-      - 'button "Effort: Medium"': Effort Medium
+      - 'button "How hard it thinks: Medium"': How hard it thinks Medium
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

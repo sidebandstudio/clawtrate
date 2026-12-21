@@ -339,7 +339,8 @@ export function Select({
     (n, entry) => n + (entry.kind === "panel" ? entry.lines.length : 1),
     0,
   );
-  const wanted = Math.min(MENU_MAX_HEIGHT, 10 + MENU_ROW * rowsTall);
+  const rowHeight = anchor?.element.closest('[data-input="touch"]') ? 44 : MENU_ROW;
+  const wanted = Math.min(MENU_MAX_HEIGHT, 10 + rowHeight * rowsTall);
   const below = rect ? floor - (rect.bottom + 6) : wanted;
   const above = rect ? rect.top - 6 - ceiling : 0;
   const under = below >= wanted || below >= above;

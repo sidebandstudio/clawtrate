@@ -199,3 +199,103 @@ export interface Blocked {
 
 /** The rule of a denied pattern, as a row names it. */
 export const denyRule = (pattern: string): string => `no ${pattern}`;
+
+/**
+ * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
+ * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
+ * lets that action through without asking, and no other; the bot's rules still win over it.
+ */
+export type AllowedAction =
+  | { readonly kind: "command"; readonly command: string }
+  | { readonly kind: "file_change"; readonly path: string }
+  | { readonly kind: "tool"; readonly tool: string };
+
+/** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
+export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
+
+/** At most this many allowed actions are kept for a bot. */
+export const ALLOWED_MAX = 64;
+/** The longest command, path or tool name kept. */
+export const ALLOWED_MAX_CHARS = 4096;
+/** The most the whole list may take as JSON, as a bot's rules do: an app keeps no more. */
+export const ALLOWED_LIST_CHARS = 16_384;
+
+/**
+ * The action an approval's `action` names, as one to allow for good, or none: only where its
+ * agent's adapter marked it `exact`, a change of one file, and the text short enough to keep.
+ */
+export function allowedOf(
+  action:
+    | {
+        readonly kind: string;
+        readonly exact?: true;
+        readonly command?: string;
+        readonly paths?: readonly string[];
+        readonly tool?: string;
+      }
+    | undefined,
+): AllowedAction | undefined {
+  // Older adapters marked connector names exact. A name says nothing about the next recipient or message.
+  if (action?.exact !== true || action.tool?.startsWith("mcp__")) return undefined;
+  const allowed: AllowedAction | undefined =
+    action.kind === "command" && action.command
+      ? { kind: "command", command: action.command }
+      : action.kind === "file_change" && action.paths?.length === 1 && action.paths[0]
+        ? { kind: "file_change", path: action.paths[0] }
+        : action.kind === "tool" && action.tool
+          ? { kind: "tool", tool: action.tool }
+          : undefined;
+  return allowed !== undefined && allowedText(allowed).length <= ALLOWED_MAX_CHARS
+    ? allowed
+    : undefined;
+}
+
+/** The command, path or tool name of an allowed action. */
+export const allowedText = (allowed: AllowedAction): string =>
+  allowed.kind === "command"
+    ? allowed.command
+    : allowed.kind === "file_change"
+      ? allowed.path
+      : allowed.tool;
+
+export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
+  a.kind === b.kind && allowedText(a) === allowedText(b);
+
+/**
+ * Whether the bot's rules hold an allowed action back: a command while the shell is denied, a tool
+ * its rules deny, and any file change while its writes are limited or a file tool is denied. A
+ * standing answer never gets past a rule.
+ */
+export function ruledOut(rules: BotRules | null | undefined, allowed: AllowedAction): boolean {
+  if (rules == null) return false;
+  if (allowed.kind === "command") return denyingRule(rules.deny, "Bash") !== undefined;
+  if (allowed.kind === "tool") return denyingRule(rules.deny, allowed.tool) !== undefined;
+  return rules.writeOnly !== undefined || FILE_TOOLS.some((tool) => rules.deny.includes(tool));
+}
+
+/**
+ * `value` as a bot's allowed actions after a person's `bot.update`: only ones `current` holds, as
+ * the list only grows by "Always allow"; or why it is refused.
+ */
+export function checkAllowed(
+  value: unknown,
+  current: readonly AllowedAction[],
+): AllowedAction[] | { refused: string } {
+  if (!Array.isArray(value) || value.length > ALLOWED_MAX) return { refused: ALLOWED_SHAPE };
+  const kept: AllowedAction[] = [];
+  for (const entry of value) {
+    const found = current.find(
+      (each) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        each.kind === (entry as Record<string, unknown>).kind &&
+        allowedText(each) === allowedText(entry as AllowedAction),
+    );
+    if (found === undefined) return { refused: NOT_ALLOWED_YET };
+    if (!kept.some((each) => sameAllowed(each, found))) kept.push(found);
+  }
+  return kept;
+}
+
+const ALLOWED_SHAPE = `A bot's allowed actions are a list of at most ${ALLOWED_MAX}.`;
+const NOT_ALLOWED_YET = "Only an action answered with Always allow can be on the list.";

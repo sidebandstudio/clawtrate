@@ -23,18 +23,47 @@ function resolveImport(from: string, specifier: string): string | undefined {
 }
 
 /** A workspace package's file that `@clawtrate/<name>[/<entry>]` names, by its package's exports. */
-function resolvePackage(specifier: string): string | undefined {
+function resolvePackage(specifier: string, root: string): string | undefined {
   const match = /^@clawtrate\/([^/]+)(\/.+)?$/.exec(specifier);
   if (!match) return undefined;
   const dir = ["packages", "apps", "tools"]
-    .map((base) => join(ROOT, base, match[1]!))
+    .map((base) => join(root, base, match[1]!))
     .find((each) => existsSync(join(each, "package.json")));
   if (!dir) return undefined;
   const { exports } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
     exports?: Record<string, string>;
   };
   const entry = exports?.[`.${match[2] ?? ""}`];
-  return entry ? resolveImport(join(dir, "package.json"), entry) : undefined;
+  return typeof entry === "string" ? resolveImport(join(dir, "package.json"), entry) : undefined;
+}
+
+// The gate tests walk one checkout several times in the same isolated test file.
+// Share only direct imports. Each walk still visits its own roots and reports every edge.
+const relativeImports = new Map<string, string[]>();
+const workspaceImports = new Map<string, string[]>();
+
+function directImports(file: string, packages: boolean): string[] {
+  const imports = packages ? workspaceImports : relativeImports;
+  const known = imports.get(file);
+  if (known) return known;
+  const targets = readImports(file, packages ? ROOT : undefined);
+  imports.set(file, targets);
+  return targets;
+}
+
+/** One file's imports, without retaining results across local edits. */
+export function readImports(file: string, workspaceRoot?: string): string[] {
+  const targets: string[] = [];
+  const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+  for (const { fileName } of importedFiles) {
+    const target = fileName.startsWith(".")
+      ? resolveImport(file, fileName)
+      : workspaceRoot
+        ? resolvePackage(fileName, workspaceRoot)
+        : undefined;
+    if (target) targets.push(target);
+  }
+  return targets;
 }
 
 /**
@@ -42,7 +71,13 @@ function resolvePackage(specifier: string): string | undefined {
  * says why its job need not run for a change to shared code. With `packages`, it goes on into
  * them, and through `@clawtrate/...` imports too, each by its package's exports.
  */
-export function reached(entries: string[], { packages = false } = {}): Set<string> {
+export function reached(
+  entries: string[],
+  {
+    packages = false,
+    onImport,
+  }: { packages?: boolean; onImport?: (from: string, to: string) => void } = {},
+): Set<string> {
   const seen = new Set<string>();
   const visit = (file: string) => {
     // Git's paths use forward slashes on every system.
@@ -50,14 +85,9 @@ export function reached(entries: string[], { packages = false } = {}): Set<strin
     if (seen.has(path) || (!packages && path.startsWith("packages/"))) return;
     seen.add(path);
     if (!/\.(ts|tsx|mts)$/.test(file)) return;
-    const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
-    for (const { fileName } of importedFiles) {
-      const target = fileName.startsWith(".")
-        ? resolveImport(file, fileName)
-        : packages
-          ? resolvePackage(fileName)
-          : undefined;
-      if (target) visit(target);
+    for (const target of directImports(file, packages)) {
+      onImport?.(path, relative(ROOT, target).split(sep).join("/"));
+      visit(target);
     }
   };
   for (const entry of entries) visit(join(ROOT, entry));

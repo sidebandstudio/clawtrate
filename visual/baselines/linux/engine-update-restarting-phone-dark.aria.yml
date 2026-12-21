@@ -2,7 +2,6 @@
 - region "Conversation":
   - status "Engine restarting…":
     - strong: Engine restarting…
-    - button "Retry now"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"

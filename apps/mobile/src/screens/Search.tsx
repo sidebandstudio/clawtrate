@@ -16,6 +16,7 @@ import * as Haptics from "expo-haptics";
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -205,12 +206,12 @@ export function Search({
   // The bar's field takes focus only once the push has drawn it, and its first push only, so Back
   // from a result leaves the keyboard down. Folding the Duo gives it the query typed beside the
   // list.
+  const ready = useEffectEvent(() => {
+    systemField.current?.setText(search.get().text);
+    if (!covered) systemField.current?.focus();
+  });
   useEffect(() => {
     if (!bar) return;
-    const ready = () => {
-      systemField.current?.setText(search.get().text);
-      if (!covered) systemField.current?.focus();
-    };
     requestAnimationFrame(ready);
     const stop = bar.onShown?.(() => {
       stop?.();

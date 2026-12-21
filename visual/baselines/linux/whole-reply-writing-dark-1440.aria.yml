@@ -128,11 +128,11 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - group "Otto, thinking.": Thinking · 1 action
+    - 'group "Otto, thinking: Writing."': Writing · 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - status

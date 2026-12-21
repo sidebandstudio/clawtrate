@@ -186,6 +186,14 @@ export {
   type SubscriptionOptions,
 } from "./subscriptions/record.ts";
 export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
+export {
+  ASKING_CALL_MAX_CHARS,
+  ASKING_MAX_PATHS,
+  ASKING_PROMPT_MAX_CHARS,
+  type ShellAsking,
+  type WorkCountRow,
+  type WorkCounts,
+} from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";
 export {

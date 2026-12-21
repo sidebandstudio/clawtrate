@@ -59,16 +59,15 @@ describe("Delete bot…: who may delete", () => {
   const connected = { status: "connected" as const, canAdmin: true };
 
   it("F-050: the Main Bot is never offered a delete, whatever the access", () => {
-    expect(deleteOffer({ isDefault: true }, connected, {})).toBe("main");
-    expect(deleteOffer({ isDefault: false }, connected, {})).toBe("ready");
+    expect(deleteOffer({ isDefault: true }, connected)).toBe("main");
+    expect(deleteOffer({ isDefault: false }, connected)).toBe("ready");
   });
 
-  it("F-050: a connection without admin, or a read-only host, is told why; offline is its own state", () => {
-    expect(deleteOffer({ isDefault: false }, { ...connected, canAdmin: false }, {})).toBe(
+  it("F-050: a connection without admin is told why; offline is its own state", () => {
+    expect(deleteOffer({ isDefault: false }, { ...connected, canAdmin: false })).toBe(
       "needs-admin",
     );
-    expect(deleteOffer({ isDefault: false }, connected, { readOnly: true })).toBe("needs-admin");
-    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canAdmin: true }, {})).toBe(
+    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canAdmin: true })).toBe(
       "offline",
     );
   });

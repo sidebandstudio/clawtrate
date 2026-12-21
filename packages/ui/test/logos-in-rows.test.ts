@@ -122,13 +122,13 @@ describe("the account picker (New bot, Change account)", () => {
       { size: "b-agent-logo", logo: "codex", hidden: true },
     ]);
     // The tile is inside the claude and codex rows, before their words; the row's name is its own.
-    for (const [provider, logo] of [
-      ["claude", "claude-code"],
-      ["codex", "codex"],
+    for (const [provider, logo, plan] of [
+      ["claude", "claude-code", "Claude"],
+      ["codex", "codex", "ChatGPT"],
     ])
       expect(html).toMatch(
         new RegExp(
-          `aria-label="Your ${provider} plan, Through ${provider} on this Mac"[^>]*data-value="${provider}:default"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
+          `aria-label="Your ${plan} plan, Through ${provider} on this Mac"[^>]*data-value="${provider}:default"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
         ),
       );
     expect(html).toMatch(/data-value="acme:default"[^>]*><span class="b-choice-text">/);
@@ -187,7 +187,6 @@ describe("a bot's Runs on row on its Settings tab", () => {
         tasks: [],
         transcripts: {},
         connection,
-        info,
         visible: true,
         announce: () => {},
         task: null,
@@ -200,9 +199,9 @@ describe("a bot's Runs on row on its Settings tab", () => {
 
   it("on the engine, the bot's agent's logo beside its name; its spoken name the same", () => {
     for (const [agent, logo, name] of [
-      // The agent's own, with no plan reported: Default.
-      ["claude", "claude-code", "Claude Code\u00a0·\u00a0Default"],
-      ["codex", "codex", "Codex\u00a0·\u00a0Default"],
+      // The agent's only one: its plan's name alone.
+      ["claude", "claude-code", "Your Claude plan"],
+      ["codex", "codex", "Your ChatGPT plan"],
     ] as const) {
       const html = row(tab(true, folded(agent)));
       expect(tiles(html), agent).toEqual([{ size: "b-value-logo", logo, hidden: true }]);
@@ -227,7 +226,13 @@ describe("a bot's Runs on row on its Settings tab", () => {
 describe("Usage's limits", () => {
   const usage = (engine: boolean) => {
     const connection = connectionOf(engine);
-    const accounts = { ...initialAccountsState, status: "ready" as const, labels: true };
+    const work = { ...account("codex"), id: "codex:work", label: "Work" };
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      labels: true,
+      accounts: engine ? [...LIST, work] : [],
+    };
     const window = { label: "5-hour", usedPercent: 40, resetAt: null };
     const limits = {
       status: "ok" as const,
@@ -239,7 +244,7 @@ describe("Usage's limits", () => {
         { provider: "acme", displayName: "Acme", windows: [window], error: null },
         // Reported nothing: its row says so, still beside its logo.
         { provider: "codex", displayName: "Work", windows: [], error: null },
-      ],
+      ].map((each, at) => (engine ? { ...each, account: accounts.accounts[at]!.id } : each)),
     };
     const state: ClawtrateState = {
       ...initialState,
@@ -268,7 +273,7 @@ describe("Usage's limits", () => {
     );
   };
 
-  it("on the engine, each subscription's rows beside its agent's logo; one without, and a gateway's, as before", () => {
+  it("on the engine, each plan's card beside its agent's logo; one without, and a gateway's, as before", () => {
     const html = usage(true);
     const limits = /data-testid="limits"[\s\S]*$/.exec(html)![0];
     expect(tiles(limits)).toEqual([
@@ -276,8 +281,10 @@ describe("Usage's limits", () => {
       { size: "b-value-logo", logo: "codex", hidden: true },
       { size: "b-value-logo", logo: "codex", hidden: true },
     ]);
-    expect(limits).toContain('<span class="c-limit-which settings-card-title">Acme · ');
-    expect(limits).toMatch(/data-logo="codex"[^>]*>.*?<\/span>Work<\/span>/);
+    expect(limits).toContain('<span class="c-limit-which settings-card-title">acme<');
+    expect(limits).toMatch(
+      /data-logo="codex"[^>]*>.*?<\/span>Your ChatGPT plan\u00a0·\u00a0Work<\/span>/,
+    );
     expect(tiles(usage(false))).toEqual([]);
   });
 });

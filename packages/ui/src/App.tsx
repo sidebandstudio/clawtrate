@@ -21,7 +21,7 @@ import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
-import { screenFor, setupHolds } from "./screen.ts";
+import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
@@ -215,15 +215,21 @@ export function App({
     view !== null && state.connection.saved && view !== "ended" && view !== "mismatch"
       ? "bots"
       : view;
-  const screen =
-    mismatch || setupHolds(info, state.setup)
+  const screen = state.botHomes?.length
+    ? "shell"
+    : mismatch
       ? "connect"
       : onOther === "bots"
         ? "shell"
         : screenFor(state);
   // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
   // another version: the connection screen says so instead.
-  const otherScreen = onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  const otherScreen =
+    !state.botHomes?.length &&
+    onOther !== null &&
+    onOther !== "bots" &&
+    onOther !== "mismatch" &&
+    !mismatch;
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -297,8 +303,7 @@ export function App({
     >
       <WaitPressProvider>
         <TailscaleCheckProvider connection={state.connection}>
-          {/* Get help has no checks on the engine yet: it isn't offered there. */}
-          <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
+          <HelpProvider open={openHelp}>
             <div className="app" data-connection={lost ? "lost" : undefined}>
               {(drawn === "shell" || windowMenu) && (
                 <TitleBar
@@ -361,14 +366,7 @@ export function App({
                   />
                 </ShellContexts>
               ) : (
-                <ConnectScreen
-                  connection={state.connection}
-                  discovery={state.discovery}
-                  info={info}
-                  setup={state.setup}
-                  mismatch={mismatch}
-                  inert={covered}
-                />
+                <ConnectScreen connection={state.connection} mismatch={mismatch} inert={covered} />
               )}
             </div>
           </HelpProvider>

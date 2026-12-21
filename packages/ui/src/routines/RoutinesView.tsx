@@ -13,7 +13,6 @@ import {
   listedBots,
   type Bot,
   type ClawtrateState,
-  type HostInfo,
   type Routine,
   type RoutineRun,
   type RoutineRemove,
@@ -699,7 +698,6 @@ function RunView({
 
 export function RoutinesView({
   state,
-  info,
   owner,
   nav,
   onNav,
@@ -711,7 +709,6 @@ export function RoutinesView({
   openBot = null,
 }: {
   state: ClawtrateState;
-  info: HostInfo;
   /** The verified id of the engine or gateway these routines are on; null until it is known. */
   owner: string | null;
   nav: RoutinesNav;
@@ -844,7 +841,7 @@ export function RoutinesView({
     if (filteredBotMissing) onNav({ ...nav, bot: null });
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
-  const admin = canAdmin(state.connection, info);
+  const admin = canAdmin(state.connection);
   const granted = useGranted(state.connection);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
@@ -1450,7 +1447,6 @@ export function RoutinesView({
       {editor && (
         <Editor
           state={state}
-          info={info}
           target={editor}
           onClose={closeEditor}
           onSaved={(routine, created) => {

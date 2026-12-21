@@ -2,7 +2,11 @@
 // its stop, and which subscriptions can answer one. The answer goes to the screen that asked, as
 // data: nothing of it is kept in the state.
 import { readAskCapabilities, type AgentAskEnd, type CatalogModel } from "@clawtrate/core";
-import type { AgentAskAnswer, AgentAskSubscriptions } from "@clawtrate/engine/wire";
+import {
+  ASK_END_KINDS,
+  type AgentAskAnswer,
+  type AgentAskSubscriptions,
+} from "@clawtrate/engine/wire";
 import { subscriptionModels } from "../fold/accounts.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -46,10 +50,8 @@ export const ASK_COMMANDS = {
       if (error instanceof OutcomeUnknownError)
         return { kind: "connection-lost", refused: error.message };
       if (error instanceof EngineRefusal) {
-        const { reason, kind } = error;
-        return kind === undefined || kind === "active-run"
-          ? { refused: reason }
-          : { refused: reason, kind };
+        const kind = ASK_END_KINDS.find((known) => known === error.kind);
+        return kind === undefined ? { refused: error.reason } : { refused: error.reason, kind };
       }
       throw error;
     }

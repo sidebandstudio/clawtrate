@@ -35,7 +35,7 @@ import {
   type WifiScreen,
 } from "../src/ThisMacPhone.tsx";
 
-const desktop: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const desktop: HostInfo = { kind: "desktop", version: "test" };
 const ADDRESS = [192, 168, 1, 20].join(".");
 const PIN = "madeupPIN".padEnd(42, "q") + "A";
 const LINK = `clawtrate://pair?host=${ADDRESS}%3A4791&code=MADEUPCODEABCDEFGHIJ&pin=${PIN}`;
@@ -211,6 +211,8 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
             key: 1,
             connection: owner({ lan }),
             owner: "engine-a",
+            ask: 0,
+            onAsked: () => {},
           }),
           createElement(ThisMacSharing, { key: 2, connection: owner({ lan }) }),
         ]),

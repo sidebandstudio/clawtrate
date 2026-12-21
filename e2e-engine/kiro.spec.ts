@@ -4,7 +4,7 @@
 // Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
 // to copy, and turns Ready at once on Check again, which always looks afresh. A bot made on it in New bot starts on Kiro's own
 // model, answers, shows no Ask before changes (Kiro can't be held to it), and shows Kiro where
-// Claude Code and Codex show: its Runs on row and sheet, Providers, and Usage, where one line says
+// Claude Code and Codex show: its Runs on row and sheet, Subscriptions, and Your plan, where one line says
 // it reports no limits. With CLAWTRATE_KIRO_PICTURES set to a folder, each place is also saved
 // there as pictures: dark at 1440 wide and at phone width, and light.
 
@@ -135,7 +135,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();
@@ -163,7 +163,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
   }
 });
 
-test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask before changes, and shows Kiro in Runs on, Providers and Usage", async ({
+test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask before changes, and shows Kiro in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "ready");
@@ -203,10 +203,10 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Providers", exact: true }).click();
+    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("Kiro");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Usage", exact: true }).click();
+    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
     // One line, and no "No limits reported" above it; OpenCode, not on this Mac, isn't named.
     const never = page.getByTestId("limit-never");
     await expect(never).toHaveText("Kiro doesn't report its limits.");

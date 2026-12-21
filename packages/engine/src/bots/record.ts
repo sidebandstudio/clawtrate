@@ -7,7 +7,9 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  type AllowedAction,
   type BotRules,
+  checkAllowed,
   checkRules,
   isRulePattern,
   RULES_ENFORCED,
@@ -71,7 +73,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { nameInLine } from "./make.ts";
+import { madeLine, nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -79,6 +81,7 @@ import { cancelRetriesForMove } from "../turns/retry.ts";
 export type { BotFailure, BotStatus, ShellBot };
 
 export interface BotRow {
+  botSequence: number;
   id: string;
   name: string;
   /** The line under its name; null when it has none. */
@@ -98,6 +101,8 @@ export interface BotRow {
   closedTo: BotClosedTo | null;
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
+  /** What it does without asking, as a person answered "Always allow"; the rules still win. */
+  allowed: AllowedAction[];
   /** The tools a session of its agent last said it has, under that agent; null before any said. */
   tools: BotTools | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -155,6 +160,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
     botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
   id: String(row.id),
+  botSequence: Number(row.bot_sequence),
   name: String(row.name),
   label: row.label == null ? null : String(row.label),
   picture: JSON.parse(String(row.picture_json)) as BotPicture | null,
@@ -169,6 +175,8 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  allowed:
+    row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
@@ -185,9 +193,9 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   subscriptionChosen: row.subscription_chosen !== 0,
 });
 
-/** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+/** A bot's usual columns. Reads that need its agent's list ask for it separately. */
+const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
+  uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** A tool report, as `tools_json` keeps it. */
@@ -235,6 +243,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     row;
   return {
     id,
+    botSequence: row.botSequence,
     name,
     label,
     picture,
@@ -249,6 +258,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...(row.rules === null
       ? {}
       : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
+    ...(row.allowed.length === 0 ? {} : { allowed: row.allowed }),
     // Another agent's report is not this program's.
     ...(row.tools?.agent === agent ? { tools: row.tools.tools } : {}),
     subscription,
@@ -593,11 +603,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
-    return settled(
-      ok
-        ? { botId, status: "ready", bot, ...pictured(row, bot) }
-        : { botId, status: "failed", failure: failed },
-    );
+    const payload = ok
+      ? { botId, status: "ready", bot, ...pictured(row, bot) }
+      : { botId, status: "failed", failure: failed };
+    return {
+      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
+      effects: [],
+    };
   }
   if (work === "purge" && ok) {
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
@@ -611,11 +623,15 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   // or another bot's, the bot is missing its folder, as a read or a turn would record; written over
   // the bot's own `bot.json`, a bot that was missing it is ready again. Anything else leaves a
   // missing bot missing, so Check again works.
-  if (work === "change" && (row.status === "ready" || row.failure === "missing")) {
+  if (
+    (work === "change" || work === "remove") &&
+    (row.status === "ready" || row.failure === "missing")
+  ) {
     if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
-    else if (row.failure === "missing")
+    else if (work === "change" && row.failure === "missing")
       Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
   }
+  if (work === "change" && own === false) patch.unverified = true;
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;
   if (ok && bot !== undefined) patch.bot = bot;
@@ -752,7 +768,8 @@ export function createBot(
         (CHOICE_REQUIRED[agent] ? startingModel(state, subscription) : null),
       effort: checkSetting(payload.effort ?? null, "effort"),
       fast: checkFast(payload.fast ?? false),
-      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
+      // A new bot asks first unless the command says otherwise.
+      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "ask", "permissions"),
       createdAt: command.at,
     };
     // The job, the instructions and the soul stay in the work's payload until it settles, never
@@ -788,6 +805,19 @@ function startingOn(state: StateView, command: Command): Command {
   return { ...command, payload: { ...command.payload, subscription: chosen } };
 }
 
+/**
+ * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can
+ * hold to it (`asksFirst`, `canAskFirst` in `agents/setup.ts`); on another it never could ask.
+ */
+export const botCreate =
+  (asksFirst: (agent: unknown) => boolean): Decider =>
+  (state, command, newId) => {
+    const { payload } = command;
+    const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
+    const chosen = { ...command, payload: { ...payload, permissions } };
+    return createBot(state, startingOn(state, chosen), newId);
+  };
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
   "bot.tools.report"(state, command) {
@@ -795,7 +825,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (payload === undefined) return { events: [], effects: [] };
     return { events: [{ kind: "bot.tools.seen", payload }], effects: [] };
   },
-  "bot.create": (state, command, newId) => createBot(state, startingOn(state, command), newId),
+  // A record with no agents to ask, such as a test's: every new bot asks first.
+  "bot.create": botCreate(() => true),
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
@@ -920,6 +951,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // Only Remove: an action is added to the list by "Always allow" alone (`request.answer`).
+      const allowing = "allowed" in payload;
+      const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
+      if ("refused" in allowed) return { refused: allowed.refused };
+      const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
+      const recordOnly = [...(ruling ? [ruled] : []), ...(allowing ? [kept] : [])];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
@@ -942,8 +979,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         if (starting !== null) change.model = starting;
       }
       // Rules live in the record alone: nothing of the bot's files changes with them.
-      if (Object.keys(change).length === 0 && !closing && subscription === undefined && ruling) {
-        return { events: [ruled], effects: [] };
+      if (
+        Object.keys(change).length === 0 &&
+        !closing &&
+        subscription === undefined &&
+        recordOnly.length > 0
+      ) {
+        return { events: recordOnly, effects: [] };
       }
       if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
@@ -982,7 +1024,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
-      if (ruling) events.push(ruled);
+      events.push(...recordOnly);
       return { ...decided, events };
     }),
 
@@ -1034,6 +1076,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.folder"(state, { payload }) {
     const botId = String(payload.botId);
     const row = state.bot(botId);
+    if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
     if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
     if (payload.missing && row.status === "ready") {
       return settled({ botId, status: "failed", failure: "missing" });
@@ -1074,19 +1117,25 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         continue;
       }
       let patch: Payload = {};
-      if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
+      const own = bot !== undefined && bot.createdAt === row.createdAt;
+      if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
-      } else if (row.status === "ready" && !present.has(row.id)) {
-        // Whatever its agent, even one this build doesn't offer: the folder really is gone.
-        patch = { status: "failed", failure: "missing" };
+      } else if (row.status === "ready" && !own) {
+        if (bot || !present.has(row.id)) patch = { status: "failed", failure: "missing" };
+        // A present folder with unreadable settings can still run from the record.
+        else if (isOffered(row.agent)) patch = { unverified: true };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
         events.push({
           kind: "bot.settled",
           payload: { botId: row.id, done: row.pending, ...patch },
         });
+      }
+      // A failed make whose folder is found whole is made after all: its line says so now.
+      if (row.status === "creating" || patch.status === "ready") {
+        events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));
       }
     }
     for (const bot of unknown.values()) {
@@ -1128,12 +1177,13 @@ const insertBot = (
   db: DatabaseSync,
   bot: Bot,
   status: BotStatus,
+  sequence: number,
   subscription: string = bot.agent,
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription, picture_rev)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       created_at, status, subscription, bot_sequence, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
   ).run(
     bot.id,
@@ -1148,6 +1198,7 @@ const insertBot = (
     bot.createdAt,
     status,
     subscription,
+    sequence,
     bot.id,
     // A bot found ready has its picture already; one being made has it when its work settles.
     status === "ready" && bot.picture !== null ? 1 : 0,
@@ -1178,7 +1229,13 @@ const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null
 };
 
 /** Writes the settings `set` names into the bot's row. */
-function setColumns(db: DatabaseSync, id: string, set: Payload): void {
+function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number): void {
+  if ("agent" in set)
+    db.prepare("UPDATE bots SET grant_since = ? WHERE id = ? AND agent <> ?").run(
+      sequence,
+      id,
+      String(set.agent),
+    );
   for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
     if (!(key in set)) continue;
     db.prepare(`UPDATE bots SET ${key} = ? WHERE id = ?`).run(column(set[key]), id);
@@ -1203,14 +1260,24 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * a copy's or a made bot's: its source's or its maker's.
+   * a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a made bot's
+   * whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules } = event.payload;
+    const { subscription, modelSubscription, rules, usesProfile } = event.payload;
     const bot = botOf(event);
-    insertBot(db, bot, "creating", typeof subscription === "string" ? subscription : undefined);
+    insertBot(
+      db,
+      bot,
+      "creating",
+      event.sequence,
+      typeof subscription === "string" ? subscription : undefined,
+    );
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
+    if (usesProfile === false) {
+      db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
     }
     if (modelSubscription === undefined) return keepChoice(db, bot.id);
     db.prepare(
@@ -1234,7 +1301,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
     forgetCommandsOf(db, String(event.payload.botId));
   },
-  "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready", event.sequence),
   "machine.gone"(db, event) {
     db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
       String(event.payload.machineId),
@@ -1247,7 +1314,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
-    setColumns(db, id, set);
+    setColumns(db, id, set, event.sequence);
     const { chosen } = event.payload;
     if (typeof chosen === "boolean") {
       db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = ?").run(Number(chosen), id);
@@ -1270,6 +1337,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
+  "bot.allowed"(db, event) {
+    const { botId, allowed } = event.payload as { botId: string; allowed: unknown[] };
+    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
+      allowed.length === 0 ? null : JSON.stringify(allowed),
+      botId,
+    );
+  },
   /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
   "bot.closed"(db, event) {
     const { botId, closedTo } = event.payload;
@@ -1288,7 +1363,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
     // Only a change queued before settings were set by their command: never one read from a file.
-    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
+    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload, event.sequence);
     if (typeof payload.name === "string") {
       db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
     }
@@ -1333,6 +1408,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     // Its check-ins stop while it is removed and start again, from now, when it is back.
     const is = payload.status;
+    if ((is !== undefined && is !== was) || payload.unverified)
+      db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
+    if (is === "removed" || payload.failure === "missing" || payload.unverified)
+      db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
   },

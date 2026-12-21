@@ -10,7 +10,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots work around the clock on a machine you choose, with the agent you already have.",
+  lead: "Your bots work around the clock on a computer you choose, with the agent you already have.",
   part: "Where your bots live",
   more: "You can add more later.",
   choose: (name: string) => `Use ${name}`,
@@ -24,7 +24,7 @@ export const MACHINE_WORDS = {
   hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   offline: "Not online right now.",
-  another: "Another machine",
+  another: "Another computer",
   anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
   // The first launch of an install that connected to an OpenClaw gateway, in place of the welcome.
@@ -37,7 +37,7 @@ export const MACHINE_WORDS = {
   gatewayHere: "Your OpenClaw gateway is here. Ready now.",
   gatewayThere: "Your OpenClaw gateway is here.",
   // Add a machine.
-  addTitle: "Add a machine",
+  addTitle: "Add a computer",
   addLede: "The name you use with ssh, like homelab or you@server.example.com.",
   add: "Add",
   setupCode: "Have a setup code?",
@@ -109,7 +109,7 @@ export const MACHINE_WORDS = {
     `The download on ${name} wasn't the right file, so Clawtrate didn't install it.`,
   checksumInfo: "Nothing was kept. A network that changes downloads can cause this.",
   installFailed: (name: string) => `Couldn't install Clawtrate on ${name}.`,
-  noPackage: "This build of Clawtrate can't set up other machines.",
+  noPackage: "This build of Clawtrate can't set up other computers.",
   keepRunningFailed: (name: string) =>
     `Clawtrate is on ${name} but won't start again by itself after a restart.`,
   notInstalled: (name: string) => `Clawtrate isn't installed on ${name} any more.`,
@@ -284,10 +284,12 @@ export function stopWords(
  * removing one. `here` is this computer as the app says it.
  */
 export const MACHINES_WORDS = {
-  name: "Machines",
-  line: "Where your bots live, other machines, and phones",
+  name: "Computers",
+  /** Settings' own row to it: the code sheet of the computer the bots live on. */
+  yourPhone: "Your iPhone",
+  line: "Where your bots live, other computers, and phones",
   /** What else search finds the section by. */
-  foundBy: ["computer", "machine", "server", "SSH", "phone", "pair", "devices"],
+  foundBy: ["computer", "machine", "server", "SSH", "phone", "iPhone", "pair", "devices"],
   yourBots: "Your bots",
   how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
   connected: (how: string) => `Connected · ${how}`,
@@ -302,9 +304,16 @@ export const MACHINES_WORDS = {
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
   switch: "Switch",
-  add: "Add a machine",
+  add: "Add a computer",
   addLine: "Over SSH, or with a setup code",
   phonesLine: (name: string) => `Connect a phone to ${name}`,
+  /** The phone row while a setup run holds the machine: why Make a code waits. */
+  phoneSettingUp: (name: string) => `Setting up ${name}. Make a code once it's done.`,
+  iphone: "Get the iPhone app on TestFlight",
+  showDownload: "Show QR code",
+  hideDownload: "Hide QR code",
+  downloadQr: "QR code for Clawtrate on TestFlight",
+  scanDownload: "Scan with your iPhone camera to open TestFlight.",
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.
@@ -316,7 +325,7 @@ export const MACHINES_WORDS = {
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,
-  checkLine: "Tailscale needs you to verify access to this machine.",
+  checkLine: "Tailscale needs you to verify access to this computer.",
   checkWaiting: (name: string) => `Tailscale needs you to verify access to ${name}.`,
   verify: "Verify with Tailscale",
   verifyShow: "Verify",

@@ -74,7 +74,7 @@ async function computer(page: Page) {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   return settings;
@@ -83,7 +83,7 @@ async function computer(page: Page) {
 /** Add a machine ›, then Have a setup code?: the sheet that pastes one. */
 async function pasteSheet(page: Page) {
   const settings = await computer(page);
-  await settings.getByRole("button", { name: /^Add a machine/ }).click();
+  await settings.getByRole("button", { name: /^Add a computer/ }).click();
   await page
     .getByTestId("add-machine")
     .getByRole("button", { name: /^Have a setup code/ })
@@ -100,7 +100,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await expect(
-        sheet.getByRole("heading", { name: "Connect to another machine" }),
+        sheet.getByRole("heading", { name: "Connect to another computer" }),
       ).toBeVisible();
       await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
       await expect(
@@ -114,7 +114,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await sheet.getByRole("button", { name: "Where do I get one?" }).click();
-      await expect(sheet.getByText("Clawtrate is open on that machine")).toBeVisible();
+      await expect(sheet.getByText("Clawtrate is open on that computer")).toBeVisible();
       await expect(sheet.getByText("It runs there with no window")).toBeVisible();
       await picture(page, `other-computer-where-dark-${size.name}.png`);
     });
@@ -132,7 +132,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // goes back to Add a machine, where it came from.
       await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
-      await expect(settings.getByRole("button", { name: /^Add a machine/ })).toBeFocused();
+      await expect(settings.getByRole("button", { name: /^Add a computer/ })).toBeFocused();
     });
 
     test("4: its page, connected, with a phone's code there", async ({ page }) => {
@@ -200,7 +200,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByRole("status")).toHaveText(
-        "Can't reach studio.Check that the machine is online.",
+        "Can't reach studio.Check that the computer is online.",
       );
       await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
       // One thing to do, which takes no focus; no way back to an empty Mac here.
@@ -264,9 +264,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Remove it and add it again with a new setup code.",
         "Not connected",
       );
-      await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
+      await expect(screen.getByRole("button")).toHaveText(["Open computer settings"]);
       await picture(page, `other-computer-stopped-dark-${size.name}.png`);
-      await screen.getByRole("button", { name: "Open machine settings" }).click();
+      await screen.getByRole("button", { name: "Open computer settings" }).click();
       const settings = settingsPage(page);
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await expect(
@@ -340,7 +340,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+          "This code couldn't be used. It may have been used already. Make a new one on that computer.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

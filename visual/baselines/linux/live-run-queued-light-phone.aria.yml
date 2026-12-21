@@ -76,15 +76,15 @@
       - paragraph: Can you check the backup log from last night too?
     - group "You":
       - paragraph: Skip the photos folder.
-    - text: Steer requested
+    - text: Telling it now…
     - 'group "Otto, working: Reading files."': Reading files · 1 action
     - status
-  - text: Queued Then send me a summary.
-  - button "Send now"
+  - text: Sends when it's done Then send me a summary.
+  - button "Tell it now"
   - button "Cancel"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - status

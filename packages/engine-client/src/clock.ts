@@ -50,3 +50,9 @@ export const RETRY_MAX_MS = 30_000;
 
 export const retryWait = (attempt: number): number =>
   Math.min(RETRY_FIRST_MS * 2 ** attempt, RETRY_MAX_MS);
+
+/**
+ * The wait before each reconnect while the engine restarts on its own update (`engineUpdate`), the
+ * same every time, so the client is back about this soon after the engine is.
+ */
+export const RESTART_RETRY_MS = 1_000;

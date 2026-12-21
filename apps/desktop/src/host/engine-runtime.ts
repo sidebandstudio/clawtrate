@@ -1,6 +1,5 @@
 // A host runtime on the engine: the engine started in this process, or one the host started in a
-// process of its own, and its client connected as the owner. Loaded only when a host asks
-// for the engine (`startHostRuntime`'s `engine` option).
+// process of its own, and its client connected as the owner (`startHostRuntime`).
 
 import {
   AttachmentStore,
@@ -21,6 +20,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
+import { googleHost } from "./google.ts";
 import { WebSocket } from "ws";
 import type { EngineHostRuntime, EngineRuntimeOptions } from "./runtime.ts";
 
@@ -198,17 +198,16 @@ export async function startEngineRuntime(
   }
   return {
     client,
+    ...(options.kind === "desktop" && { google: googleHost(client) }),
     info: {
       kind: options.kind,
       version: options.version,
       deviceName: options.displayName,
-      devGateway: null,
       engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both
     // hold their files here.
     policy: {
-      devGateway: null,
       attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
     // The client reconnects to an engine of this process by itself; to one the host started, a

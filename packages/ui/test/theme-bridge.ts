@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
 };
 type TestNode = { type: unknown; props: Record<string, unknown>; children: (TestNode | string)[] };
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 export { act };
 
 const subscriptions = ["claude"];

@@ -23,9 +23,10 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
@@ -140,8 +141,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const KEY = "agent:otto:disk-space";
 const SECRET = "device-token-7f3a9c2e";
 const BACKUPS = "agent:otto:backups";
@@ -201,15 +200,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-});
-const shown: ReactTestRenderer[] = [];
-afterEach(async () => {
-  await act(async () => {
-    for (const renderer of shown.splice(0)) renderer.unmount();
-  });
-  vi.unstubAllGlobals();
+  stubAnimationFrames();
 });
 
 /**
@@ -442,18 +433,14 @@ async function draw(
         ),
     );
   }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-      ),
-      { createNodeMock },
-    );
-  });
-  shown.push(renderer);
+  const renderer = await mount(
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+    ),
+    { createNodeMock },
+  );
   return { renderer, runtime, picks, closeChat: () => act(async () => close()) };
 }
 
@@ -462,13 +449,9 @@ const all = (drawn: Drawn, id: string) =>
 
 it("F-553: names and centers the empty chat pane in both appearances", async () => {
   for (const scheme of ["dark", "light"] as const) {
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(NoChat)),
-      );
-    });
-    shown.push(renderer);
+    const renderer = await mount(
+      createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(NoChat)),
+    );
     const pane = renderer.root.find(
       (node) => String(node.type) === "View" && node.props.testID === "no-chat",
     );
@@ -480,17 +463,13 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
 });
 
 it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      createElement(TaskTitleRow, {
-        name: createElement(Txt, { testID: "name" }, "A long task title"),
-        time: createElement(Txt, { testID: "time" }, "2:13 PM"),
-        gap: 8,
-      }),
-    );
-  });
-  shown.push(renderer);
+  const renderer = await mount(
+    createElement(TaskTitleRow, {
+      name: createElement(Txt, { testID: "name" }, "A long task title"),
+      time: createElement(Txt, { testID: "time" }, "2:13 PM"),
+      gap: 8,
+    }),
+  );
   const text = (id: string) =>
     renderer.root.find((node) => String(node.type) === "Text" && node.props.testID === id);
   expect(text("name").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
@@ -541,7 +520,7 @@ it("F-671: chips in both messages open through task selection and unavailable th
     expect(unavailable.map((chip) => chip.props.accessibilityLabel)).toEqual([
       "Old plans, No longer available",
       "Routing, No longer available",
-      "Travel, On another gateway",
+      "Travel, On another computer",
     ]);
     for (const chip of unavailable) expect(chip.props.onPress).toBeUndefined();
     const selected = (key: string) => one(drawn, `task-${key}`).props.accessibilityState.selected;
@@ -676,8 +655,11 @@ describe("#3400: Recent opens a long task where the reader left it", () => {
         expect(scroll.scrollTo).not.toHaveBeenCalled();
         await act(async () => {
           layHeader(drawn, 8);
-          // The check waits two frames for the list's own move.
-          await new Promise<void>((done) => setTimeout(done, 10));
+          // The check waits two frames for the list's own move. Two frames asked for now come
+          // after its two, however long the machine stalls; a fixed wait could end between them.
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
         });
         await act(async () => reportScroll(drawn, to, 2074));
         expect(scroll.scrollTo.mock.calls.map(([at]) => at.y)).toEqual(to ? [to] : []);
@@ -1106,10 +1088,12 @@ describe("#2284: a task with history before its latest page", () => {
       });
       expect(sent("loadEarlier")).toHaveLength(1);
       // The loading line shows above the first stamp, the message being read below it.
-      header(27);
+      await act(async () => header(27));
       const [stamp, message, reply] = keys();
       expect(stamp).toMatch(/^stamp:/);
-      layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] });
+      await act(async () =>
+        layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
+      );
       await act(async () => reportScroll(drawn, 0, 1540));
       scroll.setVisibleContentAnchorOffset.mockClear();
       await act(async () => {

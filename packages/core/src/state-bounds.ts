@@ -110,9 +110,7 @@ import {
   type RoutinesState,
 } from "./routines.ts";
 import type {
-  ApprovalAttempts,
   ApprovalCard,
-  ApprovalResolution,
   ApprovalResolver,
   DecisionAttempt,
   ExecApprovalDetail,
@@ -122,7 +120,6 @@ import type {
   SystemAgentApprovalDetail,
 } from "./approvals.ts";
 import {
-  capId,
   cutText,
   enforce,
   flagged,
@@ -257,6 +254,7 @@ import type {
   EngineImport,
   EngineUpdateState,
   EngineLine,
+  MissedRun,
   MessageReaction,
   PairingRequest,
   ReplyReference,
@@ -264,6 +262,8 @@ import type {
   ScopeUpgradeState,
   SendLimits,
   Task,
+  TaskAsking,
+  TaskAskingAction,
   TaskContext,
   TaskStarter,
   TaskCreation,
@@ -356,35 +356,21 @@ export const MAX_RECORD_CHARS = 2_048;
 export const MAX_AVATAR_CHARS = 32_768;
 /** A bot's rules and their status, as JSON; larger ones are not kept. */
 export const MAX_BOT_RULES_CHARS = 16_384;
+/** A bot's allowed actions, as JSON: the engine keeps no longer list (`ALLOWED_LIST_CHARS`). */
+export const MAX_BOT_ALLOWED_CHARS = 16_384;
 /** The tools a bot's agent said it has, and each one's name, as the engine keeps them. */
 export const MAX_BOT_TOOLS = 256;
 export const MAX_BOT_TOOL_CHARS = 512;
 /** A task's title or preview in the task list. */
 export const MAX_TASK_LINE_CHARS = 1_024;
+/** A waiting task's request, as the list keeps it: its id, its words, and an approval's call. */
+export const MAX_ASKING_ID_CHARS = 256;
+export const MAX_ASKING_PROMPT_CHARS = 512;
+export const MAX_ASKING_CALL_CHARS = 256;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
-
-// Connect a phone (`phone-code.ts`, F-506): a code is never in state; these bound what the
-// screen is given and keeps while it is open.
-
-/** How long a code may live as the gateway gives it: OpenClaw's codes live 10 minutes. */
-export const MAX_PHONE_CODE_LIFE_MS = 11 * 60_000;
-/**
- * The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. No more
- * than the QR can draw with its envelope (`toqr` draws about 2,900 such characters).
- */
-export const MAX_PHONE_CODE_CHARS = 2048;
-/**
- * Reads of a code's use that may fail in a row before the code is taken off the screen: past
- * them, Clawtrate can no longer tell whether it was used.
- */
-export const MAX_PHONE_CODE_READ_FAILURES = 3;
 /** The longest setup id or device id kept from the gateway. */
 export const MAX_PHONE_CODE_ID_CHARS = 128;
-/** The longest device name shown, after control and format characters are removed. */
-export const MAX_PHONE_CODE_NAME_CHARS = 64;
-/** The longest host name shown for the code's address. */
-export const MAX_PHONE_CODE_HOST_CHARS = 253;
 
 // Counts ---------------------------------------------------------------------------
 
@@ -704,6 +690,7 @@ export const RUN: Bound = flagged<Run>()({
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
+  steerable: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -1084,6 +1071,14 @@ export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
   return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
 }
 
+const missedRun = object<MissedRun>()({
+  kind: ENUM,
+  routineId: ID,
+  name: text(MAX_TASK_LINE_CHARS),
+  dueAt: NUMBER,
+  timeZone: NAME,
+  wallAt: NUMBER,
+});
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -1113,15 +1108,18 @@ const item = flagged<TranscriptItem>()({
   updateNoticeAfter: NUMBER,
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
+  steerWaiting: FLAG,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   engineLine,
+  missedRun,
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
   heardUpTo: NUMBER,
+  progress: FLAG,
   routineBrief,
 });
 const call = object<TaskCall>()({
@@ -1252,6 +1250,7 @@ const connection = object<ConnectionState>()({
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
+  virtualScreen: FLAG,
   calls: FLAG,
   briefs: FLAG,
   briefRoutines: FLAG,
@@ -1267,6 +1266,7 @@ const connection = object<ConnectionState>()({
   retryAt: NUMBER,
   connectedAt: NUMBER,
   hello: NUMBER,
+  clientId: ID,
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,
@@ -1343,6 +1343,7 @@ const bot = flagged<Bot>()({
   usesProfile: FLAG,
   commandsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
+  allowed: json(MAX_BOT_ALLOWED_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
 });
@@ -1460,6 +1461,7 @@ const task = flagged<Task>()({
   sessionId: ID,
   title: text(MAX_TASK_LINE_CHARS),
   preview: text(MAX_TASK_LINE_CHARS),
+  missedRun,
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
   runStartedAt: NUMBER,
@@ -1469,6 +1471,21 @@ const task = flagged<Task>()({
   pinned: FLAG,
   waitingFor: ENUM,
   waitingSince: NUMBER,
+  // The engine sends a prompt of at most 240 characters and each part of an action of at most
+  // 200, four paths at most; a longer id is told apart by its digest.
+  asking: object<TaskAsking>()({
+    requestId: id(MAX_ASKING_ID_CHARS),
+    kind: ENUM,
+    prompt: text(MAX_ASKING_PROMPT_CHARS),
+    createdAt: NUMBER,
+    action: object<TaskAskingAction>()({
+      kind: ENUM,
+      computer: ENUM,
+      command: text(MAX_ASKING_CALL_CHARS),
+      paths: list(4, text(MAX_ASKING_CALL_CHARS)),
+      tool: text(MAX_ASKING_CALL_CHARS),
+    }),
+  }),
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
@@ -1535,6 +1552,7 @@ const limitWindow = object<LimitWindow>()({
   label: limitText,
   usedPercent: NUMBER,
   resetAt: NUMBER,
+  readAt: NUMBER,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -1621,134 +1639,6 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
   bound: NUMBER,
   near: FLAG,
 });
-
-/** An approval's attempts the client keeps by id while any are outstanding (`MAX_APPROVAL_ATTEMPTS`). */
-export const APPROVAL_ATTEMPTS: Bound = object<ApprovalAttempts>()({
-  attempt: NUMBER,
-  inFlight: list(2, decisionAttempt),
-  unknownAt: NUMBER,
-  unknownDeny: FLAG,
-  readingAt: NUMBER,
-  decisionError: ENUM,
-  stillOpen: FLAG,
-  submitting: FLAG,
-  submittingDecision: ENUM,
-});
-
-/** An approval outcome the client keeps by id (`MAX_APPROVAL_OUTCOMES` of them). */
-export const APPROVAL_OUTCOME: Bound = object<ApprovalResolution>()({
-  id: ID,
-  status: ENUM,
-  decision: ENUM,
-  reason: NAME,
-  resolvedAt: NUMBER,
-  resolvedBy: NAME,
-  resolver,
-  applicationStatus: NAME,
-  authoritative: FLAG,
-  lossy: FLAG,
-  sessionKey: ID,
-  runId: ID,
-  records: list(MAX_SETTLING_RECORDS, settlingRecord),
-});
-
-/** The session-row fields the task list reads; everything else in a row is not kept. */
-const SESSION_ROW_FIELDS = [
-  "agentId",
-  "archived",
-  // A small model's name for a task Clawtrate made (`task-names.ts`).
-  "autoLabel",
-  "category",
-  "channel",
-  "classification",
-  "contextTokens",
-  "createdAt",
-  "createdVia",
-  "derivedTitle",
-  "displayName",
-  "groupChannel",
-  "hasActiveRun",
-  "isMain",
-  "key",
-  "label",
-  "lastActivityAt",
-  "lastChannel",
-  "lastInteractionAt",
-  "lastMessagePreview",
-  "lastRunError",
-  "lastRunId",
-  // Another revision of a session id is another conversation: a reset or a cut.
-  "lifecycleRevision",
-  "markedUnreadAt",
-  "pinned",
-  "sessionId",
-  "sessionKey",
-  "spawnedBy",
-  "startedAt",
-  "status",
-  "subject",
-  "suppressErrorNotice",
-  "totalTokens",
-  "totalTokensFresh",
-  "unread",
-  "updatedAt",
-] as const;
-
-/** The phone's task model picker reads these fields alongside the rail. */
-const TASK_MODEL_ROW_FIELDS = [
-  "effectiveFastMode",
-  "effectiveFastModeSource",
-  "fastMode",
-  "model",
-  "modelOverrideSource",
-  "modelProvider",
-  "thinkingLevel",
-] as const;
-
-/** Session-row fields that are ids: kept under the id cap (`#digest` when longer), never cut. */
-const SESSION_ROW_IDS = new Set([
-  "agentId",
-  "key",
-  "lastRunId",
-  "lifecycleRevision",
-  "sessionId",
-  "sessionKey",
-  "spawnedBy",
-]);
-
-/**
- * A session row as the client keeps it: the fields it reads, ids under the id
- * cap and every other string cut to `MAX_TASK_LINE_CHARS` (both 1,024).
- */
-export function SESSION_ROW(
-  row: Record<string, unknown>,
-  taskModelSettings = false,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const fields = taskModelSettings
-    ? [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS]
-    : SESSION_ROW_FIELDS;
-  for (const field of fields) {
-    const value = row[field];
-    if (value === undefined) continue;
-    out[field] =
-      typeof value === "string"
-        ? SESSION_ROW_IDS.has(field)
-          ? capId(value, MAX_ID_CHARS)
-          : cutText(value, MAX_TASK_LINE_CHARS)
-        : typeof value === "object" && value !== null
-          ? null
-          : value;
-  }
-  return out;
-}
-/** Characters one kept session row can take. */
-export const WORST_ROW_CHARS =
-  2 +
-  [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS].reduce(
-    (sum, field) => sum + field.length + 3 + MAX_TASK_LINE_CHARS + 1,
-    0,
-  );
 
 /** The Computer tab (`computer.ts`): codes, plain facts and short strings, never a ticket or a frame. */
 const COMPUTER_TEXT = text(MAX_COMPUTER_TEXT);
@@ -2217,6 +2107,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  lastFailure: ENUM,
+  lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,
@@ -2280,6 +2172,9 @@ export const HELP: Bound = object<HelpState>()({
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
+  botHomeId: ID,
+  // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
+  botHomes: json(8_388_608),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),

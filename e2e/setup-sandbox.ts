@@ -9,38 +9,22 @@
 //   node e2e/setup-sandbox.ts --instance <name> [--scenario <scenario>]
 //
 // which prints the description's path for `--clawtrate-setup-sandbox=` or
-// CLAWTRATE_SETUP_SANDBOX. The instance must be running from this checkout.
+// CLAWTRATE_SETUP_SANDBOX.
 
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { runDirFor, validateInstanceName } from "../tools/dev-gateway/src/instance.ts";
-import { readRunRecord } from "../tools/dev-gateway/src/state-guard.ts";
+import { validateInstanceName } from "../apps/desktop/src/host/instance.ts";
 import { SANDBOX_FILE, SCENARIOS, type Scenario } from "../apps/desktop/src/setup/sandbox.ts";
-
-const ROOT = join(import.meta.dirname, "..");
 
 /** A written sandbox: its description, its folder, the look's home, and the app's data folder. */
 export type Sandbox = { file: string; root: string; home: string; appData: string };
 
-/** The run id this checkout recorded when it last started the instance. */
-export function currentRun(instance: string, checkout = ROOT): string {
-  const record = readRunRecord(
-    join(
-      runDirFor(validateInstanceName(instance), join(checkout, "tools/dev-gateway/.run")),
-      "state.json",
-    ),
-  );
-  if (!record)
-    throw new Error(`instance ${instance} has no run of this checkout's: start it first`);
-  return record.runId;
-}
-
 /**
  * Writes a sandbox in a new private folder under `parent` (the system's
  * temporary folder by default): its home, its working folder and its
- * description. `run` is the instance's current run unless given.
+ * description. `run` is all zeros unless given.
  */
 export function writeSandbox(options: {
   instance: string;

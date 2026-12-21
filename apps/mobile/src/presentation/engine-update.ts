@@ -1,15 +1,18 @@
-// The engine's own update from iPhone Settings (F-791), in the words the desktop says too: what
-// each phase of `engineUpdate` says and what it offers to press. Pure, so the unit tests cover it.
+// The engine's own update from iPhone Settings (F-791): what each phase of `engineUpdate` says
+// and what it offers to press. Pure, so the unit tests cover it.
 
 import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 
-export const UPDATE_ENGINE = "Update engine";
+export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
 /** Where the phone says a dropped connection, while the update restarts the engine. */
-export const ENGINE_RESTARTING = "Engine restarting…";
+export const restartingOn = (computer: string) => `${atStart(computer)} is restarting Clawtrate…`;
 export const UPDATE_COMMAND = "clawtrate-engine update";
 
-export type UpdatePress = { type: "updateEngine"; now?: true } | { type: "dismissEngineUpdate" };
+export type UpdatePress =
+  | { type: "checkEngineUpdate" }
+  | { type: "updateEngine"; now?: true }
+  | { type: "dismissEngineUpdate" };
 export type UpdateButton = { id: string; label: string; press: UpdatePress };
 
 export type UpdateView = {
@@ -24,6 +27,11 @@ export type UpdateView = {
   busy?: true;
 };
 
+const CHECK: UpdateButton = {
+  id: "engine-update-check",
+  label: "Check again",
+  press: { type: "checkEngineUpdate" },
+};
 const AGAIN: UpdateButton = {
   id: "engine-update-again",
   label: "Try again",
@@ -56,8 +64,11 @@ const FAILURES: Record<
     then: "again",
   },
   "bad-feed": { line: () => "The update server's answer couldn't be read.", then: "again" },
-  "no-file": { line: () => "There's no engine release for this kind of computer yet.", then: null },
-  "not-newer": { line: () => "The newest release is older than this engine.", then: null },
+  "no-file": {
+    line: () => "There's no Clawtrate release for this kind of computer yet.",
+    then: null,
+  },
+  "not-newer": { line: (on) => `The newest release is older than Clawtrate on ${on}.`, then: null },
   "bad-download": { line: () => "The download didn't finish intact.", then: "again" },
   "bad-package": {
     line: () => "The download didn't pass its checks, so it wasn't installed.",
@@ -65,29 +76,35 @@ const FAILURES: Record<
   },
   busy: { line: (on) => `Another update is already running on ${on}.`, then: "again" },
   root: {
-    line: () => "The engine runs as an administrator account, so it can't update itself.",
+    line: (on) => `Clawtrate runs as an administrator account on ${on}, so it can't update itself.`,
     then: null,
   },
   "not-supported": {
     line: (on) =>
-      `${atStart(on)} can't update its engine from the app, so run ${UPDATE_COMMAND} there.`,
+      `${atStart(on)} can't update Clawtrate from the app, so run ${UPDATE_COMMAND} there.`,
     then: null,
   },
   "not-available": {
     line: (on) =>
-      `This engine is too old to update from the app, so run ${UPDATE_COMMAND} on ${on} once.`,
+      `Clawtrate on ${on} is too old to update from the app, so run ${UPDATE_COMMAND} there once.`,
     then: null,
   },
-  "not-allowed": { line: () => "This device isn't allowed to update the engine.", then: null },
-  "not-connected": { line: () => "The engine isn't connected.", then: "again" },
-  "not-running": { line: () => "The engine hasn't come back after 5 minutes.", then: "again" },
+  "not-allowed": {
+    line: (on) => `This device isn't allowed to update Clawtrate on ${on}.`,
+    then: null,
+  },
+  "not-connected": { line: (on) => `${atStart(on)} isn't connected.`, then: "again" },
+  "not-running": {
+    line: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    then: "again",
+  },
   // The command refuses there too.
   "not-packaged": {
-    line: () =>
-      "This engine wasn't installed from a release, so update it the way it was installed.",
+    line: (on) =>
+      `Clawtrate on ${on} wasn't installed from a release, so update it the way it was installed.`,
     then: null,
   },
-  failed: { line: (on) => `A file of the engine's on ${on} couldn't be changed.`, then: "again" },
+  failed: { line: (on) => `A file of Clawtrate's on ${on} couldn't be changed.`, then: "again" },
 };
 
 /**
@@ -103,7 +120,7 @@ export const workingBots = ({ bots, tasksByBot }: Pick<ClawtrateState, "bots" | 
     )
     .map((bot) => bot.name);
 
-/** Whether an update was asked for: only that says why it failed, never a check alone. */
+/** A check must never offer to retry an installation. */
 export function updateAsked(update: EngineUpdateState | undefined) {
   if (update?.phase === "failed" || update?.phase === "current") return update.asked === true;
   return update !== undefined && update.phase !== "checking" && update.phase !== "available";
@@ -127,34 +144,34 @@ const named = ([first, second, ...rest]: string[]) =>
       ? `${first} and ${second}`
       : `${first}, ${second} and ${rest.length} more`;
 
-/**
- * What the sheet says and offers in `update`'s phase, or null while there is nothing to say: a
- * check under way, or a check that found the engine on the newest release. `computer` is the
- * machine's name and `working` the bots at work.
- */
 export function updateView(
   update: EngineUpdateState,
   { computer, working }: { computer: string; working: string[] },
-): UpdateView | null {
+): UpdateView {
   const one = working.length === 1;
   switch (update.phase) {
     case "checking":
-      return null;
+      return { title: `Checking for updates on ${computer}…`, busy: true, secondary: [] };
     case "current":
       return update.asked
         ? {
-            title: `The engine is on ${update.current}, the newest release.`,
-            line: "A newer engine isn't out yet.",
+            title: `Clawtrate on ${computer} is on ${update.current}, the newest release.`,
+            line: "A newer one isn't out yet.",
             secondary: [],
           }
-        : null;
+        : {
+            title: `Clawtrate on ${computer} is up to date.`,
+            line: `Version ${update.current}`,
+            primary: CHECK,
+            secondary: [],
+          };
     case "available": {
-      const title = `Engine ${update.newest} is available`;
+      const title = `Clawtrate ${update.newest} is available for ${computer}`;
       if (working.length === 0)
         return {
           title,
-          line: `Updating restarts the engine on ${computer} for about a minute.`,
-          primary: start(UPDATE_ENGINE),
+          line: `Updating restarts Clawtrate on ${computer} for about a minute.`,
+          primary: start(updateOn(computer)),
           secondary: [],
         };
       return {
@@ -168,36 +185,43 @@ export function updateView(
       return {
         title:
           working.length === 0
-            ? "The engine updates once the bots finish."
-            : `The engine updates once ${named(working)} ${one ? "finishes" : "finish"}.`,
+            ? `Clawtrate on ${computer} updates once the bots finish.`
+            : `Clawtrate on ${computer} updates once ${named(working)} ${one ? "finishes" : "finish"}.`,
         secondary: [NOW, CANCEL],
       };
     case "updating":
       return {
-        title: `Updating the engine on ${computer}…`,
+        title: `Updating Clawtrate on ${computer}…`,
         line: "Downloading and checking the new version.",
         secondary: [],
         busy: true,
       };
     case "restarting":
-      return { title: "Restarting the engine…", secondary: [], busy: true };
+      return { title: restartingOn(computer), secondary: [], busy: true };
     case "updated":
       return {
         title: update.atNextStart
-          ? `${update.to} is installed. The engine starts on it the next time it restarts.`
-          : `Engine updated to ${update.to}.`,
+          ? `${update.to} is installed. Clawtrate on ${computer} starts on it the next time it restarts.`
+          : `Clawtrate on ${computer} updated to ${update.to}.`,
         secondary: [],
       };
     case "rolled-back":
       return {
-        title: `The new engine didn't start, so ${computer} went back to ${update.version}.`,
+        title: `The new version didn't start, so ${computer} went back to ${update.version}.`,
         primary: AGAIN,
         secondary: [],
       };
     case "failed": {
       const { line, then } = FAILURES[update.reason];
+      if (!update.asked)
+        return {
+          title: `Couldn't check for updates on ${computer}.`,
+          ...(update.reason !== "failed" && { line: line(computer) }),
+          ...(then === "again" && { primary: CHECK }),
+          secondary: [],
+        };
       return {
-        title: "Couldn't update the engine.",
+        title: `Couldn't update Clawtrate on ${computer}.`,
         line: line(computer),
         ...(then === "again" && { primary: AGAIN }),
         secondary: [],

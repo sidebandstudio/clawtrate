@@ -39,7 +39,6 @@ export const LIVE_SCENES = [
   "access-denied",
   "access-expired",
   "access-error",
-  "access-pinned",
   "access-granted",
   "read-wait",
   "composer",
@@ -564,8 +563,6 @@ export function liveScene(
         }),
         steps: [],
       };
-    case "access-pinned":
-      return { initial: base, steps: [] };
     case "access-granted":
       return {
         initial: upgrade(base, {

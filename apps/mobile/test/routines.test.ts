@@ -71,8 +71,6 @@ vi.mock("../src/runtime.ts", () => ({
   }),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const NOW = Date.UTC(2026, 10, 29, 12);
 const KEY = "agent:main:notes";
 const secrets = createSecrets();
@@ -1055,6 +1053,28 @@ it("on the engine, a run's row reads again once its task has finished, showing i
   expect(tree()).not.toContain("Running");
   await render(withTask("done"));
   expect(runReads()).toBe(2);
+});
+
+it("on the engine, older runs loaded stay below the first page read again once a run's task has finished", async () => {
+  onEngine = true;
+  const old = run(NOW - 60_000);
+  send
+    .mockResolvedValueOnce({ ...runIn("running"), nextOffset: 1 })
+    .mockResolvedValueOnce({ runs: [old], nextOffset: null })
+    .mockResolvedValueOnce({ ...runIn("done"), nextOffset: 1 });
+  await render(withTask("running"));
+  await press(labels("Load older runs")[0]!);
+  const shown = [
+    `routine-run-${active.id}:at:${NOW}`,
+    `routine-run-${active.id}:at:${NOW - 60_000}`,
+  ];
+  expect(routineRows().map((node) => node.props.testID)).toEqual(shown);
+  await render(withTask("done"));
+  await act(async () => {});
+  expect(runReads()).toBe(3);
+  expect(tree()).toContain("Done");
+  expect(routineRows().map((node) => node.props.testID)).toEqual(shown);
+  expect(labels("Load older runs")).toHaveLength(0);
 });
 
 it("on the engine, a queued task under a running run reads nothing again", async () => {

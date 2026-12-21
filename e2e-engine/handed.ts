@@ -97,6 +97,16 @@ export function madeByBot(botId: string, files: Record<string, Buffer | string>)
 /** Opens the bot's task named `task` from the rail. */
 export async function openTask(page: Page, url: string, bot: string, task: string): Promise<void> {
   await page.goto(url);
+  await selectTask(page, bot, task);
+}
+
+/** Check the page restored by the reload without navigating away from it. */
+export async function reloadTask(page: Page, bot: string, task: string): Promise<void> {
+  await page.reload();
+  await selectTask(page, bot, task);
+}
+
+async function selectTask(page: Page, bot: string, task: string): Promise<void> {
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })

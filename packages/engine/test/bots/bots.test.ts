@@ -65,7 +65,7 @@ describe("bot folders", () => {
       model: null,
       effort: null,
       fast: false,
-      permissions: "full",
+      permissions: "ask",
       createdAt: 1000,
     });
     const folder = join(root, "resume-helper");
@@ -88,7 +88,12 @@ describe("bot folders", () => {
 
   it("writes the engine's files again when changed by hand and never the bot's own", () => {
     const root = tempDir("bots-");
-    const bot = createBot(root, { name: "Ada", job: "Reads the news.", agent: "claude" });
+    const bot = createBot(root, {
+      name: "Ada",
+      job: "Reads the news.",
+      agent: "claude",
+      permissions: "full",
+    });
     const folder = join(root, bot.id);
     writeFileSync(
       join(folder, "bot.json"),
@@ -159,6 +164,21 @@ describe("bot folders", () => {
     writeFileSync(json, JSON.stringify({ ...bot, closedTo: [] }));
     expect(listBots(root).bots).toEqual([bot]);
     expect(readFileSync(json, "utf8")).toBe(`${JSON.stringify(bot, null, 2)}\n`);
+  });
+
+  it("#3747: a new bot asks first unless told otherwise, and a bot.json that names no permissions stays full", () => {
+    const root = tempDir("bots-");
+    expect(createBot(root, { name: "Ada", job: "", agent: "codex" }).permissions).toBe("ask");
+    const told = createBot(root, { name: "Bo", job: "", agent: "codex", permissions: "full" });
+    expect(told.permissions).toBe("full");
+
+    const { permissions: _permissions, ...older } = readBot(root, "ada");
+    writeFileSync(join(root, "ada", "bot.json"), JSON.stringify(older));
+    expect(readBot(root, "ada").permissions).toBe("full");
+    expect(listBots(root).bots.map((bot) => [bot.id, bot.permissions])).toEqual([
+      ["ada", "full"],
+      ["bo", "full"],
+    ]);
   });
 
   it("reports a folder without a bot.json, or with one naming another id, as not a bot and leaves it", () => {

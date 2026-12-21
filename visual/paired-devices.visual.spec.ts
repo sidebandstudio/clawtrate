@@ -110,7 +110,7 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="ssh"] .mh-open').click();

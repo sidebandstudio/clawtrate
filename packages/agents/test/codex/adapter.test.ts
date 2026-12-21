@@ -6,6 +6,7 @@ import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/inde
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
+import { loadRecording } from "../recordings.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -309,6 +310,88 @@ describe("the Codex adapter", () => {
         },
       },
     ]);
+  });
+
+  it("#3609: Codex quotas keep distinct windows both at open and during a turn", async () => {
+    const original = loadRecording("limits_at_open/codex_transcript.ndjson");
+    const limitId = "other-quota";
+    const update = (usedPercent: number) => ({
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId,
+            limitName: "Private label",
+            primary: { usedPercent, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            planType: null,
+          },
+        },
+      },
+    });
+    let updates = 0;
+    const entries = original.entries.flatMap((each) => {
+      if (each.type !== "emit_inbound" || each.label !== "account/rateLimits/updated")
+        return [each];
+      return ++updates <= 2 ? [each, update(5 * updates)] : [each];
+    });
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    const reports = play.events.of("limits").map((event) => event.limits);
+    expect(reports).toHaveLength(3);
+    const opening = reports[0]!.windows;
+    expect(opening).toHaveLength(3);
+    expect(opening).toContainEqual(expect.objectContaining({ id: "primary", usedPercent: 20 }));
+    expect(opening).toContainEqual(expect.objectContaining({ id: "secondary", usedPercent: 40 }));
+    const other = opening.find((window) => window.usedPercent === 5)!;
+    expect(other.id).toMatch(/^[a-z0-9_]{1,64}$/);
+    expect(other.id).not.toBe("primary");
+    expect(other.id).not.toBe("secondary");
+    expect(reports[1]?.windows).toMatchObject([{ id: "primary", usedPercent: 30 }]);
+    expect(reports[2]?.windows).toMatchObject([{ id: other.id, usedPercent: 10 }]);
+    expect(JSON.stringify(reports)).not.toContain(limitId);
+    expect(JSON.stringify(reports)).not.toContain("Private label");
+  });
+
+  it("#3891: a usage limit keeps its reset time when another quota reports after it", async () => {
+    const original = loadRecording("usage_limit/codex_transcript.ndjson");
+    const other = {
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId: "other-quota",
+            limitName: null,
+            normalModelSlug: null,
+            primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            credits: null,
+            individualLimit: null,
+            spendControlReached: null,
+            planType: null,
+            rateLimitReachedType: null,
+          },
+        },
+      },
+    };
+    const entries = original.entries.flatMap((each) =>
+      each.type === "emit_inbound" && each.label === "account/rateLimits/updated"
+        ? [each, other]
+        : [each],
+    );
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt: new Date(1790310000 * 1000).toISOString() },
+    });
   });
 
   it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {

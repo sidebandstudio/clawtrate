@@ -1,5 +1,5 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK } from "./adapter.ts";
+export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";

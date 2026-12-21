@@ -99,6 +99,26 @@ export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   for (const listener of [...listeners]) listener(null);
 }
 
+/** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
+export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
+  const key = keyOf({ gatewayId, taskKey });
+  return key !== null && held.has(key);
+};
+
+/**
+ * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
+ * `from` go to `to`, for whatever session `to` turns out to be, unless passages wait there already
+ * or a send of them is on its way. Nothing is told: a composer reads them at its own key as it draws.
+ */
+export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+  const fromKey = keyOf({ gatewayId, taskKey: from });
+  const toKey = keyOf({ gatewayId, taskKey: to });
+  const entry = fromKey ? held.get(fromKey) : undefined;
+  if (!toKey || !entry || held.has(toKey) || sending.has(fromKey!)) return;
+  held.delete(fromKey!);
+  held.set(toKey, { session: undefined, quotes: entry.quotes });
+}
+
 /**
  * Add a passage to `place`: "added", "full" when it already holds `MAX_QUOTES`, or "nowhere" while
  * the gateway hasn't named itself.

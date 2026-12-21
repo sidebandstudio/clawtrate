@@ -36,6 +36,12 @@ const ON_CODEX: NonNullable<Bot["rules"]> = {
   status: { deny: { mcp__mail__send: "not-enforced", shell: "bypassable" } },
 };
 
+const ALLOWED: NonNullable<Bot["allowed"]> = [
+  { kind: "command", command: "git status" },
+  { kind: "file_change", path: "notes/plan.md" },
+  { kind: "tool", tool: "mcp__course__read_page" },
+];
+
 const TOOLS = [
   "Bash",
   "Read",
@@ -205,9 +211,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const tab = await openRules(page);
         const rules = tab.getByTestId("bot-rules");
         await expect(rules.locator("li > .b-row-main > span:first-child")).toHaveText([
-          "No mail: send",
-          "No course: submit assignment",
-          "No shell",
+          "Can't use mail to send",
+          "Can't use course to submit assignment",
+          "Can't run programs on this computer",
           "Only these files",
         ]);
         await expect(rules.locator(".settings-card-state")).toHaveText(Array(4).fill("Enforced"));
@@ -225,7 +231,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           rule: "no mcp__mail__send",
         });
         const line = page.getByTestId("engine-line");
-        await expect(line).toHaveText("Blocked: using mail's send. Rule: No mail: send.");
+        await expect(line).toHaveText("Blocked: using mail's send. Rule: Can't use mail to send.");
         await expect(line).toBeInViewport();
         await picture(page, `engine-blocked-${theme}-${size.name}.png`);
       });
@@ -249,12 +255,59 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const why = rules.getByRole("note", { includeHidden: true });
       await expect(why).toHaveCount(2);
       for (const each of await why.all()) await expect(each).toBeHidden();
-      await rules.getByRole("button", { name: "About No shell: Bypassable" }).click();
+      await rules
+        .getByRole("button", { name: "About Can't run programs on this computer: Bypassable" })
+        .click();
       await expect(rules.getByText("Otto won't run while this rule is set.")).toBeHidden();
       await expect(
         rules.getByText("Codex can't limit which files Otto changes, so this can be got around."),
       ).toBeVisible();
       await picture(page, `bot-rules-codex-dark-${size.name}.png`);
+    });
+
+    test("#3705: what the bot does without asking lists under its rules in plain words, each with Remove", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "claude", STUDY, TOOLS);
+      await page.evaluate((allowed) => {
+        type Command = { type: string; action?: unknown };
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((each) => (each.id === "otto" ? { ...each, allowed } : each)),
+        }));
+        const shown = window as unknown as { removed: unknown[] };
+        shown.removed = [];
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type !== "removeAllowedAction") return invoke(command);
+          shown.removed.push(command.action);
+        };
+      }, ALLOWED);
+      const tab = await openRules(page);
+      const allowed = tab.getByTestId("bot-allowed");
+      await expect(
+        tab.getByText("You answered Always allow for these. Remove one and Otto asks again."),
+      ).toBeVisible();
+      await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
+        "Run a command",
+        "Change plan.md",
+        "Use course's read page",
+      ]);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText([
+        "git status",
+        "notes/plan.md",
+        "mcp__course__read_page",
+      ]);
+      await picture(page, `bot-rules-allowed-dark-${size.name}.png`);
+      await allowed.getByRole("button", { name: "Remove Change plan.md: notes/plan.md" }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { removed: unknown[] }).removed))
+        .toEqual([ALLOWED[1]]);
     });
 
     test("#3548: a bot with no rules acts as it does today, and learns its tool servers at its next run", async ({
@@ -268,7 +321,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         tab.getByText("Otto's tool servers show here after its next run."),
       ).toBeVisible();
       await expect(tab.getByRole("combobox", { name: "Rule to add" }).locator("option")).toHaveText(
-        ["Choose…", "No shell — Can't run commands.", "No web — Can't search or open web pages."],
+        [
+          "Choose…",
+          "Can't run programs on this computer — Blocks commands and scripts.",
+          "Can't browse the web — Blocks web searches and opening pages.",
+        ],
       );
       await picture(page, `bot-rules-none-dark-${size.name}.png`);
     });
@@ -291,7 +348,7 @@ test.describe("Changing a bot's rules", () => {
     const sent = () =>
       page.evaluate(() => (window as unknown as { rulesSent: { rules: unknown }[] }).rulesSent);
     const pick = tab.getByRole("combobox", { name: "Rule to add" });
-    await pick.selectOption({ label: "No mail: send — Can't use mail's send." });
+    await pick.selectOption({ label: "Can't use mail to send — Blocks mail's send tool." });
     await tab.getByRole("button", { name: "Add", exact: true }).click();
     await expect
       .poll(sent)
@@ -299,7 +356,7 @@ test.describe("Changing a bot's rules", () => {
     // The new rule can be got around until the files are limited and the shell is off.
     await expect(
       tab.getByTestId("bot-rules").getByRole("note", { includeHidden: true }),
-    ).toHaveText("Holds once Otto has Only these files and No shell.");
+    ).toHaveText("Holds once Otto has Only these files and can't run programs.");
     await tab.getByRole("checkbox", { name: "habits.md" }).check();
     await tab.getByRole("button", { name: "Use Only these files" }).click();
     await expect
@@ -307,7 +364,7 @@ test.describe("Changing a bot's rules", () => {
       .toEqual(
         expect.objectContaining({ rules: { deny: ["mcp__mail__send"], writeOnly: ["habits.md"] } }),
       );
-    await tab.getByRole("button", { name: "Remove No mail: send" }).click();
+    await tab.getByRole("button", { name: "Remove Can't use mail to send" }).click();
     await expect
       .poll(async () => (await sent()).at(-1))
       .toEqual(expect.objectContaining({ rules: { deny: [], writeOnly: ["habits.md"] } }));

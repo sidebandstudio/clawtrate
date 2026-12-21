@@ -31,6 +31,7 @@ const row = (message: OutgoingMessage) =>
         taskKey: "agent:otto:disk-space",
         stopping: false,
         asking: true,
+        steers: true,
         engine: true,
         act: () => {},
         onTakenBack: () => {},
@@ -59,7 +60,7 @@ describe("a held message on the engine", () => {
 
   it("F-468: once the engine queues it, offers Edit and Cancel", () => {
     const html = row(held({ status: "queued" }));
-    expect(html).toContain("Queued");
+    expect(html).toContain("Sends when it&#x27;s done");
     expect(buttons(html)).toEqual(["Edit", "Cancel"]);
   });
 });

@@ -166,6 +166,7 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
@@ -291,6 +292,8 @@ function redactRow(
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
   if (row.kind === "bot-line") return row;
+  // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
+  if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
   if (row.kind === "run-line")
     return {
@@ -335,6 +338,7 @@ function historyKey(row: ConversationRow) {
     case "note":
       return key.replace(/:\d+$/, "");
     case "bot":
+    case "progress":
     case "thought":
       return key.replace(/:\d+(?=:[tr]\d+$)/, "");
     case "files":
@@ -382,11 +386,11 @@ function MessageOut({
   return (
     <Outgoing
       row={row}
-      files={
-        row.files.length > 0 && (
-          <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen} />
-        )
-      }
+      files={(words) => (
+        <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen}>
+          {words}
+        </SentFiles>
+      )}
       note={shelf?.notes.get(row.id) ?? null}
       onAction={(command) => shelf?.act(row.id, command)}
     />
@@ -612,12 +616,13 @@ function RowView({
           messageKey={row.messageKey}
           files={row.files}
           onScreen={onScreen}
-        />
+        >
+          {bubble}
+        </SentFiles>
       );
       return (
         <View style={{ gap: 6 }}>
           {quote}
-          {bubble}
           {bubble ? (
             sent
           ) : (
@@ -652,6 +657,8 @@ function RowView({
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+    case "memory-receipt":
+      return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
       const { messageId, text } = row;
       // Every message of the bot's is drawn one way, short or long: its words across the chat, with
@@ -769,6 +776,19 @@ function RowView({
           accessibilityLabel={row.text}
           size={S["text-sm"]}
           color="text-faint"
+          style={{ paddingHorizontal: 14 }}
+        >
+          {row.text}
+        </Txt>
+      );
+    case "progress":
+      // Quiet among the run's actions, as an opened thought's words are.
+      return (
+        <Txt
+          testID="progress-note"
+          selectable
+          size={S["text-sm"]}
+          color="text-muted"
           style={{ paddingHorizontal: 14 }}
         >
           {row.text}
@@ -928,6 +948,7 @@ export function Chat({
   onTasks,
   onInfo,
   onProfile,
+  onRules,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -958,6 +979,8 @@ export function Chat({
   onTasks?: (() => void) | undefined;
   onInfo?: ((opened: GatewayStamp, file?: Attachment) => void) | undefined;
   onProfile?: (() => void) | undefined;
+  /** Opens the bot's Rules page. */
+  onRules?: (() => void) | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -1716,10 +1739,30 @@ export function Chat({
     field.current = row;
     revealField();
   };
+  // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
+  // foot in view on a short screen: its question and choices come into view instead (#3824).
+  const revealAnswered = () => {
+    const box = answering && following.current ? boxOf(`question:${answering.id}`) : undefined;
+    if (!box) return;
+    const y = revealOffset(box, {
+      scrollY: scrollY.current,
+      view: visibleHeight(),
+      content: extent.current.content,
+      band: readingTop,
+      gap: S["space-2"],
+    });
+    if (y === scrollY.current) return;
+    rewrap.current.place = null;
+    void scroller.current?.scrollToOffset({ offset: y, animated: true });
+    scrollY.current = y;
+  };
   // Once the keyboard has risen, and the list's foot with it.
   const revealNow = useRef(revealField);
   useLayoutEffect(() => {
-    revealNow.current = revealField;
+    revealNow.current = () => {
+      revealField();
+      revealAnswered();
+    };
   });
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () => revealNow.current());
@@ -1807,8 +1850,8 @@ export function Chat({
   const line = { bot, onScreen: lineOnScreen };
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
-  const ending = endingEnv([task.key, bot.name, opened, task.effort ?? null], () => ({
-    env: { taskKey: task.key, bot: bot.name, opened },
+  const ending = endingEnv([task.key, bot.id, bot.name, opened, task.effort ?? null], () => ({
+    env: { taskKey: task.key, botId: bot.id, bot: bot.name, opened },
     effort: task.effort ? redactExcerpt(task.effort) : null,
   }));
 
@@ -2009,6 +2052,7 @@ export function Chat({
               taskKey={task.key}
               opened={opened}
               enabled={sends && link.canApprove && fresh.current}
+              onRules={onRules}
             />
           ) : row.kind === "approval" ? (
             draw(rowKey(row), row, [], () => (

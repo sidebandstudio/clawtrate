@@ -1,12 +1,27 @@
 // A line the engine wrote in a task (`engineLine`), drawn in place from its fields: a quiet
-// centred line that wraps, a path in the code face, a name in straight quotes, neither a link.
+// centred line that wraps, a path in the code face, a name in quotes, neither a link.
 // A bot's own lines (one it made, its own rename) are notes with their buttons (`MadeLine`,
 // `OwnRenameLine`); a skill it learned is a tool row with Undo (`SkillLine`).
-import type { EngineLine as Line } from "@clawtrate/core";
+import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
+import { computerLabel } from "./format.ts";
+import { missedRunWords } from "./routines/schedule.ts";
 import { engineLineWords, freshStartWords } from "./engine-lines.ts";
+
+export function MissedRunLine({ line }: { line: MissedRun }) {
+  const { connection } = useCardEnv();
+  const now = useMinuteClock();
+  const words = missedRunWords(line, now, computerLabel(connection.computer));
+  if (words === null) return null;
+  return (
+    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+      {words}
+    </p>
+  );
+}
 
 export function EngineLine({ line, bot }: { line: Line; bot: string }) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;

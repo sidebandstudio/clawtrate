@@ -45,11 +45,6 @@ export const LIVE_VIEWS: Array<{
       expect(page.getByTestId("access-bar")).toContainText("Couldn't send the request"),
   },
   {
-    scene: "access-pinned",
-    rows: "",
-    ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Read-only."),
-  },
-  {
     scene: "access-granted",
     rows: "F-456",
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
@@ -68,7 +63,7 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-stopped-timeouts",
     rows: "F-101",
-    ready: (page) => expect(page.getByTestId("stop-note")).toContainText("timed out"),
+    ready: (page) => expect(page.getByTestId("stop-note")).toContainText("got no answer"),
   },
   {
     scene: "run-stopped-with",
@@ -140,7 +135,7 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-queued",
     rows: "F-061 F-096 F-280 F-281",
-    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Queued"),
+    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done"),
   },
   {
     scene: "run-stopping",
@@ -214,7 +209,12 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "not-run-computer-use-off-request",
     rows: "F-480",
-    ready: (page) => expect(page.getByRole("button", { name: "Copy request ID" })).toBeVisible(),
+    ready: (page) =>
+      expect(
+        page.locator('[data-testid="turn-error"][data-run="run-live"]').getByRole("button", {
+          name: "Details",
+        }),
+      ).toBeVisible(),
   },
   {
     scene: "not-run-computer-use-unreceipted",

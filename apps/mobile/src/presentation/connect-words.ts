@@ -6,6 +6,10 @@ import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your agents, orchestrated.";
+export const PRIVACY_POLICY = {
+  label: "Privacy policy",
+  url: "https://clawtrate.dev/privacy/#iphone",
+} as const;
 
 export const CONNECT_WORDS = {
   connecting: "Connecting…",
@@ -17,7 +21,7 @@ export const SETUP_CODE_WORDS = {
   title: "Connect to your computer",
   scan: "Scan a setup code",
   paste: "Paste a setup code",
-  hint: "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+  hint: "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
   /** For someone with only the phone: the site's name is the link to the Mac download. */
   getMac: "Get Clawtrate for your Mac at ",
   macSite: "clawtrate.dev",
@@ -31,11 +35,14 @@ export const SETUP_CODE_WORDS = {
   noCamera: "This device has no camera. Paste a setup code instead.",
   cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
-  connect: "Connect",
+  destination: "Your messages and files go to this computer.",
+  sharing:
+    "Allow its bots to share them and task results with their AI provider, such as OpenAI or Anthropic?",
+  connect: "Allow and connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
   /** The review's line for an address that is this device's own. */
   addressHere: (address: string) => `This code leads to ${address}, on this device.`,
-  connectTo: (host: string) => `Connect to ${host}?`,
+  connectTo: "Connect to your computer?",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
     "unsafe-address":
@@ -83,13 +90,13 @@ export const ENGINE_CODE_WORDS = {
 /** On the engine, the connection screens' words, naming the machine (`phoneMachine`). */
 export const ENGINE_CONNECT_WORDS = {
   connecting: (name: string) => `Connecting to ${name}…`,
-  useAnother: "Use another machine",
-  anotherTitle: "Connect to another machine",
+  useAnother: "Use another computer",
+  anotherTitle: "Connect to another computer",
   cantReach: (name: string) => `Can't reach ${name}`,
-  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
+  cantReachLine: "Clawtrate keeps trying.",
   check: (name: string, tailscale: boolean) =>
     tailscale
-      ? `Check that ${name} is on and connected to Tailscale.`
+      ? `Check that ${name} is on and connected to your private network (Tailscale).`
       : `Check that your phone is on the same Wi-Fi as ${name}.`,
   tryNow: "Try now",
   versions: (name: string) => `This iPhone and ${name} are on different versions`,

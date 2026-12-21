@@ -6,25 +6,20 @@
 // `docs/decisions.md` states these totals is checked in the desktop app's
 // tests, which can read files.
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createBridgeSession, MAX_VIEWER_OPEN_TASKS } from "../src/bridge.ts";
+import { describe, expect, it } from "vitest";
 import {
   capId,
   enforce,
   jsonTextLength,
   object,
   text,
-  unknownKeys,
   worstCase,
   type Bound,
 } from "../src/bounds.ts";
 import {
   MAX_ID_CHARS,
-  MAX_PENDING_APPROVAL_COUNT,
-  MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_RUN_TEXT_CHARS,
   MAX_TRACKED_TASKS,
-  MAX_UNROUTED,
   STATE,
   TRANSCRIPT,
   enforceState,
@@ -39,8 +34,6 @@ import {
 } from "../src/state-bounds.ts";
 import type { ClawtrateState } from "../src/types.ts";
 import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
-import { agentEvent, grantingGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
 
 describe("the totals", () => {
   it("are the same when computed by hand for a small schema", () => {
@@ -178,205 +171,6 @@ describe("no input exceeds the totals", () => {
   }
 });
 
-/** The state's size within its totals, measured. */
-function expectWithinTotals(state: ClawtrateState) {
-  for (const transcript of Object.values(state.transcripts)) {
-    expect(size(transcript)).toBeLessThanOrEqual(WORST_TASK_CHARS);
-  }
-  expect(size(state)).toBeLessThanOrEqual(WORST_STATE_CHARS);
-}
-
-/** Let the client take in what the gateway sent. */
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
-
-describe("the client keeps within the totals", () => {
-  // Every key the engine writes is one the schema names.
-  beforeAll(() => unknownKeys.clear());
-  afterAll(() => expect([...unknownKeys]).toEqual([]));
-
-  it("with 34 pending questions of a million characters each", async () => {
-    const { client, gateway, transcript } = await openTask();
-    try {
-      await until(() => transcript().approvalAccess === "ready");
-      gateway.emit("agent", agentEvent("qrun", 1, "lifecycle", { phase: "start" }));
-      for (let i = 0; i < 34; i += 1) {
-        const record = questionRecord(`ask_${i}`, "qrun");
-        record.questions[0]!.question = "x".repeat(1_000_000);
-        gateway.emit("question.requested", record);
-      }
-      await settle();
-      const pending = transcript().questions.filter((each) => each.status === "pending");
-      expect(pending).toHaveLength(MAX_PENDING_QUESTIONS_PER_TASK);
-      expect(transcript().questionsOmitted).toBe(34 - MAX_PENDING_QUESTIONS_PER_TASK);
-      expectWithinTotals(client.state);
-    } finally {
-      client.stop();
-    }
-  }, 30_000);
-
-  it.each([
-    // One viewer opens its own most, `MAX_VIEWER_OPEN_TASKS`; four reach the client's, `MAX_TRACKED_TASKS`.
-    [1, MAX_VIEWER_OPEN_TASKS],
-    [4, MAX_TRACKED_TASKS],
-  ])(
-    "with nine tasks asked for, of 30 questions each, across %i viewers: opens %i",
-    async (count, expected) => {
-      const { client, gateway } = await openTask();
-      const viewers = Array.from({ length: count }, () => createBridgeSession(client));
-      try {
-        // The task the harness opened is let go, so the viewers have every slot.
-        client.closeSession(KEY);
-        const keys = Array.from({ length: 9 }, (_, i) => `agent:otto:questions-${i}`);
-        const opened: string[] = [];
-        const refused: string[] = [];
-        for (const [i, key] of keys.entries()) {
-          await viewers[i % count]!.apply({ type: "openSession", key }).then(
-            () => opened.push(key),
-            (error: Error) => refused.push(error.message),
-          );
-        }
-        // What was opened is exactly what the bounds allow, and the rest were refused for them.
-        expect(opened).toHaveLength(expected);
-        expect(refused).toHaveLength(9 - expected);
-        for (const message of refused) expect(message).toMatch(/open at once/);
-        await until(() =>
-          opened.every((key) => client.state.transcripts[key]?.approvalAccess === "ready"),
-        );
-        for (const key of opened) {
-          gateway.emit("agent", agentEvent(`r-${key}`, 1, "lifecycle", { phase: "start" }, key));
-          for (let j = 0; j < 30; j += 1) {
-            const record = questionRecord(`ask_${j}`, `r-${key}`, key);
-            record.questions[0]!.question = "q".repeat(1_000_000);
-            gateway.emit("question.requested", record);
-          }
-        }
-        await settle();
-        for (const key of opened) {
-          const pending = client.state.transcripts[key]!.questions.filter(
-            (each) => each.status === "pending",
-          );
-          expect(pending).toHaveLength(MAX_PENDING_QUESTIONS_PER_TASK);
-        }
-        expect(Object.keys(client.state.transcripts).sort()).toEqual([...opened].sort());
-        expectWithinTotals(client.state);
-      } finally {
-        viewers.forEach((viewer) => viewer.dispose());
-        client.stop();
-      }
-    },
-    30_000,
-  );
-
-  it("with 64 unrouted approvals of 2.1 million characters each", async () => {
-    const { client, gateway, transcript } = await openTask();
-    try {
-      await until(() => transcript().approvalAccess === "ready");
-      for (let i = 0; i < 64; i += 1) {
-        gateway.emit("exec.approval.requested", {
-          id: `unrouted-${i}`,
-          request: {
-            sessionKey: "agent:otto:unopened",
-            command: `${i}:${"x".repeat(2_100_000)}`,
-            allowedDecisions: ["allow-once", "deny"],
-          },
-          createdAtMs: 1,
-          expiresAtMs: 9_000_000_000_000,
-        });
-      }
-      await until(() => client.state.unroutedApprovals.length > 0);
-      await settle();
-      expect(client.state.unroutedApprovals).toHaveLength(MAX_UNROUTED);
-      expect(size(client.state.unroutedApprovals)).toBeLessThanOrEqual(
-        MAX_UNROUTED * worstCase(APPROVAL) + MAX_UNROUTED + 2,
-      );
-      for (const card of client.state.unroutedApprovals) {
-        expect(card.cut).toContain("exec.command");
-      }
-      expectWithinTotals(client.state);
-    } finally {
-      client.stop();
-    }
-  }, 30_000);
-
-  it("with 16 pending approvals and more for one task", async () => {
-    const { client, gateway, transcript } = await openTask();
-    try {
-      await until(() => transcript().approvalAccess === "ready");
-      for (let i = 0; i < MAX_PENDING_APPROVAL_COUNT + 8; i += 1) {
-        gateway.emit("exec.approval.requested", {
-          id: `ap-${i}`,
-          request: {
-            sessionKey: KEY,
-            command: "uname -s",
-            allowedDecisions: ["allow-once", "deny"],
-          },
-          createdAtMs: 1,
-          expiresAtMs: 9_000_000_000_000,
-        });
-      }
-      await until(() => transcript().approvals.length > 0);
-      await settle();
-      expect(transcript().approvals.filter((each) => each.status === "pending")).toHaveLength(
-        MAX_PENDING_APPROVAL_COUNT,
-      );
-      expectWithinTotals(client.state);
-    } finally {
-      client.stop();
-    }
-  }, 30_000);
-
-  it("with the session a history named, past the id cap, and a message written in it", async () => {
-    const gateway = grantingGateway();
-    const long = `s-${"x".repeat(MAX_ID_CHARS)}`;
-    const history = { sessionId: long, messages: [] as unknown[] };
-    gateway.handlers["chat.history"] = () => ({ ...history, hasMore: false });
-    gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started" });
-    const { client, transcript } = await openTask({ gateway });
-    try {
-      // Kept as no id, never as its digest: nothing kept can stand in for the session as named.
-      expect(transcript().sessionId).toBe("");
-      const id = client.sendMessage(KEY, "Free some space.");
-      expect(transcript().outbox[0]).toMatchObject({ id, sessionId: "" });
-      history.messages = [
-        {
-          role: "user",
-          content: "Free some space.",
-          __openclaw: { id: "u1", seq: 1, idempotencyKey: `${id}:user` },
-        },
-      ];
-      gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 1, state: "final" });
-      // Its own key settles it whatever session history names: its run follows the keyed row, and
-      // the session stays kept as no id.
-      await until(() => transcript().outbox.length === 0);
-      expect(transcript().runs.find((run) => run.id === "run-1")).toMatchObject({
-        messageId: null,
-        anchorItemId: "u1:0",
-      });
-      expect(transcript().sessionId).toBe("");
-      expect(JSON.stringify(client.state)).not.toContain(capId(long, MAX_ID_CHARS));
-      expectWithinTotals(client.state);
-    } finally {
-      client.stop();
-    }
-  }, 30_000);
-
-  it("with nine million quote characters of streamed text, counted as JSON", async () => {
-    const { client, gateway, transcript } = await openTask();
-    try {
-      gateway.emit("agent", agentEvent("escape", 1, "assistant", { text: '"'.repeat(9_000_000) }));
-      gateway.emit("agent", agentEvent("escape", 2, "assistant", { delta: '"'.repeat(9_000_000) }));
-      await until(() => transcript().runs.length === 1);
-      await settle();
-      const run = transcript().runs[0]!;
-      expect(jsonTextLength(run.text)).toBeLessThanOrEqual(MAX_RUN_TEXT_CHARS);
-      expect(run.cut).toContain("text");
-      expectWithinTotals(client.state);
-    } finally {
-      client.stop();
-    }
-  }, 30_000);
-});
-
 it("#3637: a running reply keeps its call and only the stored prefix that fits its text bound", () => {
   const id = "c".repeat(MAX_ID_CHARS + 1);
   const prefix = '"'.repeat((MAX_RUN_TEXT_CHARS - 4) / 2) + "🌻";
@@ -427,4 +221,18 @@ describe("a record's title as a tool row shows it", () => {
     // A pair cut in two leaves no half standing alone.
     expect(engineRowTitle(`${"x".repeat(58)}🌊🌊`)).toBe(`${"x".repeat(58)}�…`);
   });
+});
+
+it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
+  const name = "👍🏽".repeat(80);
+  const missedRun = {
+    kind: "routine-missed",
+    routineId: "morning",
+    name,
+    timeZone: "UTC",
+    dueAt: 0,
+    wallAt: 0,
+  };
+  const kept = enforce(TRANSCRIPT, { items: [{ missedRun }] });
+  expect(kept.items[0]?.missedRun.name).toBe(name);
 });

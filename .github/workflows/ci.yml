@@ -41,31 +41,41 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      pr-base: ${{ steps.plan.outputs.pr-base }}
       code: ${{ steps.plan.outputs.code }}
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
       test: ${{ steps.plan.outputs.test }}
+      unit-shards: ${{ steps.plan.outputs.unit-shards }}
+      unit-files: ${{ steps.plan.outputs.unit-files }}
+      unit-exclude: ${{ steps.plan.outputs.unit-exclude }}
       older: ${{ steps.plan.outputs.older }}
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
+      site-only: ${{ steps.plan.outputs.site-only }}
+      browser-spec: ${{ steps.plan.outputs.browser-spec }}
+      visual-light: ${{ steps.plan.outputs.visual-light }}
+      visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
     steps:
-      # Every branch's history, for the merge base, but no file contents: the step below only
-      # compares names, and the contents of every branch (their pictures above all) took most of
-      # this job's five minutes to fetch, and at times all of them.
+      # A PR checks out its merge commit. Two levels include the base we
+      # compare it with. A missing commit makes the plan run every job.
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/
+            /package.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
       - id: plan
         env:
-          BASE: ${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BASE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
@@ -84,13 +94,25 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      # Only the root tools run here. On a hit we need neither pnpm nor the store.
+      - uses: actions/cache/restore@v6
+        id: tools
+        with:
+          path: node_modules
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: pnpm install --filter . --frozen-lockfile --ignore-scripts
+      - run: node tools/lint.ts
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: node_modules
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
   typecheck:
     needs: changes
@@ -101,16 +123,35 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - &install
+        run: pnpm install --frozen-lockfile
+      # Two queue entries can land before the first saves its compiler data.
+      # Prefer the base, then the most recent main build with the same lockfile.
+      # Reruns on main and scheduled or manual runs start cold.
+      - uses: actions/cache/restore@v6
+        if: >-
+          github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')
+        with:
+          path: node_modules/.cache/tsgo
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || github.sha }}
+          restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: node_modules/.cache/tsgo
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # Every unit test on every code change, split evenly across eight runners with no OpenClaw or
-  # browser install.
+  # App code, documentation and browser tests can use fewer unit runners.
+  # After a verified client run, main checks the rest of the suite.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -119,21 +160,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.changes.outputs.unit-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
+      CLAWTRATE_TEST_EXCLUDE: ${{ needs.changes.outputs.unit-exclude }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
-      # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
-      - run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
-      - run: pnpm test --shard=${{ matrix.shard }}/8
+      - *pnpm
+      - *node
+      - *install
+      # Use the same selection for the preview lookup and the test run.
+      - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Run released clients alongside the unit tests. Check each pinned commit
   # and require every connected case to pass.
@@ -146,20 +185,17 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - run: |
           bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
           CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 62 || ran.numPassedTests !== 62) {
-              console.error(`Expected 62 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+            if (ran.numTotalTests !== 80 || ran.numPassedTests !== 80) {
+              console.error("Expected 80 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -174,17 +210,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.changes.outputs.browser-spec && '[1]' || '[1,2,3,4,5,6]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         id: playwright-cache
         with:
@@ -192,7 +225,12 @@ jobs:
           key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: bash .github/scripts/install-browser.sh
-      - run: node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6
+      - run: node .github/scripts/warm-preview.ts engine
+        env: &engine-shard
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
+          CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: pnpm e2e:engine
+        env: *engine-shard
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -210,12 +248,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
       # Compile both Mac programs and load the universal module without starting a session.
       - run: pnpm exec vitest run apps/desktop/test/computer-link.test.ts
@@ -225,8 +260,8 @@ jobs:
           CLAWTRATE_REAL_PMSET: "1"
       # The speech helper built as packaging builds it, its probe, and an app carrying it signed ad hoc.
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
-      # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
-      - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
+      # The iPhone Swift checks require Mac frameworks and no Simulator.
+      - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -249,12 +284,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         with:
           path: ~/Library/Caches/electron
@@ -263,7 +295,8 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # Every screenshot test, against the text records in visual/baselines/linux/ and the rule checks,
+  # A single spec or a website-only run needs one runner. Main uses five for the light
+  # scenes left by a verified queue run. Full runs check the text records and rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
   # `pnpm visual:linux`) still use the pinned Docker image in visual/linux/.
@@ -275,17 +308,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: ${{ fromJSON(needs.changes.outputs.visual-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         id: playwright-cache
         with:
@@ -317,11 +347,14 @@ jobs:
           sudo fc-cache -f
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
-      # A pull request's run leaves out the light tests that have a dark twin (their words are the
-      # same). Pushes, scheduled runs and runs by hand include both themes.
-      - run: node tools/visual-shard.ts ${{ matrix.shard }} 16 --reporter=list,github
+      # The plan keeps both themes if only one record of a pair changed.
+      - name: Run pnpm visual --reporter=list,github (${{ needs.changes.outputs.visual-light || 'all' }} ${{ matrix.shard }}/${{ strategy.job-total }})
+        run: pnpm visual --reporter=list,github
         env:
-          CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
+          CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          CLAWTRATE_VISUAL_SITE_ONLY: ${{ needs.changes.outputs.site-only }}
+          CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
       # and attachments.
       - if: always()
@@ -339,6 +372,7 @@ jobs:
   # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
   # packages are made on the maintainer's Mac.
   engine-package:
+    name: engine-package (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     strategy:
@@ -360,12 +394,9 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       # The packaging sets the Linux Node.js's RUNPATH with it.
       - name: patchelf, at its pinned version
         env:
@@ -387,7 +418,7 @@ jobs:
           sha256sum "$home/program/current/lib/node"
           said=$("$home/bin/clawtrate-engine" --version --json)
           echo "$said"
-          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error("The packaged engine says %s.", v); process.exit(1); }' "$said"
       - name: The packaged engine runs on a plain Ubuntu 24.04 server
         run: |
           home="$RUNNER_TEMP/engine"
@@ -398,7 +429,7 @@ jobs:
           fi
           said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
           echo "$said"
-          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error("The packaged engine says %s.", v); process.exit(1); }' "$said"
           rm "$home/program/current/lib/libatomic.so.1"
           if error=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json 2>&1); then
             echo "The engine started without the packaged libatomic.so.1." >&2
@@ -416,12 +447,9 @@ jobs:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
       # The Windows-only cases run the read's script and the process list's script in Windows
       # PowerShell, each with a stand-in for one command that fails: nothing reads the real taskbar
@@ -474,12 +502,9 @@ jobs:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         with:
           path: ~/AppData/Local/electron/Cache
@@ -605,25 +630,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - name: Make a disposable keychain the default
         id: keychain
-        run: |
-          path="$RUNNER_TEMP/clawtrate-check-$(openssl rand -hex 8).keychain-db"
-          password="$(openssl rand -hex 24)"
-          security create-keychain -p "$password" "$path"
-          security set-keychain-settings -lut 3600 "$path"
-          security unlock-keychain -p "$password" "$path"
-          security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
-          security default-keychain -d user -s "$path"
-          default="$(security default-keychain -d user | tr -d '" ')"
-          echo "default keychain: $default"
-          echo "path=$default" >> "$GITHUB_OUTPUT"
+        run: node .github/scripts/test-keychain.ts
       - name: Run the Keychain check
         env:
           LC_ALL: C

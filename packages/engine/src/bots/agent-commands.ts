@@ -8,7 +8,7 @@ import { agentCommands, isCommandName, type AgentCommand } from "@clawtrate/agen
 import type { Decider, Payload, Projector, Reader, StateView } from "../types.ts";
 
 /** What the list was reported under: the bot's agent and subscription. */
-const underOf = (agent: string, subscription: string): string =>
+export const underOf = (agent: string, subscription: string): string =>
   JSON.stringify([agent, subscription]);
 
 /**

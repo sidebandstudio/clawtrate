@@ -1,7 +1,6 @@
 // The "Turn time limit" setting in the fixture mode (parity F-100): where it is,
-// its default, and that a change reaches the host. The engine's half is
-// packages/core/test/turn-limit.test.ts; the card it leads to is checked in
-// live.behaviour.visual.spec.ts.
+// its default, and that a change reaches the host. The card it leads to is
+// checked in live.behaviour.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -36,18 +35,18 @@ test.describe("the turn time limit", () => {
     page,
   }) => {
     const settings = await openPane(page);
-    const limit = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const limit = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     // 50 by default: the field shows it, and its explanation (behind its "i", #798) doesn't repeat it.
     await expect(limit).toHaveValue("50");
     // A stop at the limit is asked of the gateway, and the turn ends with a note naming the limit.
     await expect(limit).toHaveAccessibleDescription(
-      "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.",
+      "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.",
     );
     await expect(limit).not.toHaveAccessibleDescription(/is stopped so it does not hang/);
     await limit.fill("0");
     await page.keyboard.press("Enter");
     await expect(settings.getByRole("alert")).toHaveText(
-      "A turn time limit is a whole number of minutes from 1 to 1440.",
+      "Use a whole number of minutes from 1 to 1440.",
     );
     await limit.fill("20");
     await page.keyboard.press("Enter");
@@ -70,7 +69,7 @@ test.describe("the turn time limit", () => {
     await page.keyboard.press("ControlOrMeta+,");
     await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
     await expect(
-      settingsPage(page).getByRole("spinbutton", { name: "Turn time limit" }),
+      settingsPage(page).getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
     ).toHaveValue("20");
   });
 });
@@ -82,7 +81,7 @@ test.describe("the turn time limit, edited and let go", () => {
     page,
   }) => {
     const settings = await openPane(page, "dark");
-    const limit = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const limit = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     const kept = () =>
       page.evaluate(
         () =>
@@ -120,12 +119,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await openPane(page, "dark");
-      await settings.getByRole("spinbutton", { name: "Turn time limit" }).fill("0");
+      await settings
+        .getByRole("spinbutton", { name: "Stop a reply that runs longer than" })
+        .fill("0");
       await page.keyboard.press("Enter");
       const error = settings.getByRole("alert");
-      await expect(error).toHaveText(
-        "A turn time limit is a whole number of minutes from 1 to 1440.",
-      );
+      await expect(error).toHaveText("Use a whole number of minutes from 1 to 1440.");
       expect(
         await error.evaluate((node) => {
           const style = getComputedStyle(node);

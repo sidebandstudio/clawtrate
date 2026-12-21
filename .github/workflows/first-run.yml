@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/first-run.yml"
+      - ".github/scripts/test-keychain.ts"
       - "e2e-packaged/first-run/**"
       - "e2e-packaged/desktop-driver.ts"
       - "test/first-run.test.ts"
@@ -24,11 +25,13 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/engine/**"
+      - "!packages/engine/test/**/*.test.ts"
   # The pull request list, plus the lockfile.
   push:
     branches: [main]
     paths:
       - ".github/workflows/first-run.yml"
+      - ".github/scripts/test-keychain.ts"
       - "e2e-packaged/first-run/**"
       - "e2e-packaged/desktop-driver.ts"
       - "test/first-run.test.ts"
@@ -41,6 +44,7 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/engine/**"
+      - "!packages/engine/test/**/*.test.ts"
       - "pnpm-lock.yaml"
   workflow_dispatch:
     inputs:
@@ -140,19 +144,7 @@ jobs:
           printf 'Gatekeeper accepted it as a notarized Developer ID app\n' >> "$evidence"
           echo "APP=/Applications/Clawtrate.app" >> "$GITHUB_ENV"
       - name: Make a disposable keychain the default
-        run: |
-          path="$RUNNER_TEMP/first-run.keychain-db"
-          password="$(openssl rand -hex 24)"
-          existing=$(security list-keychains -d user)
-          security create-keychain -p "$password" "$path"
-          security set-keychain-settings -lut 3600 "$path"
-          security unlock-keychain -p "$password" "$path"
-          # The runner keychain paths are unquoted, one per line.
-          # shellcheck disable=SC2046
-          security list-keychains -d user -s "$path" $(tr -d '"' <<< "$existing")
-          security default-keychain -d user -s "$path"
-      - name: Build the connection label reader
-        run: swiftc e2e-packaged/first-run/connection-label.swift -o "$RUNNER_TEMP/first-run-connection-label"
+        run: node .github/scripts/test-keychain.ts
       - name: Move Apple developer tools aside
         run: bash e2e-packaged/first-run/without-developer-tools.sh
       - name: Drive the packaged app

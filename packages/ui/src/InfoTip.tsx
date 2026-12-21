@@ -71,6 +71,7 @@ export function InfoTip({
   const root = useRef<HTMLButtonElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressing = useRef(false);
+  const afterPress = useRef<(() => void) | null>(null);
   // Focus left the "i" while its card was put away, and this script hasn't ended yet. Focus that
   // comes back before it ends was passed through and back by script (a copy's fallback selects
   // in a helper, then returns focus), not brought back by the person: the card stays away.
@@ -113,19 +114,26 @@ export function InfoTip({
     const down = () => {
       pressing.current = true;
     };
-    const up = () =>
-      setTimeout(() => {
-        pressing.current = false;
-      });
+    const up = () => {
+      // Focus can move in the click that follows pointerup. Only a blur that
+      // happened while the pointer was down has to wait for that click.
+      pressing.current = false;
+      if (afterPress.current) setTimeout(afterPress.current);
+      afterPress.current = null;
+    };
     document.addEventListener("keydown", key, true);
     document.addEventListener("click", away);
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
     return () => {
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("click", away);
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+      pressing.current = false;
+      afterPress.current = null;
     };
   }, [open, id]);
   useEffect(
@@ -162,8 +170,7 @@ export function InfoTip({
       setDismissed(false);
     };
     // A press elsewhere takes focus as it begins: the card waits for it to end, as above.
-    if (pressing.current)
-      document.addEventListener("pointerup", () => setTimeout(end), { once: true });
+    if (pressing.current) afterPress.current = end;
     else end();
   };
   useEffect(() => {

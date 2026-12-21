@@ -41,8 +41,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
-import { COMPUTER_USE } from "@clawtrate/engine/computer";
-import { appComputer } from "@clawtrate/engine/mac";
+import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -98,6 +97,8 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
+import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
@@ -143,6 +144,17 @@ import {
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
 import { desktopStartup, privateDataFolder } from "../setup/startup.ts";
 import { accountHome } from "../setup/world.ts";
+import { leaveConsole, leavesConsole } from "./windows-console.ts";
+
+// Started from a console on Windows, the app hands its launch to a copy the console can't close.
+// This runs before Electron's message loop exists, so the exit is immediate and nothing below runs.
+if (
+  leavesConsole(process.platform, app.isPackaged, process.env, {
+    has: hasSwitch,
+    value: switchValue,
+  })
+)
+  leaveConsole(process.env, app);
 
 app.setName("Clawtrate");
 // On Windows, the taskbar button belongs to the installer's shortcuts from the first window.
@@ -211,7 +223,6 @@ const speechShutdown = new AbortController();
 let speech: StartHelper | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
 let endingSession = false;
-let keepingWork = false;
 let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
@@ -249,6 +260,11 @@ let committedPage: {
 } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
+// Commands in transit from the previous chat must never follow a change of focus.
+function originOf({ botHomeId, connection }: ClawtrateState) {
+  return JSON.stringify([botHomeId, connection.gatewayId, connection.target, connection.hello]);
+}
+
 /** A patch is relative to the snapshot this document received at startup or its last patch. */
 const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
@@ -336,8 +352,12 @@ const KEYCHAIN_CHECK = keychainCheckName(
 );
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
+const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
+const background = invitation !== null;
+if (background) app.setActivationPolicy("accessory");
+
 function createWindow(hostReady?: Promise<void>): BrowserWindow {
-  keepingWork = false;
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   // Match the saved ground before the page has supplied its title row colour.
   const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
@@ -676,18 +696,24 @@ async function saveHanded(
   }
 }
 
+function localComputer(stopped?: () => void) {
+  return appComputer(
+    APP_ID,
+    join(process.resourcesPath, "..", "Helpers"),
+    () => systemPreferences.isTrustedAccessibilityClient(false),
+    (url) => shell.openExternal(url),
+    stopped,
+  );
+}
+
 /** The engine in its own process, in the app's own folder; false when the app is leaving. */
 async function startOnEngine(): Promise<boolean> {
   // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
   const agents = engineAgents(SETUP.kind, process.env);
-  const computerHost =
-    COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
-      ? appComputer(
-          APP_ID,
-          join(process.resourcesPath, "..", "Helpers"),
-          () => systemPreferences.isTrustedAccessibilityClient(false),
-          (url) => shell.openExternal(url),
-        )
+  const computerHost = computer
+    ? computer.embedded(localComputer)
+    : macMode === "local"
+      ? localComputer()
       : undefined;
   if (computerHost) {
     powerMonitor.on("lock-screen", computerHost.close);
@@ -775,18 +801,39 @@ async function startOnEngine(): Promise<boolean> {
 
 async function main(): Promise<void> {
   await app.whenReady();
-  lockDownSession();
+  if (quitting) return;
   if (process.platform === "darwin") {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
       endingSession = true;
+      computer?.close();
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
       quitting = true;
+      computer?.close();
       menuItem.quit();
     });
   }
+  if (computer) {
+    powerMonitor.on("lock-screen", () => computer.lock(true));
+    powerMonitor.on("unlock-screen", () => computer.lock(false));
+    powerMonitor.on("suspend", () => computer.sleep(true));
+    powerMonitor.on("resume", () => computer.sleep(false));
+    if (computer.hidden) Menu.setApplicationMenu(null);
+    computer.listen(installedOffers(process.resourcesPath));
+    if (quitting) return;
+    if (computer.hidden) {
+      waitingForWindow = true;
+      return;
+    }
+  }
+  await startInterface();
+}
+
+/** A background launch starts none of the renderer, updater or local engine. */
+async function startInterface(): Promise<void> {
+  lockDownSession();
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -817,7 +864,7 @@ async function main(): Promise<void> {
   const ready = Promise.withResolvers<void>();
   ipcMain.handle(
     "clawtrate:hello",
-    async (event): Promise<{ info: HostInfo; state: ClawtrateState }> => {
+    async (event): Promise<{ info: HostInfo; state: ClawtrateState; origin: string }> => {
       const page = pageCommits;
       await ready.promise;
       const { client, info } = engine!;
@@ -825,7 +872,7 @@ async function main(): Promise<void> {
       // A second read mustn't swallow changes still waiting for the window's next batch.
       if (page === pageCommits && !lastSentState.has(event.sender))
         lastSentState.set(event.sender, state);
-      return { info, state };
+      return { info, state, origin: originOf(state) };
     },
   );
   const helper = sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate"));
@@ -839,6 +886,37 @@ async function main(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   if (quitting) return;
+  // The update handlers are in place before the page loads, as hello is: an ask that comes before
+  // the updater has started (an automated check can ask as soon as the bridge exists) waits for it.
+  const updater = Promise.withResolvers<Awaited<ReturnType<typeof startDesktopUpdates>>>();
+  const withUpdates =
+    <A extends unknown[], R>(use: (updates: Awaited<typeof updater.promise>, ...args: A) => R) =>
+    async (_event: unknown, ...args: A) =>
+      use(await updater.promise, ...args);
+  ipcMain.handle(
+    "clawtrate:update:restart",
+    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:get",
+    withUpdates((updates) => updates.get()),
+  );
+  ipcMain.handle(
+    "clawtrate:update:check",
+    withUpdates((updates, track: unknown, revision: unknown) => updates.check(track, revision)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:track",
+    withUpdates((updates, track: unknown) => updates.chooseTrack(track)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:download",
+    withUpdates((updates, id: unknown) => updates.download(id)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:background",
+    withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
+  );
   const starting = startOnEngine();
   const firstWindow = createWindow(ready.promise);
   if (!(await starting)) return;
@@ -860,18 +938,7 @@ async function main(): Promise<void> {
   if (runningTrack) info.runningTrack = runningTrack;
   app.on("will-quit", () => updates.quitting());
   app.on("quit", () => updates.shutdown());
-  ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) =>
-    updates.restart(id, confirmQuit),
-  );
-  ipcMain.handle("clawtrate:update:get", () => updates.get());
-  ipcMain.handle("clawtrate:update:check", (_event, track: unknown, revision: unknown) =>
-    updates.check(track, revision),
-  );
-  ipcMain.handle("clawtrate:update:track", (_event, track: unknown) => updates.chooseTrack(track));
-  ipcMain.handle("clawtrate:update:download", (_event, id: unknown) => updates.download(id));
-  ipcMain.handle("clawtrate:update:background", (_event, on: unknown) =>
-    updates.setBackgroundDownload(on),
-  );
+  updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
   // The platform, for This Mac in Machines.
@@ -887,7 +954,22 @@ async function main(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
-  ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
+  ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
+    const command = parseBridgeCommand(raw);
+    if (
+      command.type !== "useBotHome" &&
+      command.type !== "retryBotHome" &&
+      origin !== originOf(client.state)
+    )
+      throw new NotAvailable();
+    const ids =
+      "attachmentIds" in command
+        ? command.attachmentIds
+        : "attachmentId" in command
+          ? [command.attachmentId]
+          : [];
+    if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
+      throw new NotAvailable();
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
@@ -902,7 +984,6 @@ async function main(): Promise<void> {
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
     }
-    const command = parseBridgeCommand(raw);
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.
     if (isOtherComputerCommand(command))
@@ -923,14 +1004,20 @@ async function main(): Promise<void> {
     return session.apply(command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
-  ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
+  ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {
+    if (origin !== originOf(client.state)) throw new NotAvailable();
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
     if (!(data instanceof ArrayBuffer)) throw new Error("invalid file");
     const store = policy.attachments!;
     const meta = { fileName: file?.name, mimeType: file?.type };
     store.check(meta, data.byteLength);
-    return store.add(meta, data.byteLength, () => Buffer.from(data).toString("base64"));
+    return store.add(
+      meta,
+      data.byteLength,
+      () => Buffer.from(data).toString("base64"),
+      client.state.botHomeId,
+    );
   });
   // Saving a file the Work pane holds: its bytes arrive, never a path; the person picks
   // where in the system's save dialog, starting in Downloads, and only that file is written.
@@ -1131,6 +1218,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
+    homes: engine!,
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -1164,13 +1252,15 @@ async function main(): Promise<void> {
     const patch = diffState(prev, state);
     if (patch === null) return;
     lastSentState.set(wc, state);
-    wc.send("clawtrate:state-patch", patch);
+    wc.send("clawtrate:state-patch", patch, originOf(state));
   };
   // Let the first ready chat through as soon as the engine supplies it. Keep batching
   // later changes, including every token of a streaming reply, at the ordinary rate.
   batchSnapshots(client.store.subscribe, sendState, 16, (state) => {
     if (!window || window.isDestroyed()) return false;
-    const previous = lastSentState.get(window.webContents)?.transcripts;
+    const sent = lastSentState.get(window.webContents);
+    if (sent?.botHomeId !== state.botHomeId) return true;
+    const previous = sent?.transcripts;
     if (!previous || previous === state.transcripts) return false;
     return Object.keys(state.transcripts).some(
       (key) => state.transcripts[key]?.status === "ready" && previous[key]?.status !== "ready",
@@ -1185,8 +1275,8 @@ async function main(): Promise<void> {
   started = true;
   window = firstWindow;
   ready.resolve();
-  // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
-  if (engine) {
+  // Local routines keep running even when the window is reading a remote chat.
+  if (thisMac) {
     const refresh = () =>
       menuItem.show(menuBarOf(process.platform, menuState()), {
         open: openWindow,
@@ -1194,12 +1284,7 @@ async function main(): Promise<void> {
         choose: notifications.choose,
       });
     refreshMenuBar = refresh;
-    batchSnapshots(engine.client.store.subscribe, () => refresh());
-    if (thisMac) {
-      batchSnapshots(thisMac.store.subscribe, () => {
-        if (keepingWork) refresh();
-      });
-    }
+    batchSnapshots(thisMac.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
@@ -1215,7 +1300,7 @@ async function main(): Promise<void> {
 }
 
 function menuState(): ClawtrateState | null {
-  return (keepingWork ? thisMac : engine?.client)?.state ?? null;
+  return thisMac?.state ?? null;
 }
 
 const menuItem = createMenuBarItem(
@@ -1227,6 +1312,35 @@ const menuItem = createMenuBarItem(
     else if (!menuItem.present) void app.dock?.show();
   },
 );
+
+const computer =
+  macMode === "installed"
+    ? computerLaunch(
+        invitation,
+        (socket, ended) =>
+          acceptComputer(
+            socket,
+            (stop) => installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+            menuItem.activity,
+            ended,
+          ),
+        menuItem.activity,
+        () => app.quit(),
+      )
+    : undefined;
+
+// A normal launch can arrive before ready, while awaiting an invitation or
+// during a session. Only the first one can start the ordinary app.
+let waitingForWindow = false;
+function promote() {
+  if (quitting || !computer?.open()) return false;
+  app.setActivationPolicy("regular");
+  if (waitingForWindow) {
+    waitingForWindow = false;
+    void startInterface();
+  }
+  return true;
+}
 
 app.on("window-all-closed", () => {
   const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
@@ -1255,7 +1369,6 @@ function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
   });
   if (answer === 1) return "stop";
   if (answer !== 0) return "cancel";
-  keepingWork = true;
   window?.close();
   return "keep";
 }
@@ -1278,6 +1391,7 @@ app.on("before-quit", (event) => {
       return;
     }
     quitting = true;
+    computer?.close();
     menuItem.quit();
   }
   speechShutdown.abort();
@@ -1318,15 +1432,33 @@ function openLink(raw: string): void {
 // One app per data folder: a second launch focuses the running window and exits,
 // handing over the link it was started with, if any. Once the app is quitting, a
 // link or a second launch is let go and nothing comes forward.
-if (app.requestSingleInstanceLock()) {
+if (background && !computer) {
+  app.quit();
+} else if (app.requestSingleInstanceLock(background ? { computerLink: true } : undefined)) {
+  if (background) {
+    app.on("activate", promote);
+    app.on("open-file", promote);
+  }
   // macOS: a link opened while the app runs, or the one that launched it, which
   // can come before the window exists.
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    if (!quitting) openLink(url);
-  });
-  app.on("second-instance", (_event, argv) => {
     if (quitting) return;
+    promote();
+    openLink(url);
+  });
+  app.on("second-instance", (_event, argv, _cwd, data) => {
+    if (quitting) return;
+    // Electron may add or reorder arguments on the way to the first process.
+    if (
+      computer &&
+      data &&
+      typeof data === "object" &&
+      "computerLink" in data &&
+      data.computerLink === true
+    )
+      return;
+    promote();
     const link = linkArgument(argv);
     // With only the menu bar item up there is no window to bring forward: one opens.
     if (link === null) openWindow();

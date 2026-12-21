@@ -43,7 +43,7 @@ const STEPS: { step: string; uses: string[] }[] = [
   },
   {
     step: "vitest run apps/desktop/test/update/mac-inspection.test.ts",
-    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
+    uses: ["vitest.config.ts", "apps/desktop/packaging/mac", "apps/desktop/test/mac/first-app.m"],
   },
   {
     step: "vitest run apps/desktop/test/computer-link.test.ts",
@@ -52,6 +52,9 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/desktop/packaging/mac",
       "apps/desktop/test/mac/link-channel.c",
       "apps/desktop/test/mac/link-policy.m",
+      "apps/desktop/test/mac/paired-frame.m",
+      "apps/desktop/test/mac/retire-host.m",
+      "apps/desktop/test/mac/retire-host.ts",
       "packages/engine/src/mac/packaged.ts",
     ],
   },
@@ -68,12 +71,18 @@ const STEPS: { step: string; uses: string[] }[] = [
     ],
   },
   {
-    step: "vitest run apps/mobile/test/brief-open.test.ts",
+    step: "vitest run apps/mobile/test/swift.test.ts",
     uses: [
       "vitest.config.ts",
       "apps/mobile/config/briefs/Brief.swift",
+      "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
+      "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
+      "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
       "apps/mobile/test/fixtures/brief-open.swift",
       "apps/mobile/test/fixtures/brief-vector.json",
+      "apps/mobile/test/fixtures/pdf-form.swift",
+      "apps/mobile/test/fixtures/picture-budget.swift",
+      "apps/mobile/test/fixtures/vertical-bar.swift",
     ],
   },
   { step: "actions/cache", uses: [] },

@@ -1,15 +1,12 @@
 // The iPhone checks that no token is in the app's log (#1176). React Native writes the app's
 // warnings at os_log Info, which `log show` leaves out unless asked, so the checks read the Info
-// records too, and F-001's check fails a read without core's warning about the address nothing
-// answered. A stand-in for `log show` gives the Info records only when asked, as `log show` does.
+// records too. A stand-in for `log show` gives the Info records only when asked, as `log show` does.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_LOG_TOTAL_MS,
-  CONNECT_FAILED_WARNING,
-  expectNoLogTokens,
-  keepAppWarnings,
-  timedAppLog,
+  watchForLogTokens,
+  appLog,
   type SimctlResult,
 } from "../simulator/harness.ts";
 
@@ -21,22 +18,20 @@ const record = (type: "Df" | "I ", category: string, message: string) =>
 
 const HEADER = "Timestamp               Ty Process[PID:TID]";
 const DEFAULT = record("Df", "native", "Running application Clawtrate");
-const WARNING = record("I ", "javascript", CONNECT_FAILED_WARNING);
+const WARNING = record("I ", "javascript", "Connection failed");
 
 /**
- * `timedAppLog(45, APP_LOG_TOTAL_MS)` at 12:00:00.250 UTC against a stand-in for `log show` that
+ * `appLog(45, APP_LOG_TOTAL_MS)` at 12:00:00.250 UTC against a stand-in for `log show` that
  * prints `lines`, its Info records only when asked for them, or gives `result` when there is
  * one. Each run's arguments are kept.
  */
 function tokenRead(lines: readonly string[], result?: SimctlResult) {
   let clock = Date.UTC(2026, 10, 28, 12, 0, 0, 250);
   const runs: string[][] = [];
-  const notes: string[] = [];
   const read = () =>
-    timedAppLog(
+    appLog(
       45,
       APP_LOG_TOTAL_MS,
-      (line) => notes.push(line),
       (args, limitMs) => {
         runs.push(args);
         if (result) {
@@ -55,7 +50,7 @@ function tokenRead(lines: readonly string[], result?: SimctlResult) {
       },
       () => clock,
     );
-  return { runs, notes, read };
+  return { runs, read };
 }
 
 describe("the token checks' read of the app's log", () => {
@@ -64,7 +59,7 @@ describe("the token checks' read of the app's log", () => {
 
   it("persists only the JavaScript logger's Info records on the run's Simulator", () => {
     const run = vi.fn(() => ({ status: 0, stdout: "", stderr: "" }));
-    keepAppWarnings(run);
+    watchForLogTokens(run);
     expect(run.mock.calls).toEqual([
       [
         [
@@ -104,12 +99,30 @@ describe("the token checks' read of the app's log", () => {
     ]);
   });
 
+  it("#3809: warning capture must start before a check can inspect the app's log", () => {
+    const run = vi.fn(() => ({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: Object.assign(new Error("Stopped"), { code: "ETIMEDOUT" }),
+    }));
+    expect(() => watchForLogTokens(run)).toThrow(/stopped after .* with no answer/);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("fails the check when a token is only in a warning, at Info", () => {
     const leak = record("I ", "javascript", `[core] sessions.list failed: bad token ${TOKEN}`);
-    const log = tokenRead([DEFAULT, WARNING, leak]).read();
-    expect(() => expectNoLogTokens(log, "other-token", TOKEN)).toThrow(
-      new Error("The app logged a gateway token."),
+    const actions: string[] = [];
+    const checkLog = watchForLogTokens((args) => {
+      actions.push(args[3]!);
+      const stdout = args[3] === "show" && args.includes("--info") ? leak : DEFAULT;
+      return { status: 0, stdout, stderr: "" };
+    });
+    expect(actions).toEqual(["config"]);
+    expect(() => checkLog("other-token", TOKEN)).toThrow(
+      new Error("The app logged an engine token."),
     );
+    expect(actions).toEqual(["config", "show"]);
   });
 
   it.each([
@@ -142,7 +155,5 @@ describe("the token checks' read of the app's log", () => {
     // What it printed before it ended holds the warning; the token would have come after.
     const simctl = tokenRead([], result);
     expect(simctl.read).toThrow(why);
-    expect(simctl.notes).toHaveLength(1);
-    expect(simctl.notes[0]).toMatch(/^The app's log failed after /);
   });
 });

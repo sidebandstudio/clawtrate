@@ -12,7 +12,8 @@ for (const width of [390, 1440]) {
       await page.goto(new URL(`../site/${path}/index.html`, import.meta.url).href);
       await page.evaluate(() => document.fonts.ready);
       const footer = page.getByRole("contentinfo");
-      await expect(footer).toContainText("Clawtrate. Your agents, orchestrated.");
+      await expect(footer.locator(".lockup")).toHaveText("Clawtrate");
+      await expect(footer).toContainText("Your agents, orchestrated.");
       await expect(footer).toHaveScreenshot(`site-footer-${path.replace("/", "-")}-${width}.png`);
     }
   });

@@ -5,23 +5,52 @@ import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 /** handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there. */
 export const TASK_ONLY = 3;
 
-/** Select whole blocks of the last answer without guessing from the words of a message. */
+/**
+ * Select whole blocks of the last answer without guessing from the words of a message, and tell
+ * the turn's progress notes from it: words the program calls commentary, and words another action
+ * of the turn followed.
+ */
 export class TaskAnswer {
   readonly #parts: string[] = [];
   readonly #final: string[] = [];
   #responseId: string | undefined;
+  /** Whole words since the turn's last action. */
+  #since: string[] = [];
+  /** The words the last action made notes: its answer again if the turn ends with none after. */
+  #before: string[] = [];
+  /** The actions already reported: a later report of one is no new action. */
+  readonly #actions = new Set<string>();
 
-  add(id: string, { phase, responseId, text }: MessageEvent): void {
-    if (phase === "commentary" || !text.trim()) return;
+  /** True for words that are a progress note as soon as they are whole. */
+  add(id: string, { phase, responseId, text }: MessageEvent): boolean {
+    if (phase === "commentary") return text.trim() !== "";
+    if (!text.trim()) return false;
     if (phase === "partial_answer") {
       this.#parts.push(id);
-      return;
+      return false;
     }
     // Claude Code can split a single reply into several text blocks. Programs that do
     // not group their replies give us just the last whole message.
     if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
     this.#responseId = responseId;
     this.#final.push(id);
+    this.#since.push(id);
+    return false;
+  }
+
+  /** An action started: the words before it were on the way to the answer. Their ids. */
+  act(itemId: string): string[] {
+    if (this.#actions.has(itemId)) return [];
+    this.#actions.add(itemId);
+    if (this.#since.length === 0) return [];
+    this.#before = this.#since;
+    this.#since = [];
+    return this.#before;
+  }
+
+  /** The turn ended: the ids of words before its last action, when none came after it. */
+  end(): string[] {
+    return this.#since.length === 0 ? this.#before : [];
   }
 
   get ids(): string[] {

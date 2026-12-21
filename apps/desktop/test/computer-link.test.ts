@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { checkRetirement } from "./mac/retire-host.ts";
 import { packagedMac } from "../../../packages/engine/src/mac/packaged.ts";
 import {
   buildEngineLink,
@@ -42,6 +43,18 @@ it("#3348: a Mac engine with or without Link stays idle, including beside an old
   expect(existsSync(launched)).toBe(false);
 });
 
+it("#3348: a running Mac app's invitation cannot pass to a replacement at the same path", () => {
+  const program = read("engine-link.m");
+  expect(program).toContain("engine, prepare, wake, desktop");
+  expect(program).toContain("installed(raw) && selectRecipient(raw)");
+  expect(program).toContain("if (connection->recipient) return !connection->recipient.terminated;");
+  expect(program).toContain("runningApplicationWithProcessIdentifier:pid");
+  expect(program).toContain('stringWithFormat:@"--computer-link=%s", marker');
+  const channel = read("link-channel.c");
+  expect(channel).toMatch(/checks->installed\(.*marker = open\(/s);
+  expect(channel).toContain("checks->wake(checks->context, offer + strlen(root) + 1)");
+});
+
 it("#3348: both ends require a signed peer from the same user and remain disabled at startup", () => {
   const program = read("engine-link.m");
   const module = read("link-module.m");
@@ -57,14 +70,54 @@ it("#3348: both ends require a signed peer from the same user and remain disable
   expect(program).toContain(
     "config.activates = config.addsToRecentItems = config.promptsUserIfNeeded = NO;",
   );
-  expect(program).toContain("signedPeer(fd, @APP_ID) isEqualToString:expected");
+  expect(program).toContain("signedPeerProcess(fd, @APP_ID, &pid)");
+  expect(program).toContain("matchingDesktop(expected, path, connection->recipient, peer)");
   expect(module).toContain("signedPeer(fd, @LINK_ID)");
   expect(module).toMatch(/linkEnabled && getuid\(\).*signedGuest\(.*@APP_ID/s);
   expect(trust).toMatch(/getpeereid.*uid != getuid\(\).*LOCAL_PEERTOKEN.*kSecGuestAttributeAudit/s);
-  for (const code of [program, module, trust, read("link-channel.c"), read("link-policy.h")])
+  for (const code of [
+    program,
+    module,
+    trust,
+    read("link-channel.c"),
+    read("link-policy.h"),
+    read("first-app.h"),
+    read("app-archive.h"),
+  ])
     expect(code).not.toMatch(
       /AF_INET|NSAppleScript|NSTask|posix_spawn|CGEvent|AXUIElement|ScreenCapture|cua-driver|system\s*\(/,
     );
+});
+
+it("#3348: only the serving parent can request a first install at the fixed Mac destination", () => {
+  const source = read("engine-link.m");
+  expect(source).toMatch(
+    /!linkEnabled.*#if LINK_ENABLED\s+if \(argc == 2\) return firstUse.*#endif.*argc != 1/s,
+  );
+  const mode = source.slice(
+    source.indexOf("static int firstUse"),
+    source.indexOf("static bool wake"),
+  );
+  expect(mode).toMatch(
+    /!connected\(connection\).*?!parent\(connection\).*?"--inspect".*?blocked\(\).*?inspectDesktop.*?return 0;.*?"--install"/s,
+  );
+  expect(mode).toMatch(
+    /\.permitted.*engine\(connection\).*inspectDesktop\(connection\).*?"missing".*?\.trusted.*?trusted\(url\)/s,
+  );
+  expect(mode).toContain(".available = ^BOOL { return !blocked(); }");
+  expect(source).toMatch(
+    /static const char \*blocked\(void\).*?!unlocked\(\).*?!CGDisplayIsActive\(screen\).*?CGDisplayIsAsleep\(screen\)/s,
+  );
+  expect(mode).toContain(
+    'installFirstApp(3, @"/Applications", @APP_ID, @INSTALL_VERSION, arch, &checks)',
+  );
+  expect(mode).not.toMatch(/offerLink|openApplication|openURL|launch|argv|getenv/);
+  expect(source).toMatch(
+    /kSecCSStrictValidate.*kSecCSCheckAllArchitectures.*kSecCSCheckNestedCode.*kSecCSNoNetworkAccess/s,
+  );
+  expect(source).toMatch(
+    /onlyDesktop\(.*uniqueDesktop\(path\).*access\("\/Applications", W_OK \| X_OK\).*?"missing"/s,
+  );
 });
 
 it("#3348: the connection can import only code verification from Security", () => {
@@ -77,6 +130,17 @@ it("#3348: the connection can import only code verification from Security", () =
   expect(() => buildEngineLink("unused", "linux-x64", null, digest)).toThrow("matching engine");
   expect(() => buildEngineLink("unused", "darwin-x64", "invalid", digest)).toThrow(
     "valid release team",
+  );
+});
+
+it("#3348: only the staged Mac connection may retire a signed background copy", () => {
+  const program = read("engine-link.m");
+  expect(program).toMatch(
+    /static const char \*inspectDesktop.*?#if LINK_ENABLED.*?if \(!retireEngineHosts\(pathOf\(getpid\(\)\).*?verifiedProgram\(node, @NODE_ID\).*?verifiedProgram\(bundle, @APP_ID\).*?connected\(connection\).*?engine\(connection\).*?return "failed";\s+#endif.*?onlyDesktop\(.*?uniqueDesktop\(path\)/s,
+  );
+  expect(program).toContain("kSecCSCheckNestedCode | kSecCSNoNetworkAccess");
+  expect(read("retire-host.h")).not.toMatch(
+    /NSWorkspace|NSTask|posix_spawn|\b(?:unlink|remove|exec|system)\w*\s*\(|SecItem/,
   );
 });
 
@@ -125,6 +189,83 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
+  "#3348: retiring a verified Mac helper survives interruption and keeps rollback usable",
+  checkRetirement,
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: a full paired view waits for fresh display evidence and drops delayed or empty samples",
+  () => {
+    const dir = tempDir("paired-frame-");
+    const test = join(dir, "frames");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      "-framework",
+      "Foundation",
+      join(fixture, "paired-frame.m"),
+      "-o",
+      test,
+    ]);
+    execFileSync(test, [], { cwd: dir, timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: the paired permission checks and preview compile on both Mac architectures",
+  () => {
+    // Exercise the code omitted from ordinary builds without creating a capture program.
+    for (const arch of ["arm64", "x86_64"])
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-Wall",
+        "-Werror",
+        "-fsyntax-only",
+        "-arch",
+        arch,
+        "-mmacosx-version-min=12.0",
+        "-DLINK_ENABLED=1",
+        '-DAPP_ID="test.desktop"',
+        '-DTEAM_REQUIREMENT="never"',
+        join(source, "console.m"),
+        join(source, "preview.m"),
+      ]);
+  },
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: both native Mac targets check the first installation code without launching it",
+  () => {
+    for (const arch of ["arm64", "x86_64"]) {
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-Wall",
+        "-Werror",
+        "-fsyntax-only",
+        "-arch",
+        arch,
+        "-mmacosx-version-min=12.0",
+        "-DLINK_ENABLED=1",
+        '-DAPP_ID="test.desktop"',
+        '-DNODE_ID="test.engine"',
+        '-DENGINE_DIGEST="example"',
+        '-DTEAM_REQUIREMENT="never"',
+        '-DINSTALL_VERSION="0.1.0-beta.20260101.1"',
+        join(source, "engine-link.m"),
+      ]);
+    }
+  },
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
   "#3348: compile both bare Mac executables and load only the universal desktop module",
   () => {
     const app = tempDir("link-load-");
@@ -134,7 +275,11 @@ it.runIf(process.platform === "darwin")(
       buildEngineLink(program, target, null, digest);
       const arch = execFileSync("/usr/bin/lipo", ["-archs", program], { encoding: "utf8" });
       expect(arch.trim()).toBe(target === "darwin-arm64" ? "arm64" : "x86_64");
-      expect(readFileSync(program).includes(digest)).toBe(true);
+      const bytes = readFileSync(program);
+      expect(bytes.includes(digest)).toBe(true);
+      expect(bytes.includes("--install")).toBe(false);
+      expect(bytes.includes("--inspect")).toBe(false);
+      expect(bytes.includes("retired.noindex")).toBe(false);
     }
     buildLinkModule(helpers, null);
     expect(readdirSync(helpers)).toEqual([LINK_MODULE]);

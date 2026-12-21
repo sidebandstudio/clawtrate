@@ -9,6 +9,7 @@ import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
+import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
@@ -140,6 +141,7 @@ const announced = (starter: TunnelStarter, stdout: Writable): TunnelStarter => (
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
 export interface RunServeOptions {
+  google?: GoogleOptions;
   /** The arguments after `serve`. */
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
@@ -201,6 +203,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   // default. A taken one fails the start with the engine's own line, never moving to another.
   const engine = await startEngine({
     home,
+    ...(options.google && { google: options.google }),
     ownerSecret: makeSecret(),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",

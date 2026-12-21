@@ -2,8 +2,8 @@
 // it settles into its place on the drop. Opening the bot filter leaves the rows in place.
 // Under reduced motion nothing moves. With 100 bots, opening,
 // scrolling, filtering and dragging do no more than what is in view, and render nothing again.
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { test, type Locator, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -270,6 +270,40 @@ const drawnPlaces = (page: Page) =>
         .map((each) => [each.name, each.top]),
     ),
   );
+
+for (const size of [WIDE, SIZES.find((each) => each.phone)!]) {
+  test.describe(`closing chats at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "no-preference" });
+
+    test("#3961: the last frame keeps the next bot in place before the old tasks unmount", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}`);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const chats = item(page, "Otto").locator(".bot-chats");
+      await expect(chats.getByRole("list")).toBeVisible();
+      // Pause this close so we can read its last frame before the finish event runs.
+      await chats.evaluate((box) => {
+        const animate = box.animate.bind(box);
+        box.animate = (...args) => {
+          const motion = animate(...args);
+          motion.pause();
+          return motion;
+        };
+      });
+      await bot(page, "Pip").click();
+      const last = await chats.evaluate((box) => {
+        box.getAnimations()[0]!.finish();
+        return { mounted: !!box.firstElementChild, height: box.getBoundingClientRect().height };
+      });
+      expect(last).toEqual({ mounted: true, height: 0 });
+      await expect(chats.locator(".task-list")).toHaveCount(0);
+      await expect(page.locator(".rail-roster")).toHaveScreenshot(
+        `rail-switch-bots-dark-${size.name}.png`,
+      );
+    });
+  });
+}
 
 test.describe("the bot list's motion", () => {
   test.use(contextFor(WIDE, "dark"));

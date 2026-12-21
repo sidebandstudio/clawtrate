@@ -193,8 +193,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   long: Number(params.get("long") ?? 0),
   unnamedContext: params.get("context") === "unnamed",
   fullPairing: params.get("full") === "1",
-  device: params.get("device"),
-  deviceRead: params.get("deviceread"),
   phone: params.get("phone"),
   other: params.get("other"),
   engine: params.get("engine") === "on",

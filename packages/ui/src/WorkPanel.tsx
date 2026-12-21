@@ -7,7 +7,6 @@ import {
   type Bot,
   type ComputerState,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -29,7 +28,7 @@ import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
-import { atStart, availableMac, engineMachine, stampTime } from "./format.ts";
+import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -120,7 +119,6 @@ export const WorkPanel = memo(function WorkPanel({
   bots,
   tasks,
   transcripts,
-  info,
   edge = null,
   machine = null,
 }: {
@@ -177,7 +175,6 @@ export const WorkPanel = memo(function WorkPanel({
   /** The bot's tasks, for a run in progress when its account changes. */
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
-  info: HostInfo;
 }) {
   const bridge = useBridge();
   // Row times are relative to when the pane opened.
@@ -204,7 +201,7 @@ export const WorkPanel = memo(function WorkPanel({
   // Nothing the pane said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
-  const mayEditHero = connection.canAdmin && online && !info.readOnly;
+  const mayEditHero = connection.canAdmin && online;
   const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
   // A field already open stays when that read goes stale; its press then sends nothing.
@@ -301,7 +298,7 @@ export const WorkPanel = memo(function WorkPanel({
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
-  const mac = engine && bot?.canUseMac !== undefined ? availableMac(connection) : undefined;
+  const screen = availableScreen(connection, bot);
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
@@ -310,6 +307,10 @@ export const WorkPanel = memo(function WorkPanel({
   // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
   // the gear or Back was the way.
   const onSettings = Boolean(bot) && tab === "settings";
+  // Wait for the first visit, then keep the editor and Usage page through
+  // tab and bot switches for the rest of this opening of Work.
+  const [settingsOpened, setSettingsOpened] = useState(onSettings);
+  if (onSettings && !settingsOpened) setSettingsOpened(true);
   const focusAfter = useRef<"title" | "gear" | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -450,8 +451,9 @@ export const WorkPanel = memo(function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
-              each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+            tabs={WORK_TABS.filter((each) => !engine || screen || each.id !== "computer").map(
+              (each) =>
+                each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
             )}
             selected={tab}
             onSelect={onTab}
@@ -538,7 +540,7 @@ export const WorkPanel = memo(function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {(!engine || mac) && (
+        {(!engine || screen) && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
@@ -546,12 +548,18 @@ export const WorkPanel = memo(function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
-            {mac && task && online && connection.gatewayId ? (
+            {screen && task && online && connection.gatewayId ? (
               tab === "computer" && (
                 <MacComputer
-                  name={mac}
-                  paired={connection.macComputer === true && !connection.scopes.includes("owner")}
-                  key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
+                  name={screen}
+                  mode={
+                    connection.virtualScreen
+                      ? "watch"
+                      : connection.scopes.includes("owner")
+                        ? "local"
+                        : "paired"
+                  }
+                  key={`${connection.gatewayId}:${connection.target}:${connection.hello}:${task.key}`}
                   taskKey={task.key}
                   stamp={{
                     gatewayId: connection.gatewayId,
@@ -560,16 +568,16 @@ export const WorkPanel = memo(function WorkPanel({
                   }}
                 />
               )
-            ) : mac && task ? (
+            ) : screen && task ? (
               <p className="work-note">
                 {/* Connected with no hello yet is still on its way back. */}
                 {connection.status === "idle" ||
                 connection.status === "disconnected" ||
                 connection.status === "error"
-                  ? `Not connected. ${atStart(mac)} shows here once Clawtrate connects again.`
-                  : `Reconnecting… ${atStart(mac)} shows here once Clawtrate is back.`}
+                  ? `Not connected. ${atStart(screen)} shows here once Clawtrate connects again.`
+                  : `Reconnecting… ${atStart(screen)} shows here once Clawtrate is back.`}
               </p>
-            ) : task && bot && !mac ? (
+            ) : task && bot && !screen ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}
@@ -599,7 +607,7 @@ export const WorkPanel = memo(function WorkPanel({
           tabIndex={0}
           hidden={tab !== "settings"}
         >
-          {bot ? (
+          {bot && settingsOpened && (
             <BotSettingsWithUsage
               bot={bot}
               task={task}
@@ -608,7 +616,6 @@ export const WorkPanel = memo(function WorkPanel({
               tasks={tasks}
               transcripts={transcripts}
               connection={connection}
-              info={info}
               visible={tab === "settings"}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
@@ -619,9 +626,8 @@ export const WorkPanel = memo(function WorkPanel({
               wide={widened}
               onWide={setEditorWide}
             />
-          ) : (
-            <p className="work-note">Pick a bot to see its settings.</p>
           )}
+          {!bot && <p className="work-note">Pick a bot to see its settings.</p>}
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">

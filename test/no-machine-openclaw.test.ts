@@ -222,7 +222,6 @@ describe("no test or tool reaches a machine-wide OpenClaw (#597)", () => {
       "npm install --global openclaw@2026.10.6",
       'echo "the openclaw program"',
       '"$OPENCLAW_BIN" status',
-      "pnpm dev-gateway start --instance alpha",
     ])
       for (const file of ["a.ts", "run.sh", "ci.yml"]) expect(flags(safe, file), safe).toEqual([]);
   });

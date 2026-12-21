@@ -177,7 +177,7 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   const messages = change(
     record.messages,
     (message) => message.id === messageId && (forwarded || message.status === "steered"),
-    ({ callsBefore: _, ...message }) => ({
+    ({ callsBefore: _, handed: _handed, ...message }) => ({
       ...message,
       status: "sent",
       turnId: null,
@@ -249,12 +249,17 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
+      // A steer is sent before the agent's program is given it (`message.handed`).
+      ...(payload.status === "steered" ? { handed: false } : {}),
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
+      ...(payload.missedRun != null && {
+        missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -423,6 +428,7 @@ export const PROJECT: Record<string, Projector> = {
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
       ...ranOn(event.payload, turn),
+      ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
     })),
   // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies
@@ -564,10 +570,21 @@ export const PROJECT: Record<string, Projector> = {
           ...message,
           status: "steered",
           turnId: text(payload, "turnId"),
+          handed: false,
           ...callsBeforeOf(payload.callsBefore),
         }),
       ),
     };
+  },
+  // A steer given to the agent's program in its turn: from here it is part of that turn.
+  "message.handed"(record, event) {
+    const messageId = text(event.payload, "messageId");
+    const messages = change(
+      record.messages,
+      (message) => message.id === messageId && message.status === "steered" && !message.handed,
+      (message) => ({ ...message, handed: true }),
+    );
+    return messages === record.messages ? record : { ...record, messages };
   },
   // The link as the engine wrote it: unlinked, with when, whatever the task has become.
   "message.unlinked"(record, event) {
@@ -622,11 +639,22 @@ export const PROJECT: Record<string, Projector> = {
       // A reply's call is fixed by its first piece, and what was heard of it stays as told.
       ...callOf(known === undefined ? payload.call : known.call),
       ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
+      ...(known?.progress && { progress: true }),
       // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
       ...briefOf(known === undefined ? payload.brief : known.brief),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };
+  },
+  "message.progress"(record, event) {
+    const ids = new Set(event.payload.messageIds as string[]);
+    const messages = change(
+      record.messages,
+      (message) => ids.has(message.id),
+      ({ progress: _, ...message }) =>
+        event.payload.progress === true ? { ...message, progress: true as const } : message,
+    );
+    return messages === record.messages ? record : { ...record, messages };
   },
   "item.changed"(record, event) {
     const { payload } = event;
@@ -689,6 +717,11 @@ export const PROJECT: Record<string, Projector> = {
   },
   "request.changed"(record, event) {
     const { payload } = event;
+    const action = payload.action as RequestAction | undefined;
+    if (payload.status === "answered" && action?.macAccess === "granted")
+      return editRequest(record, payload, (request) =>
+        request.status === "answered" ? { ...request, action } : request,
+      );
     const turnId = text(payload, "turnId");
     const id = text(payload, "requestId");
     let next = record;

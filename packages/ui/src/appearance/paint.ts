@@ -49,29 +49,32 @@ const blackOrWhite = (color: string) => (luminanceOf(color) > DARK_BELOW ? "#000
 const ink = (dark: boolean) => (dark ? "#ffffff" : "#08090b");
 const paper = (dark: boolean) => (dark ? "#050507" : "#ffffff");
 
-/** Work done once per call, by its inputs: the same answer whichever colour asks. */
-type Memo = Map<string, string>;
-const once = (memo: Memo, key: string, work: () => string) => {
-  let value = memo.get(key);
-  if (value === undefined) memo.set(key, (value = work()));
-  return value;
+/** One palette on one side. Cache the mixes, but read each input through the
+ * current token's role checks even when another token already used the mix. */
+type Memo = {
+  canvas?: string;
+  sidebar?: string;
+  raised?: string;
+  bubble?: string;
+  inset?: string;
+  selected?: string;
+  hardest?: string;
+  legible: Map<string, string>;
 };
 
 /** A surface no lighter (dark) or no darker (light) than the band allows. */
-function limit(memo: Memo, dark: boolean, color: string, max = 0.06, min = 0.73): string {
-  return once(memo, `limit ${dark} ${color} ${max} ${min}`, () => {
-    const lum = luminanceOf(color);
-    if (dark ? lum <= max : lum >= min) return color;
-    let low = 0;
-    let high = 1;
-    for (let step = 0; step < 10; step += 1) {
-      const at = (low + high) / 2;
-      const trial = luminanceOf(mix(color, paper(dark), at));
-      if (dark ? trial > max : trial < min) low = at;
-      else high = at;
-    }
-    return mix(color, paper(dark), high);
-  });
+function limit(dark: boolean, color: string, max = 0.06, min = 0.73): string {
+  const lum = luminanceOf(color);
+  if (dark ? lum <= max : lum >= min) return color;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 10; step += 1) {
+    const at = (low + high) / 2;
+    const trial = luminanceOf(mix(color, paper(dark), at));
+    if (dark ? trial > max : trial < min) low = at;
+    else high = at;
+  }
+  return mix(color, paper(dark), high);
 }
 
 /** A role's value, for the roles stated; any other throws. */
@@ -79,21 +82,38 @@ type Role = (role: PaintRole) => string;
 
 /** The surfaces made from the palette, read through `role`. */
 function surfaces(role: Role, dark: boolean, memo: Memo) {
-  const canvas = () => limit(memo, dark, role("canvas"));
-  const sidebar = () => limit(memo, dark, role("sidebar"));
-  const raised = () =>
-    limit(
-      memo,
+  const canvas = () => {
+    const color = role("canvas");
+    return (memo.canvas ??= limit(dark, color));
+  };
+  const sidebar = () => {
+    const color = role("sidebar");
+    return (memo.sidebar ??= limit(dark, color));
+  };
+  const raised = () => {
+    const background = canvas();
+    const color = role("raised");
+    return (memo.raised ??= limit(
       dark,
-      mix(mix(canvas(), ink(dark), dark ? 0.052 : 0.036), role("raised"), 0.22),
+      mix(mix(background, ink(dark), dark ? 0.052 : 0.036), color, 0.22),
       0.083,
       0.68,
-    );
-  const bubble = () =>
-    limit(memo, dark, mix(canvas(), ink(dark), dark ? 0.072 : 0.056), 0.084, 0.67);
-  const inset = () =>
-    limit(memo, dark, mix(canvas(), ink(dark), dark ? 0.047 : 0.087), 0.082, 0.68);
-  const selected = () => mix(canvas(), ink(dark), dark ? 0.092 : 0.085);
+    ));
+  };
+  const overCanvas = (
+    key: "bubble" | "inset" | "selected",
+    amount: number,
+    max?: number,
+    min?: number,
+  ) => {
+    const background = canvas();
+    if (memo[key] !== undefined) return memo[key];
+    const color = mix(background, ink(dark), amount);
+    return (memo[key] = max === undefined ? color : limit(dark, color, max, min));
+  };
+  const bubble = () => overCanvas("bubble", dark ? 0.072 : 0.056, 0.084, 0.67);
+  const inset = () => overCanvas("inset", dark ? 0.047 : 0.087, 0.082, 0.68);
+  const selected = () => overCanvas("selected", dark ? 0.092 : 0.085);
   return { canvas, sidebar, raised, bubble, inset, selected };
 }
 
@@ -123,26 +143,39 @@ const checked = (color: string, passes: boolean, repair: () => string) =>
 function readability(role: Role, dark: boolean, memo: Memo) {
   const at = surfaces(role, dark, memo);
   // The surface text has the least contrast on: the lightest in dark, the darkest in light.
-  const hardest = () =>
-    [at.raised(), at.bubble(), at.inset(), at.selected(), at.sidebar(), at.canvas()].sort(
-      (a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)),
-    )[0]!;
+  const hardest = () => {
+    let result = at.raised();
+    const backgrounds = [at.bubble(), at.inset(), at.selected(), at.sidebar(), at.canvas()];
+    if (memo.hardest !== undefined) return memo.hardest;
+    let worst = luminanceOf(result);
+    for (const background of backgrounds) {
+      const level = luminanceOf(background);
+      if (dark ? level > worst : level < worst) {
+        worst = level;
+        result = background;
+      }
+    }
+    return (memo.hardest = result);
+  };
   /** `color` as it is when it reads on every surface text is drawn on, else moved in lightness. */
   const legible = (color: string, min: number) => {
     const on = hardest();
     const canvas = at.canvas();
-    return once(memo, `legible ${color} ${min} ${on} ${canvas}`, () =>
-      checked(
-        color,
-        contrastOf(color, on) >= min && contrastOf(canvas, color) >= min - 0.01,
-        () => {
-          const moved = readableOn(color, on, min);
-          return contrastOf(on, moved) >= min - 0.01 && contrastOf(canvas, moved) >= min - 0.01
-            ? moved
-            : ink(dark);
-        },
-      ),
+    const key = `${color} ${min}`;
+    const cached = memo.legible.get(key);
+    if (cached !== undefined) return cached;
+    const result = checked(
+      color,
+      contrastOf(color, on) >= min && contrastOf(canvas, color) >= min - 0.01,
+      () => {
+        const moved = readableOn(color, on, min);
+        return contrastOf(on, moved) >= min - 0.01 && contrastOf(canvas, moved) >= min - 0.01
+          ? moved
+          : ink(dark);
+      },
     );
+    memo.legible.set(key, result);
+    return result;
   };
   /** Your messages' fill as it is, or the accent when it is too near the background. */
   const message = (fill: string) =>
@@ -212,12 +245,21 @@ const PAINTS: Readonly<Record<`--${string}`, (side: PaintSide) => Paint>> = {
   "--border-strong": () => fixed((dark) => `${ink(dark)}2e`),
   "--button-fill": ({ mode }) =>
     mode === "dark"
-      ? legibleFrom(["canvas", "text"], (b, r) => mix(b.bubble(), text(b, r), 0.16))
+      ? legibleFrom(["canvas", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.bubble(), label, 0.16), label, 4.5);
+        })
       : from(["canvas", "raised"], (b) => b.raised()),
   "--button-fill-hover": ({ mode }) =>
     mode === "dark"
-      ? legibleFrom(["canvas", "text"], (b, r) => mix(b.bubble(), text(b, r), 0.24))
-      : legibleFrom(["canvas", "raised", "text"], (b, r) => mix(b.raised(), text(b, r), 0.08)),
+      ? legibleFrom(["canvas", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.bubble(), label, 0.24), label, 4.5);
+        })
+      : legibleFrom(["canvas", "raised", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.raised(), label, 0.08), label, 4.5);
+        }),
   "--button-line": () => fixed((dark) => (dark ? "transparent" : `${ink(dark)}2e`)),
   "--text": () => legibleFrom(["text"], text),
   "--text-muted": () => legibleFrom(["muted"], (b, r) => r.legible(b.role("muted"), 5.15)),
@@ -347,14 +389,14 @@ export function themeTokens(
   mode: Mode,
   bubbles: Bubbles,
 ): Record<string, string> {
-  const memo: Memo = new Map();
+  const memo: Memo = { legible: new Map() };
   const side = { mode, bubbles };
   return Object.fromEntries(PAINTED.map((token) => [token, paint(token, palette, side, memo)]));
 }
 
 /** What each colour read making `palette` on `side`, through each door: for the checks. */
 export function paintReads(palette: Palette, side: PaintSide): Map<string, PaintReads> {
-  const memo: Memo = new Map();
+  const memo: Memo = { legible: new Map() };
   return new Map(
     PAINTED.map((token) => {
       const reads: PaintReads = { base: new Set(), readable: new Set() };

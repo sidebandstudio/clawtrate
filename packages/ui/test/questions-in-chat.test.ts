@@ -45,7 +45,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
 const KEY = "t1";
 const bot = { id: "ada", name: "Ada", role: "", status: "working" } as unknown as Bot;
 const task = { key: KEY, botId: "ada", title: "Garden", status: "running" } as unknown as Task;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 
 let sequence = 0;
 type StoredEvent = Parameters<typeof applyEvents>[1][number];
@@ -64,8 +64,11 @@ const ROSES = "Roses or tulips for the back bed?";
 const BENCH = "Where should the bench go?";
 const person = (messageId: string, text: string, ordinal: number, more = {}) =>
   event("message.sent", { messageId, role: "person", text, ordinal, ...more });
-const steer = (messageId: string, text: string, ordinal: number) =>
-  person(messageId, text, ordinal, { status: "steered", turnId: "u1" });
+/** A steer of the turn, given to the agent's program as it came (`message.handed`). */
+const steer = (messageId: string, text: string, ordinal: number) => [
+  person(messageId, text, ordinal, { status: "steered", turnId: "u1" }),
+  event("message.handed", { messageId }),
+];
 const said = (messageId: string, text: string, ordinal: number) =>
   event("bot.message", { messageId, turnId: "u1", text, status: "whole", ordinal });
 const asked = (requestId: string, prompt: string) =>
@@ -102,12 +105,12 @@ function asking(
     event("turn.began", { turnId: "u1", canSteer: true }),
     said("b1", "I'll look at the beds first.", 2),
     ...more(),
-    steer("s1", "Only the back yard", 3),
+    ...steer("s1", "Only the back yard", 3),
     asked("q1", ROSES),
     event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
     person("a1", "Roses", 4, { turnId: "u1", answers: { turnId: "u1", requestId: "q1" } }),
     said("b2", "Roses it is.", 5),
-    steer("s2", "And a bench", 6),
+    ...steer("s2", "And a bench", 6),
     asked("q2", BENCH),
   ]);
   return { ...transcriptOf(KEY, record, 5, undefined, bots), loadedAt: 5 };
@@ -157,7 +160,6 @@ function render(transcript: Transcript): string {
           refreshNote: false,
           interactive: true,
           connection: state.connection,
-          info,
           online: true,
           current: true,
           granted: false,

@@ -74,9 +74,9 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - paragraph: Claude Code · Max is used up for now.
-    - button "Move to Claude Code · Work"
-    - button "View in Providers"
+    - paragraph: Your Claude plan · Max is used up for now.
+    - button "Move to Your Claude plan · Work"
+    - button "View in Subscriptions"
     - status
   - button "Attach files"
   - textbox "Message Otto"

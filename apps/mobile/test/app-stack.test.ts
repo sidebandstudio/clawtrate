@@ -16,6 +16,8 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
+import { machineLabel } from "../src/machine.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
 import {
@@ -42,6 +44,8 @@ const work = { follow: vi.fn(), unfollow: vi.fn() };
 const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
+  base: null as Runtime | null,
+  picker: vi.fn<(sheet: { options: string[] }, choose: (index: number) => void) => void>(),
   shape: null as WindowShape | null,
   scheme: "light" as "light" | "dark",
   read: vi.fn(),
@@ -67,6 +71,7 @@ vi.mock("react-native", async () => ({
   View: "View",
   StatusBar: "StatusBar",
   Keyboard: { dismiss: () => {} },
+  ActionSheetIOS: { showActionSheetWithOptions: native.picker, dismissActionSheet: vi.fn() },
   AppState: {
     currentState: "active",
     addEventListener: (_: string, callback: (status: string) => void) => {
@@ -87,12 +92,16 @@ vi.mock("react-native", async () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
-vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: native.read }) }));
+vi.mock("../src/reads.ts", () => ({
+  loadReads: () => ({}),
+  readsOn: () => ({}),
+  usePhoneReads: () => ({ seen: {}, onRead: native.read }),
+}));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   shownRuntime: (() => {
     const shown = {};
-    return { get: () => shown, subscribe: () => () => {} };
+    return { get: () => native.base ?? shown, subscribe: () => () => {} };
   })(),
   useRuntime: (() => {
     const setupCodes = { cancel: native.cancelSetup };
@@ -105,22 +114,27 @@ vi.mock("../src/runtime.ts", async () => ({
         };
       },
     };
-    return () => ({
-      client,
-      ...(client.store.get().connection.engine && {
-        engine: true,
-        drafts,
-        work,
-        redactExcerpt: (s: string) => s,
-        arrangements: { get: () => null },
-      }),
-      setupCodes,
-      taps,
-      send: native.send,
-      redact: (s: string) => s,
-    });
+    return () => {
+      const runtime = useContext(RuntimeContext);
+      return runtime?.client
+        ? runtime
+        : {
+            client,
+            ...(client.store.get().connection.engine && {
+              engine: true,
+              drafts,
+              work,
+              redactExcerpt: (s: string) => s,
+              arrangements: { get: () => null },
+            }),
+            setupCodes,
+            taps,
+            send: native.send,
+            redact: (s: string) => s,
+          };
+    };
   })(),
-  useClawtrateState: () => client.store.get(),
+  useClawtrateState: () => (useContext(RuntimeContext)?.client ?? client).store.get(),
 }));
 vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: ({ children }: { children: ReactNode }) =>
@@ -150,6 +164,8 @@ vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", EmptyPane: "Empty
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
+    state,
+    otherMachines,
     work,
     firstBot,
     besideChat,
@@ -172,6 +188,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
       {
         rail,
         navBar,
+        engineId: state.connection.gatewayId,
         onPress: () => onOpenBot("spruce"),
         onDuplicate: () => onDuplicate(bot),
         work,
@@ -187,6 +204,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
         onNew: () => onNewTask("spruce"),
         onProfile: () => onProfile("spruce"),
       },
+      otherMachines,
       rail && createElement(VerticalBar, { actions: [] }),
     );
   },
@@ -213,6 +231,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
 }));
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
+    state,
     onBack,
     onFiles,
     onRoutines,
@@ -225,6 +244,7 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
     return createElement(
       "BotProfile",
       {
+        engineId: state.connection.gatewayId,
         onBack,
         onFiles,
         onRoutines,
@@ -261,12 +281,14 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     const rail = useVerticalBar();
     const [place] = useState(() => ({}));
     const links = useContext(ThreadLinksContext);
+    const current = useContext(RuntimeContext)?.client ?? client;
     // A page inside the chat that swipes back on its own, as Task info does.
     const [inner, setInner] = useState(false);
     return createElement(
       "Chat",
       {
         name: task.key,
+        engineId: current.store.get().connection.gatewayId,
         rail,
         task,
         at,
@@ -295,7 +317,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
       },
       createElement(NavBar, {
         title: task.isMain
-          ? client.store.get().bots.find((each) => each.id === task.botId)!.name
+          ? current.store.get().bots.find((each) => each.id === task.botId)!.name
           : task.title,
       }),
       backSwipe && createElement(SwipeBack, { ...backSwipe, onBack, children: null }),
@@ -378,8 +400,6 @@ vi.mock("../src/screens/Routines.tsx", async () => {
   };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "spruce",
   name: "Spruce",
@@ -448,6 +468,8 @@ async function back(root: ReactTestInstance) {
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.shape = null;
+  native.base = null;
+  native.picker.mockClear();
   native.scheme = "light";
   client.store.set(initialState);
   native.cancelSetup.mockClear();
@@ -874,6 +896,103 @@ describe("F-207: a tapped notification", () => {
         },
       });
     });
+
+  it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = (generation: number) => {
+      const gatewayId = `engine-${generation}`;
+      const stamp = { gatewayId, target: 0, connectedAt: 1 };
+      const state = {
+        ...initialState,
+        connection: {
+          ...initialState.connection,
+          ...stamp,
+          engine: true,
+          status: "connected" as const,
+          computer: "Forge",
+          canWrite: true,
+        },
+        discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
+        bots: [bot],
+        tasksByBot: { [bot.id]: [first, second] },
+      };
+      return {
+        machines,
+        generation,
+        client: { state, store: createStore(state) },
+        engineSession: {
+          engineId: gatewayId,
+          host: `machine-${generation}.example`,
+          computer: "Forge",
+        },
+        engine: true,
+        drafts: createDrafts(memoryStorage()),
+        work,
+        send: native.send,
+        redact: (s: string) => s,
+        redactExcerpt: (s: string) => s,
+        arrangements: { get: () => null },
+        taps: {
+          launched: () => null,
+          listen: (listener: (tap: Tap) => void) => {
+            native.tapped = listener;
+            return () => {
+              native.tapped = null;
+            };
+          },
+        },
+      } as unknown as Runtime;
+    };
+    const one = pair(1),
+      two = pair(2);
+    native.base = one;
+    machines.set([one, two]);
+    const renderer = await draw();
+    const { root } = renderer;
+    const homes = host(root, "Home");
+    expect(homes.map((home) => home.props.engineId)).toEqual(["engine-1", "engine-2"]);
+    expect(machines.get().map(machineLabel)).toEqual(["Forge 1", "Forge 2"]);
+    await press(homes[1]!);
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+    await back(root);
+    await press(host(root, "Home")[0]!, "onSettings");
+    const settings = shown(root, "Settings");
+    await act(async () => {
+      settings.props.onClose();
+      settings.props.onOpen(one, {
+        name: "profile",
+        page: "overview",
+        botId: bot.id,
+        fromHome: true,
+        ...gatewayStamp(one.client.state.connection),
+      });
+    });
+    expect(shown(root, "BotProfile").props.engineId).toBe("engine-1");
+    await back(root);
+    await press(host(root, "Home")[1]!);
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+    for (const shape of [
+      duo,
+      { ...duo, width: 950, height: 720 },
+      { ...duo, width: 390, height: 720, sizeClass: "compact" as const },
+    ]) {
+      native.shape = shape;
+      await act(async () => renderer.update(createElement(App, {})));
+      expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+    }
+    await act(async () => native.tapped!(tap));
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-1" });
+    await act(async () => native.tapped!({ ...tap, engineId: "engine-2" }));
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(machines.get().map(machineLabel)).toEqual(["Forge 1", "Forge 2"]);
+    await act(async () => native.tapped!({ ...tap, engineId: "gone" }));
+    expect(host(root, "Chat")).toHaveLength(0);
+    await press(host(root, "Home")[0]!, "onNewBot");
+    const [sheet, choose] = native.picker.mock.calls[0]!;
+    expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
+    await act(async () => choose(0));
+    expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
 
   it("that launched the app opens its task once the engine's welcome and list are in", async () => {
     native.launchTap = tap;

@@ -558,7 +558,7 @@ describe("migration 35", () => {
     // to do and when it was answered, none; 48 no message from before a question it answers;
     // 51 no passages quoted from replies; 52 no item from before a call of the engine's own;
     // 55 no request a restart closed; 56 no message from before said in a call; 58 nothing heard of
-    // one; and 59 no message from before a brief.
+    // one; 59 no message from before a brief; and 67 no message from before a progress note.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({
       ...row,
@@ -570,6 +570,8 @@ describe("migration 35", () => {
       call_id: null,
       heard_up_to: null,
       brief_json: null,
+      progress: null,
+      missed_run_json: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
@@ -1011,7 +1013,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     });
     const root = tempDir("bots-");
     createBot(root, { id: "oc", name: "Otto", agent: "codex", permissions: "full", at: 1 });
-    createBot(root, { id: "bot-1", name: "Bot", agent: "codex", permissions: "full", at: 1 });
+    createBot(root, { id: "bot-1", name: "Bot", agent: "codex", permissions: "full", at: 0 });
     const json = join(root, "oc", "bot.json");
     const file = JSON.parse(readFileSync(json, "utf8")) as Record<string, unknown>;
     writeFileSync(

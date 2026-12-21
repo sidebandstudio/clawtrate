@@ -275,29 +275,6 @@ test("S17 each Raise budget above the composer opens the form, also after the fo
   await expect(page.getByTestId("budget-tokens")).toBeFocused();
 });
 
-test("a read-only connection sees every figure and budget, and is offered no budget change", async ({
-  page,
-}) => {
-  await openFixture(
-    page,
-    `scene=access-pinned&${OTTO_DISK}&panel=open&tab=settings&uview=usage&budget=reached`,
-    "light",
-  );
-  await expect(page.getByTestId("budget-meter")).toBeVisible();
-  await expect(page.getByTestId("usage-total")).toHaveText("1,640,000 tokens");
-  await expect(page.getByTestId("budget-edit")).toHaveCount(0);
-  await expect(page.getByTestId("budget-reached-note")).toContainText(
-    "Otto has reached its weekly warning budget.",
-  );
-  await expect(page.getByTestId("raise-from-composer")).toHaveCount(0);
-  const settings = await settingsUsage(page);
-  // Read-only, a row is a value, heard as it reads.
-  await expect(settings.locator('[data-budget="bot:otto"]')).toContainText(
-    /^Otto.*1,640,000 of 1,600,000 tokens this week/,
-  );
-  await expect(settings.getByTestId("budget-add")).toHaveCount(0);
-});
-
 test("S17 a saved budget's row in Settings opens its own form; Escape returns to the row", async ({
   page,
 }) => {
@@ -610,9 +587,10 @@ test.describe("on a phone", () => {
     ]);
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
-    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit.
+    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit. A
+    // reset within a day is said as a time, a later one as a date.
     const expected = [
-      ["5-hour", "5-hour ", "41% used", "Resets Nov 17."],
+      ["5-hour", "5-hour ", "41% used", "Resets tomorrow at 12:00 PM."],
       ["Weekly", "weekly ", "78% used", "Resets Nov 23."],
       ["37-hour", "37-hour ", "12% used", "Resets Nov 18."],
       ["Limit", "", "55% used", null],
@@ -903,10 +881,10 @@ test("F-234: a budget saved in another time zone names that zone on its meter; o
   );
 });
 
-test("F-234: in Settings › Usage a budget saved in another time zone names it in its row's value, read-only or not, in the words a screen reader hears (fixture)", async ({
+test("F-234: in Settings › Usage a budget saved in another time zone names it in its row's value, in the words a screen reader hears (fixture)", async ({
   page,
 }) => {
-  for (const scene of [`scene=main&${OTTO_DISK}`, "scene=access-pinned"]) {
+  for (const scene of [`scene=main&${OTTO_DISK}`]) {
     await openFixture(page, `${scene}&budget=elsewhere`, "light");
     const zone = await page.evaluate(() =>
       Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Tokyo"

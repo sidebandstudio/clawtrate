@@ -114,8 +114,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** Two credentials a call carries, one with a quote JSON escapes: never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
 const QUOTED = 'pass"word-91b2';

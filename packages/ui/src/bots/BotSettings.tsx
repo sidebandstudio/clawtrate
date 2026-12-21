@@ -9,7 +9,6 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -49,6 +48,8 @@ import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
+  EFFORT_LABEL,
+  EFFORT_SAVED,
   effortFor,
   firstModel,
   kindWord,
@@ -79,7 +80,6 @@ export function BotSettings({
   tasks,
   transcripts,
   connection,
-  info,
   visible,
   announce,
   usagePage = null,
@@ -97,7 +97,6 @@ export function BotSettings({
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
   /** A page that replaces the tab's content while it is open (the Usage page). */
@@ -139,13 +138,14 @@ export function BotSettings({
   // the connection.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
     const frame = requestAnimationFrame(() => setNow(Date.now()));
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => {
       cancelAnimationFrame(frame);
       clearInterval(timer);
     };
-  }, [connection.status, connection.connectedAt]);
+  }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
   const admin = connection.canAdmin;
   const computer = connection.computer ?? "this computer";
@@ -258,7 +258,7 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus = "[data-bs-focus]", pick: string | null = null) => {
+  const go = (next: View, focus: string | null = "[data-bs-focus]", pick: string | null = null) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -268,7 +268,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    focusIn(focus);
+    if (focus) focusIn(focus);
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -284,7 +284,13 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" || request.part === "job" ? "main" : "account");
+    setView(
+      request.part === "model" || request.part === "job"
+        ? "main"
+        : request.part === "rules"
+          ? "rules"
+          : "account",
+    );
     setError(null);
     setPick(null);
   }
@@ -332,7 +338,6 @@ export function BotSettings({
           visible={visible}
           name={name}
           connection={connection}
-          info={info}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
         />
@@ -391,7 +396,6 @@ export function BotSettings({
           name={name}
           file={view}
           connection={connection}
-          info={info}
           visible={onScreen}
           announce={announce}
           onBack={() =>
@@ -419,7 +423,6 @@ export function BotSettings({
         bot={bot}
         onPersonality={() => openFile("SOUL.md", true)}
         connection={connection}
-        info={info}
         visible={onScreen}
         announce={announce}
       />
@@ -486,11 +489,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={copyUnavailable(
-        name,
-        copyOffer(connection, info),
-        engineMachine(connection),
-      )}
+      duplicateReason={copyUnavailable(name, copyOffer(connection), engineMachine(connection))}
     />
   );
 
@@ -529,7 +528,7 @@ export function BotSettings({
         setSkill(opened);
         go("skill");
       }}
-      onAdd={() => go("skill-add", "[data-testid='skill-add'] input")}
+      onAdd={() => go("skill-add", null)}
       onUndone={() => setRemovedSkill(null)}
       announce={announce}
     />
@@ -581,6 +580,15 @@ export function BotSettings({
             });
             announce(said);
           }}
+          remove={async (action) => {
+            await bridge.invoke({
+              type: "removeAllowedAction",
+              botId: bot.id,
+              action,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(`${name} asks again next time`);
+          }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
       </div>
@@ -619,7 +627,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce(nextModel !== model ? "Model saved" : "Effort saved");
+        announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the model: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -638,7 +646,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce("Effort saved");
+        announce(EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -655,6 +663,7 @@ export function BotSettings({
             <h3 className="b-tabgroup">{PERMISSIONS}</h3>
             {asksFirst && (
               <BotAskFirst
+                key={`ask-first-${bot.id}`}
                 name={name}
                 permissions={bot.permissions}
                 admin={admin}
@@ -731,10 +740,8 @@ export function BotSettings({
                     const was = binding.effort;
                     const effort = effortFor(row, was);
                     if (was && levels.length > 0 && !levels.includes(was) && effort) {
-                      // A model goes by its name (rule 18).
-                      const named = row?.name || next;
                       setEffortNote(
-                        `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
+                        `${EFFORT_LABEL} is now ${levelWord(effort)}: this model doesn't offer ${levelWord(was)}.`,
                       );
                       setTimeout(() => setEffortNote(null), 4000);
                     }
@@ -753,6 +760,7 @@ export function BotSettings({
           {/* Only a model whose list says it can run fast shows the switch. */}
           {row?.supportsFast === true && (
             <BotFastMode
+              key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}

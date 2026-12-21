@@ -2,7 +2,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  botEffectHandlers,
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   LAST_SEEN_WRITE_MS,
@@ -18,8 +20,13 @@ import {
   recordPath,
   sendMessage,
   taskIdOf,
+  testConnection,
   testRecord,
 } from "./helpers.ts";
+import { computerView } from "../src/tools/computer-view.ts";
+import { virtualScreen } from "../src/tools/virtual-screen.ts";
+import { ConnectionItem } from "../src/connections/log.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const DEVICE_SCOPES = ["read", "operate", "manage"];
@@ -184,6 +191,56 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  it("#3616: only the owner sees connected accounts, changes grants or reads their log", async () => {
+    const { me, peer, record, account, frame, connectionId } = await grantPeers();
+    me.send({ t: "command", id: "write", kind: "connection.record", payload: account });
+    expect(await me.next()).toMatchObject({ ok: false, reason: "unknown command" });
+    expect(frame).not.toHaveProperty("connections");
+    // Both followers see the same agent kinds. No LAN information distinguishes their shells.
+    expect(
+      await ask(peer, "call", "connection.understands", { agents: [...KNOWN_AGENTS] }),
+    ).toHaveProperty("value");
+    for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
+    expect((await me.next()).connections).toEqual([{ ...account, id: connectionId, grants: [] }]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    const grant = { botId: "bot-1", capability: "read", mode: "allow" };
+    const command = {
+      t: "command",
+      id: "set",
+      kind: "grant.set",
+      payload: { ...grant, connectionId, reviewed: record.shell().sequence },
+    };
+    peer.send(command);
+    expect(await peer.next()).toMatchObject({ t: "result", ok: false, reason: "not allowed" });
+    expect(await ask(peer, "read", "connection.log", { connectionId })).toEqual({
+      refused: "not allowed",
+    });
+    me.send(command);
+    expect(await me.next()).toMatchObject({ t: "result", ok: true });
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, grants: [grant] },
+    ]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    expect(peer.texts.join("")).not.toContain(account.address);
+    const item = new ConnectionItem();
+    const target = { botId: grant.botId, connectionId, capability: "read" } as const;
+    const result = { outcome: "ok", count: 1, itemIds: [item] } as const;
+    record.beginConnectionAccess(target)(result);
+    const entry = {
+      ...target,
+      ...result,
+      itemIds: [ConnectionItem.idOf(item)],
+      id: 1,
+      at: expect.any(Number),
+      agent: "codex",
+      botSequence: 0,
+    };
+    expect(await ask(me, "read", "connection.log", { connectionId })).toEqual({
+      value: { entries: [entry] },
+    });
+    expect(me.texts.join("")).not.toMatch(/"(token|password|cookie|session|body)":/i);
+  });
+
   const macCalls = [
     "computer.set",
     "computer.settings",
@@ -191,6 +248,46 @@ describe("device sessions", () => {
     "computer.control",
     "computer.input",
   ];
+
+  it("#3753: a paired manager can only watch the virtual screen on this machine", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    expect(virtualScreen({ DISPLAY: ":1", XAUTHORITY: "/tmp/auth" }, record)).toBeUndefined();
+    expect(
+      virtualScreen(
+        { CLAWTRATE_VIRTUAL_SCREEN: "other:0", DISPLAY: "other:0", XAUTHORITY: "/tmp/auth" },
+        record,
+      ),
+    ).toBeUndefined();
+    const unavailable = virtualScreen(
+      {
+        CLAWTRATE_VIRTUAL_SCREEN: ":99",
+        DISPLAY: ":99",
+        XAUTHORITY: `${tempDir("screen-")}/missing`,
+      },
+      record,
+    );
+    expect(await unavailable!({ taskId, full: true }, new AbortController().signal)).toEqual({
+      value: { status: "display", working: false, control: false },
+    });
+    const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "test" }));
+    const callers = computerView({ preview }, () => undefined).callers(record, () => false);
+    const { port } = await serve(record, { virtualScreen: true, callers });
+    const { peer, frame } = await pair(port, (await makeCode(await owner(port))).code);
+    expect(frame).toMatchObject({ t: "welcome", virtualScreen: true });
+    expect(frame).not.toHaveProperty("macComputer");
+    for (const kind of macCalls.filter((kind) => kind !== "computer.view")) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+    }
+    expect(
+      await ask(peer, "call", "computer.view", { taskId: "missing", full: true }),
+    ).toHaveProperty("refused");
+    expect(preview).not.toHaveBeenCalled();
+    expect(await ask(peer, "call", "computer.view", { taskId, full: false })).toEqual({
+      value: { status: "frame", jpeg: "test", working: false, control: false },
+    });
+    expect(preview).toHaveBeenCalledWith(false);
+  });
 
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();
@@ -813,3 +910,115 @@ describe("device.paired", () => {
     expect(await noticesUntilPong(me)).toEqual([notice]);
   });
 });
+
+async function grantPeers() {
+  const { port, me, record } = await setUp();
+  const send = async (who: Peer, id: string, kind: string, payload: Frame) => {
+    who.send({ t: "command", id, kind, payload });
+    return who.next();
+  };
+  const botId = "bot-1";
+  const { account, connectionId } = testConnection(record);
+  const { peer, frame } = await pair(port, (await makeCode(me)).code);
+  const grant = (id: string, mode: string, reviewed = record.shell().sequence, target = botId) =>
+    send(me, id, "grant.set", { connectionId, botId: target, capability: "read", mode, reviewed });
+  const settings = (id: string) => send(peer, id, "settings.set", { turnLimitMinutes: 50 });
+  return { me, peer, frame, account, connectionId, record, grant, send, settings };
+}
+
+it("#3616: another command's receipt cannot report a successful revocation", async () => {
+  const { grant, settings, record } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  expect(await settings("taken")).toMatchObject({ ok: true });
+  expect(await grant("taken", "off")).toMatchObject({ ok: false, reason: "Command id conflict." });
+  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
+  expect(await grant("revoke", "off")).toMatchObject({ ok: true });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover a grant refusal through another command", async () => {
+  const { grant, settings } = await grantPeers();
+  const refused = await grant("taken", "bad");
+  expect(refused.ok).toBe(false);
+  const collision = await settings("taken");
+  expect(collision.reason).not.toBe(refused.reason);
+  expect(collision).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: no grant can start while the owner's removal is pending", async () => {
+  const { grant, me, record, send } = await grantPeers();
+  expect(await send(me, "remove", "bot.remove", { botId: "bot-1" })).toMatchObject({ ok: true });
+  expect(await grant("late", "allow")).toMatchObject({ ok: false });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover the account id through a creation receipt", async () => {
+  const { settings } = await grantPeers();
+  expect(await settings("add")).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: saving the same agent cannot invalidate a revocation the owner already reviewed", async () => {
+  const { grant, record, peer, send } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  const reviewed = record.shell().sequence;
+  const saved = await send(peer, "same", "bot.update", { botId: "bot-1", agent: "codex" });
+  expect(saved.ok).toBe(true);
+  expect((await grant("off", "off", reviewed)).ok).toBe(true);
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+async function removeMaple(allow: boolean, ownerRemoves = false) {
+  const f = await grantPeers();
+  const { record, send, me, peer, connectionId, grant } = f;
+  const worker = record.startWorker({
+    handlers: botEffectHandlers(record, tempDir("account-bots-")),
+  });
+  const botId = "maple";
+  const create = { name: "Maple", job: "Files notes", agent: "codex" };
+  expect((await send(me, "create", "bot.create", create)).ok).toBe(true);
+  await worker.drain();
+  expect((await grant("keep", "allow")).ok).toBe(true);
+  const set = await grant("set", allow ? "allow" : "off", record.shell().sequence, botId);
+  expect(set.ok).toBe(true);
+  const reviewed = record.shell().sequence;
+  const who = ownerRemoves ? me : peer;
+  expect((await send(who, "remove", "bot.remove", { botId, removedBy: "spoof" })).ok).toBe(true);
+  const answer = who.texts.at(-1);
+  await worker.drain();
+  expect(record.view((s) => s.bot(botId)?.status)).toBe("removed");
+  const kept = [{ botId: "bot-1", capability: "read", mode: "allow" }];
+  expect(record.shell().connections).toEqual([{ ...f.account, id: connectionId, grants: kept }]);
+  return { ...f, worker, botId, reviewed, answer, kept };
+}
+
+it("#3616: a manager gets the same removal bytes with and without grants", async () => {
+  const granted = await removeMaple(true);
+  const off = await removeMaple(false);
+  expect(granted.answer).toContain('"ok":true');
+  expect(granted.answer).toBe(off.answer);
+});
+
+for (const by of ["manager", "owner"]) {
+  it(`#3616: restoration by the ${by} leaves every grant off even after a late write`, async () => {
+    const { record, worker, me, peer, send, botId, reviewed, grant, kept } =
+      await removeMaple(true);
+    expect((await send(by === "owner" ? me : peer, "restore", "bot.restore", { botId })).ok).toBe(
+      true,
+    );
+    await worker.drain();
+    expect(record.view((s) => s.bot(botId)?.status)).toBe("ready");
+    expect((await grant("late", "allow", reviewed, botId)).ok).toBe(false);
+    expect(record.shell().connections?.[0]?.grants).toEqual(kept);
+  });
+
+  it(`#3616: only the owner sees a removal by the ${by} in account history`, async () => {
+    const { me, peer, frame, botId, connectionId } = await removeMaple(true, by === "owner");
+    const removedBy = by === "owner" ? "owner" : (frame.device as Frame).id;
+    expect(await ask(peer, "read", "connection.log", { connectionId })).toEqual({
+      refused: "not allowed",
+    });
+    expect(await ask(me, "read", "connection.log", { connectionId })).toMatchObject({
+      value: { entries: [{ botId, capability: "bot.remove", outcome: "ok", removedBy }] },
+    });
+  });
+}

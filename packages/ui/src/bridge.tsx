@@ -1,9 +1,15 @@
-import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import {
+  CONNECTION_CHANGED,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
   type ReactNode,
@@ -25,7 +31,50 @@ export function BridgeProvider({
     () => (bridge.haptic ? hapticsFrom((kind) => bridge.haptic?.(kind)) : undefined),
     [bridge],
   );
-  return <BridgeContext.Provider value={bridge}>{children}</BridgeContext.Provider>;
+  // A delayed submit (for example after attaching a file) still belongs to the home
+  // that drew its controls. The host can only stamp commands when they reach it.
+  const home = useSyncExternalStore(
+    useCallback((listener) => bridge.subscribe(listener), [bridge]),
+    () => bridge.getState().botHomeId,
+    () => undefined,
+  );
+  const value = useMemo<ClawtrateBridge>(() => {
+    if (!home) return bridge;
+    const current = (command: BridgeCommand) => {
+      const state = bridge.getState();
+      if (state.botHomeId !== home) return false;
+      if (!state.botHomes) return true;
+      switch (command.type) {
+        case "sendMessage":
+        case "createTask":
+        case "newTask":
+        case "answerQuestion":
+        case "answerLateQuestion":
+        case "resolveApproval":
+          return (
+            state.connection.status === "connected" &&
+            state.connection.gatewayId !== null &&
+            state.botHomes.some(
+              (each) =>
+                each.id === home &&
+                each.current &&
+                each.connected &&
+                (each.gatewayId === undefined || each.gatewayId === state.connection.gatewayId),
+            )
+          );
+        default:
+          return true;
+      }
+    };
+    return {
+      ...bridge,
+      send: (command) =>
+        current(command) ? bridge.send(command) : Promise.reject(new Error(CONNECTION_CHANGED)),
+      invoke: (command) =>
+        current(command) ? bridge.invoke(command) : Promise.reject(new Error(CONNECTION_CHANGED)),
+    };
+  }, [bridge, home]);
+  return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
 }
 
 export function useBridge(): ClawtrateBridge {

@@ -1058,6 +1058,49 @@ describe("after a machine is removed", () => {
     return { botId, taskId: (task.made as string[])[0]! };
   };
 
+  it("#3610: skills show only the assigned worker to a manager and never admit a work session", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const { me, running } = await engineAt(engineHome);
+    const { peer, frame } = await joinWith(running.port, await codeOf(me, "machine.code.create"));
+    const { id: machineId, token } = frame.machine as { id: string; token: string };
+    expect(frame.skillInventory).toBeUndefined();
+    expect(await ask(peer, "read", "skills.inventory")).toEqual({ refused: "not allowed" });
+    const { botId } = await newBot(me, "Leaf");
+    const read = async (from: Peer) => (await ask(from, "read", "skills.inventory")).value as Frame;
+    expect(await read(me)).toMatchObject({ bots: [{ botId, machine: { kind: "home" } }] });
+    const phone = await pair(running.port, await codeOf(me, "device.code.create"));
+    const device = phone.frame.device as { id: string; token: string };
+    await running.close();
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    try {
+      db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
+      db.prepare("UPDATE devices SET scopes_json = ? WHERE id = ?").run(
+        JSON.stringify(["read"]),
+        device.id,
+      );
+    } finally {
+      db.close();
+    }
+    const again = await engineAt(engineHome);
+    const port = again.running.port;
+    const reader = await hello(port, { credential: device.token });
+    expect(reader.frame).toMatchObject({ skillInventory: true, scopes: ["read"] });
+    const hidden = await read(reader.peer);
+    expect(hidden.bots).toMatchObject([{ machine: { kind: "hidden" } }]);
+    expect(JSON.stringify(hidden)).not.toContain(machineId);
+    expect(JSON.stringify(hidden)).not.toContain(NAME);
+    expect(await read(again.me)).toMatchObject({
+      bots: [{ machine: { kind: "worker", id: machineId, connected: false } }],
+    });
+    await hello(port, { credential: token });
+    const page = await read(again.me);
+    expect(page.bots).toMatchObject([
+      { machine: { kind: "worker", id: machineId, connected: true } },
+    ]);
+    expect(JSON.stringify(page)).not.toContain(NAME);
+    expect((await read(reader.peer)).revision).toBe(hidden.revision);
+  });
+
   it("F-710 this engine's agent never names a task from what was sent for another machine", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
     const named: string[] = [];

@@ -43,7 +43,13 @@ import {
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
-import { levelWord, providerName, todayNote } from "../../../../packages/ui/src/bots/words.ts";
+import {
+  EFFORT_LABEL,
+  EFFORT_SAVED,
+  levelWord,
+  providerName,
+  todayNote,
+} from "../../../../packages/ui/src/bots/words.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
   liveRead,
@@ -200,7 +206,7 @@ export function TaskModel({
         rememberModelChange(runtime, target, opened, receipt, text);
         if (!shown.current || !here()) return;
         AccessibilityInfo.announceForAccessibilityWithOptions(
-          patch.model !== undefined ? "Model saved" : "Effort saved",
+          patch.model !== undefined ? "Model saved" : EFFORT_SAVED,
           { queue: true },
         );
         onSaved();
@@ -343,7 +349,7 @@ export function TaskModel({
         ))}
         {/* On the engine a model that reports no effort shows none. */}
         {(!engine || levels.length > 0) && (
-          <Section title="Effort">
+          <Section title={EFFORT_LABEL}>
             {levels.length > 0 ? (
               levels.map((level) => (
                 <ChoiceRow

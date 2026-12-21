@@ -906,7 +906,7 @@ describe("#652: on iPhone, only the connection says offline", () => {
       "Can't reach Garden Mac",
     ]);
     // With no name from the machine yet, the phone's own word for it.
-    expect(heard(on({}))).toEqual(["Settings", "Connected to your machine"]);
+    expect(heard(on({}))).toEqual(["Settings", "Connected to your computer"]);
     // A gateway keeps its words in the label, with no value.
     expect(heard(load)).toEqual([
       `Settings. Gateway ${GATEWAY_APPEARANCE.connected.label.toLowerCase()}.`,

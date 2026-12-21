@@ -133,7 +133,6 @@ function draw(
         tasks: [],
         transcripts: {},
         connection,
-        info,
         visible: true,
         announce: () => {},
         task: null,
@@ -177,17 +176,17 @@ describe("a bot's Settings on the engine", () => {
     const html = draw(true, "ready", folded);
     expect(html).not.toContain('aria-label="Account:');
     expect(html).toContain('data-bs="subscription"');
-    expect(html).toContain('aria-label="Runs on, Codex\u00a0·\u00a0Default. Open."');
+    expect(html).toContain('aria-label="Runs on, Your ChatGPT plan. Open."');
     expect(html).not.toContain("codex:codex");
     expect(html).not.toContain('data-testid="account-word"');
     expect(html).toContain('data-testid="bot-job"');
-    expect(html).toContain("Codex's default");
+    expect(html).toContain("Codex picks");
     expect(html).not.toContain("as the gateway lists them");
-    // The agent's own as Default while it reports no plan, with no line while no limit is read; no fast
+    // The agent's only one by its plan's name, with no line while no limit is read; no fast
     // mode, which an agent that lists no models can't run. Its agent's logo is
     // logos-in-rows.test.ts's.
     expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
-      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex\u00a0·\u00a0Default</span></span></span>',
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
@@ -195,7 +194,7 @@ describe("a bot's Settings on the engine", () => {
     expect(html).not.toContain('data-bs="runs-on"');
   });
 
-  it("offers the effort and fast mode of the model an agent lists as its default", () => {
+  it("#3775: names the agent's own model Codex picks and its effort How hard it thinks, with the levels and fast mode of the model it picks", () => {
     const listed = {
       ...SHELL,
       agents: [
@@ -223,9 +222,9 @@ describe("a bot's Settings on the engine", () => {
       9,
     ).accounts;
     const html = draw(true, "ready", folded);
-    expect(html).toContain("Codex's default");
+    expect(html).toContain("Codex picks");
     // The default's own effort, offered: the levels its model reports.
-    expect(html).toMatch(/aria-label="Effort: High" data-testid="effort-select"/);
+    expect(html).toMatch(/aria-label="How hard it thinks: High" data-testid="effort-select"/);
     expect(html).toContain('data-testid="bot-fast-mode-switch"');
     expect(html).toContain("Quicker and costs more:");
     expect(html).not.toContain("gateway");
@@ -286,7 +285,7 @@ describe("Model and permissions", () => {
 
   it("F-042: the Model heading names the picker once and the picker keeps its accessible name", () => {
     const html = draw(true, "ready", bound());
-    expect(html).toContain('aria-label="Model: Codex\'s default"');
+    expect(html).toContain('aria-label="Model: Codex picks"');
     expect(html).toContain('<h3 class="b-tabgroup">Model</h3>');
     expect(html).not.toContain("<small>Model</small>");
   });

@@ -74,7 +74,7 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - paragraph: Otto now runs on Claude Code · Work.
+    - paragraph: Otto now runs on Your Claude plan · Work.
     - button "Try again" [disabled]
     - status
   - button "Attach files"

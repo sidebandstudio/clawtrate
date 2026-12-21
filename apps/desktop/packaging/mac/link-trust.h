@@ -47,7 +47,7 @@ static inline BOOL serving(pid_t pid, NSString *script) {
 #import <sys/socket.h>
 #import <sys/un.h>
 
-static inline NSString *signedPeer(int fd, NSString *identifier) {
+static inline NSString *signedPeerProcess(int fd, NSString *identifier, pid_t *pid) {
     uid_t uid;
     gid_t gid;
     audit_token_t token;
@@ -55,8 +55,16 @@ static inline NSString *signedPeer(int fd, NSString *identifier) {
     if (!getuid() || getpeereid(fd, &uid, &gid) || uid != getuid() ||
         getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) || size != sizeof(token)) return nil;
     NSData *audit = [NSData dataWithBytes:&token length:sizeof(token)];
-    NSString *path = pathOf(audit_token_to_pid(token));
-    return signedGuest(@{(__bridge NSString *)kSecGuestAttributeAudit: audit}, identifier) ? path : nil;
+    pid_t peer = audit_token_to_pid(token);
+    NSString *path = pathOf(peer);
+    if (!path || !signedGuest(@{(__bridge NSString *)kSecGuestAttributeAudit: audit}, identifier))
+        return nil;
+    if (pid) *pid = peer;
+    return path;
+}
+
+static inline NSString *signedPeer(int fd, NSString *identifier) {
+    return signedPeerProcess(fd, identifier, NULL);
 }
 
 static inline NSString *inbox(void) {

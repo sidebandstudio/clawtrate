@@ -144,7 +144,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
         expect(stripFor(engine(status, { wait: gaveUp }), "dropped", null, "unreached")).toEqual({
           tone: "danger",
           text: "Can't reach homelab",
-          more: "Check that the machine is online.",
+          more: "Check that the computer is online.",
           action: "tryAgain",
           countdown: false,
         });

@@ -21,37 +21,20 @@ import {
 } from "../e2e-packaged/first-run/public-result.ts";
 import {
   composerLabel,
-  conversationView,
-  gatewayRows,
-  gatewayVersionOf,
-  grantedScopes,
   pictureDecision,
   privateText,
-  repliesIn,
-  replyAfterSend,
   REQUIRED_SCOPES,
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
-import { EventEmitter } from "node:events";
-import {
-  ACCOUNT_SAVE_LEAST_TRY_MS,
-  ACCOUNT_SAVE_PATIENCE_MS,
-  RESULT_RESERVE_MS,
-  SaveCancelled,
-  saveWithPatience,
-  WALK_BUDGET_MS,
-  writeOnce,
-  WriterWouldNotEnd,
-  type Writer,
-} from "../e2e-packaged/first-run/patience.ts";
+import { RESULT_RESERVE_MS, WALK_BUDGET_MS } from "../e2e-packaged/first-run/patience.ts";
 import {
   createSampler,
   OBSERVATION_FAILURES,
   OBSERVATION_PAUSES_MS,
   ObservationError,
 } from "../e2e-packaged/first-run/sampler.ts";
-import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
+import { windowReads } from "../e2e-packaged/first-run/system-observation.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
   settingsReadCounts,
@@ -603,197 +586,12 @@ describe("Packaged first run pictures", () => {
     const conversation = [{ role: "AXTextArea", text: "Message Juniper" }];
     expect(pictureDecision(picker, conversation, true).withheld).toBe("screen-changed");
   });
-});
-
-describe("Packaged first run Gateway page", () => {
-  const page = (version: string[]) => [
-    { role: "AXButton", text: "Gateway" },
-    { role: "AXHeading", text: "Gateway" },
-    { role: "AXStaticText", text: "Gateway" },
-    { role: "AXStaticText", text: "Address" },
-    { role: "AXStaticText", text: "ws://127.0.0.1:49271" },
-    { role: "AXStaticText", text: "Granted scopes" },
-    { role: "AXStaticText", text: REQUIRED_SCOPES.join(", ") },
-    { role: "AXStaticText", text: "Access" },
-    { role: "AXStaticText", text: "Full control" },
-    { role: "AXStaticText", text: "Gateway" },
-    ...version.map((text) => ({ role: "AXStaticText", text })),
-    { role: "AXButton", text: "Disconnect" },
-    { role: "AXStaticText", text: "operator.read 2026.1.1 elsewhere" },
-  ];
-
-  it("reads the scopes and the version from their own rows", () => {
-    for (const version of [
-      ["OpenClaw 2026.11.11 · protocol 4"],
-      ["OpenClaw", "2026.11.11", "· protocol", "4"],
-      ["OpenClaw 2026.11.11"],
-    ]) {
-      const rows = gatewayRows(page(version));
-      expect(grantedScopes(rows)).toEqual([...REQUIRED_SCOPES]);
-      expect(gatewayVersionOf(rows)).toBe("2026.11.11");
-      expect(rows.Address).toBe("ws://127.0.0.1:49271");
-    }
-  });
-
-  it("finds no version or scope outside their rows", () => {
-    const rows = gatewayRows([
-      { role: "AXStaticText", text: "2026.11.11" },
-      { role: "AXStaticText", text: "operator.read, operator.write" },
-      { role: "AXStaticText", text: "Gateway" },
-      { role: "AXButton", text: "Disconnect" },
-    ]);
-    expect(gatewayVersionOf(rows)).toBeNull();
-    expect(grantedScopes(rows)).toEqual([]);
-  });
 
   it("names the conversation by its composer", () => {
     expect(composerLabel([{ role: "AXTextArea", text: "Message Juniper" }])).toBe(
       "Message Juniper",
     );
     expect(composerLabel([{ role: "AXStaticText", text: "Message Juniper" }])).toBeNull();
-  });
-
-  // The `conversation` read's shape, as the hosted probe of #1158 saw the first conversation:
-  // depth, role, subrole, DOM classes and, for text, heading and composer, the words.
-  const REPLY = "This is the scripted development model.";
-  const row = (depth: number, role: string, subrole = "", classes = "", words = "") =>
-    [depth, role, subrole, classes, words].join("\t");
-  const region = (body: string[], composer = "Message Juniper") =>
-    [
-      row(0, "AXGroup", "AXLandmarkRegion", "conversation"),
-      row(1, "AXGroup", "AXSectionHeader", "conversation-header"),
-      row(2, "AXButton", "", "title-pill"),
-      row(1, "AXGroup", "", "transcript-wrap"),
-      ...body,
-      row(1, "AXGroup", "AXSectionFooter", "composer"),
-      row(2, "AXGroup", "", "composer-box"),
-      row(3, "AXButton", "", "icon-button"),
-      row(3, "AXTextArea", "", "composer-input", composer),
-    ].join("\n");
-  const empty = region([
-    row(2, "AXGroup", "", "transcript"),
-    row(3, "AXHeading", "", "", "Send a message to start"),
-    row(4, "AXStaticText", "", "", "Send a message to start"),
-  ]);
-  const turn = (...texts: string[]) => [
-    row(3, "AXGroup", "", "turn"),
-    row(4, "AXGroup", "", "msg-unit"),
-    row(5, "AXGroup", "", "bubble"),
-    ...texts.flatMap((text) => [row(6, "AXGroup"), row(7, "AXStaticText", "", "", text)]),
-  ];
-  const transcript = (...turns: string[][]) =>
-    region([
-      row(2, "AXGroup", "AXLandmarkRegion", "transcript"),
-      row(3, "AXHeading", "", "task-line", "Main"),
-      row(4, "AXStaticText", "", "", "Main"),
-      row(3, "AXGroup", "", "stamp"),
-      row(4, "AXStaticText", "", "", "Today 7:25 PM"),
-      ...turns.flat(),
-      row(3, "AXGroup", "AXApplicationStatus", "visually-hidden"),
-    ]);
-  const view = (raw: string) => conversationView(raw, REPLY, FIRST_MESSAGE);
-  // The reply quotes the message back, as the scripted model does.
-  const replyTurn = turn(`${REPLY} It has no reply written for:`, FIRST_MESSAGE, "Send #help");
-
-  it("reads the empty first conversation as no replies, inside its Conversation region", () => {
-    expect(view(empty)).toEqual({ composer: "Message Juniper", turns: null, emptyFirst: true });
-    expect(repliesIn(view(empty))).toBe(0);
-    // Another empty state, or none, is not a count.
-    expect(repliesIn(view(empty.replace("Send a message to start", "Nothing here yet")))).toBe(
-      null,
-    );
-    expect(view("")).toEqual({ composer: null, turns: null, emptyFirst: false });
-    // A composer outside the region's footer doesn't name the conversation.
-    expect(
-      view(
-        [
-          row(0, "AXGroup", "AXLandmarkRegion", "conversation"),
-          row(1, "AXTextArea", "", "", "Message Juniper"),
-        ].join("\n"),
-      ).composer,
-    ).toBeNull();
-  });
-
-  it("classifies each turn of the Transcript region", () => {
-    const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
-    expect(after).toEqual({
-      composer: "Message Juniper",
-      turns: ["message", "answer"],
-      emptyFirst: false,
-    });
-    expect(repliesIn(after)).toBe(1);
-    // A text of the reply outside a turn, or a Transcript that isn't the landmark, is no reply.
-    const outside = transcript(turn(FIRST_MESSAGE)).replace(
-      "Today 7:25 PM",
-      `${REPLY} It has no reply written for:`,
-    );
-    expect(repliesIn(view(outside))).toBe(0);
-    const notLandmark = transcript(turn(FIRST_MESSAGE), replyTurn).replace(
-      "AXLandmarkRegion\ttranscript",
-      "\ttranscript",
-    );
-    expect(view(notLandmark).turns).toBeNull();
-  });
-
-  // Each case below fails if, and only if, the rule its comment names is removed.
-  const before = view(empty);
-  const answered = { answeredBeforeSend: 1, answeredNow: 2 };
-  const passes = (
-    from: ReturnType<typeof view>,
-    to: ReturnType<typeof view>,
-    provider = answered,
-    conversation = "Message Juniper",
-  ) => replyAfterSend(from, to, conversation, provider);
-  const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
-
-  it("passes on the answer to this send in the conversation Create opened", () => {
-    expect(passes(before, after)).toBe(true);
-  });
-
-  it("requires the composer Create opened before the send", () => {
-    expect(passes(view(empty.replace("Message Juniper", "Message Other")), after)).toBe(false);
-  });
-
-  it("requires the composer Create opened after the reply", () => {
-    const elsewhere = transcript(turn(FIRST_MESSAGE), replyTurn).replace(
-      "Message Juniper",
-      "Message Other",
-    );
-    expect(passes(before, view(elsewhere))).toBe(false);
-  });
-
-  it("requires a readable conversation before the send", () => {
-    // The composer is right, but neither a Transcript nor the empty first state was read.
-    const unread = view(empty.replace("Send a message to start", "Nothing here yet"));
-    expect(unread.composer).toBe("Message Juniper");
-    expect(passes(unread, after)).toBe(false);
-  });
-
-  it("requires a Transcript after the send", () => {
-    expect(passes(before, view(empty))).toBe(false);
-  });
-
-  it("requires one reply more than before the send", () => {
-    expect(passes(after, after)).toBe(false);
-  });
-
-  it("requires the sent message's turn", () => {
-    expect(passes(before, view(transcript(replyTurn)))).toBe(false);
-  });
-
-  it("requires the answer after the last sent message, not an earlier one", () => {
-    const pending = view(transcript(turn(FIRST_MESSAGE), replyTurn, turn(FIRST_MESSAGE)));
-    expect(passes(before, pending)).toBe(false);
-  });
-
-  it("requires the reply to quote this send's message", () => {
-    const unquoted = turn(`${REPLY} It has no reply written for:`, "Send #help");
-    expect(view(transcript(turn(FIRST_MESSAGE), unquoted)).turns).toEqual(["message", "reply"]);
-    expect(passes(before, view(transcript(turn(FIRST_MESSAGE), unquoted)))).toBe(false);
-  });
-
-  it("requires the scripted provider to have answered since the send", () => {
-    expect(passes(before, after, { answeredBeforeSend: 2, answeredNow: 2 })).toBe(false);
   });
 });
 
@@ -878,6 +676,9 @@ describe("Packaged first run artifact", () => {
       ]),
     );
     expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(pr.indexOf("!packages/engine/test/**/*.test.ts")).toBeGreaterThan(
+      pr.indexOf("packages/engine/**"),
+    );
     expect(workflow.on.push.paths).toEqual([...pr, "pnpm-lock.yaml"]);
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);
@@ -967,6 +768,33 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     expect(sampler.lists()).toEqual({ retries: 3, failure: "window-list-timeout" });
   });
 
+  it("#1551: a window reply that is not a list retries both reads and reports a lasting failure", async () => {
+    const lists = commands(["null", JSON.stringify([permission])], ["", "77 CoreServicesUIAgent"]);
+    const sampler = createSampler(lists, noPause);
+    expect((await sampler.sample(1)).alerts).toHaveLength(1);
+    expect(lists.calls).toEqual({ windows: 2, processes: 2 });
+    expect(sampler.lists()).toEqual({ retries: 1, failure: null });
+
+    const invalid = createSampler(commands(["{}"], [""]), noPause);
+    await expect(invalid.sample(1)).rejects.toMatchObject({ failure: "window-list-failed" });
+    expect(invalid.lists()).toEqual({ retries: 3, failure: "window-list-failed" });
+  });
+
+  it("#1551: a late wake keeps the last failure and starts no sample past the deadline", async () => {
+    const lists = commands([fail, "[]"], [""]);
+    let now = 0;
+    const sampler = createSampler(lists, {
+      now: () => now,
+      until: () => 3_000,
+      wait: async () => {
+        now = 3_000;
+      },
+    });
+    await expect(sampler.sample(1)).rejects.toMatchObject({ failure: "window-list-timeout" });
+    expect(lists.calls).toEqual({ windows: 1, processes: 1 });
+    expect(sampler.lists()).toEqual({ retries: 0, failure: "window-list-timeout" });
+  });
+
   it("takes both lists again on a retry, so a window opened meanwhile has its owner (a)", async () => {
     // The first window list times out; by the second try a permission window has opened, and
     // only a process list taken at that moment names the process that owns it.
@@ -989,33 +817,30 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     // a retry would find it closed and approve the picture.
     const lists = commands([fail, "[]"], ["1 launchd\n77 UserNotificationCenter"]);
     const sampler = createSampler(lists, noPause);
-    const after = await sampler.sample(1, { retry: false }).then(
-      (seen) => seen.elements,
-      () => null,
-    );
+    const recorded: (string | undefined)[] = [];
+    const reads = windowReads(sampler, (_, step) => recorded.push(step));
+    const after = await reads.forPicture(1).catch(() => null);
+    expect(recorded).toEqual([]);
     expect(after).toBeNull();
     expect(lists.calls.windows).toBe(1);
     expect(pictureDecision(picker, after, true).withheld).toBe("read-failed");
     // A read around a picture is not the walk's loss: the public word stays for a walk's sample.
     expect(sampler.lists()).toEqual({ retries: 0, failure: null });
-    // The wiring: the walk's reads retry, the reads around a picture don't.
-    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
-    const readElements = check.slice(check.indexOf("async function readElements"));
-    expect(readElements.slice(0, readElements.indexOf("\n}\n"))).toMatch(/\{ retry: false \}/);
-    const sample = check.slice(check.indexOf("async function sample("));
-    // A walk's sample that failed every try stops the walk; it never becomes an empty list.
-    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
-      /catch \(error\) \{\n\s+throw new Stop\("system-observation-failed", show\(error\)\);\n\s+\}/,
-    );
-    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
-      /system\.sample\(active\.step as Step, child\?\.pid, atStep\)/,
-    );
-    const observation = readFileSync("e2e-packaged/first-run/system-observation.ts", "utf8");
-    const observed = observation.slice(observation.indexOf("  async function sample("));
-    const body = observed.slice(0, observed.indexOf("\n  }\n"));
-    expect(body).toContain("await sampler.sample(appPid, { retry });");
-    // Nothing between the sampler and the walk turns a failure into a result.
-    expect(body).not.toMatch(/catch|try \{/);
+    // This read may be used on the next step, never to clear the picture.
+    expect(await reads.sample(1, "opens-on-engine")).toEqual([]);
+    expect(recorded).toEqual(["opens-on-engine"]);
+  });
+
+  it("#1551: a walk retries failed reads and records only complete steps", async () => {
+    const lists = commands([fail, "[]", broken], ["1 launchd"]);
+    const sampler = createSampler(lists, noPause);
+    const recorded: (string | undefined)[] = [];
+    const reads = windowReads(sampler, (_, step) => recorded.push(step));
+    expect(await reads.sample(1, "clean-mac")).toEqual([]);
+    expect(lists.calls).toEqual({ windows: 2, processes: 2 });
+    await expect(reads.sample(1, "opens-on-engine")).rejects.toBeInstanceOf(ObservationError);
+    expect(recorded).toEqual(["clean-mac"]);
+    expect(sampler.lists()).toEqual({ retries: 4, failure: "window-list-failed" });
   });
 
   it("pauses 2, 4 and 8 s between tries, and names the list it lost in fixed words", async () => {
@@ -1067,176 +892,6 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     for (const value of SEEDED) expect(JSON.stringify(published)).not.toContain(value);
     raw.steps[5]!.outcome = "walk-out-of-time";
     expect(assertPublic(publicResult(raw)).steps[5]!.outcome).toBe("walk-out-of-time");
-  });
-
-  /** A stand-in writer: nothing is started or signalled; `kill` only records and may close it. */
-  class StandInWriter extends EventEmitter {
-    pid: number | undefined = 4242;
-    kills: string[] = [];
-    closed = false;
-    written = "";
-    closesOn: string[];
-    stdin = Object.assign(new EventEmitter(), { end: (data: string) => (this.written = data) });
-    stderr = new EventEmitter();
-    constructor(closesOn: string[] = []) {
-      super();
-      this.closesOn = closesOn;
-    }
-    kill(signal: NodeJS.Signals = "SIGTERM") {
-      this.kills.push(signal);
-      if (this.closesOn.includes(signal)) this.close(null, signal);
-      return true;
-    }
-    close(code: number | null, signal: string | null = null) {
-      this.closed = true;
-      setImmediate(() => this.emit("close", code, signal));
-    }
-  }
-  const asWriter = (writer: StandInWriter) => writer as unknown as Writer;
-  /** A real, short pause: the stand-in writer closes on the next turn of the event loop. */
-  const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const live = () => new AbortController().signal;
-
-  it("settles a try only after its writer closed, ending it through its own handle on a broken pipe", async () => {
-    const writer = new StandInWriter(["SIGKILL"]);
-    const done = writeOnce(() => asWriter(writer), "key\n", 60_000, live(), tick, 20);
-    writer.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
-    const failure = await done.catch((error: unknown) => error as Error);
-    expect((failure as Error).message).toMatch(/input broke/);
-    expect(writer.kills).toEqual(["SIGTERM", "SIGKILL"]);
-    expect(writer.closed).toBe(true);
-  });
-
-  it("stops retrying when a writer will not end, and starts no second one", async () => {
-    const writers: StandInWriter[] = [];
-    const failure = await saveWithPatience(
-      (left, signal) => {
-        const writer = new StandInWriter([]);
-        writers.push(writer);
-        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
-        writer.stdin.emit("error", new Error("write EPIPE"));
-        return done;
-      },
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => {},
-      { wait: async () => {} },
-    ).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(WriterWouldNotEnd);
-    expect(writers).toHaveLength(1);
-    expect(writers[0]!.kills).toEqual(["SIGTERM", "SIGKILL"]);
-  });
-
-  it("starts the next try only after the failed writer closed, and saves once", async () => {
-    const order: string[] = [];
-    let n = 0;
-    const tries = await saveWithPatience(
-      (left, signal) => {
-        n += 1;
-        const writer = new StandInWriter(["SIGTERM"]);
-        const id = n;
-        order.push(`start ${id}`);
-        writer.on("close", () => order.push(`closed ${id}`));
-        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
-        if (id === 1) writer.stdin.emit("error", new Error("write EPIPE"));
-        else writer.close(0);
-        return done;
-      },
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => order.push("pause"),
-      { wait: async () => {} },
-    );
-    expect(tries).toBe(2);
-    expect(order).toEqual(["start 1", "closed 1", "pause", "start 2", "closed 2"]);
-  });
-
-  it("cancels the save when the walk stops waiting, and returns once its writer closed", async () => {
-    const cancel = new AbortController();
-    const writer = new StandInWriter(["SIGTERM"]);
-    const saving = saveWithPatience(
-      (left, signal) => writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20),
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => {},
-      { signal: cancel.signal, wait: async () => {} },
-    );
-    await new Promise((resolve) => setImmediate(resolve));
-    cancel.abort();
-    await expect(saving).rejects.toBeInstanceOf(SaveCancelled);
-    expect([writer.kills, writer.closed]).toEqual([["SIGTERM"], true]);
-    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
-    expect(check).toMatch(
-      /cancel\.abort\(\);\n\s+await saving\.catch\(\(\) => undefined\);\n\s+throw error;/,
-    );
-    const provider = readFileSync("e2e-packaged/first-run/provider.ts", "utf8");
-    expect(provider).toContain("return writeOnce(");
-    expect(provider).toContain("{ signal },");
-    expect(provider).not.toContain("timeout:");
-  });
-
-  it("keeps trying the save while it fails, each try with only the time left, and never after it succeeds", async () => {
-    let clock = 0;
-    let calls = 0;
-    const given: number[] = [];
-    let retries = 0;
-    const tries = await saveWithPatience(
-      async (left) => {
-        calls += 1;
-        given.push(left);
-        clock += 10_000;
-        if (calls < 4) throw new Error("the auth store lock may be busy");
-      },
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => (retries += 1),
-      { now: () => clock, wait: async (ms) => (clock += ms) },
-    );
-    expect([tries, calls, retries]).toEqual([4, 4, 3]);
-    expect(given).toEqual([150_000, 138_000, 126_000, 114_000]);
-  });
-
-  it("checks the deadline again before the last try, and gives up when the walk's wait is over", async () => {
-    // A try fails at 140 s; the 2 s pause oversleeps to 148 s on a loaded runner. With 2 s left,
-    // no further try is started.
-    let clock = 0;
-    const given: number[] = [];
-    const failure = await saveWithPatience(
-      async (left) => {
-        given.push(left);
-        // A second try would save: only the deadline's recheck keeps it from starting.
-        if (given.length > 1) return;
-        clock = 140_000;
-        throw new Error("OpenClaw did not save the scripted account (exit 1)");
-      },
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => {},
-      { now: () => clock, wait: async () => (clock = 148_000) },
-    ).catch((error: unknown) => error as Error);
-    expect((failure as Error).message).toBe("The account save ran out of time before try 2.");
-    expect(given).toEqual([150_000]);
-    // Without the pause oversleeping, it gives up once a pause and a try no longer fit.
-    let late = 0;
-    let calls = 0;
-    const out = await saveWithPatience(
-      async () => {
-        calls += 1;
-        late += 20_000;
-        throw new Error("exit 1");
-      },
-      ACCOUNT_SAVE_PATIENCE_MS,
-      () => {},
-      { now: () => late, wait: async (ms) => (late += ms) },
-    ).catch((error: unknown) => error as Error);
-    expect((out as Error).message).toMatch(
-      /^The account save failed 7 times; last: Error: exit 1$/,
-    );
-    expect([calls, late <= ACCOUNT_SAVE_PATIENCE_MS + ACCOUNT_SAVE_LEAST_TRY_MS]).toEqual([
-      7,
-      true,
-    ]);
-    expect(ACCOUNT_SAVE_PATIENCE_MS).toBeGreaterThanOrEqual(3 * FIRST_BOT_RECONNECT_WAIT_MS);
-    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
-    expect(check).toContain(
-      "await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);",
-    );
-    expect(check).toContain('throw new Stop("account-saved-after-reconnect"');
   });
 
   it("publishes how many tries the account save took, and that it was tried again", () => {

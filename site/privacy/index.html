@@ -6,230 +6,411 @@
     <title>Privacy · Clawtrate</title>
     <meta
       name="description"
-      content="Where Clawtrate keeps your tasks, what your agent can share with its provider, and how to manage your data on the Mac and the website."
+      content="Learn where Clawtrate keeps your work, what goes to an agent, who can read shared conversations and how to remove your data."
     />
     <link rel="canonical" href="https://clawtrate.dev/privacy/" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#101112" />
+    <meta name="theme-color" content="#000000" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/privacy/" />
     <meta property="og:title" content="Privacy · Clawtrate" />
     <meta
       property="og:description"
-      content="See where your work goes and what you can control on the Mac and the website."
+      content="Learn where Clawtrate keeps your work, what goes to an agent, who can read shared conversations and how to remove your data."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Clawtrate. Your agents, orchestrated." />
+    <meta
+      property="og:image:alt"
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Privacy · Clawtrate" />
     <meta
       name="twitter:description"
-      content="See where your work goes and what you can control on the Mac and the website."
+      content="Learn where Clawtrate keeps your work, what goes to an agent, who can read shared conversations and how to remove your data."
     />
     <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
-    <meta name="twitter:image:alt" content="Clawtrate. Your agents, orchestrated." />
+    <meta
+      name="twitter:image:alt"
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
+    />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "WebPage",
-        "name": "Privacy · Clawtrate",
         "url": "https://clawtrate.dev/privacy/",
-        "isPartOf": { "@type": "WebSite", "name": "Clawtrate", "url": "https://clawtrate.dev/" }
+        "name": "Privacy · Clawtrate",
+        "description": "Learn where Clawtrate keeps your work, what goes to an agent, who can read shared conversations and how to remove your data.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "Clawtrate",
+          "url": "https://clawtrate.dev/"
+        }
       }
     </script>
-    <link rel="icon" href="../favicon.png" sizes="32x32" />
+    <link rel="icon" href="../favicon.png" />
     <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="../fonts/figtree-latin-wght-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link rel="stylesheet" href="../style.css" />
-    <link rel="stylesheet" href="privacy.css" />
+
+    <link rel="stylesheet" href="../public.css" />
     <script>
-      // Dark unless this visitor chose light on the site.
       try {
         if (localStorage.getItem("theme") === "light")
           document.documentElement.dataset.theme = "light";
-      } catch (e) {}
+      } catch {}
       document.documentElement.classList.add("js");
     </script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to the content</a>
-
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="brand" href="../" aria-label="Clawtrate, home">
-          <img src="../logo.webp" width="32" height="32" alt="" />
-          <span>Clawtrate</span>
-        </a>
-        <nav aria-label="Site">
-          <a href="../">Overview</a>
-          <a href="../#cloud">Cloud</a>
-          <a href="../#enterprise">Enterprise</a>
-          <a href="../#pricing">Pricing</a>
-          <a href="../use-cases/">Use cases</a>
-          <a href="../docs/">Docs</a>
-          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+  <body class="campaign privacy-page">
+    <a class="jumper" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="../" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="../logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
+          ><a href="../pricing/">Pricing</a><a href="../docs/">Docs</a
+          ><a class="mobile-get" href="../download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
         </nav>
-        <div class="bar-end">
-          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
-            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.75" />
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
               <path
-                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
-              />
-            </svg>
-            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          >
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
             </svg>
           </button>
-          <a class="btn btn-small" href="../download/mac/">Download</a>
+          <a href="../download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
+            </svg>
+          </button>
         </div>
       </div>
     </header>
-
-    <main id="main" class="privacy">
-      <header>
-        <h1>Privacy</h1>
-        <p>
-          Clawtrate keeps your task history on the computer that runs your bots. When you give a bot
-          work, Claude Code or Codex can send parts of that work to its provider under your account.
-        </p>
-        <p>Mac beta and website · <time datetime="2026-12-19">December 19, 2026</time></p>
-      </header>
-      <nav aria-label="On this page">
-        <a href="#work">Your work</a>
-        <a href="#screen">Screen access</a>
-        <a href="#devices">Paired devices</a>
-        <a href="#removal">Removing data</a>
-        <a href="#website">Website and updates</a>
-        <a href="#waitlist">Waitlist</a>
-      </nav>
-      <div>
-        <section id="work">
-          <h2>Where your work goes</h2>
+    <main id="main">
+      <article class="wrap priv" id="policy">
+        <header>
+          <h1>Privacy</h1>
           <p>
-            Each bot has a folder on the computer you choose. It holds the bot’s instructions,
-            memory, skills and files. The engine keeps messages, attachments, actions and routine
-            history on that computer. If you choose a remote machine, that’s where the bot works.
+            Clawtrate keeps your task history on the computer that runs your bots. When you give a
+            bot work, the agent program you choose can send parts of that work to its provider under
+            your account.
           </p>
-          <p>
-            The agent program handles your sign-in. It can send messages, file contents and tool
-            results to its provider. Your account settings and the provider’s policies apply. A tool
-            you connect can also send information to its own service.
+        </header>
+        <nav aria-label="On this page">
+          <a href="#work">Your work</a>
+          <a href="#screen">Screen access</a>
+          <a href="#devices">Paired devices</a><a href="#channels">Shared messages</a>
+          <a href="#iphone">iPhone</a>
+          <a href="#removal">Removing data</a>
+          <a href="#website">Website and updates</a>
+          <a href="#waitlist">Waitlist</a>
+        </nav>
+        <div>
+          <section id="work">
+            <h2>Where your work goes</h2>
+            <p>
+              Each bot has a folder on the computer you choose. It holds the bot’s instructions,
+              memory, skills and files. The engine keeps messages, attachments, actions and routine
+              history on that computer. If you choose a remote machine, that’s where the bot works.
+            </p>
+            <p>
+              The agent program handles your sign-in. It can send messages, file contents and tool
+              results to its provider. Your account settings and the provider’s policies apply. A
+              tool you connect can also send information to its own service.
+            </p>
+            <p>
+              Routines can run while you’re away. Check their instructions and the tools available
+              to the bot before scheduling work.
+            </p>
+          </section>
+          <section id="screen">
+            <h2>When a bot uses your Mac</h2>
+            <p>
+              Clawtrate asks before a bot uses its computer tool to look at your screen or control
+              the keyboard and pointer. <b>Allow for this task</b> includes later runs in that task.
+              <b>Always allow</b> gives the bot access across tasks.
+            </p>
+            <p>
+              A screenshot can include other windows and notifications. The agent receives it and
+              can send it to its provider. The engine keeps the screenshot out of the task history.
+              What the bot writes about it can stay in the conversation.
+            </p>
+            <p>
+              Close sensitive windows first. To end a run, choose <b>Stop</b>. To clear the bot’s
+              access, turn off <b>Can use this Mac</b> in its settings. Other tools, including shell
+              commands, have their own permissions.
+            </p>
+          </section>
+          <section id="devices">
+            <h2>Who else can see a task</h2>
+            <p>
+              Paired devices can read or change work according to their permissions. A pairing code
+              works once and expires after five minutes. Share it only with a device you trust.
+            </p>
+            <p>
+              When one bot asks another for help, the message goes to the other bot’s task. That bot
+              may use a different provider.
+            </p>
+          </section>
+          <section id="channels">
+            <h2>Shared messages</h2>
+            <p>
+              When you mention a bot in Slack or Discord, the question and the bot’s reply are part
+              of that conversation. Consider who can read the thread before asking about files on
+              your computer.
+            </p>
+            <p>
+              Keep private work in a task on a paired device. For Gmail and Calendar, the owner
+              chooses what each bot can read and whether it can save drafts. The person who
+              connected the email account reviews each send on their own paired device.
+            </p>
+          </section>
+          <section id="iphone">
+            <h2>Clawtrate on iPhone</h2>
+            <p>
+              You can try sample bots offline. The examples and your replies stay on your phone.
+              When you leave the samples, the app discards your changes.
+            </p>
+            <p>
+              Before pairing, check the computer’s address. If you allow the connection, your
+              messages and the files you choose go to that computer. Its agent program can send them
+              and task results to its AI provider, such as OpenAI for Codex or Anthropic for Claude
+              Code. Check the provider and its data settings on that computer before sharing
+              sensitive work.
+            </p>
+            <p>
+              The camera can scan a setup code or take a photo for a task. You can paste the code
+              instead. The iPhone keeps its pairing credentials and unsent drafts in the Keychain.
+              To stop access, choose <b>Forget this computer</b> on the phone or remove the phone on
+              the computer. This leaves earlier work on the computer.
+            </p>
+            <h3>Optional notifications</h3>
+            <p>
+              With your permission, Clawtrate’s notification service saves an Apple device token,
+              its delivery environment and a random address so it can reach this app. It uses your
+              network address to limit registration requests. It passes the alert type and
+              identifiers for the computer, bot and task to the Apple Push Notification service. If
+              you can answer an approval from the alert, it also passes identifiers for the run and
+              the approval request. If you choose to show the bot’s words, the computer encrypts
+              that preview for your iPhone. The service does not keep a copy of the alert or
+              preview.
+            </p>
+            <p>
+              Turn off alerts in iPhone Settings under Notifications → Clawtrate. This stops alerts
+              but does not erase the registration. The service replaces a previous registration when
+              the device registers the same token again and removes invalid tokens when Apple
+              rejects a delivery. It does not use this information for advertising or tracking.
+            </p>
+            <p>
+              For help with privacy or a removal request,
+              <a href="https://sideband.studio/contact">contact Sideband</a>. Keep setup codes,
+              tokens and private tasks out of your message.
+            </p>
+          </section>
+          <section id="removal">
+            <h2>Removing data</h2>
+            <p>
+              When you delete a bot, read the list of what goes and what stays. Leaving its folder
+              in place also leaves its tasks and routines on disk. If the folder moves to the Trash,
+              you can empty it separately.
+            </p>
+            <p>
+              Messages in other bots’ tasks, copies you exported and backups can remain. Deleting a
+              bot doesn’t delete data held by its agent program, provider or connected services. Use
+              their controls to manage those copies.
+            </p>
+          </section>
+          <section id="website">
+            <h2>Website and updates</h2>
+            <p>
+              The site uses no analytics. Your browser remembers your choice of light or dark mode
+              in local storage. Clear site data in your browser to remove it.
+            </p>
+            <p>
+              <a
+                href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages"
+                >GitHub Pages</a
+              >
+              hosts the site and logs visitors’ IP addresses for security. Update checks and
+              downloads contact the update feed and GitHub. Those requests include network
+              information such as your IP address.
+            </p>
+            <p>
+              To show the current star count, the site asks GitHub for public information about this
+              repository. The request leaves out cookies and the page address.
+            </p>
+          </section>
+          <section id="waitlist">
+            <h2>Joining the waitlist</h2>
+            <p>
+              We use your email address, plan and optional message to follow up about early access.
+              <a href="https://vercel.com/legal/privacy-policy">Vercel</a> hosts the form handler.
+              It uses your IP address to limit repeated submissions.
+              <a href="https://resend.com/legal/privacy-policy">Resend</a> delivers the request to
+              the Clawtrate team by email.
+            </p>
+            <p>
+              To request removal, reply to our follow-up or use the
+              <a href="../pricing/#waitlist">waitlist form</a> with the same email address and write
+              “Remove me” in the message. Keep passwords, keys and private conversations out of the
+              form.
+            </p>
+          </section>
+          <p class="privacy-report">
+            Found a security problem?
+            <a href="https://github.com/sidebandstudio/clawtrate/security/advisories/new"
+              >Report it privately on GitHub</a
+            >.
           </p>
-          <p>
-            Routines can run while you’re away. Check their instructions and the tools available to
-            the bot before scheduling work.
-          </p>
-        </section>
-        <section id="screen">
-          <h2>When a bot uses your Mac</h2>
-          <p>
-            Clawtrate asks before a bot uses its computer tool to look at your screen or control the
-            keyboard and pointer. <b>Allow for this task</b> includes later runs in that task.
-            <b>Always allow</b> gives the bot access across tasks.
-          </p>
-          <p>
-            A screenshot can include other windows and notifications. The agent receives it and can
-            send it to its provider. The engine keeps the screenshot out of the task history. What
-            the bot writes about it can stay in the conversation.
-          </p>
-          <p>
-            Close sensitive windows first. To end a run, choose <b>Stop</b>. To clear the bot’s
-            access, turn off <b>Can use this Mac</b> in its settings. Other tools, including shell
-            commands, have their own permissions.
-          </p>
-        </section>
-        <section id="devices">
-          <h2>Who else can see a task</h2>
-          <p>
-            Paired devices can read or change work according to their permissions. A pairing code
-            works once and expires after five minutes. Share it only with a device you trust.
-          </p>
-          <p>
-            When one bot asks another for help, the message goes to the other bot’s task. That bot
-            may use a different provider.
-          </p>
-        </section>
-        <section id="removal">
-          <h2>Removing data</h2>
-          <p>
-            When you delete a bot, read the list of what goes and what stays. Leaving its folder in
-            place also leaves its tasks and routines on disk. If the folder moves to the Trash, you
-            can empty it separately.
-          </p>
-          <p>
-            Messages in other bots’ tasks, copies you exported and backups can remain. Deleting a
-            bot doesn’t delete data held by its agent program, provider or connected services. Use
-            their controls to manage those copies.
-          </p>
-        </section>
-        <section id="website">
-          <h2>Website and updates</h2>
-          <p>
-            The site uses no analytics. Your browser remembers your choice of light or dark mode in
-            local storage. Clear site data in your browser to remove it.
-          </p>
-          <p>
-            <a
-              href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages"
-              >GitHub Pages</a
-            >
-            hosts the site and logs visitors’ IP addresses for security. Update checks and downloads
-            contact the update feed and GitHub. Those requests include network information such as
-            your IP address.
-          </p>
-        </section>
-        <section id="waitlist">
-          <h2>Joining the waitlist</h2>
-          <p>
-            We use your email address, plan and optional message to follow up about early access.
-            <a href="https://vercel.com/legal/privacy-policy">Vercel</a> hosts the form handler. It
-            uses your IP address to limit repeated submissions.
-            <a href="https://resend.com/legal/privacy-policy">Resend</a> delivers the request to the
-            Clawtrate team by email.
-          </p>
-          <p>
-            To request removal, reply to our follow-up or use the
-            <a href="../#waitlist">waitlist form</a> with the same email address and write “Remove
-            me” in the message. Keep passwords, keys and private conversations out of the form.
-          </p>
-        </section>
-        <p class="privacy-report">
-          Found a security problem?
-          <a href="https://github.com/sidebandstudio/clawtrate/security/advisories/new"
-            >Report it privately on GitHub</a
-          >.
-        </p>
-      </div>
+        </div>
+      </article>
     </main>
-    <footer class="foot">
-      <p>Clawtrate. Your agents, orchestrated.</p>
-      <nav aria-label="Project">
-        <a href="../use-cases/">Use cases</a>
-        <a href="../docs/">Docs</a>
-        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
-          >Notices</a
-        >
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
-        <a href="../fonts/OFL.txt">Font license</a>
-        <a href="./" aria-current="page">Privacy</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
-      </nav>
-      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
+    <footer class="bottom">
+      <div class="wrap">
+        <div class="low">
+          <div>
+            <a class="lockup" href="../" aria-label="Clawtrate home"
+              ><img
+                class="symbol"
+                src="../logo.webp"
+                alt=""
+                width="36"
+                height="36"
+                fetchpriority="high"
+              /><span>Clawtrate</span></a
+            >
+            <p>Your agents, orchestrated.</p>
+          </div>
+          <nav aria-label="Get Clawtrate">
+            <strong>Clawtrate</strong><a href="../download/mac/">Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
+            ><a href="../download/mac/#terminal">Install in Terminal</a
+            ><a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
+            ><a href="../pricing/">Pricing</a>
+          </nav>
+          <nav aria-label="Learn">
+            <strong>Resources</strong><a href="../docs/">Documentation</a
+            ><a href="../docs/#import-bots">Import bots</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/releases">Release notes</a
+            ><a href="../#engine">Providers</a><a href="../#jobs">Starter bots</a
+            ><a href="../#claws">Bots at work</a><a href="../#faq">FAQ</a>
+          </nav>
+          <nav aria-label="Community">
+            <strong>Project</strong><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md"
+              >Contribute</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/issues">Issues</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md"
+              >Security</a
+            >
+          </nav>
+        </div>
+        <div class="colophon">
+          <p>Independent of OpenClaw, OpenAI and Anthropic.</p>
+          <nav aria-label="Legal">
+            <a href="../privacy/">Privacy</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            ><a href="../fonts/OFL.txt">Font license</a><a href="../icons.txt">Icons</a>
+          </nav>
+        </div>
+      </div>
     </footer>
-    <script src="../theme.js" defer></script>
+    <script src="../public.js"></script>
   </body>
 </html>

@@ -24,14 +24,13 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan Through Codex on this Mac. Not signed in
+        - radio "Your ChatGPT plan · Default, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Default Through Codex on this Mac. Not signed in
       - listitem:
-        - radio "Your Claude Max plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code. Not on this Mac
+        - radio "Your Claude plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude plan Through Claude Code. Not on this Mac
       - listitem:
-        - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+        - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
   - contentinfo:
     - button "Create bot" [disabled]
     - status: No agent is ready on this Mac yet.

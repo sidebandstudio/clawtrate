@@ -22,8 +22,6 @@ vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const IN_THE_WAY: Line = {
   kind: "skill-left",
   reason: "in-the-way",
@@ -62,7 +60,7 @@ describe("the engine's lines on iPhone", () => {
       rule: "no mcp__mail__send",
     };
     expect(whole(shownEngineLine(blocked, "Tutor"))).toBe(
-      "Blocked: using mail's send. Rule: No mail: send.",
+      "Blocked: using mail's send. Rule: Can't use mail to send.",
     );
   });
 

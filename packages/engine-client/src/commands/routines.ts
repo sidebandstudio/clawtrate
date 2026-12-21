@@ -12,6 +12,7 @@ import {
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  ROUTINE_FAILURES,
   sameStamp,
   savedAs,
   type BriefDelivery,
@@ -21,6 +22,7 @@ import {
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
+  type RoutineFailure,
   type RoutineSkip,
   type RoutineSchedule,
   type RoutineWrite,
@@ -83,6 +85,8 @@ interface CheckIn {
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
   state: "running" | "done" | "failed" | "stopped";
+  /** The engine's kind for a failed turn (`FailureKind`). */
+  failureKind?: string;
   failureMessage?: string;
   waiting?: true;
   /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
@@ -91,6 +95,8 @@ type Turn = {
 interface CheckInRun {
   id: string;
   checkInId: string;
+  /** When it was due. */
+  slot?: number;
   firedAt: number;
   taskId: string | null;
   status: string;
@@ -143,6 +149,40 @@ const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<strin
   return skip === undefined ? {} : { lastSkip: skip };
 };
 
+/**
+ * Why the last run failed, by kind: how its turn failed, a kind this app doesn't know being
+ * `other`; or that the engine could not start it. Nothing for a run that didn't fail.
+ */
+function failureOf(
+  status: string | null,
+  turn: Turn,
+): { lastFailure: RoutineFailure } | Record<string, never> {
+  if (turn !== null && turn.state === "failed") {
+    const kind: unknown = turn.failureKind;
+    const known = ROUTINE_FAILURES.find((each) => each === kind && each !== "not-started");
+    return { lastFailure: known ?? "other" };
+  }
+  return status === "failed" ? { lastFailure: "not-started" } : {};
+}
+
+/**
+ * The routine with when its last run was due: that run's slot, only for the run its last status is
+ * of, and only a time. Unchanged for any other.
+ */
+export function withDue(routine: Routine, status: string, run: CheckInRun | undefined): Routine {
+  const slot: unknown = run?.slot;
+  if (
+    run?.status !== status ||
+    run.checkInId !== routine.id ||
+    run.firedAt !== routine.lastRunAt ||
+    typeof slot !== "number" ||
+    !Number.isFinite(new Date(slot).getTime()) ||
+    slot <= 0
+  )
+    return routine;
+  return { ...routine, lastDueAt: slot };
+}
+
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
@@ -180,6 +220,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
     ...(failed ? {} : skipOf(checkIn.lastStatus)),
+    ...failureOf(checkIn.lastStatus, last),
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
@@ -272,6 +313,14 @@ const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit:
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
   if (checkIn === null) return null;
+  // A run missed or not started names when it was due, from the run itself.
+  if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
+    const { runs } = (await client.read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
+      "runs",
+      CheckInRun
+    >;
+    return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
+  }
   if (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-busy")
     return routineOf(checkIn);
   const { runs } = (await client.read("checkin.runs", {

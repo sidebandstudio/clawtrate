@@ -4,10 +4,12 @@ import {
   sameStamp,
   type ClawtrateState,
   type EngineAgent,
+  type GatewayAccount,
   type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
+  type WorkCounts,
 } from "@clawtrate/core";
 import { Gauge, Host, ProgressView } from "@expo/ui/swift-ui";
 import {
@@ -16,7 +18,7 @@ import {
   progressViewStyle,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from "react";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
   AccessibilityInfo,
@@ -39,16 +41,29 @@ import {
   figureAge,
   figureLine,
   full,
+  groupRuns,
+  planState,
+  RUN_GROUPINGS,
+  RUNS_DAYS,
+  RUNS_HEADING,
+  RUNS_LOADING,
+  RUNS_NONE,
+  RUNS_NOTE,
+  runsFailed,
+  runsOffline,
+  runsTotal,
+  type RunGrouping,
   ENGINE_USAGE_COUNTING,
   LIMITS_ERROR,
   LIMITS_LOADING,
   limitsErrorOn,
   limitsNone,
   limitWords,
-  NO_LIMITS,
   noLimitsLine,
   PERIODS,
+  plansOf,
   quietAgents,
+  ROUTINES_SHARE,
   silentLimit,
   sourceBars,
   sourcesNote,
@@ -59,10 +74,11 @@ import {
   USAGE_LOADING,
   usageError,
 } from "../../../../packages/ui/src/usage/words.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { useInFront } from "../components/motion.ts";
 import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
 import { noLimitsFor } from "../presentation/usage.ts";
@@ -124,22 +140,271 @@ function entryKeys(providers: readonly ProviderLimit[]): string[] {
   return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
 }
 
-function LimitList({
+/**
+ * On the engine, a plan each, by its one name: its share used, large, when it resets, when it was
+ * read and its bar; or, plainly and with no figure, why there is none (`planState`). Then the
+ * programs that never report, and that routines share the plans.
+ */
+function PlanList({
   limits,
+  accounts,
   agents,
-  clean,
+  online,
+  machine,
+  now,
 }: {
   limits: ProviderLimits;
-  /** On the engine, the agents it found on its computer. */
-  agents: readonly EngineAgent[] | undefined;
-  clean: (text: string) => string;
+  accounts: readonly GatewayAccount[];
+  agents: readonly EngineAgent[];
+  online: boolean;
+  machine: string;
+  now: number;
 }) {
-  // On the engine, the agents that never report their limits: one line names those installed on
-  // its computer; one not there is not mentioned.
-  const never = agents ? quietAgents(limits.providers, agents) : [];
-  const providers = agents
-    ? limits.providers.filter((each) => !NO_LIMITS.includes(each.provider))
-    : limits.providers;
+  const { redact } = useRuntime();
+  const plans = plansOf(accounts, limits);
+  const never = quietAgents(limits.providers, agents);
+  // A window without its own time is as of the limits' time, when they have one.
+  const read = limits.updatedAt;
+  return (
+    <>
+      {plans.map(({ account, name: given, windows }) => {
+        const name = redact(given);
+        const plan = planState({
+          name,
+          provider: account.provider,
+          status: account.status,
+          windows: windows.map((each) =>
+            each.readAt === undefined && read !== null ? { ...each, readAt: read } : each,
+          ),
+          online,
+          machine,
+          now,
+        });
+        const shown = plan.kind === "shown" ? plan : null;
+        const line = shown && [shown.card.line, shown.read].filter(Boolean).join(" · ");
+        return (
+          <View
+            key={account.id}
+            accessible
+            accessibilityLabel={
+              shown
+                ? shown.read
+                  ? `${shown.card.spoken} ${shown.read}.`
+                  : shown.card.spoken
+                : `${name}. ${plan.kind === "shown" ? "" : plan.line}`
+            }
+            testID={`usage-plan-${account.id}`}
+            style={{ gap: S["space-2"], paddingVertical: S["space-2"] }}
+          >
+            <Note>{name}</Note>
+            {shown ? (
+              <>
+                <Txt size={22} weight="strong">{`${shown.card.percent} used`}</Txt>
+                {line && (
+                  <Txt size={S["text-lg"]} color="text-muted">
+                    {line}
+                  </Txt>
+                )}
+                <Bar width={shown.card.width} limit warning={shown.card.tone === "warn"} />
+              </>
+            ) : (
+              <Txt color="text-muted">{plan.kind === "shown" ? "" : plan.line}</Txt>
+            )}
+          </View>
+        );
+      })}
+      {plans.length === 0 && never.length === 0 && (
+        <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
+      )}
+      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
+      {plans.length > 0 && <Note testID="usage-routines-share">{ROUTINES_SHARE}</Note>}
+    </>
+  );
+}
+
+/**
+ * On the engine, apart from the limits: the runs it started in the last week, from its own record,
+ * summed by bot, by routine or by source; never a share of a plan. Read only once the person opens
+ * the group, and again on another connection.
+ */
+function RecordedRuns({
+  state,
+  machine,
+}: {
+  state: Pick<ClawtrateState, "connection" | "bots" | "routines">;
+  machine: string;
+}) {
+  const { c } = useTheme();
+  const { send, redact } = useRuntime();
+  const { connection } = state;
+  const [open, setOpen] = useState(false);
+  const [by, setBy] = useState<RunGrouping>("bot");
+  const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
+  const [answer, setAnswer] = useState<{ key: string; counts: WorkCounts | null } | null>(null);
+  const online = connection.status === "connected";
+  useEffect(() => {
+    if (!open || !online) return;
+    let live = true;
+    send({
+      type: "readWorkCounts",
+      stamp: gatewayStamp(connection),
+      since: Date.now() - RUNS_DAYS * 86_400_000,
+    }).then(
+      (counts) => live && setAnswer({ key, counts }),
+      () => live && setAnswer({ key, counts: null }),
+    );
+    return () => {
+      live = false;
+    };
+    // The connection is read through `key`: a read goes once for each connection shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [send, key, open, online]);
+  const held = answer?.key === key ? answer : null;
+  const bots = new Map(state.bots.map((bot) => [bot.id, bot.name]));
+  const routines = new Map(state.routines.routines.map((each) => [each.id, each.name]));
+  const counts = held?.counts ?? null;
+  const total = counts ? counts.rows.reduce((sum, row) => sum + row.runs, 0) : 0;
+  const groups = counts
+    ? groupRuns(counts.rows, by, {
+        bot: (id) => bots.get(id) ?? null,
+        routine: (id) => routines.get(id) ?? null,
+      })
+    : [];
+  // Out of reach, counts read before are not shown as if they were now's.
+  const line = !online
+    ? runsOffline(machine)
+    : counts !== null
+      ? total === 0
+        ? RUNS_NONE
+        : null
+      : held === null
+        ? RUNS_LOADING
+        : runsFailed(machine);
+  return (
+    <View testID="usage-runs" style={{ gap: S["space-2"] }}>
+      <Pressable
+        testID="usage-runs-toggle"
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={
+          open && online && total > 0 ? `${RUNS_HEADING}, ${runsTotal(total)}` : RUNS_HEADING
+        }
+        onPress={() => setOpen((was) => !was)}
+        style={({ pressed }) => ({
+          minHeight: TOUCH.taskRow,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-2"],
+          borderRadius: S["radius-sm"],
+          backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        })}
+      >
+        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+          <ChevronIcon color={c["text-faint"]} />
+        </View>
+        <Txt accessibilityRole="header" weight="strong" size={S["text-lg"]}>
+          {RUNS_HEADING}
+        </Txt>
+        {open && online && total > 0 && (
+          <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
+            {runsTotal(total)}
+          </Txt>
+        )}
+      </Pressable>
+      {open && (
+        <>
+          {line !== null ? (
+            <View accessibilityRole="text" accessibilityLiveRegion="polite">
+              <Note testID="usage-runs-line">{line}</Note>
+            </View>
+          ) : (
+            <>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Group runs by"
+                style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-1"] }}
+              >
+                {RUN_GROUPINGS.map(([value, label]) => (
+                  <Pill
+                    key={value}
+                    testID={`usage-runs-by-${value}`}
+                    label={label}
+                    selected={value === by}
+                    onPress={() => setBy(value)}
+                  />
+                ))}
+              </View>
+              <SettingsGroup>
+                {groups.map((group, at) => (
+                  <View key={group.key}>
+                    {at > 0 && <SettingsDivider />}
+                    <NameValueRow
+                      style={settingsRowStyle}
+                      label={redact(group.name)}
+                      labelProps={{ weight: "medium" }}
+                      value={full(group.runs)}
+                      valueProps={{ testID: `usage-run-${group.key}` }}
+                    />
+                  </View>
+                ))}
+              </SettingsGroup>
+            </>
+          )}
+          <Note testID="usage-runs-note">{RUNS_NOTE}</Note>
+        </>
+      )}
+    </View>
+  );
+}
+
+function Pill({
+  label,
+  selected,
+  onPress,
+  testID,
+  pressable,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  testID: string;
+  pressable?: Ref<ComponentRef<typeof Pressable>> | undefined;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="radio"
+      ref={pressable}
+      accessibilityState={{ checked: selected }}
+      onPress={() => onPress()}
+      style={{
+        minHeight: TOUCH.taskRow,
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+        justifyContent: "center",
+        borderRadius: S["radius-md"],
+        backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
+      }}
+    >
+      <Txt weight={selected ? "strong" : "regular"} color={selected ? "text-inverse" : "text"}>
+        {label}
+      </Txt>
+    </Pressable>
+  );
+}
+
+/** A gateway's limits: a row each window its providers report. */
+function LimitList({
+  limits,
+  clean,
+  now,
+}: {
+  limits: ProviderLimits;
+  clean: (text: string) => string;
+  now: number;
+}) {
+  const { providers } = limits;
   const keys = entryKeys(providers);
   const windows = providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
@@ -148,6 +413,7 @@ function LimitList({
         clean(provider.displayName),
         { ...window, label: clean(window.label) },
         limits.updatedAt,
+        now,
       ),
     })),
   );
@@ -157,7 +423,7 @@ function LimitList({
     .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && silent.length === 0 && never.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -193,7 +459,6 @@ function LimitList({
           {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
-      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
       {providers.map(
         (provider, at) =>
           provider.windows.length === 0 &&
@@ -355,7 +620,10 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents">;
+  state: Pick<
+    ClawtrateState,
+    "connection" | "discovery" | "bots" | "engineAgents" | "accounts" | "routines"
+  >;
   now: number;
   botId: string | null;
   botName?: string | undefined;
@@ -497,11 +765,22 @@ export function Usage({
         <>
           <Heading>Limits</Heading>
           {fresh?.limits?.status === "ready" ? (
-            <LimitList
-              limits={fresh.limits.value}
-              agents={connection.engine ? (state.engineAgents ?? []) : undefined}
-              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
-            />
+            connection.engine ? (
+              <PlanList
+                limits={fresh.limits.value}
+                accounts={state.accounts.accounts}
+                agents={state.engineAgents ?? []}
+                online={status === "connected"}
+                machine={machineName(connection)}
+                now={now}
+              />
+            ) : (
+              <LimitList
+                limits={fresh.limits.value}
+                clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
+                now={now}
+              />
+            )
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>
               {on === undefined
@@ -523,6 +802,9 @@ export function Usage({
           ) : (
             !problem && <Note>{LIMITS_LOADING}</Note>
           )}
+          {connection.engine && !preview && (
+            <RecordedRuns state={state} machine={machineName(connection)} />
+          )}
         </>
       ) : (
         name !== null && <Heading>{name}</Heading>
@@ -536,29 +818,14 @@ export function Usage({
           {PERIODS.map(([value, label]) => {
             const selected = value === period;
             return (
-              <Pressable
+              <Pill
                 key={value}
                 testID={`usage-period-${value}`}
-                accessibilityRole="radio"
-                ref={selected ? selectedPeriod : undefined}
-                accessibilityState={{ checked: selected }}
+                label={label}
+                selected={selected}
+                pressable={selected ? selectedPeriod : undefined}
                 onPress={() => onPeriod(value)}
-                style={{
-                  minHeight: TOUCH.taskRow,
-                  paddingHorizontal: S["space-3"],
-                  paddingVertical: S["space-2"],
-                  justifyContent: "center",
-                  borderRadius: S["radius-md"],
-                  backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
-                }}
-              >
-                <Txt
-                  weight={selected ? "strong" : "regular"}
-                  color={selected ? "text-inverse" : "text"}
-                >
-                  {label}
-                </Txt>
-              </Pressable>
+              />
             );
           })}
         </View>

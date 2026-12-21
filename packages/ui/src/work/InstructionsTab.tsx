@@ -10,7 +10,6 @@ import {
   guideReading,
   isJobDocument,
   type ConnectionState,
-  type HostInfo,
   type InstructionFile,
   type InstructionRead,
 } from "@clawtrate/core";
@@ -58,7 +57,6 @@ export function InstructionsTab({
   name,
   file,
   connection,
-  info,
   visible,
   announce,
   onBack,
@@ -70,7 +68,6 @@ export function InstructionsTab({
   name: string;
   file: InstructionFile;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
   onBack: () => void;
@@ -80,7 +77,7 @@ export function InstructionsTab({
   /** Opened by "View personality": the sheet starts on its preview. */
   preview?: boolean;
 }) {
-  const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
+  const editor = useInstructionsEditor({ botId, connection, visible, announce });
   const { reads, readError, online } = editor;
   const read = reads?.find((each) => each.name === file);
   return (

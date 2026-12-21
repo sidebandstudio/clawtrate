@@ -1,6 +1,6 @@
 {
   "name": "@clawtrate/mobile",
-  "description": "Your OpenClaw agents, orchestrated.",
+  "description": "Your agents, orchestrated.",
   "author": "Clawtrate contributors",
   "version": "0.2.0",
   "private": true,

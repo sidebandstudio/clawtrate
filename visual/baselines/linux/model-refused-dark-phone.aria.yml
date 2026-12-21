@@ -80,6 +80,7 @@
       - paragraph: The agent wouldn't run Quill 9 for this turn.
       - button "Change model"
       - button "Try again"
+      - button "Get help"
       - button "Details" [expanded]
       - paragraph: model 'claude-quill-9' is not available on this plan
     - status

@@ -16,7 +16,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { createHash, randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
-import { FILE_NOT_REMOVED_LINE, startEngine } from "@clawtrate/engine";
+import {
+  FILE_NOT_REMOVED_LINE,
+  startEngine,
+  type ComputerActivity,
+  type ComputerHost,
+} from "@clawtrate/engine";
+import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -113,6 +119,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 function supervised(
   portTaken?: (port: number) => boolean,
   held?: (held: { why: "failing" | "no-copy" }) => boolean,
+  computerHost?: ComputerHost,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -138,6 +145,7 @@ function supervised(
     down: () => (downs += 1),
     ...(portTaken === undefined ? {} : { portTaken }),
     ...(held === undefined ? {} : { held }),
+    ...(computerHost && { computerHost }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -170,6 +178,35 @@ describe("the engine's process, from the main process", () => {
     expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
     children[0]!.emit("exit", 0);
     await stopped;
+  });
+
+  it("#3348: quit drops local input before waiting for the engine process to exit", async () => {
+    const show = vi.fn<(actor: ComputerActivity | null) => void>();
+    const perform = vi.fn();
+    const close = vi.fn();
+    const host = windowlessComputer(() => ({ perform, close }), show);
+    const { engine, children, channels } = supervised(undefined, undefined, host);
+    const port = channels[0]!.port2;
+    children[0]!.listening(4100);
+    await engine.ready;
+    const actor = { kind: "bot", name: "Bo" };
+    port.postMessage({ type: "computer-show", session: 1, actor });
+    await settle();
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining(actor));
+    port.postMessage({
+      type: "computer",
+      session: 1,
+      id: 1,
+      action: { action: "key", key: "enter", modifiers: [] },
+    });
+    const closed = engine.stop();
+    expect(show).toHaveBeenLastCalledWith(null);
+    expect(close).toHaveBeenCalledOnce();
+    await settle();
+    expect(perform).not.toHaveBeenCalled();
+    children[0]!.emit("exit", 0);
+    await closed;
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("on quit asks the engine to stop, and ends only its process, only past the deadline", async () => {
@@ -853,6 +890,43 @@ async function newBot(runtime: EngineHostRuntime) {
 }
 
 describe("the desktop app on its engine", () => {
+  it.each([false, true])(
+    "#3348: a local view uses only the Stop capability sent at engine startup (%s)",
+    async (enabled) => {
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+      const show = vi.fn<(actor: ComputerActivity | null) => void>();
+      const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "example" }));
+      const host = { perform: vi.fn(), close: vi.fn(), preview };
+      const desktop = startDesktopEngine({
+        ...engine,
+        version: "0.2.0",
+        computerHost: enabled ? windowlessComputer(() => host, show) : host,
+      });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      expect(engine.starts[0]!.useComputer).toBe(true);
+      expect(engine.starts[0]!.computerActivity).toBe(enabled || undefined);
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "", label: null });
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      const read = () =>
+        window.apply({ type: "viewMac", key, full: true, stamp: { gatewayId, target, hello } });
+      await expect(read()).resolves.toMatchObject({ jpeg: "example", control: false });
+      if (enabled) {
+        const actor = show.mock.calls[0]![0]!;
+        expect(actor.kind).toBe("watching");
+        actor.stop();
+        expect(host.close).toHaveBeenCalledOnce();
+        expect(show).toHaveBeenLastCalledWith(null);
+        await expect(read()).resolves.toMatchObject({ status: "failed", control: false });
+        expect(preview).toHaveBeenCalledOnce();
+      } else {
+        await expect(read()).resolves.toMatchObject({ jpeg: "example" });
+        expect(show).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("connects once the engine listens, takes a window's commands, and refuses its connect elsewhere", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });

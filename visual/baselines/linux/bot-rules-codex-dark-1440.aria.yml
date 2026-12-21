@@ -147,19 +147,19 @@
     - paragraph: Instructions only ask. Rules are enforced.
     - list "Otto's rules":
       - listitem:
-        - text: "No mail: send Can't use mail's send. Not enforced on Codex"
-        - 'button "About No mail: send: Not enforced on Codex"'
-        - 'button "Remove No mail: send"': Remove
+        - text: Can't use mail to send Blocks mail's send tool. Not enforced on Codex
+        - 'button "About Can''t use mail to send: Not enforced on Codex"'
+        - button "Remove Can't use mail to send": Remove
       - listitem:
-        - text: No shell Can't run commands. Bypassable
-        - 'button "About No shell: Bypassable" [expanded]'
-        - button "Remove No shell": Remove
+        - text: Can't run programs on this computer Blocks commands and scripts. Bypassable
+        - 'button "About Can''t run programs on this computer: Bypassable" [expanded]'
+        - button "Remove Can't run programs on this computer": Remove
         - note: Codex can't limit which files Otto changes, so this can be got around.
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]
-      - option "No web — Can't search or open web pages."
-      - option "No mail — Can't use any of mail's tools."
+      - option "Can't browse the web — Blocks web searches and opening pages."
+      - option "Can't use mail — Blocks all of mail's tools."
     - button "Add" [disabled]
     - heading "Only these files" [level=4]
     - paragraph: "A folder covers what's in it. Nothing chosen: no file changes."

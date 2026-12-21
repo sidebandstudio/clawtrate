@@ -38,6 +38,7 @@ import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
+import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -596,10 +597,13 @@ export function importEffectHandlers(options: {
   importFrom: ImportFrom;
   /** The engine's own home, as `importReaders` takes it. */
   engineHome: string;
+  /** The person's profile, whose corrections an import into a bot that uses it keeps too. */
+  profile?: string;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, engineHome, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, profile, now = Date.now } = options;
   const keepOut = [engineHome, botsRoot];
+  const place: MemoryPlace = { record, botsRoot, ...(profile === undefined ? {} : { profile }) };
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
@@ -713,13 +717,16 @@ export function importEffectHandlers(options: {
           // Bytes against bytes: the file here, as copied, and in the source.
           const bytesHere = here.bytes === null ? null : hashText(here.bytes);
           const expected = file.copySha256 ?? file.sha256;
+          // A correction that stands here, an Undo among them, is a change here: never taken as
+          // copied, even when the file reads as it was copied or as the source reads now.
+          const own = holdsCorrection(place, botId, file.name, here.bytes);
           if (bytesHere === expected) {
-            if (before !== expected) hashes[file.name] = expected;
+            if (before !== expected && !own) hashes[file.name] = expected;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.
           const untouched =
-            before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before;
+            !own && (before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before);
           if (!untouched) {
             left("filesKept");
             continue;
@@ -729,7 +736,16 @@ export function importEffectHandlers(options: {
             left(notRead("files", read));
             continue;
           }
-          const kept = withoutGatewayGuides(file.name, read);
+          // An older line a correction here replaced stays out, so the correction stands alone.
+          const { bytes: kept, left: corrected } = withoutCorrected(
+            place,
+            botId,
+            file.name,
+            withoutGatewayGuides(file.name, read),
+          );
+          leave(result, "memoryCorrected", inHome(file.path), corrected);
+          // The same as copied last time, once those lines are out: nothing to write.
+          if (before !== undefined && hashText(kept) === before) continue;
           try {
             writeBotFile(botsRoot, botId, file.name, kept, here.hash);
           } catch (error) {

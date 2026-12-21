@@ -395,13 +395,14 @@ describe("bots in the record", () => {
     });
   });
 
-  it("shows in the shell only the fields a list needs, with a failure as a code", async () => {
+  it("#3616: the bot shell includes its creation sequence and a failure code", async () => {
     const e = await engine();
     await e.ready();
     await e.command("bot.remove", { botId: "notes" });
     const removed = await e.settle("notes");
     expect(Object.keys(removed ?? {}).sort()).toEqual([
       "agent",
+      "botSequence",
       "checkIns",
       "commandsRev",
       "createdAt",
@@ -512,7 +513,7 @@ describe("bots in the record", () => {
 
     await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
     expect(await e.settle("notes")).toMatchObject({ closedTo: ["pens"], failure: null });
-    expect(kept()).toMatchObject({ permissions: "full", closedTo: ["pens"] });
+    expect(kept()).toMatchObject({ permissions: "ask", closedTo: ["pens"] });
     expect(e.row("notes")).toMatchObject({ closed_to_json: '["pens"]' });
     // Another change keeps it.
     await e.command("bot.update", { botId: "notes", model: "m-1" });
@@ -616,6 +617,19 @@ describe("bots in the record", () => {
     expect(shown("pens")).toMatchObject({ status: "ready" });
     expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
     expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
+  });
+
+  it('#3747: a bot made without a choice asks first, and one made with "full" doesn\'t', async () => {
+    const e = await engine();
+    const kept = (id: string) =>
+      JSON.parse(readFileSync(join(e.root, id, "bot.json"), "utf8")) as Frame;
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Pens", permissions: "full" });
+    expect(e.row("notes")).toMatchObject({ permissions: "ask" });
+    expect(kept("notes")).toMatchObject({ permissions: "ask" });
+    expect((await e.settle("notes"))?.permissions).toBe("ask");
+    expect(e.row("pens")).toMatchObject({ permissions: "full" });
+    expect(kept("pens")).toMatchObject({ permissions: "full" });
   });
 
   it("holds a bot's settings in the record: the person's command sets them, a file never does", async () => {
@@ -1254,7 +1268,7 @@ describe("bots in the record", () => {
       agent: "codex",
       subscription: "codex",
       fast: false,
-      permissions: "full-access",
+      permissions: "ask",
       instructions: "Keeps notes.\n",
       parts: [{ kind: "job", text: "Keeps notes.\n" }],
       rules: "The engine's rules.",

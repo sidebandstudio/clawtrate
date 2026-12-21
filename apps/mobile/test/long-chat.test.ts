@@ -15,6 +15,8 @@ import {
   type TranscriptBlock,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
@@ -186,15 +188,10 @@ vi.mock("../src/components/MessagedCard.tsx", async (load) => {
   };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** Which of `refs` still point to something once nothing else holds what they point to. */
 async function kept(refs: WeakRef<object>[]): Promise<number> {
-  // Node's own, read as the test runs: React Native's types are this file's (tsconfig.render.json).
-  const v8 = await vi.importActual<{ setFlagsFromString: (flags: string) => void }>("node:v8");
-  const vm = await vi.importActual<{ runInNewContext: (code: string) => unknown }>("node:vm");
-  v8.setFlagsFromString("--expose-gc");
-  const gc = vm.runInNewContext("gc") as () => void;
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
   for (let tries = 0; tries < 10 && refs.some((ref) => ref.deref() !== undefined); tries += 1) {
     // A WeakRef holds its target until the job that read it ends.
     await new Promise<void>((done) => setTimeout(() => done(), 0));

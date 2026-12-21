@@ -59,6 +59,7 @@ import {
 import {
   ASK_FIRST_LABEL,
   askFirstLine,
+  EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
@@ -439,6 +440,8 @@ type Props = {
   bot: Bot;
   state: ClawtrateState;
   stamp: GatewayStamp;
+  /** The page it opens on, over the profile: Rules, from the chat after "Always allow". */
+  opensOn?: "rules";
   left: number;
   rail?: boolean;
   reader: Readers;
@@ -457,6 +460,7 @@ export function BotProfile({
   bot,
   state,
   stamp,
+  opensOn,
   left,
   rail,
   reader,
@@ -478,7 +482,9 @@ export function BotProfile({
   // either way, and the page keeps clear of it.
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(visible && !navBar);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(
+    opensOn === "rules" ? { kind: "rules" } : null,
+  );
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
   // that, and the read after a save never joins one that started before it landed (#1967). They
@@ -680,7 +686,7 @@ export function BotProfile({
       : null;
   const model = details.status === "ready" ? details.value?.name?.trim() : null;
   const namedModel = model ? clean(model) : null;
-  // On the engine a model that reports no effort has no Effort at all.
+  // On the engine a model that reports no effort has no row for it at all.
   const noEffort = engine && details.status === "ready" && !details.value?.levels.length;
   const modelName =
     namedModel ??
@@ -1011,7 +1017,7 @@ export function BotProfile({
                     valueId="profile-model-value"
                   />
                   {!noEffort && (offline || settings.status !== "ready") && (
-                    <ValueRow name="Effort" />
+                    <ValueRow name={EFFORT_LABEL} />
                   )}
                   {!noEffort && !offline && (
                     <RowResult
@@ -1049,7 +1055,11 @@ export function BotProfile({
                             }}
                           />
                         ) : (
-                          <ValueRow name="Effort" value={level} valueId="profile-effort-value" />
+                          <ValueRow
+                            name={EFFORT_LABEL}
+                            value={level}
+                            valueId="profile-effort-value"
+                          />
                         );
                       }}
                     </RowResult>

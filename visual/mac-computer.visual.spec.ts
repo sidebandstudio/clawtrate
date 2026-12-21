@@ -149,6 +149,53 @@ async function delayReply(page: Page, type: "viewMac" | "controlMac") {
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   test.describe(`The Mac view at ${size.name}`, () => {
     test.use(contextFor(size));
+    test("#3753: a virtual screen stays view only and drops a late frame when the machine changes", async ({
+      page,
+    }) => {
+      await computer(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            computer: "Garden",
+            virtualScreen: true,
+            scopes: ["read", "operate", "manage"],
+          },
+        }));
+      });
+      const open = page.getByRole("button", { name: "Open Garden, Live" });
+      await expect(open.getByRole("img", { name: "Desktop of Garden" })).toBeVisible();
+      await picture(page, `virtual-screen-dark-${size.name}.png`);
+      await open.click();
+      const panel = page.getByRole("dialog", { name: "Garden", exact: true });
+      await expect(panel.getByRole("img")).toBeVisible();
+      await expect(panel.getByRole("button")).toHaveCount(1);
+      await picture(panel, `virtual-screen-view-dark-${size.name}.png`);
+      await panel.getByRole("img").click();
+      await page.keyboard.press("a");
+      expect(await inputs(page)).toEqual([]);
+      expect(await changes(page)).toEqual([]);
+      const late = await delayReply(page, "viewMac");
+      await late.ready();
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            gatewayId: "second",
+            computer: "Studio",
+            scopes: ["read"],
+          },
+        }));
+      });
+      await late.send();
+      await expect(panel).toHaveCount(0);
+      await expect(page.getByRole("tab", { name: "Computer" })).toHaveCount(0);
+      await expect(page.getByRole("img", { name: "Desktop of Garden" })).toHaveCount(0);
+    });
     test("#3348: a late picture cannot cancel taking control back", async ({ page }) => {
       await computer(page);
       await pairedMac(page);

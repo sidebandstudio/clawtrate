@@ -44,9 +44,9 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Can't reach homelab · Check that the machine is online.":
+  - status "Can't reach homelab · Check that the computer is online.":
     - strong: Can't reach homelab
-    - text: · Check that the machine is online.
+    - text: · Check that the computer is online.
     - button "Try again"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

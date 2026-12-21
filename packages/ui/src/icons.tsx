@@ -346,6 +346,13 @@ export const MachineIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const PhoneIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.25" y="1.75" width="7.5" height="12.5" rx="2" />
+    <path d="M7.25 11.5h1.5" />
+  </Icon>
+);
+
 export const KeyboardIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="1.75" y="4" width="12.5" height="8" rx="1.75" />
@@ -430,6 +437,13 @@ export const UploadIcon = (props: IconProps) => (
 export const WaveIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.5 7v2M5 5v6M7.75 3v10M10.5 5.5v5M13.25 7v2" />
+  </Icon>
+);
+
+/** Call: a handset, held to talk. */
+export const CallIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.3 2.3 3.2 2.7c-.6.1-1 .6-1 1.2 0 5.2 4.7 9.9 9.9 9.9.6 0 1.1-.4 1.2-1l.4-2.1c.1-.5-.2-1-.7-1.2l-2-.8c-.4-.2-.9 0-1.2.3l-.8 1a8 8 0 0 1-3.8-3.8l1-.8c.3-.3.5-.8.3-1.2l-.8-2c-.2-.5-.7-.8-1.2-.7Z" />
   </Icon>
 );
 

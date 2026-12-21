@@ -3,6 +3,11 @@
   - button "Back to settings"
   - heading "General" [level=3]
   - heading "Conversation" [level=4]
+  - text: Stop a reply that runs longer than
+  - button "About stopping a long reply"
+  - text: For every bot, whichever device started the reply.
+  - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - heading "For experts" [level=4]
   - text: Show thinking
   - button "About Show thinking"
   - text: A bot's reasoning, when its model shares it.
@@ -11,9 +16,5 @@
   - button "About Show commands"
   - text: Each action a bot takes, as its own card.
   - switch "Show commands"
-  - text: Turn time limit
-  - button "About Turn time limit"
-  - text: Stops any bot's turn that runs this long, whichever device started it.
-  - spinbutton "Turn time limit minutes": "50"
   - status
 - status

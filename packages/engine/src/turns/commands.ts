@@ -1,4 +1,14 @@
-import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
+import {
+  ALLOW_ONCE,
+  ALLOWED_LIST_CHARS,
+  ALLOWED_MAX,
+  allowedOf,
+  cleanText,
+  COPILOT,
+  ownCommandIn,
+  ruledOut,
+  sameAllowed,
+} from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -383,6 +393,16 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
+  // An older app can show the two Allow buttons without disclosing the installation.
+  // Require the acknowledgement on this answer, never on the bot's stored permission.
+  if (request.action?.installClawtrate) {
+    if (
+      request.action.computer !== "consent" ||
+      command.payload.installClawtrate !== true ||
+      (optionId !== "allow_once" && optionId !== "always_allow")
+    )
+      return undefined;
+  } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
     return { optionId };
   }
@@ -394,10 +414,70 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
 // answer is sent as a message).
 
 /** Gives the answer to the turn that is waiting for it. */
-const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
+const respond = (
+  request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
+  answer: Answer,
+): NewEffect => ({
   kind: "request.respond",
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
 });
+
+const NOT_FOR_GOOD = "That approval can't be allowed for good.";
+const allowedFull = (name: string) =>
+  `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
+
+/**
+ * "Always allow": the request's action added to its bot's list, when the answer is the option
+ * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
+ * ever told "once": the list is the engine's, which it checks before the next card.
+ */
+function allowingForGood(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+): { events: NewEvent[] } | { refused: string } {
+  const allowed = allowedOf(request.action);
+  const bot = state.bot(state.task(request.taskId)?.botId ?? "");
+  if (
+    request.kind !== "approval" ||
+    allowed === undefined ||
+    bot === undefined ||
+    !("optionId" in answer) ||
+    !ALLOW_ONCE.has(answer.optionId)
+  ) {
+    return { refused: NOT_FOR_GOOD };
+  }
+  if (bot.allowed.some((each) => sameAllowed(each, allowed))) return { events: [] };
+  const payload = { botId: bot.id, allowed: [...bot.allowed, allowed] };
+  if (
+    payload.allowed.length > ALLOWED_MAX ||
+    JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS
+  )
+    return { refused: allowedFull(bot.name) };
+  return { events: [{ kind: "bot.allowed", payload }] };
+}
+
+/**
+ * An approval its bot's list already allows, answered by the engine with the option that allows
+ * it once: no card, and the request kept as answered by that standing answer. None when the action
+ * isn't exact, isn't on the list, or the bot's rules hold it back.
+ */
+function standingAnswer(
+  state: StateView,
+  taskId: string,
+  payload: Readonly<Record<string, unknown>>,
+): Answer | undefined {
+  if (payload.kind !== "approval" || payload.status !== "open") return undefined;
+  const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
+  const bot = state.bot(state.task(taskId)?.botId ?? "");
+  const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
+  const once = options.find((option) => typeof option.id === "string" && ALLOW_ONCE.has(option.id));
+  if (allowed === undefined || bot === undefined || once === undefined) return undefined;
+  if (!bot.allowed.some((each) => sameAllowed(each, allowed)) || ruledOut(bot.rules, allowed)) {
+    return undefined;
+  }
+  return { optionId: once.id as string };
+}
 
 /** Why an archived task takes no message and no answer. */
 export const ARCHIVED = "That task is archived. Restore it first.";
@@ -702,12 +782,14 @@ function writerOf(state: StateView, task: Task, message: Message): string | null
 
 /**
  * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
- * null when `id` names no message of that task.
+ * null when `id` names no message of that task that can take a reply.
  */
 function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
   if (id === undefined) return undefined;
   const message = typeof id === "string" ? state.message(id) : undefined;
   if (message === undefined || message.taskId !== task.id) return null;
+  // A missed run is a system notice. Quoting its fallback would put the engine's date in chat.
+  if (message.missedRun !== undefined) return null;
   const files = message.file === null ? message.files : [message.file];
   const words = message.text.trim() || files.map((file) => file.name).join(", ");
   const by = writerOf(state, task, message);
@@ -953,12 +1035,22 @@ const PERSON: Record<string, Decider> = {
         turnId: running.id,
         callsBefore: state.callCount(running.id),
       };
+      // The steer clears the message's handover mark: it is set again when the program is given
+      // this steer. Given before (in a turn of its own, or a steer the program refused), it stays
+      // given if this steer is requeued without being tried.
+      const given = state.given(message.id);
       return {
         events: [{ kind: "message.steered", taskId, payload }],
         effects: [
           {
             kind: "turn.steer",
-            payload: { taskId, turnId: running.id, messageId: message.id, text: message.text },
+            payload: {
+              taskId,
+              turnId: running.id,
+              messageId: message.id,
+              text: message.text,
+              ...(given && { given }),
+            },
           },
         ],
       };
@@ -980,25 +1072,40 @@ const PERSON: Record<string, Decider> = {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    if (request.action?.installClawtrate) {
+      const turn = state.turn(request.turnId);
+      if (turn?.status !== "running" || turn.stopRequested)
+        return { refused: "That question is no longer open." };
+    }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
+    const always = (command.payload.answer as { always?: unknown }).always === true;
+    const forGood = always ? allowingForGood(state, request, answer) : { events: [] };
+    if ("refused" in forGood) return forGood;
     const answered: NewEvent = {
       kind: "request.answered",
       taskId: request.taskId,
-      payload: { turnId: request.turnId, requestId: request.id, answer },
+      payload: {
+        turnId: request.turnId,
+        requestId: request.id,
+        answer: always ? { ...answer, always: true } : answer,
+      },
     };
     if (state.turn(request.turnId)?.status === "running") {
       // A question's answer is the person's message too; an approval's decision is the card's.
       const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
-      return { events: [answered, ...said], effects: [respond(request, answer)] };
+      return {
+        events: [answered, ...forGood.events, ...said],
+        effects: [respond(request, answer)],
+      };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
     // left open. An approval only closes.
     const unrunnable = request.kind === "question" ? whyTaskNotRunnable(state, request) : undefined;
     if (unrunnable !== undefined) return { refused: unrunnable };
     const after = afterTurnEnded(state, request, answer, newId);
-    return { events: [answered, ...after.events], effects: after.effects };
+    return { events: [answered, ...forGood.events, ...after.events], effects: after.effects };
   },
 
   "request.skip"(state, command) {
@@ -1205,7 +1312,10 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
+      (failureKind === "model-refused" || failureKind === "busy") &&
+      typeof failureDetail === "string"
+        ? { failureDetail }
+        : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone.
     const choice =
       (failureKind === "auth-required" || failureKind === "model-refused") &&
@@ -1274,6 +1384,28 @@ const RUNNER: Record<string, Decider> = {
         ...resumedBy(state, turn, command.at),
         { kind: "bot.message", taskId: turn.taskId, payload },
         ...cut,
+      ],
+      effects: [],
+    };
+  },
+
+  /** Whole bot messages of a running turn marked as progress on the way to its answer, or not. */
+  "turn.progress"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const { messageIds, progress } = command.payload;
+    if (turn?.status !== "running" || !Array.isArray(messageIds)) return NOTHING;
+    const ids = messageIds.filter((id) => {
+      const message = typeof id === "string" ? state.message(id) : undefined;
+      return message?.turnId === turn.id && message.role === "bot" && message.status === "whole";
+    });
+    if (ids.length === 0) return NOTHING;
+    return {
+      events: [
+        {
+          kind: "message.progress",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, messageIds: ids, progress: progress === true },
+        },
       ],
       effects: [],
     };
@@ -1359,21 +1491,33 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action } = command.payload;
+    const standing = standingAnswer(state, turn.taskId, command.payload);
     const payload = {
       turnId: turn.id,
       requestId,
       kind,
       prompt,
       options,
-      status,
+      status: standing === undefined ? status : "answered",
       ...(action === undefined ? {} : { action }),
     };
+    const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
+    if (standing === undefined) {
+      return { events: [...resumedBy(state, turn, command.at), changed], effects: [] };
+    }
+    const answer = { ...standing, standing: true };
+    const ids = { taskId: turn.taskId, turnId: turn.id, id: String(requestId) };
     return {
       events: [
         ...resumedBy(state, turn, command.at),
-        { kind: "request.changed", taskId: turn.taskId, payload },
+        changed,
+        {
+          kind: "request.answered",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, requestId, answer },
+        },
       ],
-      effects: [],
+      effects: [respond(ids, standing)],
     };
   },
 
@@ -1476,7 +1620,9 @@ const RUNNER: Record<string, Decider> = {
     // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
     // message shows as not run rather than staying steered.
     const unrunnable = whyTaskNotRunnable(state, message);
-    const queued = queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    // Given before it was sent now into this turn, it stays given (`queued.send-now`).
+    const given = state.given(message.id) || command.payload.given === true;
+    const queued = queueTurn(message.taskId, message.id, newId, given);
     if (unrunnable === undefined) return queued;
     const turnId = queued.events[0]?.payload.turnId;
     const ended = {
@@ -1487,7 +1633,7 @@ const RUNNER: Record<string, Decider> = {
         status: "failed",
         failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
         failureMessage: unrunnable,
-        handed: state.given(message.id),
+        handed: given,
       },
     };
     return { events: [...queued.events, ended], effects: [] };

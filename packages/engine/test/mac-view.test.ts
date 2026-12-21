@@ -1,13 +1,21 @@
 import { expect, it, onTestFinished, vi } from "vitest";
-import type { ComputerHost, ComputerSession, ComputerResult } from "../src/computer.ts";
+import {
+  FRAME_MS,
+  type ComputerHost,
+  type ComputerPreview,
+  type ComputerSession,
+  type ComputerResult,
+} from "../src/computer.ts";
+import { computerActivity } from "../src/tools/computer-activity.ts";
 import { computerView } from "../src/tools/computer-view.ts";
 import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { viaMacSession } from "./mac-session.ts";
 
 const caller = { deviceId: "manager", host: "desk" };
 const denied = { refused: expect.any(String) };
 const click = { action: "click", x: 0.3, y: 0.9 };
 
-function setup() {
+function setup(route: "direct" | "linked" = "direct") {
   const record = testRecord();
   const taskId = taskIdOf(createTask(record));
   const peer = new AbortController();
@@ -29,13 +37,23 @@ function setup() {
     preview,
   };
   const pause = vi.fn<() => Promise<ComputerResult> | undefined>();
-  const view = computerView(host, pause);
-  onTestFinished(() => view.release());
+  const target = route === "linked" ? viaMacSession(host) : host;
+  const activity = computerActivity(target, () => view.stop());
+  const view = computerView(target, pause, activity);
+  onTestFinished(() => {
+    view.release();
+    activity?.clear();
+  });
   const calls = view.callers(record, () => true);
   const read = async (full = true, socket = peer.signal) => {
     const result = await calls["computer.view"]({ ...place, full }, socket, caller);
     if ("refused" in result) throw new Error(result.refused);
-    return result.value as { control: boolean; occupied?: boolean; frameId?: string };
+    return result.value as {
+      control: boolean;
+      occupied?: boolean;
+      frameId?: string;
+      validForMs?: number;
+    };
   };
   const set = (take: boolean, socket = peer.signal) =>
     calls["computer.control"]({ ...place, take }, socket, caller);
@@ -66,6 +84,54 @@ function setup() {
   };
 }
 
+for (const route of ["direct", "linked"] as const) {
+  it.each(["expiry", "input", "handoff", "within deadline"])(
+    `#3348: a shared ${route} picture keeps its original deadline and controller across %s`,
+    async (scenario) => {
+      const { preview, take, read, set, input, peer } = setup(route);
+      vi.useFakeTimers({ toFake: ["performance"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const first = await take();
+      const viewer = new AbortController().signal;
+      await read(true, viewer);
+      // Both the direct pipe and the private connection share an outstanding full read.
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<ComputerPreview>();
+      preview.mockImplementation((full) => {
+        if (!full) return Promise.resolve({ status: "frame", jpeg: "small" });
+        started.resolve();
+        return pending.promise;
+      });
+      const watching = read(true, viewer);
+      await started.promise;
+      expect(await read(false)).toMatchObject({ jpeg: "small" });
+      if (scenario === "expiry") vi.advanceTimersByTime(FRAME_MS + 1);
+      if (scenario === "input") expect(await input(first)).toEqual({ value: true });
+      if (scenario === "handoff") expect(await set(true, viewer)).toEqual({ value: true });
+      if (scenario === "within deadline") vi.advanceTimersByTime(FRAME_MS - 200);
+      const owner = scenario === "handoff" ? viewer : peer.signal;
+      const joining = read(true, owner);
+      pending.resolve({ status: "frame", jpeg: "shared" });
+      const picture = await joining;
+      expect(await watching).toMatchObject({ jpeg: "shared", control: true });
+      expect(picture).toMatchObject({ jpeg: "shared", control: true });
+      if (scenario === "within deadline") {
+        expect(picture).toMatchObject({ frameId: expect.any(String), validForMs: 200 });
+        vi.advanceTimersByTime(201);
+      } else {
+        expect(picture).not.toHaveProperty("frameId");
+      }
+      expect(await input(picture.frameId, click, owner)).toEqual(denied);
+      preview.mockResolvedValue({ status: "frame", jpeg: "new" });
+      const next = await read(true, owner);
+      expect(next).toMatchObject({ jpeg: "new", frameId: expect.any(String) });
+      expect(await input(next.frameId, click, owner)).toEqual({ value: true });
+    },
+  );
+}
+
 it("#3348: one paired view can act only on its own fresh full picture", async () => {
   const { perform, host, record, read, take, set, calls, place, peer, input } = setup();
   const other = new AbortController();
@@ -94,6 +160,7 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(perform).toHaveBeenLastCalledWith(
     { action: "click", x: 240, y: 540 },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   expect(await input(frameId)).toEqual(denied);
   expect(
@@ -102,6 +169,7 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(perform).toHaveBeenLastCalledWith(
     { action: "drag", x: 0, y: 0, to: { x: 799, y: 300 } },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   expect(await input((await read()).frameId, { action: "type", text: "private letter" })).toEqual({
     value: true,
@@ -193,6 +261,7 @@ it("#3348: malformed, stale or concurrent input never waits for a later frame", 
   expect(perform).toHaveBeenLastCalledWith(
     { action: "key", key: "s", modifiers: ["cmd"] },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   const next = (await read()).frameId;
   expect(next).toBeUndefined();

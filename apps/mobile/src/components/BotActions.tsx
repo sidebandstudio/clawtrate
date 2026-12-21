@@ -433,8 +433,7 @@ export function useBotActions({
       pins: !engine,
       ...shown,
       copy: main !== null,
-      duplicate:
-        engine && !!onDuplicate && copyOffer(state.connection, { readOnly: false }) === "ready",
+      duplicate: engine && !!onDuplicate && copyOffer(state.connection) === "ready",
       share: engine && state.connection.status === "connected",
     });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };

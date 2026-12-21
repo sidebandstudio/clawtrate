@@ -1,8 +1,7 @@
 // The two brief routine commands at the bridge: each taken only in its own shape, and a gateway,
 // which keeps no briefs, answers each "not available" without asking its client anything.
 import { describe, expect, it } from "vitest";
-import { createBridgeSession, parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
-import type { ClawtrateClient } from "../src/client.ts";
+import { parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
 
 const stamp = { gatewayId: "engine-1", target: 1 };
 const schedule = {
@@ -127,23 +126,5 @@ describe("#3365: the brief routine commands as the bridge takes them", () => {
         stamp,
       }),
     ).toThrow();
-  });
-
-  it("#3365: are not available on a gateway, which is asked nothing", async () => {
-    const asked: string[] = [];
-    const client = new Proxy({} as ClawtrateClient, {
-      get: (_, name) => {
-        asked.push(String(name));
-        return () => {};
-      },
-    });
-    const session = createBridgeSession(client);
-    for (const command of [
-      parseBridgeCommand({ type: "createBriefRoutine", input, stamp }),
-      parseBridgeCommand({ type: "updateBriefRoutine", id: "routine-1", edit: {}, stamp }),
-    ]) {
-      await expect(session.apply(command)).rejects.toMatchObject({ name: "NotAvailable" });
-    }
-    expect(asked.filter((name) => /routine/i.test(name))).toEqual([]);
   });
 });

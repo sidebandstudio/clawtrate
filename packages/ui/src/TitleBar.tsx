@@ -6,12 +6,12 @@ import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX 
 import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
-import { ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
-import { EngineUpdate } from "./Updates.tsx";
+import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -34,6 +34,7 @@ export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
 });
 
 const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
+  check: () => <CheckIcon />,
   download: () => <DownloadIcon />,
   restart: () => <RefreshIcon />,
   clock: () => <ClockIcon />,
@@ -51,20 +52,26 @@ const PANEL_LINES = 4;
 function UpdatePanel({
   id,
   engineOnly,
+  shown,
+  onShown,
+  result,
   reading,
   onRestart,
 }: {
   id: string;
   engineOnly: boolean;
+  shown: boolean;
+  onShown: (shown: boolean) => void;
+  result: string | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
 }) {
-  const s = reading.snapshot!;
-  const state = s.state;
-  const capability = restartCapability(s);
+  const s = reading.snapshot;
+  const state = s?.state;
+  const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
-  const app = !engineOnly && (state.kind === "offered" || state.kind === "verified");
-  const coming = s.whatsNew?.coming ?? [];
+  const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
+  const coming = s?.whatsNew?.coming ?? [];
   const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
   const keepWorking = capability && keepWorkingLine();
   return (
@@ -79,8 +86,9 @@ function UpdatePanel({
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
-        if ((event.nativeEvent as ToggleEvent).newState === "open")
-          (action.current ?? event.currentTarget).focus();
+        const open = (event.nativeEvent as ToggleEvent).newState === "open";
+        onShown(open);
+        if (open) (action.current ?? event.currentTarget).focus();
       }}
     >
       {app && (
@@ -116,15 +124,15 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} quiet={app} />
+      <EngineUpdate engine={reading.engine} quiet={!!app} visible={shown} result={result} />
     </div>
   );
 }
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as does "Engine update". Restarting and "Updating engine…" can't be
- * pressed. Every other state opens Updates. Restart asks first only while something unsent would
+ * to Update" open the panel, as do "Engine update" and "Updating engine…". Restarting the app
+ * can't be pressed. Every other state opens Updates. Restart asks first only while something unsent would
  * be lost: a message, a file or a passage.
  */
 export function UpdateButton({
@@ -142,11 +150,14 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [openPanel, setOpenPanel] = useState<string | null>(null);
+  const result = useEngineResult(openPanel !== null);
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
-    !!reading.engine,
+    !!reading.engine || reading.engineFailed,
     reading.engineUpdating,
+    result !== null,
   );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
@@ -160,12 +171,15 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  const engineOnly = !!entry?.state.startsWith("engine");
+  const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
+  if (openPanel && panelKey !== openPanel) setOpenPanel(null);
   if (!entry) return null;
   const restart = (offerId: string) => {
     restartAsked.current = true;
     void reading.restart(offerId);
   };
-  const panelled = entry.press === "panel";
+  const panelled = panelKey !== null;
   return (
     <>
       <button
@@ -200,8 +214,11 @@ export function UpdateButton({
       </button>
       {panelled && (
         <UpdatePanel
-          key={entry.state}
-          engineOnly={entry.state === "engine"}
+          key={panelKey}
+          engineOnly={engineOnly}
+          shown={openPanel === panelKey}
+          onShown={(shown) => setOpenPanel(shown ? panelKey : null)}
+          result={result}
           id={panel}
           reading={reading}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
@@ -233,7 +250,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
-    !!reading.engine,
+    !!reading.engine || reading.engineFailed,
     reading.engineUpdating,
   );
   const state = entry?.state ?? null;

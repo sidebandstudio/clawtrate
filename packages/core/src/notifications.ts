@@ -35,15 +35,17 @@ const TASK_CHOICE_BYTES = 49;
 const QUIET_BYTES = 84;
 /** The device-wide switch in the file, at its longest: `"enabled":false,`. */
 const ENABLED_BYTES = 16;
+/** Desktop switches can prefix each bot id with its 32-character home id and a colon. */
+const HOME_PREFIX_BYTES = 33;
 /**
  * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
- * `MAX_NOTIFICATIONS_OFF` ids of `MAX_NOTIFY_BOT_ID_CHARS` with their quotes and commas, quiet
+ * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
  * characters only, so nothing in an id is escaped), and the brackets and names around them.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +
-  MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) +
+  MAX_NOTIFICATIONS_OFF * (HOME_PREFIX_BYTES + MAX_NOTIFY_BOT_ID_CHARS + 3) +
   QUIET_BYTES +
   MAX_TASK_NOTIFY_CHOICES *
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
@@ -53,6 +55,12 @@ export const MAX_NOTIFICATION_FILE_BYTES =
  * defaults stand for this launch (every bot on).
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
+/**
+ * The requests told of kept, each with its task and its engine: a request asked again, however its
+ * task's waiting moved meanwhile (another request in its place, a queued message run), is not told
+ * again. The oldest is let go first.
+ */
+export const MAX_REQUESTS_TOLD = 64;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
 export const NOTICE_SETTLE_MS = 1_500;
 
@@ -69,9 +77,18 @@ export type NoticeTarget = {
   taskKey: string;
   sessionId: string;
   card: "question" | "approval" | null;
+  /**
+   * On the engine, the request a question or an approval is about, by its card's id: each is told
+   * of once, and choosing it brings that very card into view.
+   */
+  requestId?: string;
 };
 
-export type TaskNotice = NoticeTarget & { event: NoticeEvent; title: string; body: string };
+export type TaskNotice = NoticeTarget & {
+  event: NoticeEvent;
+  title: string;
+  body: string;
+};
 
 /** A time of day on this device's wall clock: an hour (0 to 23) and a minute (0 to 59). */
 export type ClockTime = { hour: number; minute: number };
@@ -212,9 +229,13 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
-    return before.status === "waiting" && before.waitingFor === after.waitingFor
-      ? null
-      : after.waitingFor;
+    if (before.status !== "waiting") return after.waitingFor;
+    // On the engine each request is named: another one asked in its place is news of its own.
+    const same =
+      before.asking && after.asking
+        ? before.asking.requestId === after.asking.requestId
+        : before.waitingFor === after.waitingFor;
+    return same ? null : after.waitingFor;
   }
   if (after.status === "failed") return before.status === "failed" ? null : "failed";
   if (after.status === "done")
@@ -258,6 +279,26 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
     ) ??
       false)
   );
+}
+
+/**
+ * Whether the request a question's or an approval's notice is about is settled in `state`, as the
+ * rail's list says it (`settledAfter` there): its task's rows read on the connection open now of
+ * the gateway it came from, and that very task neither waiting, running nor queued, or gone. The
+ * task list carries only the request a task waits on now, but on the engine's record a task waits,
+ * runs or is queued while any request of it is open: one waiting on another request, or running a
+ * later message, may still have this one open. False for a notice with no request, and while the
+ * rows aren't read on the connection open now.
+ */
+export function requestSettled(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+  state: NoticeState,
+): boolean {
+  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = state.tasksByBot[notice.botId]?.find(
+    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
+  );
+  return task === undefined || !["waiting", "running", "queued"].includes(task.status);
 }
 
 /**
@@ -319,6 +360,9 @@ export function noticesBetween(
             "Clawtrate")
           : "Clawtrate",
         body: name ? `${name}\n${sentence}` : sentence,
+        ...((event === "question" || event === "approval") && task.asking
+          ? { requestId: task.asking.requestId }
+          : {}),
       });
     }
   }
@@ -339,7 +383,7 @@ export type NotifierOptions = {
   view(): NoticeView;
   /**
    * Whether the task's end is still being checked: a failure the gateway marked not to show, whose
-   * history is being read to tell a quiet answer from a failure (`ClawtrateClient.outcomePending`).
+   * history is being read to tell a quiet answer from a failure.
    */
   settling?(taskKey: string): boolean;
   show(notice: TaskNotice): void;
@@ -366,6 +410,17 @@ export function createNotifier(options: NotifierOptions) {
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
   >();
+  // The requests told of, each with its engine and task, at most `MAX_REQUESTS_TOLD`, the oldest
+  // let go first: one request, one notification. Another engine's ids are its own.
+  const told = new Set<string>();
+  const firstTold = (notice: TaskNotice): boolean => {
+    if (notice.requestId === undefined) return true;
+    const key = JSON.stringify([notice.gatewayId, notice.taskKey, notice.requestId]);
+    if (told.has(key)) return false;
+    told.add(key);
+    if (told.size > MAX_REQUESTS_TOLD) told.delete(told.values().next().value!);
+    return true;
+  };
   const release = (key: string) => {
     const entry = held.get(key);
     if (entry === undefined) return;
@@ -430,7 +485,8 @@ export function createNotifier(options: NotifierOptions) {
       if (before && live) {
         // Off on this device or during quiet hours: nothing is shown, and nothing is kept to show later.
         const view = options.view();
-        if (view.enabled !== false && !view.quiet) notices = noticesBetween(before, state, view);
+        if (view.enabled !== false && !view.quiet)
+          notices = noticesBetween(before, state, view).filter(firstTold);
       }
       before = state;
       for (const notice of settled) if (stillDue(notice)) notices.push(notice);
@@ -455,6 +511,7 @@ export function createNotifier(options: NotifierOptions) {
     },
     stop(): void {
       for (const key of [...held.keys()]) release(key);
+      told.clear();
       before = null;
       gateway = null;
     },

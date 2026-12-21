@@ -1,7 +1,7 @@
 // What a chat's waiting messages do (conversation.md, section 15, "The shelf"; F-061, F-280,
-// F-281, F-421): Queued, Send now, a steer into the run, and Cancel, with Edit on the engine;
-// Held, Edit and Cancel; Not sent, Send and Remove; Couldn't start, Try again and Delete
-// (presentation/outbox.ts). Each is
+// F-281, F-421): Sends when it's done, Tell it now, a steer into the run, and Cancel, with Edit
+// on the engine; Held, Edit and Cancel; Not sent, Send and Remove; Couldn't start, Try again and
+// Delete (presentation/outbox.ts). Each is
 // core's command, and acts only where the chat is: on the gateway it was opened on
 // (`useOpenedOn`), with the chat still on screen and in front, once per press; one that sends or
 // takes a message back, also once the list came from that gateway (`sendWait`) and with write

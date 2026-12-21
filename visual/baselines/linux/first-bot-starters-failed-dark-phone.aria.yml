@@ -28,7 +28,7 @@
           - text: Couldn’t add Sol. The engine didn't confirm it.
           - button "Try again to add Sol": Try again
       - listitem:
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - text: Keeper Ask it about its computer’s disks, logs and backups
         - status: Added
   - contentinfo:
     - button "Open Juniper"

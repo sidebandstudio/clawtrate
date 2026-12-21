@@ -14,9 +14,3 @@ declare module "clawtrate-page-host" {
   const html: string;
   export default html;
 }
-
-// Expo's bundler writes each `EXPO_PUBLIC_` setting the build was given into the app, where this
-// exact spelling reads it.
-declare const process: {
-  env: { EXPO_PUBLIC_CLAWTRATE_PUSH_URL?: string; EXPO_PUBLIC_CLAWTRATE_BRIEFS?: string };
-};

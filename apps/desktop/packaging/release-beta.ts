@@ -34,6 +34,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -50,6 +51,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseFeed } from "../src/main/update/feed.ts";
 import { isNewer, parseVersion } from "../src/main/update/version.ts";
@@ -73,6 +75,11 @@ import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
 import {
+  connectionsProblem,
+  RELEASE_CONNECTION_VARIABLES,
+  releaseConnections,
+} from "./connections.ts";
+import {
   DEPS as ENGINE_DEPS,
   FEED_FILE as ENGINE_FEED_FILE,
   packageEngine,
@@ -83,7 +90,8 @@ import {
   type EngineSession,
 } from "./engine-package.ts";
 import { Stopping } from "./engine-stop.ts";
-import { ENGINE_TARGETS } from "./engine-pins.ts";
+import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
+import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
@@ -215,9 +223,12 @@ const KEPT_VARIABLES = [
   "ELECTRON_BUILDER_CACHE",
 ];
 
-function kept(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function kept(
+  base: NodeJS.ProcessEnv,
+  names: readonly string[] = KEPT_VARIABLES,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const name of KEPT_VARIABLES) if (base[name] !== undefined) env[name] = base[name];
+  for (const name of names) if (base[name] !== undefined) env[name] = base[name];
   return env;
 }
 
@@ -472,9 +483,10 @@ export function searchListForBuild(
 }
 
 /**
- * The build's environment: the ordinary variables of `base` and nothing else,
- * plus the release keychain, the identity's hash, the notary profile's name,
- * the Beta feed and the build date. None of them is a secret.
+ * The build's environment: the ordinary variables of `base` and its public
+ * sign-in settings, and nothing else, plus the release keychain, the identity's
+ * hash, the notary profile's name, the Beta feed and the build date. None of
+ * them is a secret.
  */
 export function buildEnvironment(
   base: NodeJS.ProcessEnv,
@@ -486,6 +498,8 @@ export function buildEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     ...kept(base),
+    // The same sign-in settings the engine's connections.node is built with (connections.ts).
+    ...kept(base, RELEASE_CONNECTION_VARIABLES),
     CSC_KEYCHAIN: signing.keychain,
     CSC_NAME: signing.identity,
     APPLE_KEYCHAIN: signing.keychain,
@@ -607,6 +621,44 @@ export function requireCompiledFeed(app: string): void {
 export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
   if (!carriesPackage(mainBundle(app), pkg))
     stop(`${app} is not built with this release's engine package.`);
+}
+
+/**
+ * Each Mac engine's `lib/connections.node`, in its tarball in `engineDir`, must carry exactly
+ * `expected` in every slice.
+ */
+export function requireEngineConnections(
+  engineDir: string,
+  version: string,
+  expected: string,
+): void {
+  for (const target of ENGINE_TARGETS.filter((each) => !isLinuxTarget(each))) {
+    const name = tarballName(version, target);
+    const path = `${name.replace(/\.tar\.gz$/, "")}/lib/connections.node`;
+    let entry: ReadEntry | undefined;
+    try {
+      entry = readTar(gunzipSync(readFileSync(join(engineDir, name)))).find(
+        (each) => each.path === path,
+      );
+    } catch {
+      stop(`${name} could not be read for its Google sign-in settings.`);
+    }
+    if (!entry) stop(`${name} has no lib/connections.node.`);
+    const problem = connectionsProblem(entry.data, expected);
+    if (problem) stop(`${name}: its lib/connections.node ${problem}.`);
+  }
+}
+
+/** The app's connections.node must carry exactly `expected` in every slice. */
+export function requireAppConnections(app: string, expected: string): void {
+  let module: Buffer;
+  try {
+    module = readFileSync(join(app, "Contents/Helpers/connections.node"));
+  } catch {
+    stop(`${app}: its connections.node could not be read.`);
+  }
+  const problem = connectionsProblem(module, expected);
+  if (problem) stop(`${app}: its connections.node ${problem}.`);
 }
 
 /** Whether a main bundle's text holds the Beta feed address as a whole literal, and no legacy one. */
@@ -1305,6 +1357,10 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
+    // What both Mac builds compile from this environment: the engine's from it directly, the
+    // app's through buildEnvironment (connections.ts). Every slice of both must carry it.
+    const signIn = releaseConnections(process.env);
+    requireEngineConnections(engineDir, version, signIn);
     const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
@@ -1373,6 +1429,7 @@ async function prepareLocked(
       checkZip(zip);
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
+      requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;
@@ -2123,6 +2180,7 @@ export async function main(
 ): Promise<number> {
   const [flag, version, record, extra] = argv;
   try {
+    requireOrdinaryBuild(process.env);
     if (flag === undefined) {
       if (platform !== "darwin") stop("A Mac beta is built on macOS.");
       // The real build only with the real tools: stand-ins run their own.

@@ -1,10 +1,11 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
-import type {
-  ApprovalCard,
-  ApprovalDecision,
-  ApprovalStatus,
-  QuestionCard,
-  QuestionStatus,
+import {
+  allowedActionOf,
+  type ApprovalCard,
+  type ApprovalDecision,
+  type ApprovalStatus,
+  type QuestionCard,
+  type QuestionStatus,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 
@@ -100,15 +101,28 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
   return request.kind === "approval" && known && denies ? "approval" : "question";
 }
 
-/** The request's own option for a decision, or undefined when it offers none. */
+/**
+ * The request's own option for a decision, or undefined when it offers none. "Always allow" is the
+ * engine's own answer on an exact action (`RequestAction.exact`): its option is the one that allows
+ * once, sent with `always`. Only a request for this Mac's consent offers its own.
+ */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
-  return request.options.find((option) => decisionOf(option.id) === decision)?.id;
+  const engines = decision === "allow-always" && !request.action?.computer;
+  if (engines && !allowedActionOf(request.action)) return undefined;
+  const wanted = engines ? "allow-once" : decision;
+  return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
+
+/** An approval the engine answered from the bot's allowed actions: it shows no card. */
+export const answeredByStanding = (request: AgentRequest): boolean =>
+  (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
 function chosen(request: AgentRequest): ApprovalDecision | null {
-  const optionId = (request.answer as { optionId?: unknown } | null)?.optionId;
+  const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
+  const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
+  if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
 

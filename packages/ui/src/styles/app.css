@@ -977,6 +977,23 @@ textarea {
   white-space: nowrap;
 }
 
+.title-pill-home {
+  display: grid;
+  min-width: 0;
+  text-align: start;
+  line-height: 1.1;
+}
+
+.title-pill-machine {
+  max-width: 22ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .conversation-header .title-pill-task {
   flex: 1 1 0;
 }
@@ -2451,12 +2468,6 @@ button.thread-link:hover {
   margin-bottom: var(--space-2);
 }
 
-.field-hint {
-  margin: 10px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-faint);
-}
-
 .actions {
   display: grid;
   gap: var(--space-2);
@@ -2477,8 +2488,7 @@ button.thread-link:hover {
   display: none;
 }
 
-.form-error strong,
-.form-error-line {
+.form-error strong {
   display: block;
 }
 
@@ -2591,24 +2601,6 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-.b-disclosure.connect-ids {
-  display: grid;
-  justify-items: center;
-  margin: 0;
-}
-
-.b-disclosure.connect-ids > summary {
-  min-height: 24px;
-  padding: 0 8px 0 4px;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
-}
-
-.b-disclosure.connect-ids > summary .icon {
-  width: 11px;
-  height: 11px;
-}
-
 /* new: the bots, lined up along the foot of the page, after the form. */
 .ensemble {
   display: flex;
@@ -2643,18 +2635,6 @@ button.thread-link:hover {
   margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
   color: var(--text-muted);
-}
-
-.field-hint code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-.form-error-code {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
 /* Motion ---------------------------------------------------------------- */
@@ -3307,6 +3287,59 @@ button.thread-link:hover {
   overflow-x: auto;
 }
 
+/* A table or a code line wider than its box fades at each edge it continues past, since the system
+   hides scrollbars at rest (#3091). The fade follows the scroll position, not time, so it is not
+   motion and outranks the reduced-motion rule that stops every animation. With no overflow the
+   timeline is inactive and nothing fades. A mask would cut off the focus ring, so the fade gives
+   way to it. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes edge-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: 32px;
+  }
+  5% {
+    --fade-start: 32px;
+  }
+  95% {
+    --fade-end: 32px;
+  }
+  to {
+    --fade-start: 32px;
+    --fade-end: 0px;
+  }
+}
+
+:is(.table-wrap, .md .reply-code:not([data-wraps]) > pre):not(:focus-visible) {
+  animation: edge-fade linear both !important;
+  animation-timeline: scroll(self inline) !important;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
 .md .table-wrap {
   margin: 0 0 0.6em;
 }
@@ -3408,39 +3441,6 @@ button.thread-link:hover {
 .transcript::highlight(clawtrate-find-current),
 :where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
-}
-
-/* Setting up a gateway: connecting, pairing this device, loading its bots. */
-.setup-steps {
-  display: grid;
-  gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 4px auto 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
-}
-
-.setup-steps li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 28px;
-  font-size: var(--text-md);
-  color: var(--text-muted);
-}
-
-.setup-steps li[data-state="current"] {
-  color: var(--text);
-}
-
-.setup-steps li[data-state="pending"] {
-  color: var(--text-faint);
-}
-
-.setup-steps .status-dot {
-  margin: 0 2px;
 }
 
 .form-error .button {
@@ -4215,35 +4215,6 @@ button.settings-card-open:hover {
   flex: none;
 }
 
-/* Plain ws:// to another computer, said above Connect before any token goes. */
-.form-warning {
-  margin: var(--space-3) 0 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--warn);
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-/* What Clawtrate asks for at a plain ws:// address, as one grey line with its "i": on the address
-   form, under the read-only bar and in Settings (#1880). */
-.asks-read {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-.asks-read > p,
-.asks-read .info-tip-card p {
-  margin: 0;
-}
-
-/* Above the paragraphs' own zero margin, at every depth of the card. */
-.asks-read .info-tip-card :is(p, .command, .tailscale-way):not(:first-child) {
-  margin-top: var(--space-2);
-}
-
 .info-tip-card .command {
   margin-bottom: 0;
 }
@@ -4288,112 +4259,6 @@ button.settings-card-open:hover {
   margin-top: 4px;
 }
 
-/* The one-time offer of full control (FullControl.tsx): wide enough for the consent line. */
-.b-dialog[data-kind="confirm"]:has(.full-offer) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.full-offer .consent {
-  margin: 0 0 var(--space-5);
-}
-
-.full-offer .consent-line,
-.full-offer .consent-points {
-  margin-bottom: 0;
-  font-size: var(--text-sm);
-}
-
-.full-offer .command {
-  margin-bottom: var(--space-5);
-}
-
-/* A waiting device (DeviceApproval.tsx): what it reports, what it would be allowed, the pick. */
-.b-dialog[data-kind="confirm"]:has(.device-ask) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.device-ask {
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-}
-
-/* Focus starts on the title so no decision has it; the title is not a control, so no ring. */
-.device-ask h2[tabindex="-1"]:focus {
-  outline: none;
-}
-
-.device-facts {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-sm);
-}
-
-.device-facts div {
-  display: grid;
-  grid-template-columns: 9.5em minmax(0, 1fr);
-  gap: var(--space-3);
-}
-
-.device-facts dt {
-  color: var(--text-muted);
-}
-
-.device-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.b-confirm .device-allowed-title {
-  margin: 0 0 4px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.device-allowed {
-  margin: 0 0 var(--space-5);
-  padding-left: 1.2em;
-  font-size: var(--text-sm);
-}
-
-/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
-.device-more {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
-  gap: 0 var(--space-4);
-}
-
-.device-pick {
-  margin: 0 0 var(--space-5);
-  padding: 0;
-  border: 0;
-}
-
-.device-pick legend {
-  margin-bottom: var(--space-3);
-  padding: 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-}
-
-.device-refusals,
-.device-codes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.device-refusals {
-  margin-bottom: var(--space-3);
-}
-
-.device-refusals .button {
-  height: auto;
-  min-height: var(--tap-min);
-  padding-inline: var(--space-2);
-  white-space: normal;
-}
-
 .button.device-code {
   min-height: var(--tap-min);
   font-family: var(--font-mono);
@@ -4404,10 +4269,6 @@ button.settings-card-open:hover {
 /* The code whose decision is under way stays marked while the others wait with it. */
 .button.device-code[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
-  color: var(--text);
-}
-
-.b-confirm .device-outcome {
   color: var(--text);
 }
 
@@ -4434,58 +4295,6 @@ button.settings-card-open:hover {
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-}
-
-/* Where focus returns when a sheet's own row was decided and left the list: not a control. */
-.device-requests-place:focus {
-  outline: none;
-}
-
-/* The devices asking: one card, a row a device (rule 12). */
-.device-requests ul {
-  margin: 0 0 var(--space-3);
-  padding: 0 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-bubble);
-  list-style: none;
-}
-
-.device-requests li + li {
-  border-top: 1px solid var(--border);
-}
-
-.device-requests .button {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 48px;
-  padding-inline: 0;
-  border-radius: 0;
-  text-align: start;
-}
-
-.device-request-seen {
-  color: var(--text-muted);
-}
-
-/* The waiting device's own code, under the lede of its pairing screen. */
-.pair-code {
-  margin: 0 0 var(--space-5);
-  text-align: center;
-}
-
-.pair-code-value {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-title-sm);
-  letter-spacing: 0.08em;
-}
-
-.pair-code-note {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .settings-full {
@@ -5064,6 +4873,44 @@ button.settings-card-open:hover {
   max-width: 100%;
 }
 
+.rail .bot:has(.bot-machine) {
+  row-gap: 0;
+}
+
+.rail .bot:has(.bot-machine) > .presence {
+  grid-row: 1 / 3;
+}
+
+.bot-machine {
+  display: flex;
+  gap: 0.3em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.bot-machine bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-offline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.rail-offline .button {
+  flex: none;
+}
+
 .rail .bot[aria-current="true"] .bot-name {
   font-weight: var(--weight-strong);
 }
@@ -5113,6 +4960,12 @@ button.settings-card-open:hover {
 
 .bot-chats {
   overflow: clip;
+}
+
+/* The closing animation ends before React removes the rows. Keep them
+   collapsed in that gap so the next task stays under the pointer. */
+.bot-chats[inert] {
+  height: 0;
 }
 
 .bot-chats > .task-list {

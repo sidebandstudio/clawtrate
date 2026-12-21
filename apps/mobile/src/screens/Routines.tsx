@@ -44,9 +44,10 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -66,6 +67,7 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
+import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -739,10 +741,21 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
+    /** The read the first page was for: another one starts the list over. */
+    key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
+  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
+  if (
+    first.status === "ready" &&
+    older &&
+    older.base !== first.value &&
+    older.key === readKey &&
+    !older.reading
+  )
+    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
   const page = first.status === "ready" && older?.base === first.value ? older : null;
   const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
@@ -765,9 +778,9 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, value: history, reading: true, error: null });
+    setOlder({ base, key: readKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
-      setOlder((held) => (held?.base === base ? { base, value, reading: false, error } : held));
+      setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(
       (result) => settle(withOlderRuns(history, result), null),
       (error: unknown) => settle(history, error instanceof Error ? error.message : String(error)),
@@ -779,6 +792,7 @@ function RoutineDetail({
     const task = runTask(latest, run);
     if (task) onTask(task);
   };
+  const [helpOpen, setHelpOpen] = useState(false);
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
   const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
   const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
@@ -858,7 +872,7 @@ function RoutineDetail({
         }
       : {};
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
-  return framePage(
+  const drawnPage = framePage(
     <>
       {(ranOnce || gone || run.line || run.message) && (
         <Section>
@@ -967,7 +981,7 @@ function RoutineDetail({
               <Words color={outcome.mark === "failed" ? "danger" : "text-muted"}>{how}</Words>
             </VStack>
           );
-          return runTask(state, each) ? (
+          const row = runTask(state, each) ? (
             <UIButton
               key={key}
               testID={`routine-run-${redact(key)}`}
@@ -985,6 +999,20 @@ function RoutineDetail({
             >
               {lines}
             </VStack>
+          );
+          // Any failed run on the engine offers Get help, about the routine's bot: the subject has no turn.
+          return engine && each.status === "error" ? (
+            <Fragment key={key}>
+              {row}
+              <UIButton
+                testID={`routine-run-help-${redact(key)}`}
+                label={HELP_WORDS.title}
+                onPress={() => setHelpOpen(true)}
+                modifiers={[accessibilityLabel(`${HELP_WORDS.title}, ${spoken}`), tint(c.accent)]}
+              />
+            </Fragment>
+          ) : (
+            row
           );
         })}
         {history &&
@@ -1013,6 +1041,17 @@ function RoutineDetail({
     </>,
     actions,
   );
+  return (
+    <>
+      {drawnPage}
+      {helpOpen && (
+        <HelpSheet
+          subject={{ botId: routine.botId, routine: id }}
+          onClose={() => setHelpOpen(false)}
+        />
+      )}
+    </>
+  );
 }
 
 type Note = RunNote | { status: "queued"; lastRunAt: number | null };
@@ -1038,7 +1077,7 @@ function useRunNow(
   if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
   useEffect(() => {
     if (note?.status !== "already") return;
-    const timer = setTimeout(() => setNote(null), 4000);
+    const timer = setTimeout(() => setKept(null), 4000);
     return () => clearTimeout(timer);
   }, [note]);
 

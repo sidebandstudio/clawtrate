@@ -40,7 +40,13 @@ import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../settings-meta.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
+import {
+  SETTINGS_SECTIONS,
+  sectionNameOn,
+  sectionsOn,
+  type SettingsSection,
+} from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -53,6 +59,7 @@ import {
   FIRST_ROWS,
   goneLine as goneLineIn,
   GROUP_WORD,
+  hitSender,
   hitTitle,
   isDrawn,
   linkRefusedLine,
@@ -202,12 +209,10 @@ function middleCut(name: string, max = 48): string {
 
 /**
  * Found by name alone on the engine, with no line: each line names something hidden there (the
- * default model, other chats, bot voice, the skill library, usage counts and budgets, OpenClaw's
- * update).
+ * default model, the skill library, usage counts and budgets, OpenClaw's update).
  */
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
-  "general",
   "appearance",
   "usage",
   "updates",
@@ -220,13 +225,24 @@ const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
 export function settingEntries(
   engine: boolean,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
-  if (!engine) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.map(([section, name, line]) =>
+  if (!engine)
+    return SETTINGS_SECTIONS.map(([section, name, line]) =>
+      section === "general" ? [section, name, line, GENERAL_FOUND_BY] : [section, name, line],
+    );
+  return sectionsOn(true).map(([section, name, line]) =>
     section === "gateway"
       ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
-      : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],
+      : [
+          section,
+          sectionNameOn(true, section, name),
+          ENGINE_NAME_ONLY.has(section) ? null : line,
+          section === "general" ? GENERAL_FOUND_BY : [],
+        ],
   );
 }
+
+/** General's long-reply row went by Turn time limit: those words still find it. */
+const GENERAL_FOUND_BY = ["time limit", "turn"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
@@ -286,7 +302,12 @@ export function SearchPalette({
   const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
-    () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
+    () =>
+      new Map(
+        Object.values(state.tasksByBot).flatMap((list) =>
+          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
+        ),
+      ),
     [state.tasksByBot],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
@@ -297,7 +318,10 @@ export function SearchPalette({
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const tasks = useMemo(
-    () => Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept)).flat(),
+    () =>
+      Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
+        .flat()
+        .map((task) => ({ ...task, title: railTaskTitle(task) })),
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
@@ -845,7 +869,7 @@ export function SearchPalette({
       title: string,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
-      const said = openedSaid(title, hit.role, botName(hit.botId), hit.timestamp);
+      const said = openedSaid(title, hitSender(hit), botName(hit.botId), hit.timestamp);
       const open: Opening = {
         rowKey,
         key: hit.sessionKey,
@@ -1109,13 +1133,13 @@ export function SearchPalette({
       return newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = messageSender(hit.role, botName(hit.botId));
+        const who = messageSender(hitSender(hit), botName(hit.botId));
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,
           kind: "message" as const,
-          name: messageRowName(title, hit.role, botName(hit.botId), hit.timestamp, snippet),
+          name: messageRowName(title, hitSender(hit), botName(hit.botId), hit.timestamp, snippet),
           lead: avatar(hit.botId),
           first: (
             <>

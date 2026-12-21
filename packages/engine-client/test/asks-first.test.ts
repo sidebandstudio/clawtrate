@@ -158,27 +158,50 @@ describe("asking before changes on the engine", () => {
       );
     }
   });
-  it("is off for a new bot; on and off each write once, and every client reads the record", async () => {
+  it("is on for a new bot; off and on each write once, and every client reads the record", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
     const other = await peer(address);
     const botId = await bot(me);
     await until(other.client, () => permissionsOf(other, botId));
-    expect(permissionsOf(me, botId)).toBe("full");
-    expect(permissionsOf(other, botId)).toBe("full");
-
-    await press(me, botId, "ask");
-    expect(updates(me)).toEqual([{ botId, permissions: "ask" }]);
-    await until(me.client, () => permissionsOf(me, botId) === "ask");
-    await until(other.client, () => permissionsOf(other, botId) === "ask");
-
-    // The same press again: nothing changed, so nothing is written.
-    await press(me, botId, "ask");
-    expect(updates(me)).toHaveLength(1);
+    expect(permissionsOf(me, botId)).toBe("ask");
+    expect(permissionsOf(other, botId)).toBe("ask");
 
     await press(me, botId, "full");
-    expect(updates(me).slice(1)).toEqual([{ botId, permissions: "full" }]);
+    expect(updates(me)).toEqual([{ botId, permissions: "full" }]);
+    await until(me.client, () => permissionsOf(me, botId) === "full");
     await until(other.client, () => permissionsOf(other, botId) === "full");
+
+    // The same press again: nothing changed, so nothing is written.
+    await press(me, botId, "full");
+    expect(updates(me)).toHaveLength(1);
+
+    await press(me, botId, "ask");
+    expect(updates(me).slice(1)).toEqual([{ botId, permissions: "ask" }]);
+    await until(other.client, () => permissionsOf(other, botId) === "ask");
+  });
+
+  it("#3747: New bot's choice reaches the engine: a bot made to work without asking is full", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const { botId } = await me.apply({
+      type: "createBot",
+      name: "Bo",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Helps with the garden.",
+      permissions: "full",
+      stamp: stamp(me.client),
+    });
+    await until(me.client, () => permissionsOf(me, botId) === "full");
+    const created = me.sockets
+      .flatMap((socket) => socket.sent)
+      .find((frame) => frame.kind === "bot.create");
+    expect(created?.payload).toMatchObject({ permissions: "full" });
   });
 
   it("gives the engine's sentence when it refuses, and the record keeps its value", async () => {
@@ -190,8 +213,8 @@ describe("asking before changes on the engine", () => {
       },
     });
     const botId = await bot(me);
-    await expect(press(me, botId, "ask")).rejects.toThrow("That bot does not exist.");
+    await expect(press(me, botId, "full")).rejects.toThrow("That bot does not exist.");
     expect(updates(me)).toHaveLength(1);
-    expect(permissionsOf(me, botId)).toBe("full");
+    expect(permissionsOf(me, botId)).toBe("ask");
   });
 });

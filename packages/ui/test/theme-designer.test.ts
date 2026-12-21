@@ -852,7 +852,7 @@ const askableAccounts = (): AccountsState => ({
     {
       provider: "claude",
       id: "default",
-      name: "Claude Code's default",
+      name: "Claude Code picks",
       available: true,
       levels: [],
       defaultLevel: null,

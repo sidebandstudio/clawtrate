@@ -62,6 +62,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "call.end": "operate",
   "call.heard": "operate",
   "call.feedback": "operate",
+  "grant.set": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -73,6 +74,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file": "read",
   // A bot's memory items in every scope, the person's profile among them, with who saved each.
   "bot.memory": "read",
+  // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
+  "bot.memory.change": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
@@ -96,6 +99,11 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  // How many runs started since a time, by bot, routine and source: counts, never a share.
+  "work.counts": "read",
+  // Why a bot may not answer, from the record and the last look at each program: Get help.
+  "help.check": "read",
+  "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
@@ -107,6 +115,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.workspace.search": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
+  "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
@@ -129,12 +138,22 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  "connection.connect": "owner",
+  "connection.reconnect": "owner",
+  "connection.scope.add": "owner",
+  "connection.scope.remove": "owner",
+  "connection.finish": "owner",
+  "connection.cancel": "owner",
+  "connection.disconnect": "owner",
+  "connection.refresh": "owner",
   ...MAC_CALLS,
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
+  // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
+  "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
   // A skill of the bot's own made, or archived, from its settings.
@@ -209,7 +228,12 @@ export function readScope(kind: string): Scope | undefined {
   return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
-export function callScope(kind: string, macComputer = false): Scope | undefined {
+export function callScope(
+  kind: string,
+  macComputer = false,
+  virtualScreen = false,
+): Scope | undefined {
+  if (virtualScreen && kind === "computer.view") return "manage";
   if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }

@@ -64,7 +64,7 @@ function pictures(rail: HTMLElement): Map<string, { node: HTMLElement; box: Box 
     const box = boxOf(node);
     if (!box.width || (view && (box.y + box.height <= view.top + 2 || box.y >= view.bottom - 2)))
       continue;
-    found.set(bot, { node, box });
+    found.set(button.dataset.row ?? bot, { node, box });
   }
   return found;
 }

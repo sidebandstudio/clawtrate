@@ -191,9 +191,9 @@ const calls = (page: Page) =>
 
 /** Another machine ›, then a name in the field. */
 async function addSheet(page: Page, name = "homelab") {
-  await page.getByRole("button", { name: /^Another machine/ }).click();
+  await page.getByRole("button", { name: /^Another computer/ }).click();
   const sheet = page.getByTestId("add-machine");
-  await expect(sheet.getByRole("heading", { name: "Add a machine" })).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
   await sheet.getByRole("textbox").fill(name);
   return sheet;
 }
@@ -275,7 +275,7 @@ const STOPS: [string, Record<string, unknown>, string][] = [
   [
     "no-package",
     { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
-    "This build of Clawtrate can't set up other machines.",
+    "This build of Clawtrate can't set up other computers.",
   ],
   [
     "keep-running-failed",
@@ -406,7 +406,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
         await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
@@ -425,7 +425,7 @@ for (const theme of ["dark", "light"] as const) {
         const shown = await open(page, [], theme);
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         // Another machine stays offered when nothing was found, and listing dialled nothing.
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("none"));
       });
@@ -970,11 +970,11 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(sheet).toBeHidden();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
     const title = page.getByTestId("settings").locator("#b-section-title");
-    await expect(title).toHaveText("Machines");
+    await expect(title).toHaveText("Computers");
     await expect(title).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);

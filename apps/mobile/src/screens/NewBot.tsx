@@ -22,8 +22,11 @@ import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src
 import {
   accountGroups,
   accountLine,
+  ASK_FIRST_CHOICES,
+  ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
+  EFFORT_LABEL,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -61,6 +64,8 @@ import {
   type NewBotDraft,
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
+import { modelName } from "../presentation/task-model.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
 
@@ -150,7 +155,9 @@ function NewBot({
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
-  const { send, client, redact, engine, simulator } = useRuntime();
+  const runtime = useRuntime();
+  const { send, client, redact, engine, simulator } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
@@ -231,6 +238,10 @@ function NewBot({
     }
   }, [draft.account, named, onAccount, setDraft]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+  // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
+  const canAskFirst =
+    state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
+  const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
@@ -324,6 +335,7 @@ function NewBot({
             job: submission?.text ?? cleanJob(draft.job),
             avatar,
             ...plan!,
+            ...(engine && { permissions }),
             stamp,
           });
       const now = client.store.get().connection;
@@ -347,18 +359,26 @@ function NewBot({
       if (active.current) setWorking(false);
     }
   };
-  const radio = (id: string, title: string, detail: string, accountId?: string, warn?: string) => {
-    const checked = draft.account === id;
+  /** An account's choice, unless `picked` says what else it chooses. */
+  const radio = (
+    id: string,
+    title: string,
+    detail: string | null,
+    accountId?: string,
+    warn?: string,
+    picked?: { checked: boolean; onPress: () => void },
+  ) => {
+    const checked = picked?.checked ?? draft.account === id;
     const disabled = !admin || foot.busy || partial !== null;
     return (
       <Pressable
         key={id}
-        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
         accessibilityRole="radio"
         accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
         accessibilityState={{ checked, disabled }}
         disabled={disabled}
-        onPress={() => setDraft({ account: id })}
+        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
         style={{
           minHeight: 44,
           flexDirection: "row",
@@ -376,9 +396,11 @@ function NewBot({
               {accountId}
             </Txt>
           )}
-          <Txt size={13} color={warn ? "warn" : "text-muted"}>
-            {detail}
-          </Txt>
+          {detail !== null && (
+            <Txt size={13} color={warn ? "warn" : "text-muted"}>
+              {detail}
+            </Txt>
+          )}
         </View>
         {checked && <CheckIcon color={c.text} />}
       </Pressable>
@@ -424,6 +446,7 @@ function NewBot({
           scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
         >
+          {machine && <Txt color="text-muted">{machine}</Txt>}
           {onAccount ? (
             <View style={{ alignItems: "center" }}>
               <PictureForCapture choice={picture} size={56} svg={svg} />
@@ -473,7 +496,7 @@ function NewBot({
                     <View style={{ gap: 4 }}>
                       <Txt color="text-muted">No accounts yet</Txt>
                       <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
-                        {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on)}
+                        {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on, accounts)}
                       </Txt>
                     </View>
                     <Button
@@ -526,14 +549,37 @@ function NewBot({
                     <Txt size={13} color="text-muted">
                       Model
                     </Txt>
-                    <Txt>{redact(plan.model)}</Txt>
+                    <Txt>
+                      {redact(
+                        engine
+                          ? modelName(accounts.models, `${plan.provider}/${plan.model}`)
+                          : plan.model,
+                      )}
+                    </Txt>
                   </View>
                   <View style={{ flex: 1 }}>
                     <Txt size={13} color="text-muted">
-                      Effort
+                      {EFFORT_LABEL}
                     </Txt>
                     <Txt>{levelWord(plan.effort)}</Txt>
                   </View>
+                </View>
+              )}
+              {engine && plan && canAskFirst && (
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel={ASK_FIRST_LABEL}
+                  style={{ gap: 4 }}
+                >
+                  <Txt accessibilityRole="header" size={13} color="text-muted">
+                    {ASK_FIRST_LABEL}
+                  </Txt>
+                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
+                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
+                      checked: permissions === id,
+                      onPress: () => setDraft({ permissions: id }),
+                    }),
+                  )}
                 </View>
               )}
             </>
@@ -679,7 +725,7 @@ function NewBot({
                     {on === undefined
                       ? "Choose an account, or let the gateway choose."
                       : answering.length === 0
-                        ? noAccountsOn(on)
+                        ? noAccountsOn(on, accounts)
                         : "Choose an account."}
                   </Txt>
                 )}

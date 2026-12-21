@@ -1,6 +1,7 @@
 // The picture leaving the chat when the theme in use changes (wallpaper-hold.ts): held until the
 // next is drawn, then faded; bounded in page time; one at a time; nothing left once it is over.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import {
   createHold,
   HOLD_BOUND_MS,
@@ -29,6 +30,32 @@ afterEach(() => {
 });
 
 describe("the picture leaving the chat", () => {
+  it("#4073: a drawing lives through the fade and is released once on replacement or close", () => {
+    const { hold } = make();
+    const release = vi.fn();
+    const picture = { css: "url(test)", keep: vi.fn(() => release) };
+    const still: Still = {
+      kind: "frame",
+      picture,
+      layout: DEFAULT_LAYOUT,
+      look: undefined,
+      step: "original",
+      solid: false,
+      ink: "#101112",
+    };
+    hold.leave(still);
+    hold.arrived();
+    expect(picture.keep).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+    hold.leave(scene);
+    expect(release).toHaveBeenCalledTimes(1);
+    hold.leave(still);
+    hold.dispose();
+    hold.dispose();
+    expect(picture.keep).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
   it("#3586: is held until the next is drawn, then fades, and is gone when the fade ends", () => {
     const { showing, hold } = make();
     hold.leave(scene);

@@ -1,5 +1,5 @@
 // `pnpm mobile:check` pins one time zone and one locale for the checks and the Simulator (#945),
-// whatever the shell's. Every subprocess but Node's own is a stand-in; no Simulator, gateway or
+// whatever the shell's. Every subprocess but Node's own is a stand-in. No Simulator or
 // driver runs. The checks' side is read by a real Node run with the environment the checks get.
 import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -23,7 +23,6 @@ const io = vi.hoisted(() => {
   type Result = { status: number | null; stdout: string; stderr: string };
   const ok = (stdout = ""): Result => ({ status: 0, stdout, stderr: "" });
   return {
-    saveDevLogs: vi.fn(),
     closeEngine: vi.fn(async () => {}),
     device,
     /** What the device answers for its own TZ, and whether its first command finds it shut down. */
@@ -31,15 +30,9 @@ const io = vi.hoisted(() => {
       zone: ok("UTC\n"),
       shutDownOnce: false,
       spawnNotBootedOnce: false,
-      titles: ["F-059: context use"],
-      failPictures: false,
     },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
-      if (args[0] === "list")
-        return JSON.stringify(
-          io.simulator.titles.map((title) => ({ name: `the iOS app > ${title}` })),
-        );
       if (args[0] === "-o") return "Sat Nov 28 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices")
@@ -63,8 +56,6 @@ const io = vi.hoisted(() => {
       // The checks' side: Node itself, with the environment it was given.
       if (command === process.execPath && args[0] === "-e")
         return io.real.spawnSync(command, args, options);
-      if (io.simulator.failPictures && args.includes("--with-images"))
-        return { status: 1, stdout: "", stderr: "" };
       if (command !== "xcrun") return ok();
       if (args[1] === "getenv") return io.simulator.zone;
       if (args[1] === "spawn" && args[4] === "read") return ok("en_US\n");
@@ -125,10 +116,6 @@ vi.mock("node:net", () => ({
     close: (done: () => void) => done(),
   }),
 }));
-vi.mock("../../desktop/src/host/runtime.ts", () => ({
-  readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-pin-token" }),
-}));
-vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
 vi.mock("../simulator/engine-fixture.ts", () => ({
   serveEngine: async () => ({
     url: "ws://127.0.0.1:47002/ws",
@@ -176,8 +163,6 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   let logged: MockInstance<typeof console.log>;
 
   beforeEach(() => {
-    io.simulator.titles = ["F-059: context use"];
-    io.simulator.failPictures = false;
     vi.clearAllMocks();
     io.simulator.zone = { status: 0, stdout: "UTC\n", stderr: "" };
     io.simulator.shutDownOnce = false;
@@ -246,95 +231,32 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     for (const run of runs) expect(run.env?.SIMCTL_CHILD_TZ, run.args.join(" ")).toBe("UTC");
   });
 
-  it.each([
-    { titles: ["F-535: pictures"], flags: [["--with-images", "--with-message-tool"]], filters: [] },
-    {
-      titles: ["F-535: pictures", "F-059: context use"],
-      flags: [[], ["--with-images", "--with-message-tool"]],
-      filters: ["!bot-pictures && !engine", "bot-pictures"],
-    },
-  ])(
-    "runs each selected check with its own gateway capabilities: $titles",
-    async ({ titles, flags, filters }) => {
-      io.simulator.titles = titles;
-      expect(await main([])).toBe(0);
-      const run = "45".repeat(24);
-      const owner = ["--instance", `ios-${run.slice(0, 12)}`, "--run-id", run];
-      const gateway = io.spawnSync.mock.calls
-        .filter(
-          ([command, args]) =>
-            command === process.execPath && args[0]?.endsWith("dev-gateway/src/cli.ts"),
-        )
-        .map(([, args]) => args.slice(1));
-      expect(gateway).toEqual(
-        flags.flatMap((extra) => [
-          ["start", ...owner, "--no-coding-agent", ...extra],
-          ["reset", ...owner],
-        ]),
-      );
-      expect(io.spawn.mock.calls).toHaveLength(flags.length);
-      expect(
-        io.spawn.mock.calls.flatMap(([, args]) =>
-          args.filter((arg) => arg.startsWith("--tagsFilter=")),
-        ),
-      ).toEqual(filters.map((filter) => `--tagsFilter=${filter}`));
-    },
-  );
-
-  it("starts the engine instead of a gateway for the checks on the engine, and closes it", async () => {
-    io.simulator.titles = ["F-059: context use", "on the engine: home"];
-    expect(await main([])).toBe(0);
-    const starts = io.spawnSync.mock.calls.filter(
-      ([command, args]) =>
-        command === process.execPath &&
-        args[0]?.endsWith("dev-gateway/src/cli.ts") &&
-        args[1] === "start",
-    );
-    expect(starts).toHaveLength(1);
-    const runs = io.spawn.mock.calls.map(([, args, options]) => ({
-      filter: args.find((arg) => arg.startsWith("--tagsFilter=")),
-      env: options.env,
-    }));
-    expect(runs.map((run) => run.filter)).toEqual([
-      "--tagsFilter=!bot-pictures && !engine",
-      "--tagsFilter=engine",
-    ]);
-    expect(runs[0]!.env).toMatchObject({ CLAWTRATE_IOS_TOKEN: "check-pin-token" });
-    expect(runs[0]!.env).not.toHaveProperty("CLAWTRATE_IOS_ENGINE");
-    expect(runs[1]!.env).toMatchObject({
+  it("#3707: runs the requested tests once on the engine without collecting them first", async () => {
+    const args = ["--testNamePattern=F-020:", "--bail=1"];
+    expect(await main(args)).toBe(0);
+    expect(io.execFileSync.mock.calls.some(([, options]) => options[0] === "list")).toBe(false);
+    expect(io.spawn).toHaveBeenCalledOnce();
+    const [, command, options] = io.spawn.mock.calls[0]!;
+    expect(command).toEqual(["run", "--root", join(import.meta.dirname, "../simulator"), ...args]);
+    expect(options.env).toMatchObject({
       CLAWTRATE_IOS_ENGINE: "ws://127.0.0.1:47002/ws",
       CLAWTRATE_IOS_ENGINE_CREDENTIAL: "check-pin-secret",
     });
-    expect(runs[1]!.env).not.toHaveProperty("CLAWTRATE_IOS_TOKEN");
     expect(io.closeEngine).toHaveBeenCalledOnce();
   });
 
-  it.each([false, true])(
-    "archives each gateway before resetting it, including when the picture gateway fails to start (%s)",
-    async (failPictures) => {
-      io.simulator.titles = ["F-059: context use", "F-535: pictures"];
-      io.simulator.failPictures = failPictures;
-      if (failPictures) await expect(main([])).rejects.toThrow("dev-gateway start failed");
-      else expect(await main([])).toBe(0);
-      const resets = io.spawnSync.mock.calls.flatMap(([, args], i) =>
-        args[1] === "reset" ? [io.spawnSync.mock.invocationCallOrder[i]!] : [],
-      );
-      expect(io.saveDevLogs.mock.calls).toEqual([
-        [
-          expect.any(String),
-          expect.any(String),
-          { output: "/check-pin/build/maestro/logs/ordinary" },
-        ],
-        [expect.any(String), expect.any(String)],
-      ]);
-      expect(resets).toHaveLength(2);
-      resets.forEach((reset, i) => {
-        expect(io.saveDevLogs.mock.invocationCallOrder[i]).toBeLessThan(reset);
-        if (i > 0)
-          expect(io.saveDevLogs.mock.invocationCallOrder[i]).toBeGreaterThan(resets[i - 1]!);
-      });
-    },
-  );
+  it("#3707: a driver that cannot start still closes the engine and removes the device", async () => {
+    io.spawn.mockImplementationOnce(() => {
+      const child = Object.assign(new EventEmitter(), { pid: 0 });
+      setImmediate(() => child.emit("error", new Error("Driver unavailable")));
+      return child;
+    });
+    await expect(main([])).rejects.toThrow("Driver unavailable");
+    expect(io.closeEngine).toHaveBeenCalledOnce();
+    expect(simctlRuns().some(({ args }) => args[0] === "delete" && args[1] === io.device)).toBe(
+      true,
+    );
+  });
 
   it("set the device's locale and compare both sides before the app is installed", async () => {
     expect(await main()).toBe(0);

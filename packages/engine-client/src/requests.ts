@@ -4,6 +4,7 @@
 import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
 import {
   ASK_END_KINDS,
+  isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
   type AskEndKind,
@@ -48,7 +49,7 @@ export class EngineRefusal extends Error {
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" ? kind : undefined;
+  kind === "active-run" || kind === "group-unavailable" ? kind : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -250,7 +251,9 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         const kind =
           frame.t === "result"
             ? kindOf(frame.kind)
-            : ASK_END_KINDS.find((known) => known === frame.kind);
+            : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
+              ? frame.kind
+              : ASK_END_KINDS.find((known) => known === frame.kind);
         return entry.reject(
           new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
         );

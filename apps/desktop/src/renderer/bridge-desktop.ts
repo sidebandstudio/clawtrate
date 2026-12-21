@@ -124,7 +124,8 @@ export async function createDesktopBridge(
   const emit = (next: ClawtrateState) => {
     if (
       state &&
-      (state.connection.target !== next.connection.target ||
+      (state.botHomeId !== next.botHomeId ||
+        state.connection.target !== next.connection.target ||
         (state.connection.gatewayId &&
           next.connection.gatewayId &&
           state.connection.gatewayId !== next.connection.gatewayId))

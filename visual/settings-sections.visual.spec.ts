@@ -247,31 +247,39 @@ test.describe("settings sections, how they move and where they open", () => {
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
+    await expect(body.locator("h4.b-group")).toHaveText([
+      "Conversation",
+      "Notifications",
+      "For experts",
+    ]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
     const cards = body.locator(".settings-card");
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
     await expect(controls).toHaveCount(await inCards.count());
-    const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
-    await expect(conversation.getByRole("switch")).toHaveCount(2);
-    await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
+    const [conversation, notifications, experts] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    await expect(conversation.getByRole("switch")).toHaveCount(0);
+    await expect(
+      conversation.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+    ).toBeVisible();
     await expect(
       notifications.getByRole("switch", { name: "Notifications on this Mac" }),
     ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
-    const thinking = conversation.getByRole("switch", { name: "Show thinking" });
+    await expect(experts.getByRole("switch")).toHaveCount(2);
+    const thinking = experts.getByRole("switch", { name: "Show thinking" });
     // Each row with an "i" has one grey line, said once.
     const lines: Array<[string, string]> = [
-      ["Show thinking", "A bot's reasoning, when its model shares it."],
-      ["Show commands", "Each action a bot takes, as its own card."],
-      ["Turn time limit", "Stops a turn started on this device when it runs this long."],
+      ["Stop a reply that runs longer than", "For replies started on this device."],
       ["Notifications on this Mac", "System alerts for every bot and task."],
       ["Quiet hours", "No notifications on this device between two times."],
+      ["Show thinking", "A bot's reasoning, when its model shares it."],
+      ["Show commands", "Each action a bot takes, as its own card."],
     ];
     const rows = conversation
       .or(notifications)
+      .or(experts)
       .locator(":scope > div:not(.info-tip-card, .form-error)");
     await expect(rows).toHaveCount(lines.length);
     for (const [i, [name, line]] of lines.entries()) {
@@ -384,13 +392,6 @@ test.describe("settings sections, how they move and where they open", () => {
     await account.click();
     await settings.getByRole("button", { name: "Back to accounts" }).click();
     await expect(account).toBeFocused();
-  });
-
-  test("a device asking opens the Gateway, where it is", async ({ page }) => {
-    await openFixture(page, "scene=devices-asking", "dark");
-    await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
-    await expect(heading(page)).toHaveText("Gateway");
-    await expect(settingsPage(page).getByRole("heading", { name: "Devices asking" })).toBeVisible();
   });
 });
 

@@ -10,6 +10,8 @@ export type OtherComputerCommand = Extract<
   BridgeCommand,
   {
     type:
+      | "useBotHome"
+      | "retryBotHome"
       | "otherComputerRead"
       | "otherComputerConnect"
       | "otherComputerUse"
@@ -34,7 +36,9 @@ export function pastedSetupLink(clipboard: string): string | null {
 }
 
 export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
-  command.type.startsWith("otherComputer");
+  command.type.startsWith("otherComputer") ||
+  command.type === "useBotHome" ||
+  command.type === "retryBotHome";
 
 /** One of them, for the page `caller` says is still the app's own; refused on a host without the engine. */
 export async function answerOtherComputerCommand<C extends OtherComputerCommand>(
@@ -45,16 +49,22 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "otherComputerRead"
-      ? { kind: "invalid" }
-      : command.type === "otherComputerConnect"
-        ? { kind: "failed", name: nameOf(command.text) }
-        : command.type === "otherComputerPhoneCode"
-          ? { kind: "failed" }
-          : undefined) as Answer;
+    (command.type === "useBotHome"
+      ? false
+      : command.type === "otherComputerRead"
+        ? { kind: "invalid" }
+        : command.type === "otherComputerConnect"
+          ? { kind: "failed", name: nameOf(command.text) }
+          : command.type === "otherComputerPhoneCode"
+            ? { kind: "failed" }
+            : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {
     switch (command.type) {
+      case "useBotHome":
+        return computers.useBotHome(command.homeId) as Answer;
+      case "retryBotHome":
+        return (await computers.retryBotHome(command.homeId)) as Answer;
       case "otherComputerRead":
         return computers.read(command.text) as Answer;
       case "otherComputerConnect":
@@ -62,7 +72,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerUse":
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":
-        return (await computers.forget()) as Answer;
+        return (await computers.forget(command.homeId)) as Answer;
       default:
         return (await computers.phoneCode(command.retry === true)) as Answer;
     }

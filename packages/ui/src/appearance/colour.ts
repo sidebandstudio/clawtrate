@@ -8,20 +8,20 @@ const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low,
 
 /** `#rrggbb` (or `#rgb`) as channels from 0 to 255; black for anything else. */
 export function rgbOf(hex: string): Rgb {
-  let body = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim())?.[1] ?? "000000";
-  if (body.length === 3) body = [...body].map((c) => c + c).join("");
-  const n = Number.parseInt(body, 16);
+  const value = hex.trim();
+  if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return { r: 0, g: 0, b: 0 };
+  const n = Number.parseInt(value.slice(1), 16);
+  if (value.length === 4) return { r: (n >> 8) * 17, g: ((n >> 4) & 15) * 17, b: (n & 15) * 17 };
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
+const byte = (channel: number) =>
+  Math.round(clamp(channel, 0, 255))
+    .toString(16)
+    .padStart(2, "0");
+
 export function hexOf({ r, g, b }: Rgb): string {
-  return `#${[r, g, b]
-    .map((channel) =>
-      Math.round(clamp(channel, 0, 255))
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
+  return "#" + byte(r) + byte(g) + byte(b);
 }
 
 /** `base` moved `amount` of the way to `over`, in sRGB. */
@@ -35,13 +35,19 @@ export function mix(base: string, over: string, amount: number): string {
   });
 }
 
+// Each 8-bit channel has just one linear value. Keep the fractional path
+// for callers measuring an unrounded mix.
+function linearChannel(channel: number, cutoff: number) {
+  const c = channel / 255;
+  return c <= cutoff ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+const CHANNELS = Array.from({ length: 256 }, (_, i) => linearChannel(i, 0.04045));
+const linear = (channel: number) => CHANNELS[channel] ?? linearChannel(channel, 0.03928);
+
 /** WCAG relative luminance. */
 export function luminanceOf(color: string | Rgb): number {
   const { r, g, b } = typeof color === "string" ? rgbOf(color) : color;
-  const linear = (channel: number) => {
-    const c = channel / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
@@ -55,10 +61,7 @@ export function contrastOf(first: string | Rgb, second: string | Rgb): number {
 /** At this luminance black and white text have the same contrast: below it a surface is dark. */
 export const DARK_BELOW = 0.179;
 
-const toLinear = (channel: number) => {
-  const c = channel / 255;
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-};
+const toLinear = (channel: number) => CHANNELS[channel] ?? linearChannel(channel, 0.04045);
 
 const fromLinear = (channel: number) =>
   Math.round(
@@ -79,10 +82,7 @@ export function oklchOf(color: string | Rgb): Oklch {
   return { L, C: Math.hypot(A, B), h: (Math.atan2(B, A) * 180) / Math.PI };
 }
 
-function linearOf({ L, C, h }: Oklch): Rgb {
-  const radians = (h * Math.PI) / 180;
-  const A = C * Math.cos(radians);
-  const B = C * Math.sin(radians);
+function linearOf(L: number, A: number, B: number): Rgb {
   const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
   const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
   const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
@@ -94,24 +94,27 @@ function linearOf({ L, C, h }: Oklch): Rgb {
 }
 
 /** The colour with its chroma lowered until it fits in sRGB, keeping its lightness and hue. */
-function inGamut(color: Oklch): Oklch {
-  const fits = (C: number) => {
-    const { r, g, b } = linearOf({ ...color, C });
-    return [r, g, b].every((channel) => channel >= -0.0001 && channel <= 1.0001);
-  };
-  if (fits(color.C)) return color;
+function inGamut({ L, C, h }: Oklch): Rgb {
+  const radians = (h * Math.PI) / 180;
+  const x = Math.cos(radians);
+  const y = Math.sin(radians);
+  const at = (chroma: number) => linearOf(L, chroma * x, chroma * y);
+  const inside = (channel: number) => channel >= -0.0001 && channel <= 1.0001;
+  const fits = ({ r, g, b }: Rgb) => inside(r) && inside(g) && inside(b);
+  const exact = at(C);
+  if (fits(exact)) return exact;
   let low = 0;
-  let high = color.C;
+  let high = C;
   for (let step = 0; step < 24; step += 1) {
     const mid = (low + high) / 2;
-    if (fits(mid)) low = mid;
+    if (fits(at(mid))) low = mid;
     else high = mid;
   }
-  return { ...color, C: low };
+  return at(low);
 }
 
 export function rgbOfOklch(color: Oklch): Rgb {
-  const { r, g, b } = linearOf(inGamut(color));
+  const { r, g, b } = inGamut(color);
   return { r: fromLinear(r), g: fromLinear(g), b: fromLinear(b) };
 }
 
@@ -130,24 +133,22 @@ export function shifted(color: string, lightness = 0, chroma = 1, hue = 0): stri
 }
 
 /**
- * The lightness that gives `base` at least `min` contrast on every surface in `against`, moving only
+ * The lightness that gives `base` at least `min` contrast on `surface`, moving only
  * lighter or only darker, so the hue stays.
  */
 function solveLightness(
   base: Oklch,
-  against: readonly Rgb[],
+  surface: Rgb,
   min: number,
   direction: "lighter" | "darker",
 ): Oklch {
-  const worst = (color: Oklch) =>
-    Math.min(...against.map((surface) => contrastOf(rgbOfOklch(color), surface)));
-  if (worst(base) >= min) return base;
+  const passes = (color: Oklch) => contrastOf(rgbOfOklch(color), surface) >= min;
+  if (passes(base)) return base;
   let low = direction === "lighter" ? base.L : 0;
   let high = direction === "lighter" ? 1 : base.L;
   for (let step = 0; step < 18; step += 1) {
     const mid = (low + high) / 2;
-    const passes = worst({ ...base, L: mid }) >= min;
-    if (passes === (direction === "lighter")) high = mid;
+    if (passes({ ...base, L: mid }) === (direction === "lighter")) high = mid;
     else low = mid;
   }
   return { ...base, L: direction === "lighter" ? high : low };
@@ -158,7 +159,7 @@ export function readableOn(color: string, surface: string, min: number): string 
   if (contrastOf(color, surface) >= min) return color;
   const direction = luminanceOf(surface) < DARK_BELOW ? "lighter" : "darker";
   // The 8-bit colour the solver measured: the unrounded one can round to just under the target.
-  return hexOf(rgbOfOklch(solveLightness(oklchOf(color), [rgbOf(surface)], min, direction)));
+  return hexOf(rgbOfOklch(solveLightness(oklchOf(color), rgbOf(surface), min, direction)));
 }
 
 /** `foreground` softened toward `background` as far as it can go and keep `min` contrast. */
@@ -248,7 +249,7 @@ const WORKED: { readonly [K in WorkedRole]: Worked } = {
       const C = Math.min(0.035, oklchOf(base("accent")).C * 0.25);
       const start = { L: shape.dark ? 0.95 : 0.2, C, h: hueOf(base, shape) };
       const direction = shape.dark ? "lighter" : "darker";
-      return hexOf(rgbOfOklch(solveLightness(start, [rgbOf(base("canvas"))], 7, direction)));
+      return hexOf(rgbOfOklch(solveLightness(start, rgbOf(base("canvas")), 7, direction)));
     },
   },
   sidebar: {

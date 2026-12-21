@@ -79,7 +79,7 @@ test("F-679: a bot moved to Claude Code from its Runs on sheet is on Claude Code
     await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     const runsOn = settings.locator('[data-bs="subscription"]');
-    await expect(runsOn).toHaveAccessibleName(/^Runs on, Codex\b/);
+    await expect(runsOn).toHaveAccessibleName(/^Runs on, Your ChatGPT plan\b/);
     await runsOn.click();
     const sheet = page.getByTestId("runs-on");
     await expect(sheet.getByRole("heading", { name: "Tamsin runs on" })).toBeVisible();
@@ -95,7 +95,7 @@ test("F-679: a bot moved to Claude Code from its Runs on sheet is on Claude Code
     await expect
       .poll(() => engine.owner.bot(botId))
       .toMatchObject({ agent: "claude", subscription: "claude", model: null });
-    await expect(runsOn).toHaveAccessibleName(/^Runs on, Claude Code\b/);
+    await expect(runsOn).toHaveAccessibleName(/^Runs on, Your Claude plan\b/);
 
     // Its next turn: Claude Code, on its own folder, the default's.
     await say(page, "Morning, Tamsin.");
@@ -139,9 +139,9 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
     const choices = dialog.getByRole("radiogroup", { name: "Subscriptions" });
     const home = choices.locator(`[data-value="claude:${added.Home}"]`);
     const work = choices.locator(`[data-value="claude:${added.Work}"]`);
-    // Told apart by their names, each through Claude Code on the engine's computer.
-    await expect(home).toHaveAccessibleName(/^Home\b/);
-    await expect(work).toHaveAccessibleName(/^Work\b/);
+    // Told apart by their names after their plan's, each through Claude Code on the engine's computer.
+    await expect(home).toHaveAccessibleName(/^Your Claude plan\s·\sHome\b/);
+    await expect(work).toHaveAccessibleName(/^Your Claude plan\s·\sWork\b/);
     await expect(home).toContainText("Through Claude Code on");
     await expect(work).toContainText("Through Claude Code on");
     await expect(choices.locator('[data-value="claude:claude"]')).toBeVisible();
@@ -463,7 +463,7 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
       .getByRole("button", { name: /^Keeper(,|$)/ })
       .click();
     await expect(
-      page.getByText("Ask Keeper about its machine’s disks, logs and backups.", { exact: true }),
+      page.getByText("Ask Keeper about its computer’s disks, logs and backups.", { exact: true }),
     ).toBeVisible();
 
     // Settled, in the record: no message from anyone, and no turn of any status, queued included.

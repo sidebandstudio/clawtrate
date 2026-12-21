@@ -1,4 +1,4 @@
-// The iOS app in the Simulator, driven by Maestro against a development gateway
+// The iOS app in the Simulator, driven by Maestro against a scripted engine
 // instance of the run's own (`pnpm mobile:check`). One session with the app,
 // in order: the first launch and its failures, pairing (expired, rejected,
 // approved), Home, a bot's tasks, reading, a live run, a dropped connection,
@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { connect as connectTcp, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -35,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -52,7 +53,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -62,6 +63,7 @@ import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
 import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
+import { reset } from "./resets.ts";
 import {
   duoEntries,
   duoPosture,
@@ -74,7 +76,6 @@ import {
   waitForDuoGone,
   waitForDuoLabels,
 } from "./duo-posture.ts";
-import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
@@ -92,11 +93,9 @@ import {
   countAttempts,
   displays,
   env,
-  expectNoLogTokens,
   frame,
   holdUntilShown,
   homeRow,
-  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -109,7 +108,6 @@ import {
   pasteboard,
   setPasteboard,
   simctlOnce,
-  Proxy,
   quit,
   reduceMotion,
   reinstall,
@@ -148,15 +146,17 @@ import {
   typeInto,
   until,
   waitFor,
+  watchForLogTokens,
   waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
+  type LayoutMap,
   type ReportLine,
   type Selector,
   type Step,
 } from "./harness.ts";
-import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
+import { loadOrTryAgain, triedAgain } from "./load-or-try-again.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
@@ -260,6 +260,7 @@ import {
   refusedLink,
   revokeDevices,
   ENGINE_APPROVER,
+  ENGINE_APPROVE_REASON,
   ENGINE_TO_APPROVE,
   ENGINE_BED,
   ENGINE_FOLDER,
@@ -274,10 +275,17 @@ import {
   ENGINE_FORGETTER,
   ENGINE_FORGOTTEN,
   ENGINE_LET_GO,
+  ENGINE_CORRECTED,
+  ENGINE_CORRECTOR,
+  ENGINE_NOW,
+  ENGINE_WAS,
   engineMemory,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
+  ENGINE_NARRATED,
+  ENGINE_NARRATOR,
+  ENGINE_NOTES,
   engineLeave,
   ENGINE_THINKER,
   ENGINE_THOUGHT,
@@ -349,6 +357,19 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
     for (let x = 4; x < view.x2 - 4; x += 4)
       if (colours.some((colour) => near(pixel(x, y), colour, 10))) hits += 1;
   return hits > 100;
+}
+
+// Only a requested picture needs Maestro to stop here. Otherwise carry these commands
+// into the next flow so the driver starts once for the whole interaction.
+async function beforePicture(
+  name: string,
+  commands: Step[],
+  drawn?: "light" | "dark",
+): Promise<Step[]> {
+  if (!(await shoot())) return commands;
+  await steps(name, commands);
+  await shoot(name, drawn);
+  return [];
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -487,7 +508,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let started = 0;
+const started = Date.now();
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -548,11 +569,6 @@ const browser = createServer((req, res) => {
   res.end("Clawtrate link check");
 });
 
-beforeAll(() => {
-  keepAppWarnings();
-  started = Date.now();
-});
-
 afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
@@ -593,13 +609,11 @@ describe("the iOS app", () => {
 
         // Joined through a proxy of the check's own: once it is cut, a machine on another version
         // answers there and refuses the phone's hello for its protocol.
-        const proxy = new Proxy(Number(new URL(engine.url).port));
-        await proxy.start();
-        onTestFinished(() => proxy.stop());
+        const proxy = new EngineProxy(engine.url, "pair");
+        onTestFinished(() => proxy.cut());
+        const through = new URL(await proxy.start());
         // The joins check counts the devices it lets in: this one goes once the check ends.
         onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
-        const through = new URL(engine.url);
-        through.port = String(proxy.port);
         const link = await engineLink(engine.url, engine.credential, through.host);
         await withSetupCode("engine-versions-join", link, () =>
           steps("engine-versions-join", [
@@ -656,7 +670,7 @@ describe("the iOS app", () => {
         await steps("engine-versions-still", [waitFor({ id: "protocol-notice" }, 60_000)]);
         expect(new Set(frames.map((frame) => frame.t))).toEqual(new Set(["hello"]));
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -678,7 +692,7 @@ describe("the iOS app", () => {
         await shoot(`${name}-${posture}`);
       }
     } finally {
-      await duoPosture("folded");
+      await reset(() => duoPosture("folded"));
     }
   };
   // The cover display's keyboard can move the picker after Maestro reads its row.
@@ -837,7 +851,7 @@ describe("the iOS app", () => {
           await shoot(name);
         }
       } finally {
-        if (canUnfold) await duoPosture("folded");
+        await reset(() => canUnfold && duoPosture("folded"));
       }
       // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
       // list puts the keyboard away, so the end is reached first and the field tapped after.
@@ -984,9 +998,9 @@ describe("the iOS app", () => {
   const cuttableEngine = async () => {
     const engine = env.engine;
     if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-    const link = new EngineProxy(Number(new URL(engine.url).port));
+    const link = new EngineProxy(engine.url, "record");
     onTestFinished(() => link.cut());
-    const url = await link.start(engine.url);
+    const url = await link.start();
     const launchThrough = () => {
       process.env.CLAWTRATE_IOS_ENGINE = url;
       try {
@@ -1046,11 +1060,11 @@ describe("the iOS app", () => {
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       }
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("chat-status-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1083,7 +1097,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("task-files-offline");
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1193,7 +1207,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    "on the engine: F-235: on iPhone, Settings names each limit by its plan and in the app's words, not the agent's own, a short window's reset as a time",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -1209,9 +1223,10 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
-      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
-      const row = (name: string, percent: number) =>
-        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      // The plan reads as one element, by its name, the window with the least left first and the
+      // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
+      const plan =
+        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -1220,8 +1235,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
         waitFor({ id: "usage-screen" }, 20_000),
-        waitFor(row("5-hour", 42), 60_000),
-        see(row("weekly", 18)),
+        waitFor(plan, 60_000),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -1258,7 +1272,7 @@ describe("the iOS app", () => {
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      const since = Date.now();
+      const checkLog = watchForLogTokens();
       launchThrough();
       await steps("picture-engine", [
         waitFor({ id: "home" }, 120_000),
@@ -1267,8 +1281,8 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(words), 60_000),
-        // The message's picture under it, read back from the engine and named once drawn.
-        scrollTo({ id: "sent-picture", text: lit(alt) }, "DOWN"),
+        // The message's picture above its words, read back from the engine and named once drawn.
+        scrollTo({ id: "sent-picture", text: lit(alt) }, "UP"),
       ]);
       // The exact picture sent, drawn from the bytes the engine gave. The picture is named as
       // soon as its bytes are in, before the image draws them and its frame takes their shape
@@ -1298,6 +1312,15 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
+      // #3822: one message on its side: the picture first, the words directly beneath it.
+      const drawn = await layout();
+      const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
+      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
+        bubble!.y1,
+      );
+      expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
       // names no credential and carries no cookie or Authorization. The picture was read on that
@@ -1337,10 +1360,7 @@ describe("the iOS app", () => {
       ]);
       // The credential is nowhere on screen, nor in the app's log since it launched.
       expect((await screenText()).includes(engine.credential)).toBe(false);
-      expectNoLogTokens(
-        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
-        engine.credential,
-      );
+      checkLog(engine.credential);
     },
   );
 
@@ -1477,8 +1497,7 @@ describe("the iOS app", () => {
         await waitForDuoGone(settingsClose);
         await waitForDuoLabels(bot, { ...bots, selected: true });
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -1812,7 +1831,7 @@ describe("the iOS app", () => {
           30_000,
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -1929,8 +1948,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-routine-row-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2027,8 +2048,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-live-row-next-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2651,8 +2674,10 @@ describe("the iOS app", () => {
         await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
         await shoot("engine-message-from-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2873,8 +2898,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-messaged-gone", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2911,8 +2938,10 @@ describe("the iOS app", () => {
             }
           }
         } finally {
-          if (canUnfold) await duoPosture("folded");
-          if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
+          await reset(
+            () => canUnfold && duoPosture("folded"),
+            () => both && simctlOnce(["ui", env.device, "appearance", "dark"]),
+          );
         }
       };
       try {
@@ -3020,7 +3049,7 @@ describe("the iOS app", () => {
         // As on the engine, Usage reads only the limits, which the sample doesn't have.
         await steps("sample-usage", [
           tap({ id: "usage-open" }),
-          waitFor(lit("No limits reported on your machine.")),
+          waitFor(lit("No limits reported on your computer.")),
           notSee(lit("This gateway doesn't report usage.")),
         ]);
         launch({ engine: "joined" });
@@ -3042,8 +3071,10 @@ describe("the iOS app", () => {
         ]);
         expect(containerHits([sent, errandSent])).toEqual([0, 0]);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3068,7 +3099,7 @@ describe("the iOS app", () => {
             await check?.(posture);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
@@ -3129,8 +3160,10 @@ describe("the iOS app", () => {
             await pause(1200);
             await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
           } finally {
-            simctlOnce(["ui", env.device, "appearance", "dark"]);
-            if (canUnfold) await duoPosture("folded");
+            await reset(
+              () => simctlOnce(["ui", env.device, "appearance", "dark"]),
+              () => canUnfold && duoPosture("folded"),
+            );
           }
         }
         await open(
@@ -3232,7 +3265,7 @@ describe("the iOS app", () => {
           ),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3321,12 +3354,13 @@ describe("the iOS app", () => {
           try {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
-              if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
+              if (name === "bot-profile" && duoTouchTool)
+                scrollDuoUntilVisible("How hard it thinks", "DOWN");
               await pause(900);
               await shoot(`${name}-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (duo || (!pictures && !atLargest?.check)) return;
@@ -3338,7 +3372,7 @@ describe("the iOS app", () => {
           await atLargest?.check?.();
           await shoot(`${name}-iphone-ax5`, "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       };
 
@@ -3486,8 +3520,10 @@ describe("the iOS app", () => {
         ]);
         await take("bot-profile", effort);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3543,7 +3579,7 @@ describe("the iOS app", () => {
             if (canReadInner && posture === "wide") await checkWide(row, name === "home-idle");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
 
@@ -3580,7 +3616,7 @@ describe("the iOS app", () => {
           notSee(routines),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3633,7 +3669,7 @@ describe("the iOS app", () => {
               await shoot(`chat-sent-file-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (!duo) {
@@ -3681,8 +3717,10 @@ describe("the iOS app", () => {
           await shoot("chat-sent-file-iphone-ax5", "dark");
         }
       } finally {
-        if (pictures && !duo) textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => pictures && !duo && textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3708,7 +3746,7 @@ describe("the iOS app", () => {
             await shoot(`frame-${name}-${posture}`, "dark");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[]) => {
@@ -3797,7 +3835,7 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
-      // An added subscription, which Providers can rename.
+      // An added subscription, which Subscriptions can rename.
       const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
       onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
       const {
@@ -4053,7 +4091,7 @@ describe("the iOS app", () => {
             waitFor({ id: "task-info" }),
           ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4067,13 +4105,13 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada", "Otto"]));
       const [ada, otto] = await engineBots(engine.url, engine.credential, ["Ada", "Otto"]);
       launch({ fresh: true, engine: true });
-      await steps("engine-home", [
+      const home = await beforePicture("engine-home", [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${ada}`, text: ".*Ada.*" }),
         homeRow({ id: `bot-${otto}`, text: ".*Otto.*" }),
       ]);
-      await shoot("engine-home");
-      await steps("engine-reply", [
+      const reply = await beforePicture("engine-reply", [
+        ...home,
         tap({ id: `bot-${ada}` }),
         waitFor({ id: "composer-field" }, 60_000),
         typeInto("composer-field", "Water the beds"),
@@ -4082,14 +4120,12 @@ describe("the iOS app", () => {
         waitFor(lit(ENGINE_REPLY), 120_000),
         waitGone({ id: "stop" }, 60_000),
       ]);
-      await shoot("engine-reply");
-      await steps("engine-running", [
+      await steps("engine-stop", [
+        ...reply,
         typeInto("composer-field", "And the next one?"),
         tap({ id: "send" }),
         waitFor(lit(ENGINE_WORKING), 120_000),
         waitFor({ id: "stop", text: "Stop Ada" }, 60_000),
-      ]);
-      await steps("engine-stop", [
         tap({ id: "stop" }),
         waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
         notSee({ id: "stop" }),
@@ -4151,7 +4187,7 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
           scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
-          see(lit("Notifications, Not asked yet")),
+          see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
           tap(answer),
@@ -4163,7 +4199,7 @@ describe("the iOS app", () => {
         waitFor({ id: "notifications-off" }, 20_000),
         see(lit("Notifications are off")),
         see({ id: "notifications-open-settings" }),
-        notSee(lit("Notifications, Not asked yet")),
+        notSee(lit("Turn on notifications")),
         still,
       ]);
       await shoot("notifications-off");
@@ -4345,7 +4381,7 @@ describe("the iOS app", () => {
         expect(sectionOrderProblems(open)).toEqual([]);
         await shoot("3599-sections-upright");
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -4373,30 +4409,50 @@ describe("the iOS app", () => {
       await steps("engine-update-offer", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        waitFor(
+          {
+            id: "engine-update-open",
+            text: `${lit("Update Clawtrate on ")}.*${lit(`, ${ENGINE_NEWEST}`)}`,
+          },
+          30_000,
+        ),
         still,
       ]);
       await shoot("engine-update-offer", "dark");
       await steps("engine-update-ready", [
         tap({ id: "engine-update-open" }),
         waitFor(
-          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          {
+            id: "engine-update-title",
+            text: `${lit(`Clawtrate ${ENGINE_NEWEST} is available for `)}.*`,
+          },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
-        see({ id: "engine-update-start", text: "Update engine" }),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
       ]);
       await shoot("engine-update-ready", "dark");
-      // The update goes to the engine, whose program refuses it: not installed from a release.
-      await steps("engine-update-not-packaged", [
+      // Hold the engine's answer until the in-progress sheet has been read, including
+      // across a change of display. The app never gets an invented percentage or timeout.
+      await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
-        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating Clawtrate on ")}.*` }, 30_000),
+        see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
+        notSee({ id: "engine-update-start" }),
+      ]);
+      await shootPostures("engine-update-running");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      behind.finishUpdate();
+      // The stand-in refuses the update as an engine not installed from a release would.
+      await steps("engine-update-not-packaged", [
+        waitFor(
+          { id: "engine-update-title", text: `${lit("Couldn't update Clawtrate on ")}.*` },
+          60_000,
+        ),
         see({
           id: "engine-update-line",
-          text: lit(
-            "This engine wasn't installed from a release, so update it the way it was installed.",
-          ),
+          text: `${lit("Clawtrate on ")}.*${lit(" wasn't installed from a release, so update it the way it was installed.")}`,
         }),
         notSee({ id: "engine-update-again" }),
         still,
@@ -4459,7 +4515,7 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-home-jobs-largest-${form}`, "dark");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -4566,7 +4622,7 @@ describe("the iOS app", () => {
           });
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4644,7 +4700,7 @@ describe("the iOS app", () => {
               if (pictures) await shoot(`profile-tasks-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
           await steps("engine-profile-tasks-folded", [waitFor(profile), waitFor(row)]);
         }
@@ -4654,7 +4710,7 @@ describe("the iOS app", () => {
           notSee(profile),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4753,7 +4809,7 @@ describe("the iOS app", () => {
           await shoot("engine-task-archived", "dark", join(flow, taken));
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
@@ -4895,8 +4951,7 @@ describe("the iOS app", () => {
         }
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5075,10 +5130,12 @@ describe("the iOS app", () => {
           }
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        if (canUnfold) await duoPosture("folded");
-        if (canUnfold) stopDuoTouch();
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => canUnfold && duoPosture("folded"),
+          () => canUnfold && stopDuoTouch(),
+        );
       }
       await steps("engine-chat-menu-tasks", [
         ...chatTasks(),
@@ -5152,7 +5209,7 @@ describe("the iOS app", () => {
         await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
       } finally {
         // Whatever happened, the checks after this one see the usual size.
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -5194,8 +5251,7 @@ describe("the iOS app", () => {
           await shoot(`engine-chat-${posture}-list-shown`);
         }
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5220,8 +5276,7 @@ describe("the iOS app", () => {
         tapDuo({ id: "search-cancel" });
         await waitForDuoLabels({ id: `bot-${otto}` }, /^Pip$/);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5267,7 +5322,7 @@ describe("the iOS app", () => {
           waitFor(row),
         ]);
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -5325,8 +5380,7 @@ describe("the iOS app", () => {
             expect(barToggle!.frame.y).toBeLessThan(barMenu!.frame.y);
             await shoot("engine-duo-chat-controls-wide");
           } finally {
-            await duoPosture("folded");
-            stopDuoTouch();
+            await reset(() => duoPosture("folded"), stopDuoTouch);
           }
         }
         await steps("engine-duo-chat-controls-open-menu", [
@@ -5468,6 +5522,64 @@ describe("the iOS app", () => {
   }
 
   it(
+    "#3823: on the engine: Settings' groups keep even margins inside the safe area, on iPhone and on iPhone Duo up to the vertical bar's safe edge, opened folded, on the open Duo and folded while open, with Close in the bar",
+    { tags: ["engine"] },
+    async () => {
+      await engineGarden();
+      launch({ fresh: true, engine: true });
+      await steps("settings-width-home", [waitFor({ id: "home" }, 120_000)]);
+      type Span = { x1: number; x2: number };
+      const spans = (row: Span, close: Span) => {
+        const window = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const start = window.safe.left;
+        const end = window.width - window.safe.right;
+        const seen = JSON.stringify({ window, row, close });
+        // Before #3823 the list kept the bar's inset twice: 16 pt on the left, 100 on the right.
+        expect(Math.abs(row.x1 - start - (end - row.x2)), seen).toBeLessThanOrEqual(2);
+        expect(row.x1 - start, seen).toBeLessThanOrEqual(20);
+        const center = (close.x1 + close.x2) / 2;
+        if (window.bar === "left") expect(center, seen).toBeLessThan(start);
+        if (window.bar === "right") expect(center, seen).toBeGreaterThan(end);
+      };
+      const onPhone = async (shot: string) => {
+        await steps(shot, [waitFor({ id: "settings" }, 20_000)]);
+        const row = (await layout()).get("providers-open")?.[0];
+        const close = (await layout("settings-close")).get("settings-close")?.[0];
+        expect(row, "providers-open").toBeDefined();
+        expect(close, "settings-close").toBeDefined();
+        await shoot(shot);
+        spans(row!, close!);
+      };
+      const opened = async (shot: string) => {
+        const {
+          entries: [row, close],
+        } = await waitForDuoLabels({ id: "providers-open" }, { id: "settings-close" });
+        const span = ({ frame: { x, width } }: { frame: { x: number; width: number } }) => ({
+          x1: x,
+          x2: x + width,
+        });
+        await shoot(shot);
+        spans(span(row!), span(close!));
+      };
+      await steps("settings-width-open", openSettings);
+      await onPhone(`settings-width-${phonePosture}`);
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          await opened("settings-width-wide");
+        } finally {
+          await reset(() => duoPosture("folded"), stopDuoTouch);
+        }
+        await onPhone("settings-width-refolded");
+      }
+      await steps("settings-width-close", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent",
     { tags: ["engine"] },
     async () => {
@@ -5534,7 +5646,7 @@ describe("the iOS app", () => {
           }
           await shoot(shot);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
         await steps(`${shot}-back`, leaveChat);
       }
@@ -5556,7 +5668,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("engine-your-messages-largest-iphone");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       await steps("engine-bubbles-close", closeChooser);
@@ -5794,9 +5906,9 @@ describe("the iOS app", () => {
       };
       const names = Object.keys(labels);
       onTestFinished(() => engineRemoveBots(url, credential, names));
-      // The engine makes a bot's id from its name: this one has the id a gateway's Main Bot has.
       const ids = await engineBots(url, credential, names, ENGINE_NOTER);
-      expect(ids[0]).toBe(MAIN_BOT);
+      const mainBot = ids[0]!;
+      expect(mainBot).toBe("clawtrate-main-bot");
       for (const [i, name] of names.entries())
         await engineCommand(url, credential, "bot.update", { botId: ids[i], label: labels[name] });
       // Its task is the oldest, and the others' are made in an order of their own.
@@ -5835,9 +5947,7 @@ describe("the iOS app", () => {
             text: `${lit(bot.name)}, 2 tasks.*, ${lit(bot.label)}${ROW_TIME}`,
           }),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
-          ...(bot.id === MAIN_BOT
-            ? []
-            : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
+          ...(bot.id === mainBot ? [] : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
           see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
@@ -5863,7 +5973,7 @@ describe("the iOS app", () => {
         // A job shows whole or not at all: beside the longest name, where it may not fit, it is
         // left out or drawn in full, and the row says it either way.
         const tag = positions.get(`bot-label-${bot.id}`)?.[0]?.text;
-        if (bot.id === MAIN_BOT)
+        if (bot.id === mainBot)
           expect([undefined, bot.label], `job for ${bot.name}`).toContain(tag);
         else expect(tag, `job for ${bot.name}`).toBe(bot.label);
         // Its main conversation, with nothing said in it, gives no line: the task's reply gives it.
@@ -5927,6 +6037,9 @@ describe("the iOS app", () => {
           tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          // The rows below the hidden bot are still moving up, and a tap aimed at Hidden bots can
+          // open the bot that moves under it (#2236).
+          still,
           tap({ id: "hidden-toggle" }),
           waitFor({ id: `unhide-${id}` }, 10_000),
           homeRow(row!),
@@ -5955,8 +6068,10 @@ describe("the iOS app", () => {
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
         ]);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -6029,7 +6144,7 @@ describe("the iOS app", () => {
           ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -6494,11 +6609,9 @@ describe("the iOS app", () => {
       // The app counts a pause from the last message, Rue's reply, which is stored by now.
       const repliedAt = Date.now();
       // Joined through a proxy of the check's own, so the connection can be cut.
-      const proxy = new Proxy(Number(new URL(url).port));
-      await proxy.start();
-      onTestFinished(() => proxy.stop());
-      const through = new URL(url);
-      through.port = String(proxy.port);
+      const proxy = new EngineProxy(url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
@@ -6564,7 +6677,7 @@ describe("the iOS app", () => {
         expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
         await shoot("engine-transcript-strip");
       } finally {
-        await proxy.restore();
+        await reset(() => proxy.restore());
       }
       // The app reconnects on its own; nothing is tapped that reconnecting takes away.
       const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
@@ -6854,7 +6967,7 @@ describe("the iOS app", () => {
         expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${jo}`, "Jo")));
         await shoot("engine-home-long-largest");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -6867,28 +6980,31 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: true });
-          await steps(`engine-hidden-composer-${tag}`, [
-            waitFor({ id: "home" }, 120_000),
-            homeRow({ id: `bot-${ada}` }),
-            tap({ id: `bot-${ada}` }),
-            waitFor({ id: "composer-field" }, 60_000),
-            typeInto("composer-field", "/"),
-            notSee({ text: ".*Your skill.*" }),
-            notSee({ id: "skill-line" }),
-            typeInto("composer-field", "Water the beds"),
-            notSee({ id: "token-chip" }),
-          ]);
-          await shoot(`engine-hidden-composer-${tag}`, "dark");
+          const composer = await beforePicture(
+            `engine-hidden-composer-${tag}`,
+            [
+              waitFor({ id: "home" }, 120_000),
+              homeRow({ id: `bot-${ada}` }),
+              tap({ id: `bot-${ada}` }),
+              waitFor({ id: "composer-field" }, 60_000),
+              typeInto("composer-field", "/"),
+              notSee({ text: ".*Your skill.*" }),
+              notSee({ id: "skill-line" }),
+              typeInto("composer-field", "Water the beds"),
+              notSee({ id: "token-chip" }),
+            ],
+            "dark",
+          );
           // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
           // reference. Sent once: Ada's second turn holds until it is stopped.
           if (tag === "default")
-            await steps("engine-hidden-reply", [
+            composer.push(
               tap({ id: "send" }),
               waitFor(lit(ENGINE_REPLY), 120_000),
               waitGone({ id: "stop" }, 60_000),
@@ -6899,23 +7015,28 @@ describe("the iOS app", () => {
               see("Copy"),
               closeMenu,
               waitGone("Select Text", 10_000),
-            ]);
+            );
           await steps(`engine-hidden-task-${tag}`, [
+            ...composer,
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }, 20_000),
             notSee({ id: "phone-computer-row" }),
           ]);
           await shoot(`engine-hidden-task-${tag}`, "dark");
           launch({ engine: true });
-          await steps(`engine-hidden-settings-${tag}`, [
-            waitFor({ id: "home" }, 120_000),
-            ...openSettings,
-            waitFor({ id: "usage-open" }),
-            notSee({ id: "conversation-open" }),
-            notSee({ text: "Chats" }),
-          ]);
-          await shoot(`engine-hidden-settings-${tag}`, "dark");
+          const settings = await beforePicture(
+            `engine-hidden-settings-${tag}`,
+            [
+              waitFor({ id: "home" }, 120_000),
+              ...openSettings,
+              waitFor({ id: "usage-open" }),
+              notSee({ id: "conversation-open" }),
+              notSee({ text: "Chats" }),
+            ],
+            "dark",
+          );
           await steps(`engine-hidden-usage-${tag}`, [
+            ...settings,
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
@@ -6925,8 +7046,10 @@ describe("the iOS app", () => {
           await shoot(`engine-hidden-usage-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -6999,7 +7122,7 @@ describe("the iOS app", () => {
             (await engineSent(engine.url, engine.credential, key)).map((sent) => sent.text),
           ).toEqual([first]);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
       },
     );
@@ -7110,8 +7233,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-sent-files-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7179,8 +7304,10 @@ describe("the iOS app", () => {
         await steps("engine-bot-picture-ax5", open(true));
         await shoot("engine-bot-picture-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7258,8 +7385,10 @@ describe("the iOS app", () => {
           await shoot(`engine-picture-reopened-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7339,7 +7468,7 @@ describe("the iOS app", () => {
           "Otto looks after the garden.",
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7474,8 +7603,10 @@ describe("the iOS app", () => {
         const [line] = composer.get("composer-field")!;
         expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7500,7 +7631,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7524,7 +7655,10 @@ describe("the iOS app", () => {
         scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "providers-open" }),
         waitFor({ id: "providers" }, 20_000),
-        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        waitFor(
+          { id: "provider-codex:codex", text: "Your ChatGPT plan.*Codex.*Signed in" },
+          30_000,
+        ),
         scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
@@ -7652,7 +7786,7 @@ describe("the iOS app", () => {
       try {
         await engineCommand(url, credential, "bot.update", { botId: made.id, label });
       } finally {
-        await link.restore();
+        await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
         waitFor({ text: lit(label) }, 120_000),
@@ -7748,8 +7882,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-made-asked", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7798,7 +7934,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-learned-skill-undone", "light");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7909,8 +8045,10 @@ describe("the iOS app", () => {
           await shoot("engine-skill-chip", "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7992,10 +8130,9 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
-            waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
-            scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
-            // Another check's silent subscription may be listed with it, in the same line.
-            scrollTo({ text: "No limits reported for .*Work.*" }, "DOWN"),
+            waitFor({ text: "Your ChatGPT plan.*: 42% used.*limit 18% used.*" }, 20_000),
+            // Another check's silent subscription says its plan's limits aren't shared yet.
+            scrollTo({ text: ".*Work\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -8035,7 +8172,7 @@ describe("the iOS app", () => {
           ...fromScan,
           ...enter(`clawtrate://pair?host=${host}&code=ABCDEFGHIJKLMNOPQRST`),
           scrollTo({ id: "setup-code-back" }, "UP"),
-          see(lit(SETUP_CODE_WORDS.connectTo(host))),
+          see(lit(SETUP_CODE_WORDS.connectTo)),
         ]);
         await shoot("engine-not-yet-long-host-ax5", "dark");
         await steps("engine-not-yet-refused", [
@@ -8076,9 +8213,11 @@ describe("the iOS app", () => {
           notSee({ id: "setup-code-problem" }),
         ]);
       } finally {
-        rmSync(work, { recursive: true, force: true });
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => rmSync(work, { recursive: true, force: true }),
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8169,13 +8308,13 @@ describe("the iOS app", () => {
           await steps(`engine-profile-model-row-${tag}`, [
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }, 20_000),
-            waitFor({ id: "task-model-row", text: lit("Model, Codex's default") }, 30_000),
+            waitFor({ id: "task-model-row", text: lit("Model, Codex picks") }, 30_000),
           ]);
           await shoot(`engine-profile-model-row-${tag}`, "dark");
           await steps(`engine-profile-picker-${tag}`, [
             tap({ id: "task-model-row" }),
             waitFor({ id: "task-model-page" }, 20_000),
-            see({ id: "task-model-choice", text: lit("Codex's default, Garden Large today") }),
+            see({ id: "task-model-choice", text: lit("Codex picks, Garden Large today") }),
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
@@ -8195,7 +8334,7 @@ describe("the iOS app", () => {
             // Below "What it's for" at the largest text size, so the row is scrolled to first; its
             // value reads "Not reported" until the bot's settings arrive, so it is waited for there.
             scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
-            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
+            waitFor({ id: "profile-model-value", text: lit("Codex picks") }, 30_000),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
@@ -8298,23 +8437,38 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-routines-${tag}`, "dark");
           launch({ engine: true });
+          const spareCard = { text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." };
           await steps(`engine-profile-usage-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             ...openSettings,
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            // Spare was never read, so no time is said of it (#2211).
-            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            // Spare was never read, so no time is said of it (#2211). At the largest size its plan
+            // card is over half a screen tall, so one swipe can pass the place where all of it
+            // shows: found in part, it is brought to the middle and seen there.
+            {
+              scrollUntilVisible: {
+                element: spareCard,
+                direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(spareCard),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);
           await shoot(`engine-profile-usage-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        rmSync(spare, { recursive: true, force: true });
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => rmSync(spare, { recursive: true, force: true }),
+        );
       }
     },
   );
@@ -8375,8 +8529,10 @@ describe("the iOS app", () => {
           await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8397,7 +8553,10 @@ describe("the iOS app", () => {
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       // The system's menu reads as one button: its name, then the level that is set.
-      const value = (text: string) => ({ id: "profile-effort", text: `Effort, ${text}` });
+      const value = (text: string) => ({
+        id: "profile-effort",
+        text: `How hard it thinks, ${text}`,
+      });
       const change = { id: "profile-effort" };
       // The menu's items carry no id: each is its level's word.
       const high = "High";
@@ -8467,8 +8626,10 @@ describe("the iOS app", () => {
         textSize("accessibility-extra-extra-extra-large");
         await reread("ax5", false);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8502,11 +8663,17 @@ describe("the iOS app", () => {
         ),
         tap({ id: "profile-rules" }),
         // Codex holds a tool server's rule and the shell's only while the bot may change any file.
-        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
-        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        waitFor(
+          { ...mail, text: "Can't use mail, Blocks all of mail's tools\\., Bypassable" },
+          30_000,
+        ),
+        see({
+          id: "profile-rule-shell",
+          text: "Can't run programs on this computer, Blocks commands and scripts\\., Bypassable",
+        }),
         // Why sits behind the row's "i".
         tap(mail),
-        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
+        waitFor({ ...mail, text: "Can't use mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
         // What its agent reported, to add.
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
@@ -8537,8 +8704,7 @@ describe("the iOS app", () => {
         await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
         await shoot("engine-rules-duo-open");
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -8554,7 +8720,7 @@ describe("the iOS app", () => {
       const [teasel] = (await engineBots(url, credential, ["Teasel"], ENGINE_RULER)) as [string];
       await engineSetBotRules(url, credential, teasel, { deny: ["mcp__mail"] });
       const key = await engineTask(url, credential, teasel, "Send the reading list.", "Mail");
-      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: No mail.") };
+      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: Can't use mail.") };
       launch({ fresh: true, engine: true });
       await steps("engine-blocked-row", [
         waitFor({ id: "home" }, 120_000),
@@ -8735,7 +8901,7 @@ describe("the iOS app", () => {
         ]);
         await until("the task gone from the engine", async () => (await place()).place === "gone");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8792,7 +8958,7 @@ describe("the iOS app", () => {
         expect(await place()).toMatchObject({ place: "listed", title: ENGINE_NEW_NAME });
         await shoot("engine-regenerate-name-renamed", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8892,7 +9058,7 @@ describe("the iOS app", () => {
         // The bot's own settings are as they were.
         expect(await engineBotSettings(url, credential, mallow)).toEqual(bot);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8951,7 +9117,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-menus-chip", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9014,7 +9180,7 @@ describe("the iOS app", () => {
         });
         expect(last.links).toEqual([linked]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9060,7 +9226,7 @@ describe("the iOS app", () => {
         expect(await engineBotName(url, credential, angelica)).toBe("Marjoram");
         await shoot("engine-rename-saved", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9094,8 +9260,10 @@ describe("the iOS app", () => {
         id: "thread-link-gone",
         text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
       };
-      // Its words are left out: on the engine the phone still says the gateway's.
-      const otherChip = { id: "thread-link-elsewhere", text: `${lit("Trip plan")}, .*` };
+      const otherChip = {
+        id: "thread-link-elsewhere",
+        text: lit(`Trip plan, ${THREAD_LINK_WORDS.computer}`),
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -9196,7 +9364,7 @@ describe("the iOS app", () => {
         await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9291,7 +9459,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("profile-tidy-memory", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9357,7 +9525,7 @@ describe("the iOS app", () => {
         await shoot("engine-earlier-top", "dark");
         await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9415,7 +9583,7 @@ describe("the iOS app", () => {
         // The conversation loads after the chat opens: the prompt stays where the reader left it.
         expect(Math.abs((await promptTop())! - before!)).toBeLessThanOrEqual(1);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9446,6 +9614,12 @@ describe("the iOS app", () => {
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
+          // Only the default size pastes. The largest size types the code directly.
+          const runCode = (stage: "review" | "fresh" | "used", code: string, commands: Step[]) => {
+            const name = `engine-join-${stage}-${tag}`;
+            const run = () => steps(name, commands);
+            return tag === "default" ? withSetupCode(name, code, run) : run();
+          };
           textSize(size);
           // No owner credential and no development gateway: only the code lets it in.
           launch({ fresh: true, engine: "joined" });
@@ -9469,69 +9643,83 @@ describe("the iOS app", () => {
           await shoot(`engine-join-welcome-${tag}`, "dark");
           // Made just before it is pasted: a code lasts five minutes, and a first launch is slow.
           const link = await engineLink(engine.url, engine.credential);
-          await withSetupCode(`engine-join-review-${tag}`, link, () =>
-            steps(`engine-join-review-${tag}`, [
-              scrollTo({ id: "paste-setup-code" }, "UP"),
-              tap({ id: "paste-setup-code" }),
-              ...enter(tag, link),
-              see(lit(SETUP_CODE_WORDS.connectTo(host))),
-              // At the largest text size the lines are under the fold.
-              scrollTo(
-                { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
-                "DOWN",
-              ),
-              notSee({ id: "setup-code-expiry" }),
-            ]),
-          );
+          await runCode("review", link, [
+            scrollTo({ id: "paste-setup-code" }, "UP"),
+            tap({ id: "paste-setup-code" }),
+            ...enter(tag, link),
+            see(lit(SETUP_CODE_WORDS.connectTo)),
+            // At the largest text size the lines are under the fold.
+            scrollTo(
+              { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
+              "DOWN",
+            ),
+            notSee({ id: "setup-code-expiry" }),
+          ]);
           await shoot(`engine-join-review-${tag}`, "dark");
           // The picture can take minutes on a hosted runner and a code lasts five from when it is
           // made: back to the paste page, and join with a code made just now. Connect is tapped in
           // the same flow that types it, since starting a flow can take minutes too (#2261).
           const joined = await engineLink(engine.url, engine.credential);
-          await withSetupCode(`engine-join-fresh-${tag}`, joined, () =>
-            steps(`engine-join-fresh-${tag}`, [
-              // At the largest text size the review has scrolled Back out of view.
-              scrollTo({ id: "setup-code-back" }, "UP"),
-              tap({ id: "setup-code-back" }),
-              waitFor({ id: "setup-code-field" }),
-              ...enter(tag, joined),
-              scrollTo({ id: "connect-setup-code" }, "DOWN"),
-              tap({ id: "connect-setup-code" }),
-            ]),
-          );
-          await steps(`engine-join-home-${tag}`, [
+          await runCode("fresh", joined, [
+            // At the largest text size the review has scrolled Back out of view.
+            scrollTo({ id: "setup-code-back" }, "UP"),
+            tap({ id: "setup-code-back" }),
+            waitFor({ id: "setup-code-field" }),
+            ...enter(tag, joined),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            // Keep the driver through the first Home check, then relaunch to check persistence.
             waitFor({ id: "home" }, 120_000),
             homeRow({ id: `bot-${ada}` }),
           ]);
           launch({ engine: "joined" });
-          await steps(`engine-join-relaunch-${tag}`, [
-            waitFor({ id: "home" }, 120_000),
-            homeRow({ id: `bot-${ada}` }),
-          ]);
-          await steps(`engine-join-settings-${tag}`, [
-            ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
-            notSee({ id: "disconnect" }),
-            notSee({ id: "forget" }),
-          ]);
-          await shoot(
+          // At the largest text size the row's midpoint can be under the toolbar even when
+          // the computer name below it is visible. Scroll to and tap the same part of the link.
+          const computerLink = {
+            id: tag === "ax5" ? "settings-machine-line" : "gateway-details-open",
+          };
+          const settings = await beforePicture(
             tag === "default" ? "engine-settings-computer" : "engine-settings-computer-ax5",
+            [
+              waitFor({ id: "home" }, 120_000),
+              homeRow({ id: `bot-${ada}` }),
+              ...openSettings,
+              // A swipe can pass the only position where the whole row fits. Wait for its
+              // connected label after the scroll stops.
+              {
+                scrollUntilVisible: {
+                  element: computerLink,
+                  direction: "DOWN",
+                  timeout: SETTINGS_SCROLL_MS,
+                  visibilityPercentage: 50,
+                  centerElement: true,
+                },
+              },
+              still,
+              waitFor({
+                id: "gateway-details-open",
+                text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+              }),
+              notSee({ id: "disconnect" }),
+              notSee({ id: "forget" }),
+            ],
             "dark",
           );
-          // Machines, then the machine's own page, named for it.
-          await steps(`engine-join-settings-page-${tag}`, [
-            tap({ id: "gateway-details-open" }),
-            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
-            tap({ id: "machine-open" }),
-            waitFor({ id: "gateway-details" }, 20_000),
-            see({ text: lit(computer) }),
-            notSee({ id: "gateways-open" }),
-          ]);
-          await shoot(`engine-settings-computer-page-${tag}`, "dark");
+          const page = await beforePicture(
+            `engine-settings-computer-page-${tag}`,
+            [
+              ...settings,
+              tap(computerLink),
+              waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
+              tap({ id: "machine-open" }),
+              waitFor({ id: "gateway-details" }, 20_000),
+              see({ text: lit(computer) }),
+              notSee({ id: "gateways-open" }),
+            ],
+            "dark",
+          );
           await steps(`engine-join-settings-facts-${tag}`, [
+            ...page,
             scrollTo({ id: "gateway-address", text: lit(host) }, "DOWN"),
             scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
             // The Duo's model identifier isn't in engine-link.ts's MODELS, so it joins as "iPhone".
@@ -9542,85 +9730,100 @@ describe("the iOS app", () => {
           ]);
           // Removed on the computer: the phone says so and dials no more.
           expect(await revokeDevices(engine.url, engine.credential)).toBe(1);
-          await steps(`engine-join-ended-${tag}`, [
-            waitFor({ id: "engine-session-ended" }, 60_000),
-            scrollTo({ id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) }, "DOWN"),
-            // At the largest size on a hosted runner this is several slow swipes away.
-            scrollTo(
-              { id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) },
-              "DOWN",
-              SETTINGS_SCROLL_MS,
-            ),
-            scrollTo({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
-            scrollTo({ id: "forget-computer" }, "DOWN"),
-          ]);
-          await shoot(`engine-join-ended-${tag}`, "dark");
-          // The code it joined with works only once.
-          await withSetupCode(`engine-join-used-${tag}`, joined, () =>
-            steps(`engine-join-used-${tag}`, [
-              scrollTo({ id: "engine-ended-scan" }, "UP"),
-              tap({ id: "engine-ended-scan" }),
-              // A Simulator with a camera asks for it first; either way the code is pasted.
-              {
-                runFlow: {
-                  when: { visible: { text: "Don.t Allow" } },
-                  commands: [tap({ text: "Don.t Allow" })],
-                },
-              },
-              {
-                runFlow: {
-                  when: { visible: { id: "scan-setup-code-paste" } },
-                  commands: [tap({ id: "scan-setup-code-paste" })],
-                },
-              },
-              waitFor({ id: "setup-code-paste" }, 20_000),
-              scrollTo({ id: "setup-code-field" }, "DOWN"),
-              ...enter(tag, joined),
-              scrollTo({ id: "connect-setup-code" }, "DOWN"),
-              tap({ id: "connect-setup-code" }),
-              // At the largest size the line is taller than the screen: seen in part, not whole.
-              {
-                scrollUntilVisible: {
-                  element: {
-                    id: "setup-code-problem",
-                    text: lit(ENGINE_CODE_WORDS["code-refused"]),
-                  },
-                  direction: "DOWN",
-                  visibilityPercentage: 10,
-                  timeout: 60_000,
-                },
-              },
-            ]),
+          // After revocation there is no new code or app launch until the decision.
+          // Stop between screens only to take a requested picture.
+          const ended = await beforePicture(
+            `engine-join-ended-${tag}`,
+            [
+              waitFor({ id: "engine-session-ended" }, 60_000),
+              scrollTo(
+                { id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) },
+                "DOWN",
+              ),
+              // At the largest size on a hosted runner this is several slow swipes away.
+              scrollTo(
+                { id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) },
+                "DOWN",
+                SETTINGS_SCROLL_MS,
+              ),
+              scrollTo({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
+              scrollTo({ id: "forget-computer" }, "DOWN"),
+            ],
+            "dark",
           );
-          await shoot(`engine-join-refused-${tag}`, "dark");
-          await steps(`engine-join-forget-${tag}`, [
-            scrollTo({ id: "setup-code-back" }, "UP"),
-            // At the largest size a hosted runner's tap here once took nothing, after the screen
-            // had settled: a tap that didn't take is made again.
-            ...tapUntilShown(
-              { id: "setup-code-back" },
-              { id: "engine-session-ended" },
-              "Back to the ended session",
-              { tries: 2, ms: 10_000 },
-            ),
-            scrollTo({ id: "forget-computer" }, "DOWN"),
-            tap({ id: "forget-computer" }),
-            waitFor(lit(ENGINE_CODE_WORDS.forgetMessage), 20_000),
-            see(lit(ENGINE_CODE_WORDS.forgetTitle(computer))),
-          ]);
-          await shoot(`engine-join-forget-${tag}`, "dark");
-          if (tag === "default") {
-            await steps("engine-join-forgotten", [
-              tap(lit(ENGINE_CODE_WORDS.forgetChoice)),
-              waitFor({ id: "welcome" }, 30_000),
-            ]);
+          // The code it joined with works only once.
+          const refused: Step[] = [
+            ...ended,
+            scrollTo({ id: "engine-ended-scan" }, "UP"),
+            tap({ id: "engine-ended-scan" }),
+            // Dismiss the camera prompt when it appears and enter the code by hand.
+            {
+              runFlow: {
+                when: { visible: { text: "Don.t Allow" } },
+                commands: [tap({ text: "Don.t Allow" })],
+              },
+            },
+            {
+              runFlow: {
+                when: { visible: { id: "scan-setup-code-paste" } },
+                commands: [tap({ id: "scan-setup-code-paste" })],
+              },
+            },
+            waitFor({ id: "setup-code-paste" }, 20_000),
+            scrollTo({ id: "setup-code-field" }, "DOWN"),
+            ...enter(tag, joined),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            // At the largest size the line is taller than the screen: seen in part, not whole.
+            {
+              scrollUntilVisible: {
+                element: {
+                  id: "setup-code-problem",
+                  text: lit(ENGINE_CODE_WORDS["code-refused"]),
+                },
+                direction: "DOWN",
+                visibilityPercentage: 10,
+                timeout: 60_000,
+              },
+            },
+          ];
+          const pictures = await shoot();
+          if (pictures) {
+            await runCode("used", joined, refused);
+            await shoot(`engine-join-refused-${tag}`, "dark");
+          }
+          const forget = await beforePicture(
+            `engine-join-forget-${tag}`,
+            [
+              scrollTo({ id: "setup-code-back" }, "UP"),
+              // At the largest size a hosted runner's tap here once took nothing, after the screen
+              // had settled: a tap that didn't take is made again.
+              ...tapUntilShown(
+                { id: "setup-code-back" },
+                { id: "engine-session-ended" },
+                "Back to the ended session",
+                { tries: 2, ms: 10_000 },
+              ),
+              scrollTo({ id: "forget-computer" }, "DOWN"),
+              tap({ id: "forget-computer" }),
+              waitFor(lit(ENGINE_CODE_WORDS.forgetMessage), 20_000),
+              see(lit(ENGINE_CODE_WORDS.forgetTitle(computer))),
+            ],
+            "dark",
+          );
+          // At the largest size cancel instead. A relaunch that dialled with the old
+          // token would be refused and show the ended session again.
+          const decision =
+            tag === "default"
+              ? [tap(lit(ENGINE_CODE_WORDS.forgetChoice)), waitFor({ id: "welcome" }, 30_000)]
+              : [tap("Cancel"), see({ id: "forget-computer" })];
+          if (pictures) {
+            await steps(
+              tag === "default" ? "engine-join-forgotten" : "engine-join-ended-relaunch",
+              decision,
+            );
           } else {
-            // Not forgotten here: the session went when the engine ended it. A relaunch that
-            // dialled with the old token would be refused and show the ended session again.
-            await steps("engine-join-ended-relaunch", [
-              tap("Cancel"),
-              see({ id: "forget-computer" }),
-            ]);
+            await runCode("used", joined, [...refused, ...forget, ...decision]);
           }
           launch({ engine: "joined" });
           await steps(`engine-join-relaunch-after-${tag}`, [
@@ -9630,8 +9833,86 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
+      }
+    },
+  );
+
+  it(
+    "#3748: on the engine: joining names your computer: the review asks Connect to your computer? with the address under it, Can't reach says your computer until a name is kept, and a reinstall starts at the welcome",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Lets the join's socket through to the engine and drops every later one, so the phone has
+      // joined but never been told the machine's name.
+      let upgrades = 0;
+      const relay = createTcpServer((client) => {
+        client.once("data", (head) => {
+          if (/\r\nupgrade:[ \t]*websocket/i.test(head.toString("latin1")) && upgrades++ > 0)
+            return void client.destroy();
+          const upstream = connectTcp(Number(new URL(engine.url).port), "127.0.0.1");
+          upstream.write(head);
+          client.pipe(upstream).pipe(client);
+          for (const socket of [client, upstream])
+            socket.on("error", () => {
+              client.destroy();
+              upstream.destroy();
+            });
+        });
+      });
+      await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => relay.close(() => resolve())));
+      const host = `127.0.0.1:${(relay.address() as { port: number }).port}`;
+      const computer = ENGINE_CONNECT_WORDS.cantReach("your computer");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await steps("join-words-paste", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
+        const { link } = await engineLinkExpiring(engine.url, engine.credential, host);
+        await withSetupCode("join-words-review", link, () =>
+          steps("join-words-review", [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            see(lit(SETUP_CODE_WORDS.connectTo)),
+            see({ id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) }),
+          ]),
+        );
+        await shoot("join-words-review", "dark");
+        await steps("join-words-cant-reach", [
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "cant-reach-title", text: lit(computer) }, 180_000),
+          see(lit(ENGINE_CONNECT_WORDS.cantReachLine)),
+          scrollTo(
+            {
+              id: "cant-reach-check",
+              text: lit(ENGINE_CONNECT_WORDS.check("your computer", false)),
+            },
+            "DOWN",
+          ),
+          notSee({ text: `.*${host.replaceAll(".", "\\.")}.*` }),
+        ]);
+        await shoot("join-words-cant-reach", "dark");
+        // iOS keeps the joined session in the Keychain after the app is deleted.
+        reinstall();
+        launch({ engine: "joined" });
+        await steps("join-words-reinstalled", [
+          waitFor({ id: "welcome" }, 120_000),
+          notSee({ id: "engine-cant-reach" }),
+        ]);
+        await shoot("join-words-reinstalled", "dark");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9646,11 +9927,9 @@ describe("the iOS app", () => {
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const computer = ENGINE_COMPUTER;
       // Joined through a proxy of the check's own: cut, the machine can't be reached.
-      const proxy = new Proxy(Number(new URL(engine.url).port));
-      await proxy.start();
-      onTestFinished(() => proxy.stop());
-      const through = new URL(engine.url);
-      through.port = String(proxy.port);
+      const proxy = new EngineProxy(engine.url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
       // Named as its last hello named it, kept from the join.
       const named = computer;
       // A listener of the check's own, where the machine was: it takes the phone's socket and its
@@ -9696,7 +9975,7 @@ describe("the iOS app", () => {
           // session already joined there keeps the address open, and an expired code is then
           // refused as used instead. Starting a flow can take minutes on a loaded runner (#2261),
           // so entry, review and Connect go in one flow.
-          const dialsBefore = proxy.requests.length;
+          const dialsBefore = proxy.upgrades.length;
           const { link, expiresAt } = await engineLinkExpiring(
             engine.url,
             engine.credential,
@@ -9718,7 +9997,7 @@ describe("the iOS app", () => {
           } finally {
             // One line of timing, joined or not: when the proxy took the first new WebSocket
             // upgrade, against the code's expiry. Nothing of the code, the address or the frames.
-            console.log(joinTiming(tag, proxy.requests.slice(dialsBefore), expiresAt));
+            console.log(joinTiming(tag, proxy.upgrades[dialsBefore], expiresAt));
           }
           await proxy.cut();
           await holdWelcome();
@@ -9794,10 +10073,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
@@ -9837,7 +10117,7 @@ describe("the iOS app", () => {
                 still,
               ]);
               swipes += 1;
-              reading = readSheet(await screenText(), forgetTitle, forgetMessage);
+              reading = readSheet(await screenText(), forgetTitle, forgetMessage, reading.geometry);
             }
             if (!("geometry" in reading) || !endInView(reading.geometry)) {
               // The confirm as it was, then only its numbers.
@@ -9878,8 +10158,10 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -10046,6 +10328,8 @@ describe("the iOS app", () => {
         tap({ id: `need-${approval}` }),
         waitFor({ id: "approval-card" }, 60_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
       ]);
       await shoot("home-approval", "dark");
@@ -10138,7 +10422,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("home-large", "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
@@ -10200,6 +10484,58 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3783: iPhone Home says what answering each request changes, and a question answered elsewhere goes quiet until it is opened",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
+      await until("the approval", async () =>
+        (await engineRequests(url, credential, approval)).find((row) => row.status === "open"),
+      );
+      launch({ fresh: true, engine: true });
+      await steps("needs-you-changes", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        waitFor({
+          id: `need-change-${approval}`,
+          text: lit(`Allowing runs ${ENGINE_TO_APPROVE}.`),
+        }),
+        waitFor({ id: `need-change-${question}`, text: "Your answer lets Pip go on\\." }),
+        see({ id: "home-needs-count", text: "2 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you");
+      // Skipped on the engine, as another device would answer it: the row stays, quiet.
+      await engineSkipQuestions(url, credential, question);
+      await steps("needs-you-settled", [
+        waitFor({ id: `settled-${question}`, text: ".*No longer waiting.*" }, 90_000),
+        notSee({ id: `need-change-${question}` }),
+        see({ id: "home-needs-count", text: "1 waiting" }),
+        still,
+      ]);
+      await shoot("home-needs-you-settled");
+      await steps("needs-you-open", [
+        tap({ id: `settled-${question}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        navBack("Home"),
+        waitFor({ id: `need-${approval}` }),
+        notSee({ id: `settled-${question}` }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
     { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
@@ -10215,11 +10551,15 @@ describe("the iOS app", () => {
         "Question check",
       );
       onTestFinished(() => engineSkipQuestions(url, credential, key));
+      // Send refocuses the composer. Drag down in the transcript to put the keyboard away.
+      const dismissQuestionKeyboard: Step = {
+        swipe: { ...dismissKeyboard.swipe, direction: "DOWN" },
+      };
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
         // The folded Duo's right edge is outside the transcript.
-        dismissKeyboard,
+        dismissQuestionKeyboard,
         still,
         scrollTo({ id: "question-title" }, "UP"),
         still,
@@ -10420,9 +10760,13 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
         waitFor({ id: "approval-card" }, 180_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
-        see({ id: "approval-approve", text: "Approve" }),
-        see({ id: "approval-deny", text: "Deny" }),
         notSee({ id: "pending-approval" }),
         notSee({ id: "action-line" }),
         still,
@@ -10445,6 +10789,66 @@ describe("the iOS app", () => {
       expect(await engineRequests(url, credential, approvalTask)).toMatchObject([
         { kind: "approval", status: "answered", answer: { optionId: "accept" } },
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #3705: iPhone asks for approval in plain words, answers Always allow, and lists it under Rules",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Bracken"]));
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const task = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Always allow check",
+      );
+      launch({ fresh: true, engine: true });
+      await steps("engine-always-ask", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${task}` }, 120_000),
+        tap({ id: `need-${task}` }),
+        waitFor({ id: "approval-card" }, 180_000),
+        see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        still,
+      ]);
+      await shootPostures("engine-always-ask");
+      await steps("engine-always-details", [
+        tap({ id: "approval-details" }),
+        see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
+        still,
+      ]);
+      await shootPostures("engine-always-details");
+      await steps("engine-always-allow", [
+        tap({ id: "approval-always" }),
+        waitFor(
+          {
+            id: "approval-always-line",
+            text: lit(`Always allowed. Bracken runs ${ENGINE_TO_APPROVE} without asking.`),
+          },
+          60_000,
+        ),
+        notSee({ id: "approval-approve" }),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+      await shootPostures("engine-always-allowed");
+      expect(await engineRequests(url, credential, task)).toMatchObject([
+        { kind: "approval", status: "answered", answer: { optionId: "accept", always: true } },
+      ]);
+      await steps("engine-always-rules", [
+        tap({ id: "approval-rules" }),
+        waitFor({ id: "profile-allowed-0", text: `.*${lit(ENGINE_TO_APPROVE)}.*` }, 60_000),
+      ]);
+      await shootPostures("engine-always-rules");
     },
   );
 
@@ -10536,11 +10940,11 @@ describe("the iOS app", () => {
             await duoPosture("wide");
             await shoot("engine-chat-ax5-open-wide-keyboard");
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -10703,6 +11107,194 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#3824: on the engine: on iPhone and the folded Duo, a five-choice question draws each choice the engine sent, read whole by dragging with the keyboard closed and open and at the largest text size, and a typed answer stays through unfolding",
+    // Each read is a few drags, a Maestro flow each, at up to a minute and a half a flow.
+    { tags: ["engine"], timeout: 90 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CHOOSER);
+      const key = await engineTask(url, credential, wren!, "Plan the garden's week", "Choices");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      launch({ fresh: true, engine: true });
+      await steps("choices-3824-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }),
+        waitFor({ id: "question-card" }, 180_000),
+      ]);
+      // What the phone was sent: the engine's record of the open question.
+      const [asked] = await engineRequests(url, credential, key);
+      const sent = asked!.options.map(({ label }, index) => `${"ABCDE"[index]}, ${label}`);
+      expect(sent).toHaveLength(5);
+      /** What shows of the chat: below the header's fade and above the answer bar or composer. */
+      const shown = (at: LayoutMap) => {
+        const transcript = at.get("transcript")?.[0];
+        const header = at.get("chat-header-overlay")?.[0];
+        const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
+        if (!transcript || !below) throw new Error("No chat to drag");
+        const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
+        return {
+          x: Math.round((transcript.x1 + transcript.x2) / 2),
+          top,
+          bottom: below.y1,
+        };
+      };
+      /**
+       * A drag of half of what shows, started in what shows: with the keyboard up on the
+       * folded Duo that is a strip above the composer, not the middle of the screen.
+       */
+      const drag = (name: string, at: LayoutMap, toward: "above" | "below") => {
+        const { x, top, bottom } = shown(at);
+        const middle = (top + bottom) / 2;
+        const half = ((bottom - top) / 4) * (toward === "below" ? 1 : -1);
+        return steps(name, [
+          {
+            swipe: {
+              start: `${x}, ${Math.round(middle + half)}`,
+              end: `${x}, ${Math.round(middle - half)}`,
+              duration: 600,
+            },
+          },
+          still,
+        ]);
+      };
+      /**
+       * Drags from the card's title and Dismiss down to its Own answer, as a person reads it,
+       * and gives each choice's words once every part of its row has shown; a row taller than
+       * what shows is read in parts.
+       */
+      const read = async (name: string) => {
+        for (let up = 0; ; up++) {
+          const at = await layout();
+          const title = at.get("question-title")?.[0];
+          const dismiss = at.get("question-dismiss")?.[0];
+          if (title && dismiss && title.y1 >= shown(at).top - 1) break;
+          if (up === 16) throw new Error(`${name}: the question's title out of reach`);
+          await drag(`${name}-up-${up}`, at, "above");
+        }
+        const seen = new Map<string, { text: string; height: number; from: number; to: number }>();
+        for (let down = 0; ; down++) {
+          const at = await layout();
+          const { top, bottom } = shown(at);
+          for (const letter of "ABCDE") {
+            const row = at.get(`question-option-${letter}`)?.[0];
+            const from = Math.max(row?.y1 ?? 0, top);
+            const to = Math.min(row?.y2 ?? 0, bottom);
+            if (!row || to <= from) continue;
+            const was = seen.get(letter);
+            seen.set(letter, {
+              text: row.text,
+              height: row.y2 - row.y1,
+              from: Math.min(was?.from ?? Infinity, from - row.y1),
+              to: Math.max(was?.to ?? -Infinity, to - row.y1),
+            });
+          }
+          const own = at.get("question-own")?.[0];
+          if (own && own.y1 >= top - 1 && own.y2 <= bottom + 1) break;
+          if (down === 30) throw new Error(`${name}: Own answer out of reach`);
+          await drag(`${name}-down-${down}`, at, "below");
+        }
+        return [..."ABCDE"].map((letter) => {
+          const row = seen.get(letter);
+          return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
+        });
+      };
+
+      await steps("choices-3824-closed", [dismissKeyboard, still]);
+      await shoot("choices-3824-closed");
+      expect(await read("choices-3824-closed")).toEqual(sent);
+
+      // Back at the chat's end, where it opens, before the keyboard comes.
+      for (let down = 0; ; down++) {
+        const at = await layout();
+        const line = at.get("running")?.[0];
+        if (line && line.y2 <= shown(at).bottom + 1 && !at.has("jump-to-latest")) break;
+        if (down === 8) throw new Error("The chat's end out of reach");
+        await drag(`choices-3824-end-${down}`, at, "below");
+      }
+
+      // Answering in your own words keeps the card, and its choices a drag away.
+      const draft = { id: "composer-field", text: "Only the roses" };
+      const bar = { id: "answer-bar", text: lit("Answering Wren") };
+      await steps("choices-3824-type", [typeInto("composer-field", "Only the roses"), see(bar)]);
+      // The keyboard risen at the chat's end shows the question and its first choice, not only
+      // the card's foot.
+      await waitForLayout("the question and choice A above the answer bar", (at) => {
+        const { top, bottom } = shown(at);
+        const title = at.get("question-title")?.[0];
+        const first = at.get("question-option-A")?.[0];
+        return title && first && title.y1 >= top - 1 && first.y1 < bottom ? true : null;
+      });
+      await shoot("choices-3824-keyboard");
+      expect(await read("choices-3824-keyboard")).toEqual(sent);
+      await steps("choices-3824-draft", [see(draft)]);
+
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("choices-3824-largest", [still]);
+        await shoot("choices-3824-largest");
+        // The answer bar, composer and keyboard leave a strip of the chat, and a drag from it down
+        // into the keyboard puts the keyboard away, as for a person.
+        const strip = await waitForLayout("a strip of the chat above the answer bar", (at) => {
+          const { x, top, bottom } = shown(at);
+          const composer = at.get("composer")?.[0];
+          return composer && bottom - top >= TOUCH.taskRow ? { x, top, bottom, composer } : null;
+        });
+        await steps("choices-3824-largest-keyboard-away", [
+          {
+            swipe: {
+              start: `${strip.x}, ${Math.round((strip.top + strip.bottom) / 2)}`,
+              end: `${strip.x}, ${strip.composer.y2 + 120}`,
+              duration: 800,
+            },
+          },
+          waitGone({ id: "answer-bar" }),
+          still,
+        ]);
+        expect(await read("choices-3824-largest")).toEqual(sent);
+        await steps("choices-3824-largest-draft", [see(draft)]);
+      } finally {
+        await reset(() => textSize("large"));
+      }
+
+      // Unfolded and folded again while answering, the draft and every choice stay.
+      if (canUnfold) {
+        await steps("choices-3824-refocus", [tap({ id: "composer-field" }), see(bar), still]);
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await waitForDuoLabels({ id: "composer-field" }, { id: "question-dismiss" });
+            await shoot(`choices-3824-${posture}`);
+          }
+        } finally {
+          await reset(() => duoPosture("folded"));
+        }
+        await steps("choices-3824-folded", [see(draft), still]);
+        expect(await read("choices-3824-folded")).toEqual(sent);
+      }
+
+      await steps("choices-3824-send", [
+        tap({ id: "composer-field" }),
+        waitFor(bar),
+        still,
+        tap({ id: "send" }),
+        waitFor({ id: "turn-user", text: said("Only the roses") }, 60_000),
+        notSee({ id: "question-card" }),
+      ]);
+      expect(
+        (await engineRequests(url, credential, key)).map(({ status, answer }) => ({
+          status,
+          answer,
+        })),
+      ).toEqual([{ status: "answered", answer: { text: "Only the roses" } }]);
+    },
+  );
+
+  it(
     "on the engine: F-662: iPhone chat keeps one closed activity line per run and shows a waiting question",
     { tags: ["engine"] },
     async () => {
@@ -10770,6 +11362,55 @@ describe("the iOS app", () => {
         waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_BED}`) }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
+    },
+  );
+
+  it(
+    "#3742: on the engine: on iPhone, a reply shows the answer, and the bot's progress notes fold into its run's work between its actions",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_NARRATOR);
+      const key = await engineTask(url, credential, wren!, "Talk me through it", "Narrated");
+      const task = { id: `task-${key}` };
+      const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
+      const reply = { text: lit(ENGINE_NARRATED) };
+      launch({ fresh: true, engine: true });
+      await steps("engine-notes-closed", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        see(reply),
+        notSee({ id: "progress-note" }),
+        notSee({ text: lit(ENGINE_NOTES[0]) }),
+      ]);
+      // The answer is the run's only reply, under its closed line.
+      const closed = await layout();
+      expect(closed.get("turn-bot")).toHaveLength(1);
+      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
+      await shoot("engine-notes-closed");
+      await steps("engine-notes-open", [
+        tap(line),
+        waitFor({ id: "progress-note", text: lit(ENGINE_NOTES[0]) }),
+        see({ id: "progress-note", text: lit(ENGINE_NOTES[1]) }),
+        still,
+      ]);
+      // Opened: each note above the action it led to, and the answer under them all.
+      const open = await layout();
+      const [first, second] = open.get("progress-note")!;
+      const [read, listed] = open.get("action-line")!;
+      const order = [first!, read!, second!, listed!, open.get("turn-bot")![0]!];
+      for (let i = 1; i < order.length; i += 1)
+        expect(order[i - 1]!.y2).toBeLessThanOrEqual(order[i]!.y1 + 1);
+      await shoot("engine-notes-open");
     },
   );
 
@@ -10865,7 +11506,7 @@ describe("the iOS app", () => {
             await waitForDuoLabels(label);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       launch({ fresh: true, engine: true });
@@ -11056,6 +11697,53 @@ describe("the iOS app", () => {
       ]);
       expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
       await shoot("forgot-row-put-back", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #3736: on iPhone, a memory a bot corrected leaves a receipt with what it was and is and who gets it, and Undo puts the old one back",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CORRECTOR);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      await engineFile(url, credential, wren!, "MEMORY.md", `- ${ENGINE_WAS}\n`);
+      const key = await engineTask(url, credential, wren!, "It's at five now, not noon.", "Club");
+      const receipt = { id: "memory-receipt" };
+      const line = { id: "memory-receipt-line" };
+      const undo = { id: "memory-receipt-undo" };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("memory-receipt", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_CORRECTED) }, 120_000),
+        scrollTo(receipt, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see("Wren updated what it remembers."),
+        // Then who saved it, where the engine records that.
+        see({ text: `Before: ${lit(ENGINE_WAS)}(, .+ saved this today\\.)?` }),
+        see({ text: `Now: ${lit(ENGINE_NOW)}` }),
+        see({ ...line, text: "Only Wren gets this, from its next run." }),
+        see(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_NOW]);
+      await shootPostures("memory-receipt");
+      await steps("memory-receipt-undone", [
+        tap(undo),
+        waitFor({ ...line, text: lit("Undone. It's back to what it was.") }, 30_000),
+        notSee(undo),
+      ]);
+      expect(await engineMemory(url, credential, wren!)).toEqual([ENGINE_WAS]);
+      await shoot("memory-receipt-undone", "dark");
     },
   );
 
@@ -11588,7 +12276,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads After; the message waits as Sends when it's done with Edit and Cancel and no Tell it now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -11621,13 +12309,13 @@ describe("the iOS app", () => {
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
         // This engine's turns take no message, so the engine queues it.
-        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        waitFor({ id: "mode-word", text: "How to send: After" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
-        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Sends when it's done` }, 30_000),
         see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
-        // The engine refuses Send now next to a turn that takes no message.
+        // The engine refuses Tell it now next to a turn that takes no message.
         notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");
@@ -12037,7 +12725,7 @@ describe("the iOS app", () => {
         ]);
         await expectOrder(`task-${older}`, `task-${newer}`);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -12048,13 +12736,8 @@ describe("the iOS app", () => {
  * first new WebSocket upgrade, in ms from the code's expiry (negative before it). It says when the
  * proxy accepted the socket, not when the engine looked at the code.
  */
-function joinTiming(
-  size: string,
-  requests: readonly { upgrade: boolean; openedAt: number }[],
-  expiresAt: number,
-): string {
-  const first = requests.find((each) => each.upgrade);
-  return first
-    ? `Join timing (${size}): first new WebSocket upgrade at ${first.openedAt - expiresAt} ms from the code's expiry.`
+function joinTiming(size: string, openedAt: number | undefined, expiresAt: number): string {
+  return openedAt !== undefined
+    ? `Join timing (${size}): first new WebSocket upgrade at ${openedAt - expiresAt} ms from the code's expiry.`
     : `Join timing (${size}): No new WebSocket upgrade observed.`;
 }

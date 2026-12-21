@@ -1,6 +1,6 @@
 - banner:
   - text: Clawtrate
-  - button "Updating engine…" [disabled]
+  - button "Updating engine…"
 - status
 - navigation "Bots":
   - button "Search"
@@ -48,7 +48,6 @@
 - region "Conversation":
   - status "Engine restarting…":
     - strong: Engine restarting…
-    - button "Retry now"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":

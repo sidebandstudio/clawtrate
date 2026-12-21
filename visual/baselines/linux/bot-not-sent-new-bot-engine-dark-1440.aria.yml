@@ -142,7 +142,11 @@
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
   - heading "Model" [level=4]
-  - paragraph: Codex's default
+  - paragraph: Codex picks
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first" [checked]
+    - radio "Let it work without asking"
   - contentinfo:
     - paragraph: Couldn't create Wren. The engine couldn't save the bot.
     - button "Create and set up"

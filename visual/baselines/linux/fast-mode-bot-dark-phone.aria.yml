@@ -103,9 +103,9 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-      - 'button "Model: Codex''s default"': Codex's default
-      - 'button "Effort: Medium"': Effort Medium
+      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - 'button "Model: Codex picks"': Codex picks
+      - 'button "How hard it thinks: Medium"': How hard it thinks Medium
       - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
       - switch "Fast mode" [checked]
     - region "Routines":

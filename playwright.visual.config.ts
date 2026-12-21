@@ -6,9 +6,9 @@
 // Pictures are taken only on request (CLAWTRATE_VISUAL_PICTURES, below).
 import { defineConfig, devices } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { shardConfig } from "./tools/playwright-shard.ts";
 
 // 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
 const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
@@ -28,25 +28,22 @@ if (PICTURES !== undefined && PICTURES !== "capture")
  */
 export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
 
-/**
- * Light scenes. Unset: every test runs. `twinless`, as CI's pull request runs set it: a test whose
- * title says light, and whose title with dark in its place is also a test, is left out. With
- * pictures off it checks the same words as its dark twin. A light test with no dark twin still
- * runs, and a push runs every one.
- */
+// The website specs open local files directly and need no desktop build or server.
+const SITE_ONLY = process.env.CLAWTRATE_VISUAL_SITE_ONLY === "true";
+// The queue can leave light scenes with a dark twin for main. Both selections
+// use exactly the same set of titles, including the spec file. Unset runs all.
 const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
-if (LIGHT !== undefined && LIGHT !== "twinless")
-  throw new Error(`CLAWTRATE_VISUAL_LIGHT is "${LIGHT}": leave it unset, or twinless`);
+if (LIGHT !== undefined && LIGHT !== "twinless" && LIGHT !== "twins")
+  throw new Error(`CLAWTRATE_VISUAL_LIGHT is "${LIGHT}": leave it unset, or use twinless or twins`);
+
+const selection = SITE_ONLY ? { testMatch: "**/site-*.visual.spec.ts" } : shardConfig("visual");
 
 type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 
 /** The titles, as Playwright's grep reads them, of the light tests with a dark twin. */
 function lightTwins(): RegExp {
-  const precomputed = process.env.CLAWTRATE_VISUAL_TWINS_FILE;
-  if (precomputed) {
-    const twins = new Set(JSON.parse(readFileSync(precomputed, "utf8")) as string[]);
-    return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
-  }
+  // The queue splits by file, so both titles belong to its shard. Main
+  // splits the filtered tests, so it needs the complete list of titles.
   const listing = execFileSync(
     process.execPath,
     [createRequire(import.meta.url).resolve("@playwright/test/cli"), "test", "--list"].concat([
@@ -56,7 +53,14 @@ function lightTwins(): RegExp {
     ]),
     {
       encoding: "utf8",
-      env: { ...process.env, CLAWTRATE_VISUAL_LIGHT: "" },
+      env: {
+        ...process.env,
+        CLAWTRATE_VISUAL_LIGHT: "",
+        CLAWTRATE_PLAYWRIGHT_SHARD:
+          "shard" in selection ? undefined : process.env.CLAWTRATE_PLAYWRIGHT_SHARD,
+        PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+        PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
+      },
       maxBuffer: 256 * 1024 * 1024,
     },
   );
@@ -72,11 +76,16 @@ function lightTwins(): RegExp {
       (title) => /\blight\b/.test(title) && titles.has(title.replace(/\blight\b/g, "dark")),
     ),
   );
+  if ("shard" in selection && selection.shard && selection.shard.total > twins.size)
+    throw new Error(
+      `Cannot divide ${twins.size} matching light tests across ${selection.shard.total} shards`,
+    );
   return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
 }
 
 export default defineConfig({
   testDir: "visual",
+  ...selection,
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
@@ -111,18 +120,24 @@ export default defineConfig({
     // CI retries once so any failing or flaky test still captures a full trace on its retry.
     trace: "on-first-retry",
   },
-  webServer: {
-    command: "pnpm --filter @clawtrate/desktop fixture",
-    url: `http://127.0.0.1:${PORT}/`,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer: SITE_ONLY
+    ? []
+    : {
+        command: "pnpm --filter @clawtrate/desktop fixture",
+        url: `http://127.0.0.1:${PORT}/`,
+        reuseExistingServer: false,
+        timeout: 120_000,
+      },
   projects: [
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
       // Read only where Playwright loads this config to choose the tests, never in a worker.
-      ...(LIGHT && !process.env.TEST_WORKER_INDEX ? { grepInvert: lightTwins() } : {}),
+      ...(LIGHT && !process.env.TEST_WORKER_INDEX
+        ? LIGHT === "twins"
+          ? { grep: lightTwins() }
+          : { grepInvert: lightTwins() }
+        : {}),
     },
   ],
 });

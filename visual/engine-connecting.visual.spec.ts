@@ -101,7 +101,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       });
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
-      await expect(screen.getByText("Check that the machine is online.")).toBeVisible();
+      await expect(screen.getByText("Check that the computer is online.")).toBeVisible();
       await expect(screen.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
       await picture(page, `engine-connect-cant-reach-dark-${size.name}.png`);

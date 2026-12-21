@@ -16,7 +16,8 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const GENERAL = "scene=main&notify=quiet";
-const USAGE = "scene=main&wifi=on&plimit=words";
+// The gateway's Usage, a bar a window; the engine's Your plan draws the same bar, one a plan.
+const USAGE = "scene=main&plimit=words";
 const BUDGET =
   "scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
 

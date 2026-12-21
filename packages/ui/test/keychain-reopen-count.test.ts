@@ -49,7 +49,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
   useView: (_task: string, _key: string, fallback: unknown) => [fallback, () => {}],
 }));
 
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const bot = { id: "bot-1", name: "Bot", role: "", status: "idle" } as unknown as Bot;
 const question = "Remote question 5f0c9a2e";
 const reply = "Remote reply 5f0c9a2e";
@@ -93,7 +93,6 @@ function drawn(task: Task, transcript: Transcript): string {
           refreshNote: false,
           interactive: true,
           connection: state.connection,
-          info,
           online: true,
           current: true,
           granted: false,

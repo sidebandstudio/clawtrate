@@ -676,6 +676,8 @@ button.status-line[data-tool]:hover > .status-meter {
   height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
+  /* A slow pulse, so a long reply doesn't look stuck; reduced motion keeps the still shades. */
+  animation: breathe var(--loop-think) var(--ease-in-out) infinite;
 }
 
 .reply-writing > i:nth-child(1) {
@@ -684,6 +686,11 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .reply-writing > i:nth-child(2) {
   opacity: 0.75;
+  animation-delay: 200ms;
+}
+
+.reply-writing > i:nth-child(3) {
+  animation-delay: 400ms;
 }
 
 [data-arrived] .bubble {
@@ -844,9 +851,8 @@ button.status-line[data-tool]:hover > .status-meter {
   margin-top: 10px;
 }
 
-/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
-   has one, since a button with no fill never stands alone on a card, and Get help otherwise. The
-   pair needs 198 px of the 200 px column at 320, so it never wraps inside itself either. */
+/* Details/Raw wraps with Get help so it never drops alone onto a line. The pair fits the 200 px
+   column at 320, so it never wraps inside itself either. */
 .turn-error-actions-group {
   display: flex;
   flex-wrap: nowrap;
@@ -1107,6 +1113,29 @@ button.status-line[data-tool]:hover > .status-meter {
 
   .dictation-level {
     width: 86px;
+  }
+}
+
+/* Above the bar while it is up: where the words go, and that nothing is sent. It fades in, by
+   opacity alone; under reduced motion it is simply there. */
+.dictation-local {
+  margin: 0;
+  padding: 2px 8px 6px;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+  animation: dictation-local-in 160ms var(--ease-out);
+}
+
+@keyframes dictation-local-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-local {
+    animation: none;
   }
 }
 
@@ -2503,6 +2532,52 @@ button.reaction {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* On the engine, what a bot's update of a memory changed (#3736): what it reads now, plain, over
+   what it no longer reads, struck through and quiet; one grey line; Undo at the right. */
+.memory-receipt .name-line-words {
+  display: grid;
+  gap: 4px;
+}
+
+.memory-receipt-title,
+.memory-receipt-values,
+.memory-receipt-values dd {
+  margin: 0;
+}
+
+.memory-receipt-values {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.memory-receipt-values > div:not([data-old]) {
+  font-weight: 600;
+}
+
+.memory-receipt-values > div[data-old] {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Who saved what it was, and when, under that text: quiet, and no control. */
+.memory-receipt-values .memory-receipt-saved {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.memory-receipt-line {
+  color: var(--text-muted);
+}
+
+/* Under the same words in another form: what changed instead, as quiet as who saved it. */
+.memory-receipt-differs {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .composer-menu-note {

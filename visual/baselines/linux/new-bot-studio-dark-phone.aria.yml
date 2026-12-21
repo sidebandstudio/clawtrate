@@ -1,0 +1,21 @@
+- dialog "Runs on":
+  - banner:
+    - button "Back to the picture"
+    - heading "Runs on" [level=2]
+    - button "Close"
+  - paragraph: Choose where Wren lives and which subscription it uses.
+  - 'button "Machine: Studio"': Machine Studio
+  - heading "Subscriptions" [level=4]
+  - radiogroup "Subscriptions":
+    - list:
+      - listitem:
+        - radio "Your ChatGPT plan, Through Codex on Studio" [checked]: Your ChatGPT plan Through Codex on Studio.
+  - heading "Model" [level=4]
+  - paragraph: Codex picks
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first" [checked]
+    - radio "Let it work without asking"
+  - contentinfo:
+    - button "Create and set up"
+  - status

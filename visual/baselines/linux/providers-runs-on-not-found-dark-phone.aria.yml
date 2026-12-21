@@ -103,8 +103,8 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Claude Code · Max, Not on this Mac. Open.": Runs on Claude Code · Max Not on this Mac
-      - 'button "Model: Claude Code''s default"': Claude Code's default
+      - button "Runs on, Your Claude plan · Max, Not on this Mac. Open.": Runs on Your Claude plan · Max Not on this Mac
+      - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

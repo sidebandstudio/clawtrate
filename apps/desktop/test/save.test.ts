@@ -25,7 +25,7 @@ import type * as LowPower from "../src/main/low-power.ts";
 
 type Chosen = { canceled: boolean; filePath?: string };
 const electron = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, raw: unknown) => unknown>(),
+  handlers: new Map<string, (event: unknown, raw?: unknown, origin?: unknown) => unknown>(),
   dialogs: [] as Array<{ options: { defaultPath: string }; answer: (chosen: Chosen) => void }>,
   appDir: "",
   /** The data folder a refused start under the test runner chose. */
@@ -75,7 +75,7 @@ vi.mock("electron", () => {
         new Promise<Chosen>((answer) => electron.dialogs.push({ options, answer })),
     },
     ipcMain: {
-      handle: (channel: string, fn: (event: unknown, raw: unknown) => unknown) =>
+      handle: (channel: string, fn: (event: unknown, raw?: unknown, origin?: unknown) => unknown) =>
         electron.handlers.set(channel, fn),
       on() {},
     },
@@ -112,11 +112,11 @@ vi.mock("../src/host/runtime.ts", async () => {
   // The engine's state as it is at start, as the real client's is.
   const { initialState } = await import("@clawtrate/core");
   return {
-    readDevConnection: () => null,
     selectInstance: () => undefined,
     startHostRuntime: async () => ({
       client: {
         state: initialState,
+        handlingEvent: () => false,
         store: { subscribe: () => () => {} },
         stop() {},
         setSetup() {},
@@ -366,9 +366,13 @@ describe("the main process's save handler", () => {
     /** A page with the task open: its session is made by its first command. */
     const opened = async () => {
       const sender = page();
+      const { origin } = (await electron.handlers.get("clawtrate:hello")!({ sender })) as {
+        origin: string;
+      };
       await electron.handlers.get("clawtrate:command")!(
         { sender },
         { type: "openSession", key: TASK },
+        origin,
       );
       return sender;
     };

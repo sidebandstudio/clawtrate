@@ -31,7 +31,11 @@ function ThreadLinkChip({
   const chip = threadChip(link, title, links?.gatewayId ?? null, links?.tasks ?? []);
   const bot =
     chip.state === "open" ? links?.bots.find((each) => each.id === chip.botId) : undefined;
-  const why = chip.state === "open" ? null : THREAD_LINK_WORDS[onRemove ? "gone" : chip.state];
+  // The phone draws chats only on an engine: a link it can't place is another computer's.
+  const why =
+    chip.state === "open"
+      ? null
+      : THREAD_LINK_WORDS[onRemove || chip.state === "gone" ? "gone" : "computer"];
   const stack = !onRemove && why !== null && stacked(fontScale);
   const color = mine ? "bubble-user-text" : "text";
   const label = onRemove && why ? why : redact(chip.title);

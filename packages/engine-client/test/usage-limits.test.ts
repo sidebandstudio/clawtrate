@@ -84,9 +84,11 @@ describe("usage limits on the engine", () => {
           label: "5-hour",
           usedPercent: 12.5,
           resetAt: Date.parse("2026-12-07T20:00:00.000Z"),
+          // Each window's own reading time, for the screen to say when it was read.
+          readAt: seenAt,
           windowMinutes: 300,
         },
-        { label: "Weekly", usedPercent: 40, resetAt: null, windowMinutes: 10080 },
+        { label: "Weekly", usedPercent: 40, resetAt: null, readAt: seenAt, windowMinutes: 10080 },
       ],
       error: null,
       account: "codex:codex",
@@ -142,6 +144,49 @@ describe("usage limits on the engine", () => {
     expect(limitsOf([read("codex", 2_000), read("claude", 1_000)]).updatedAt).toBe(1_000);
   });
 
+  it("#3783: a newer reading leaves the weekly time alone and supplies missing times on older records", () => {
+    const snapshot: ShellSubscription = {
+      id: "codex",
+      agent: "codex",
+      name: "codex",
+      isDefault: true,
+      homeChanged: false,
+      limits: {
+        seenAt: 2_000,
+        windows: [
+          { id: "primary", usedPercent: 12, recordedAt: 2_000 },
+          { id: "secondary", usedPercent: 40, recordedAt: 1_000 },
+          { id: "legacy", usedPercent: 10 },
+        ],
+      },
+      out: null,
+      models: [],
+      modelsListed: false,
+      modelsAt: null,
+    };
+    const times = limitsOf([snapshot]).providers[0]?.windows.map((window) => window.readAt);
+    expect(times).toEqual([2_000, 1_000, 2_000]);
+  });
+
+  it("#3783: a run started by a person is counted while its question waits in the task list", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.waitingFor === "question"),
+    );
+    const row = me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
+    expect(row?.asking).toMatchObject({ kind: "question", prompt: "Which bed?" });
+    const counts = await me.apply({ type: "readWorkCounts", stamp: stamp(me.client), since: 0 });
+    expect(counts).toEqual({
+      since: 0,
+      rows: [{ botId, routineId: null, source: "person", runs: 1 }],
+    });
+  });
+
   it("names windows given by id alone, as Claude Code gives them", async () => {
     const { limits } = await reported([
       { id: "five_hour", usedPercent: 10 },
@@ -186,9 +231,11 @@ describe("usage limits on the engine", () => {
     const onOld = stamp(me.client);
     await old.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     await expect(me.apply({ type: "readUsageLimits", stamp: onOld })).rejects.toThrow(
       CHANGED_WHILE_CHOOSING,
     );

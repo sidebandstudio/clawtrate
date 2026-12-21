@@ -15,7 +15,9 @@ import {
   MAX_REDUCED_PICTURE_MS,
   pictureDimensions,
   type PicturePiece,
+  type ClawtrateState,
 } from "@clawtrate/core";
+import { shownStamp } from "./stamp.ts";
 import { WANTED_CHECK_MS } from "./work/docx/worker.ts";
 
 export type ReducedPicture =
@@ -165,6 +167,19 @@ export async function reducedPicture(
 }
 
 // The copies kept on this device, newest last, while the page is open. ----------------------------
+
+// The cache outlives a conversation. Two engines can assign the same ids to different pictures.
+export function pictureSource({
+  botHomeId,
+  connection,
+}: Pick<ClawtrateState, "botHomeId" | "connection">) {
+  const stamp = shownStamp(connection);
+  return {
+    stamp,
+    key: (task: string, artifactOrMessage: string, index?: number) =>
+      JSON.stringify([botHomeId, stamp.gatewayId, stamp.target, task, artifactOrMessage, index]),
+  };
+}
 
 const kept = new Map<string, string>();
 let keptChars = 0;

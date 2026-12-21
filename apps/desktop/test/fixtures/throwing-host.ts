@@ -1,32 +1,33 @@
-// A web host whose client throws while a viewer is released, run as a child
+// A web host whose session throws while a viewer is released, run as a child
 // process so a test can see that the failure does not take the host down.
 // Prints its port once listening.
 
-import { createStore, initialState, type ClawtrateClient } from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { HostRuntime } from "../../src/host/runtime.ts";
-import { startWebHost } from "../../src/web-host/server.ts";
+import { startWebHost, type WebHostOptions } from "../../src/web-host/server.ts";
 
 // The test makes the folder and removes it: a host it stops leaves nothing behind.
 const staticDir = process.env.STUB_STATIC_DIR!;
 writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate</title>");
 const store = createStore(initialState);
-const runtime: HostRuntime = {
+const runtime: WebHostOptions["runtime"] = {
   client: {
     store,
     get state() {
       return store.get();
     },
-    openSession: () => {},
-    closeSession: () => {},
-    withdraw: () => {
+  } as unknown as WebHostOptions["runtime"]["client"],
+  info: { kind: "web", version: "test" },
+  policy: {},
+  session: (policy) => ({
+    ...createEngineSession(runtime.client as unknown as EngineClient, policy),
+    dispose: () => {
       throw new Error("injected release failure");
     },
-  } as unknown as ClawtrateClient,
-  info: { kind: "web", version: "test", devGateway: null },
-  policy: {},
+  }),
 };
 const host = startWebHost({
   runtime,

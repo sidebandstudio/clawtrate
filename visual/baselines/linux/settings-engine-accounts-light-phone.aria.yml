@@ -1,9 +1,9 @@
 - status
-- region "Providers":
+- region "Subscriptions":
   - button "Back to settings"
-  - heading "Providers" [level=3]
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Codex · Default, No bots yet. Open.": Codex · Default No bots yet
+      - button "Your ChatGPT plan, Codex · No bots yet, Signed in. Open.": Your ChatGPT plan Codex · No bots yet Signed in
   - status
 - status

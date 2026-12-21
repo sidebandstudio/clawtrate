@@ -293,6 +293,16 @@ export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", w
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await page.goto(`/?${query}&theme=${theme}`);
+  await waitForFixture(page);
+}
+
+/** The load event can precede the app mounting its keyboard shortcuts. */
+export async function reloadFixture(page: Page): Promise<void> {
+  await page.reload();
+  await waitForFixture(page);
+}
+
+async function waitForFixture(page: Page): Promise<void> {
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect
@@ -566,9 +576,7 @@ export const STATE_SCENES: StateScene[] = [
       await page.keyboard.press("Enter");
     },
   },
-  { name: "setup-connecting", query: "scene=connect-unreachable" },
   { name: "setup-loading-bots", query: "scene=discovering" },
-  { name: "pairing-ended", query: "scene=pairing-ended" },
   { name: "disconnected", query: `scene=disconnected&${OTTO_DISK}` },
   {
     name: "settings",

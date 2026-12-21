@@ -10,6 +10,7 @@ export type SheetGeometry = {
   viewport: Bounds;
   forget: Bounds;
   cancel: Bounds;
+  heading?: Bounds;
 };
 export type SheetReading = { geometry: SheetGeometry } | { problem: string };
 
@@ -48,7 +49,10 @@ const EDGE_OVERLAP = 3;
  * alone: its bottom may run up to `EDGE_OVERLAP` points into the explanation's top when it starts
  * above it, has the explanation's left and right edges, is in the same content of the scroll
  * view as the explanation (not only under the same viewport), and that overlap lies inside the
- * viewport.
+ * viewport. Given the reading `before` a scroll, the overlap may have left the viewport only by
+ * moving with the explanation: the heading's bottom by the same distance as the explanation's top,
+ * with its sides where they were, while both choices stay put. Only that shared edge is compared:
+ * far above the screen the heading's top is reported a point or two off.
  *
  * The explanation and the confirm need boxes with area; the choices too, inside the confirm's box.
  * The explanation scrolls, so its box may run above the confirm's: its end is checked against its
@@ -57,7 +61,12 @@ const EDGE_OVERLAP = 3;
  * it (so not the taller scrolling content); views with the same box agree, but none, or two with
  * different boxes, is a problem.
  */
-export function readSheet(hierarchy: string, title: string, message: string): SheetReading {
+export function readSheet(
+  hierarchy: string,
+  title: string,
+  message: string,
+  before?: SheetGeometry,
+): SheetReading {
   let tree: Node;
   try {
     tree = JSON.parse(hierarchy.slice(hierarchy.indexOf("{"))) as Node;
@@ -190,9 +199,18 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
       const sameContent = heading.path.includes(content);
       const band = { x1: at.x1, y1: paragraph.y1, x2: at.x2, y2: at.y2, enabled: true };
       const shown = inside(band, viewport);
-      if (!sameContent || !shown)
+      const was = before?.heading;
+      const moved = before ? paragraph.y1 - before.text.y1 : 0;
+      const followed =
+        was !== undefined &&
+        at.x1 === was.x1 &&
+        at.x2 === was.x2 &&
+        at.y2 - was.y2 === moved &&
+        same(boxes.Forget, before!.forget) &&
+        same(boxes.Cancel, before!.cancel);
+      if (!sameContent || !(shown || followed))
         return {
-          problem: `the confirm's heading overlaps the explanation by ${at.y2 - paragraph.y1} points: in the explanation's scrolling content ${sameContent}, the overlap inside its viewport ${shown}`,
+          problem: `the confirm's heading overlaps the explanation by ${at.y2 - paragraph.y1} points: in the explanation's scrolling content ${sameContent}, the overlap inside its viewport ${shown}, moved with the explanation since the last reading ${followed} (heading ${box(at)}, explanation ${box(paragraph)}, Forget ${box(boxes.Forget!)}, Cancel ${box(boxes.Cancel!)}${before ? `; before: ${sheetNumbers({ geometry: before })}` : ""})`,
         };
     }
   }
@@ -208,6 +226,7 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
       viewport,
       forget: boxes.Forget!,
       cancel: boxes.Cancel!,
+      ...(heading && { heading: boundsOf(heading.node)! }),
     },
   };
 }
@@ -229,6 +248,6 @@ export function endInView({ text, viewport, forget, cancel }: SheetGeometry): bo
 /** What a check logs of a reading: numbers and the problem's own words, nothing of the screen. */
 export function sheetNumbers(reading: SheetReading): string {
   if ("problem" in reading) return reading.problem;
-  const { text, viewport, forget, cancel } = reading.geometry;
-  return `text ${box(text)}, viewport ${box(viewport)}, Forget ${box(forget)}, Cancel ${box(cancel)}`;
+  const { text, viewport, forget, cancel, heading } = reading.geometry;
+  return `${heading ? `heading ${box(heading)}, ` : ""}text ${box(text)}, viewport ${box(viewport)}, Forget ${box(forget)}, Cancel ${box(cancel)}`;
 }

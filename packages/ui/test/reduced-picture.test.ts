@@ -2,6 +2,7 @@
 // pieces are collected only in turn and whole, and the copy is no longer than 2048 on its long side.
 import {
   MAX_REDUCED_PICTURE_CACHE_CHARS,
+  initialState,
   MAX_REDUCED_PICTURE_MS,
   toBase64,
   type PicturePiece,
@@ -14,6 +15,7 @@ import {
   keepPicture,
   keptPicture,
   keptSize,
+  pictureSource,
   reducedPicture,
   type ReduceWorker,
 } from "../src/reduced-picture.ts";
@@ -164,6 +166,20 @@ describe("#3358: a picture reduced off the page's thread", () => {
 
 describe("#3358: the copies kept on this device", () => {
   afterEach(forgetKept);
+
+  it("#3721: sent and received copies stay on the machine and engine that drew them", () => {
+    const source = (botHomeId: string, gatewayId: string) =>
+      pictureSource({ botHomeId, connection: { ...initialState.connection, gatewayId } });
+    const here = source("here", "one");
+    keepPicture(here.key("main", "same"), "received");
+    keepPicture(here.key("main", "same", 0), "sent");
+    for (const other of [source("here", "two"), source("studio", "one")]) {
+      expect(keptPicture(other.key("main", "same"))).toBeUndefined();
+      expect(keptPicture(other.key("main", "same", 0))).toBeUndefined();
+    }
+    expect(keptPicture(here.key("main", "same"))).toBe("received");
+    expect(keptPicture(here.key("main", "same", 0))).toBe("sent");
+  });
 
   it("#3358: give back a copy kept, and the oldest drawn leave first once they pass the bound", () => {
     const third = "x".repeat(Math.floor(MAX_REDUCED_PICTURE_CACHE_CHARS / 3));

@@ -1,0 +1,65 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - status: Office offline
+          - button "Retry Office": Retry
+        - listitem:
+          - button "Otto's chats, This Mac" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations, This Mac": Otto home server operations This Mac
+          - button "More for Otto, This Mac"
+          - button "New task with Otto, This Mac"
+          - list "Otto's tasks, This Mac":
+            - listitem:
+              - button "Main, This Mac": Main
+              - button "More for Main, This Mac"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working, This Mac": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again, This Mac" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again, This Mac"
+            - listitem:
+              - button "Disk almost full on the media box, This Mac": Disk almost full on the media box
+              - button "Settle Disk almost full on the media box, This Mac"
+              - button "More for Disk almost full on the media box, This Mac"
+            - listitem:
+              - button "Weekly backup check, unread, This Mac": Weekly backup check
+              - button "Settle Weekly backup check, This Mac"
+              - button "More for Weekly backup check, This Mac"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Pip's chats, This Mac"
+          - button "Pip, a run failed, 4 tasks, unread, planning, This Mac": Pip planning This Mac
+          - button "More for Pip, This Mac"
+          - button "New task with Pip, This Mac"
+        - listitem:
+          - button "Otto's chats, Studio"
+          - button "Otto, working, 14 tasks, unread, home server operations, Studio": Otto home server operations Studio
+          - button "More for Otto, Studio"
+          - button "New task with Otto, Studio"
+        - listitem:
+          - button "Pip's chats, Studio"
+          - button "Pip, a run failed, 4 tasks, unread, planning, Studio": Pip planning Studio
+          - button "More for Pip, Studio"
+          - button "New task with Pip, Studio"
+        - listitem:
+          - button "Otto's chats, Office, offline"
+          - button "Otto, working, 14 tasks, unread, home server operations, Office, offline" [disabled]: Otto home server operations Office · Offline
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- status

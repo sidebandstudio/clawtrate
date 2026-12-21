@@ -27,7 +27,7 @@ import type {
   RequestEvent,
   RequestOption,
 } from "../adapter.ts";
-import { isFileInside } from "../paths.ts";
+import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText } from "../rules.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
@@ -226,16 +226,19 @@ export class Asks {
     if (!this.#asking || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    if (this.#refusal(turnId, toolName, input) === "refused") {
+    const found = this.#refusal(turnId, toolName, input);
+    if (found === "refused") {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
+    const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
     if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
-    const always = lasting.length > 0 && !options.suppressAlwaysAllowRule;
+    const always =
+      !toolName.startsWith("mcp__") && lasting.length > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
@@ -248,7 +251,7 @@ export class Asks {
             approvalPrompt(toolName, input, options),
             choices,
             {
-              action: approvalAction(toolName, input, options),
+              action: approvalAction(toolName, input, this.#folder, unchecked),
             },
           )
         : request(
@@ -465,17 +468,36 @@ function approvalPrompt(
   return named || toolName;
 }
 
-/** What the call does, for the app's plain words: the command it runs, the file it writes, or the tool. */
+/**
+ * What the call does, for the app's plain words: the command it runs, with the description Claude
+ * Code wrote for it, the file it writes, or the tool by its own name. `exact` where that tells the
+ * call apart: not a command too much to look into (`unchecked`), nor a path cut short or outside
+ * the bot's `folder`.
+ */
 function approvalAction(
   toolName: string,
   input: Record<string, unknown>,
-  options: ToolOptions,
+  folder: string | undefined,
+  unchecked: boolean,
 ): RequestAction {
+  // A connector's command argument is part of its input. It cannot inherit a saved shell approval.
+  if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
+  const exact = { exact: true } as const;
   if (typeof input.command === "string" && input.command.trim() !== "") {
-    return { kind: "command", command: input.command };
+    const { description } = input;
+    return {
+      kind: "command",
+      command: input.command,
+      ...(typeof description === "string" && description.trim() !== ""
+        ? { reason: description.trim() }
+        : {}),
+      ...(unchecked ? {} : exact),
+    };
   }
   const field = WRITE_TOOLS.get(toolName);
-  if (field === undefined) return { kind: "tool", tool: options.displayName || toolName };
+  if (field === undefined) return { kind: "tool", tool: toolName, ...exact };
   const path = shownPath(input[field]);
-  return { kind: "file_change", ...(path === undefined ? {} : { paths: [path] }) };
+  if (path === undefined) return { kind: "file_change" };
+  const whole = path === input[field] && folder !== undefined && isPathInside(folder, path);
+  return { kind: "file_change", paths: [path], ...(whole ? exact : {}) };
 }

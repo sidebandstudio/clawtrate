@@ -11,7 +11,13 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
-export function PhoneQr({ text }: { text: string }) {
+export function PhoneQr({
+  text,
+  label = "QR code of the setup code",
+}: {
+  text: string;
+  label?: string;
+}) {
   const path = useMemo(() => {
     const modules = toQR(text);
     const size = Math.round(Math.sqrt(modules.length));
@@ -25,7 +31,7 @@ export function PhoneQr({ text }: { text: string }) {
       className="phone-qr"
       viewBox={`0 0 ${path.view} ${path.view}`}
       role="img"
-      aria-label="QR code of the setup code"
+      aria-label={label}
       shapeRendering="crispEdges"
     >
       <path d={path.d} fill="currentColor" />
@@ -326,4 +332,22 @@ function RemoveAsk({
       </div>
     </Dialog>
   );
+}
+
+/**
+ * Settings › Your iPhone, on a Connect a phone row: for each `ask` (a count, 0 for none), makes a
+ * code once, only while the row offers Make a code and asks nothing (`ready`), then calls
+ * `onAsked`. A row that is busy or stopped is only shown, and says why itself: the ask is dropped
+ * either way, so nothing the row does later makes a code without a fresh press.
+ */
+export function usePressOnAsk(ask: number, ready: boolean, make: () => void, onAsked: () => void) {
+  // React runs a mount's effect twice in development: the second must not make another.
+  const done = useRef(0);
+  useEffect(() => {
+    if (ask === 0 || done.current === ask) return;
+    done.current = ask;
+    if (ready) make();
+    onAsked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
 }

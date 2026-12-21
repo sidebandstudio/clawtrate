@@ -51,7 +51,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - Each bot runs on the agent program installed on that machine, Claude Code or Codex, and on the person's own subscription to it, chosen when the bot is made.
 - Control over each bot: its model and reasoning effort, whether it asks before changes, its job, its instructions and its memory.
 - The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with approvals and questions. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
-- Routines, search across bots, tasks and messages, each subscription's limits under Usage, and the subscriptions under Providers.
+- Routines, search across bots, tasks and messages, each plan's limits under Your plan, and the subscriptions under Subscriptions.
 - A person who used OpenClaw brings their bots over, with their chats, memory, skills and files.
 
 ## A small glossary
@@ -93,7 +93,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - `docs/` holds the development guides, the engine guide, the UI standard and `docs/decisions.md`. [docs/README.md](docs/README.md) lists every document.
 - `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
-The remaining legacy code from when the app was a client of an OpenClaw gateway (`packages/core/src/client.ts`, the gateway mode of `apps/desktop/src/web-host`, and shared helpers in `tools/dev-gateway` and `e2e/`) is being phased out. Build nothing new on it.
+The remaining legacy code from when the app was a client of an OpenClaw gateway (the gateway event folding in `packages/core` that the fixture mode still uses) is being phased out. Build nothing new on it. `e2e/` holds the helpers the engine and packaged end-to-end tests share.
 
 Workspace packages are named under the `@clawtrate` scope. A builder may change this layout when it has a reason. Record the reason in `docs/decisions.md`.
 
@@ -106,6 +106,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 ## Pull requests and commits
 
 - One issue, one pull request. Start the body with `Closes #<number>`, or `Part of #<number>` when the issue takes more than one.
+- When asked to merge, use the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub tests the change with the latest `main` and the entries ahead of it. Leave the branch alone when only `main` has moved. Pushing to catch up restarts checks.
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.

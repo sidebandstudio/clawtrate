@@ -3,18 +3,10 @@
   - button "Back to settings"
   - heading "General" [level=3]
   - heading "Conversation" [level=4]
-  - text: Show thinking
-  - button "About Show thinking"
-  - text: A bot's reasoning, when its model shares it.
-  - switch "Show thinking"
-  - text: Show commands
-  - button "About Show commands"
-  - text: Each action a bot takes, as its own card.
-  - switch "Show commands"
-  - text: Turn time limit
-  - button "About Turn time limit"
-  - text: Stops a turn started on this device when it runs this long.
-  - spinbutton "Turn time limit minutes": "50"
+  - text: Stop a reply that runs longer than
+  - button "About stopping a long reply"
+  - text: For replies started on this device.
+  - spinbutton "Stop a reply that runs longer than minutes": "50"
   - heading "Notifications" [level=4]
   - text: Notifications on this Mac
   - button "About Notifications on this Mac"
@@ -24,5 +16,14 @@
   - button "About Quiet hours"
   - text: No notifications on this device between two times.
   - switch "Quiet hours"
+  - heading "For experts" [level=4]
+  - text: Show thinking
+  - button "About Show thinking"
+  - text: A bot's reasoning, when its model shares it.
+  - switch "Show thinking"
+  - text: Show commands
+  - button "About Show commands"
+  - text: Each action a bot takes, as its own card.
+  - switch "Show commands"
   - status
 - status

@@ -1,12 +1,21 @@
-import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  repairFor,
+  sameStamp,
+  type DesktopUpdateSnapshot,
+  type GatewayStamp,
+  type UpdateInspectionFailure,
+  type UpdateTrack,
+} from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
-import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { engineCard, engineCheckDue } from "./engine-update.ts";
+import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
+import { EngineScene } from "./EngineScene.tsx";
 import {
   downloadBlocked,
   handoffLocked,
@@ -18,7 +27,7 @@ import {
   inspectionFailureLine,
   cleanupLine,
 } from "./update-restart.ts";
-import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
 import "./styles/updates.css";
 
@@ -339,6 +348,31 @@ function BuildDetails({
   );
 }
 
+/** The rail consumes a confirmed update immediately. A surface that was open when it arrived
+ * keeps that same result until closed, another update starts, or we change machines. */
+export function useEngineResult(open: boolean) {
+  const current = useClawtrateSelector(
+    ({ engineUpdate, connection }) => ({ ...gatewayStamp(connection), update: engineUpdate }),
+    shallowEqual,
+  );
+  const { update } = current;
+  const [seen, setSeen] = useState<(GatewayStamp & { to: string }) | null>(null);
+  if (!open || (update && (update.phase !== "updated" || update.atNextStart))) {
+    if (seen) setSeen(null);
+    return null;
+  }
+  if (update?.phase === "updated") {
+    if (current.gatewayId !== null && (seen?.to !== update.to || !sameStamp(seen, current)))
+      setSeen({ ...gatewayStamp(current), to: update.to });
+    return update.to;
+  }
+  if (seen && !sameStamp(seen, current)) {
+    setSeen(null);
+    return null;
+  }
+  return seen?.to ?? null;
+}
+
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
@@ -346,31 +380,57 @@ function BuildDetails({
 export function EngineUpdate({
   engine,
   quiet = false,
+  visible = true,
+  result = null,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  visible?: boolean;
+  result?: string | null;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const card = engineCard(engine, state);
+  const card: EngineCard | null =
+    result !== null
+      ? { title: `Engine updated to ${result}.`, actions: [] }
+      : engineCard(engine, state);
+  const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
+  const row = useRef<HTMLDivElement>(null);
+  // When the illustration replaces the focused button in a short window, keep the
+  // status below it in view. Leave anyone reading another part of the panel alone.
+  useLayoutEffect(() => {
+    if (visible && scene && row.current?.matches(":focus"))
+      row.current.scrollIntoView({ block: "nearest" });
+  }, [visible, scene]);
+  const version =
+    result ??
+    (state.engineUpdate?.phase === "rolled-back"
+      ? state.engineUpdate.version
+      : state.connection.serverVersion);
   // The engine is asked first, and Update engine offered only once it answers.
-  const due = engineCheckDue(engine, state);
+  const due = result === null && engineCheckDue(engine, state);
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
   if (!card) return null;
   return (
     <div
+      ref={row}
       className="settings-card-row engine-update"
+      data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
       aria-label="Engine update"
     >
       <div className="settings-card-text">
+        {visible && scene && <EngineScene phase={scene} version={version} />}
         {/* What it says changes as the update goes, with the buttons outside what is read out. */}
         <div className="settings-card-text" role="status">
-          <span className="settings-card-title">{card.title}</span>
+          <span className="settings-card-title">
+            {result !== null && <CheckIcon />}
+            {card.title}
+          </span>
           {typeof card.line === "string" && <small>{card.line}</small>}
           {typeof card.line === "object" && (
             <small>
@@ -392,8 +452,10 @@ export function EngineUpdate({
                 className="button"
                 data-variant={filled && !quiet ? "primary" : undefined}
                 onClick={(event) => {
-                  // In the panel: it closes first, so focus goes back to the title bar's button.
-                  (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                  // A deferred update may wait a long time. Leave the panel up for an
+                  // immediate update so the person can follow it through the restart.
+                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                    event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                   void bridge
                     .invoke(
                       send === "dismiss"
@@ -466,6 +528,7 @@ export function Updates({
   last?: ReactNode;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const engineResult = useEngineResult(true);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
@@ -658,7 +721,7 @@ export function Updates({
             </button>
           )}
         </div>
-        <EngineUpdate engine={engine} quiet={filled} />
+        <EngineUpdate engine={engine} quiet={filled} result={engineResult} />
         {(tracks || saving || nextSource) && (
           <div className="settings-card-row update-track">
             <span className="settings-card-text">

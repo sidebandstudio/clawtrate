@@ -6,9 +6,10 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
@@ -18,7 +19,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
-  - button "Back to Machines"
+  - button "Back to Computers"
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - heading "Phones and other apps" [level=4]

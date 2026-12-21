@@ -231,8 +231,6 @@ describe("the engine is asked before Update engine is offered", () => {
     create(element: unknown): { toJSON(): Node | Node[] | null; unmount(): void };
     act(work: () => Promise<void> | void): Promise<void>;
   };
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
   /**
    * The card on Devbox's engine, 0.0.9 behind the app, through the engine client's own flow, with
    * `answer` as the engine's answer to each call: what it shows, and the calls it sent.
@@ -257,7 +255,7 @@ describe("the engine is asked before Update engine is offered", () => {
       },
     } as unknown as ClawtrateBridge;
     let renderer!: ReturnType<typeof create>;
-    await act(() => {
+    await act(async () => {
       renderer = create(
         createElement(BridgeProvider, {
           bridge,
@@ -265,7 +263,6 @@ describe("the engine is asked before Update engine is offered", () => {
         }),
       );
     });
-    await act(() => new Promise((resolve) => setImmediate(resolve)));
     const texts = (node: Node | string | null): string =>
       node === null
         ? ""
@@ -280,7 +277,7 @@ describe("the engine is asked before Update engine is offered", () => {
           : (node.children ?? []).flatMap(buttons);
     const tree = renderer.toJSON() as Node | null;
     const shown = { text: texts(tree), buttons: buttons(tree), calls };
-    renderer.unmount();
+    await act(() => renderer.unmount());
     return shown;
   }
 
@@ -313,34 +310,34 @@ describe("the engine is asked before Update engine is offered", () => {
 });
 
 describe("F-790: the title bar's button and the window while it runs", () => {
-  it("reads Updating engine… and can't be pressed while it updates or restarts", () => {
+  it("reads Updating engine… and reopens progress while it updates or restarts", () => {
     expect(updateEntry(null, null, true, true)).toMatchObject({
       state: "engine-updating",
       text: "Updating engine…",
       name: "Updating engine…",
       icon: "busy",
-      press: "none",
+      press: "panel",
     });
     expect(updateEntry(null, null, true)).toMatchObject({ state: "engine", press: "panel" });
     expect(updateEntry(null, null, false, false)).toBeNull();
   });
 
-  it("says Engine restarting… where the connection is lost, as a calm wait", () => {
+  it("says Engine restarting… where the connection is lost, as a calm wait with nothing to press", () => {
     const restarting = at({ phase: "restarting" }, 0, "done", { status: "reconnecting" });
-    expect(stripFor(restarting, "dropped", null, "opening")).toEqual({
-      tone: "busy",
-      text: "Engine restarting…",
-      more: null,
-      action: "retry",
-      countdown: false,
-      scene: true,
-    });
+    for (const stage of ["opening", "slow", "trying"] as const)
+      expect(stripFor(restarting, "dropped", null, stage)).toEqual({
+        tone: "busy",
+        text: "Engine restarting…",
+        more: null,
+        action: null,
+        countdown: false,
+        scene: true,
+      });
     expect(footWords(restarting.connection, "slow", true)).toBe("Engine restarting…");
-    // Any other wait says its own words.
+    // Any other wait says its own words, with Retry now as before.
     expect(
-      stripFor(at(undefined, 0, "done", { status: "reconnecting" }), "dropped", null, "opening")
-        ?.text,
-    ).toBe("Connecting to Devbox…");
+      stripFor(at(undefined, 0, "done", { status: "reconnecting" }), "dropped", null, "opening"),
+    ).toMatchObject({ text: "Connecting to Devbox…", action: "retry" });
     expect(footWords(restarting.connection, "slow")).toBe("Still connecting to Devbox…");
   });
 });

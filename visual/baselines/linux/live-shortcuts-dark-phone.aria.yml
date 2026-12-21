@@ -80,11 +80,11 @@
 - dialog "Keyboard shortcuts":
   - heading "Keyboard shortcuts" [level=2]
   - term: ↵
-  - definition: Send, steer or hold, as the mode word says
+  - definition: Send now, after or wait, as the mode word says
   - term: ⇧↵
   - definition: New line
   - term: ⌥↵
-  - definition: Queue after this turn
+  - definition: Send when it's done
   - term: ⇧⌘↵
   - definition: Start as new task
   - term: ⌘↵

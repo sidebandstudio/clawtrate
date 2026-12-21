@@ -1754,6 +1754,21 @@ test.describe("#3534: answering a brief's question from its card", () => {
     expect(await answerWrites(page)).toEqual([]);
   });
 
+  test("F-303: Escape that ends a text composition in a brief's answer keeps the answer open", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    const own = questionCard(first).getByRole("textbox");
+    await own.fill("二週間");
+    await own.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
+    await expect(own).toHaveValue("二週間");
+    await expect(answerButton(first)).toHaveAttribute("aria-expanded", "true");
+    await expect(own).toBeFocused();
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
   test("#3534: a long question, choice and bot name stay inside the card at phone width", async ({
     page,
   }) => {
@@ -2192,6 +2207,9 @@ async function hideActions(unit: Locator) {
  * its byline's row, with nothing in the message moved from where it was with them hidden.
  */
 async function clearOfByline(page: Page, ways: ("hover" | "focus" | "hold")[]) {
+  // The schedule enters under the brief on the browser's animation clock.
+  // Take both measurements with the whole message in its resting place.
+  await finishAnimations(page);
   const unit = mondayUnit(page);
   await unit
     .locator("[data-byline]")
@@ -2310,13 +2328,11 @@ test.describe("#3587: a brief's message actions", () => {
     await answerButton(card(page, 0)).click();
     await expect(questionCard(card(page, 0))).toBeVisible();
     await run(page, 1000);
-    await finishAnimations(page);
     await clearOfByline(page, ["hover", "focus"]);
     const sources = await openHeatRow(page);
     await sources.getByRole("button", { name: /^Juniper in / }).click();
     await expect(quotes(page)).toContainText("rating at your coldest week");
     await run(page, 1000);
-    await finishAnimations(page);
     await clearOfByline(page, ["hover", "focus"]);
   });
 
@@ -2537,3 +2553,52 @@ if (OUT)
         await video?.saveAs(join(OUT!, `${name}.webm`));
       });
   });
+
+test("#3612: an expanded task source uses the missed run's chat wording and keeps earlier plain text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  const text = 'The routine "A_B" was missed at 2026-11-15 07:30 (America/New_York).';
+  const update = async (recorded: boolean) =>
+    page.evaluate(
+      ({ text, recorded }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, computer: "Garden studio" },
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.key !== "agent:otto:dns-blocklist"
+                ? task
+                : {
+                    ...task,
+                    preview: text,
+                    ...(recorded && {
+                      missedRun: {
+                        kind: "routine-missed" as const,
+                        routineId: "c1",
+                        name: "A_B",
+                        dueAt: Date.UTC(2026, 10, 15, 12, 30),
+                        wallAt: Date.UTC(2026, 10, 15, 7, 30),
+                        timeZone: "America/New_York",
+                      },
+                    }),
+                  },
+            ),
+          },
+        }));
+      },
+      { text, recorded },
+    );
+  await update(false);
+  const dns = card(page, 1);
+  await dns.getByRole("button", { name: "1 source" }).click();
+  await dns.locator(".rbrief-source").click();
+  const words = quotes(page).locator(".rbrief-quote-words");
+  await expect(words).toHaveText(text);
+  await update(true);
+  await expect(words).toHaveText("“A_B” didn't run yesterday: Garden studio was away at 7:30 AM.");
+  await expect(quotes(page)).not.toContainText("was missed at");
+});

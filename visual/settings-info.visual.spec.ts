@@ -26,7 +26,7 @@ const WORDS = {
   thinking:
     "Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works.",
   turnLimit:
-    "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.",
+    "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.",
 };
 
 async function section(page: Page, name: string, query = "", theme: "dark" | "light" = "dark") {
@@ -91,16 +91,18 @@ test.describe("F-613: the explanation behind an i", () => {
       await expect(settings.getByTestId(id)).toHaveAccessibleDescription(words);
     }
     await expect(
-      settings.getByRole("spinbutton", { name: "Turn time limit" }),
+      settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
     ).toHaveAccessibleDescription(WORDS.turnLimit);
     await expect(settings.getByText(WORDS.turnLimit)).toBeHidden();
     // The "i" says what it explains, and the card's words are the same.
-    await expect(info(settings, "Turn time limit")).toHaveAccessibleDescription(WORDS.turnLimit);
+    await expect(info(settings, "stopping a long reply")).toHaveAccessibleDescription(
+      WORDS.turnLimit,
+    );
   });
 
   test("hover opens it, and leaving puts it away", async ({ page }) => {
     const settings = await section(page, "General");
-    const i = info(settings, "Turn time limit");
+    const i = info(settings, "stopping a long reply");
     await i.hover();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await expect(i).toHaveAttribute("aria-expanded", "true");
@@ -110,7 +112,7 @@ test.describe("F-613: the explanation behind an i", () => {
 
   test("a card opened by hover stays open while the pointer is on it", async ({ page }) => {
     const settings = await section(page, "General");
-    await info(settings, "Turn time limit").hover();
+    await info(settings, "stopping a long reply").hover();
     const note = card(settings, "turn-limit-note");
     await expect(note).toBeVisible();
     await note.hover();
@@ -125,7 +127,7 @@ test.describe("F-613: the explanation behind an i", () => {
     page,
   }) => {
     const settings = await section(page, "General");
-    const i = info(settings, "Turn time limit");
+    const i = info(settings, "stopping a long reply");
     await i.focus();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -136,14 +138,16 @@ test.describe("F-613: the explanation behind an i", () => {
     await page.keyboard.press("Enter");
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Tab");
-    await expect(settings.getByRole("spinbutton", { name: "Turn time limit" })).toBeFocused();
+    await expect(
+      settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+    ).toBeFocused();
     await expect(card(settings, "turn-limit-note")).toBeHidden();
   });
 
   test("its field's unit is part of the field's name", async ({ page }) => {
     const settings = await section(page, "General");
     await expect(settings.getByTestId("turn-limit")).toHaveAccessibleName(
-      "Turn time limit minutes",
+      "Stop a reply that runs longer than minutes",
     );
   });
 
@@ -169,8 +173,8 @@ test.describe("F-613: the explanation behind an i", () => {
     await expect(field).toHaveValue("250000");
     // And in Settings: the dialog stays.
     const settings = await section(page, "General");
-    await settings.getByRole("spinbutton", { name: "Turn time limit" }).focus();
-    await info(settings, "Turn time limit").hover();
+    await settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }).focus();
+    await info(settings, "stopping a long reply").hover();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(card(settings, "turn-limit-note")).toBeHidden();
@@ -181,7 +185,7 @@ test.describe("F-613: the explanation behind an i", () => {
     page,
   }) => {
     const settings = await section(page, "General");
-    const i = info(settings, "Turn time limit");
+    const i = info(settings, "stopping a long reply");
     await i.click();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -193,7 +197,7 @@ test.describe("F-613: the explanation behind an i", () => {
 
   test("one card is open at a time", async ({ page }) => {
     const settings = await section(page, "General");
-    await info(settings, "Turn time limit").focus();
+    await info(settings, "stopping a long reply").focus();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await info(settings, "Show thinking").hover();
     await expect(card(settings, "show-thinking-note")).toBeVisible();
@@ -204,7 +208,7 @@ test.describe("F-613: the explanation behind an i", () => {
   test("an open card covers no control and no line that stays in view", async ({ page }) => {
     let settings = await section(page, "General");
     for (const [about, id] of [
-      ["Turn time limit", "turn-limit-note"],
+      ["stopping a long reply", "turn-limit-note"],
       ["Show thinking", "show-thinking-note"],
     ] as const) {
       await info(settings, about).click();
@@ -232,9 +236,9 @@ test.describe("F-613: the explanation behind an i", () => {
     const settings = await section(page, "General");
     for (const [about, id, control] of [
       [
-        "Turn time limit",
+        "stopping a long reply",
         "turn-limit-note",
-        settings.getByRole("spinbutton", { name: "Turn time limit" }),
+        settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
       ],
       [
         "Show thinking",
@@ -283,7 +287,7 @@ test.describe("F-613: at phone width", () => {
     page,
   }) => {
     const settings = await section(page, "General");
-    const i = info(settings, "Turn time limit");
+    const i = info(settings, "stopping a long reply");
     await i.tap();
     const shown = card(settings, "turn-limit-note");
     await expect(shown).toBeVisible();
@@ -294,7 +298,10 @@ test.describe("F-613: at phone width", () => {
       PHONE.width,
     );
     expect(
-      await overlap(shown, settings.getByRole("spinbutton", { name: "Turn time limit" })),
+      await overlap(
+        shown,
+        settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+      ),
     ).toBe(false);
     await i.tap();
     await expect(shown).toBeHidden();
@@ -309,7 +316,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`settings info ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
     for (const [name, sectionName, about] of [
-      ["conversation", "General", "Turn time limit"],
+      ["conversation", "General", "stopping a long reply"],
     ] as const) {
       test(`F-613: ${sectionName} with ${about}'s "i" open`, async ({ page }) => {
         const settings = await section(page, sectionName);

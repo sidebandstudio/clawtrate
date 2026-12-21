@@ -235,6 +235,7 @@ async function computerWith(name: string) {
   await seedBox(owner, name);
   return {
     owner,
+    engine,
     link: async () => {
       const { code } = (await owner.call("device.code.create", {})) as { code: string };
       return engineLink(`127.0.0.1:${engine.port}`, code);
@@ -412,6 +413,39 @@ describe("the app started again on a machine it was using", () => {
     console.log(
       `relaunch over a setup code: first usable chat ${codeUsable} ms; live answer ${ms(started)} ms`,
     );
+  });
+
+  it("#3721: an offline background home reopens with only its sealed sidebar and no live actions", async () => {
+    const local = await thisMac();
+    const kept = profile();
+    const other = await computerWith("Alder");
+    const first = await host(local, kept, nowhere);
+    await first.connect(await other.link());
+    const key = await chatIn(first, "Alder");
+    const remote = first.client.state.botHomeId!;
+    await first.use("this");
+    await first.close();
+    other.owner.stop();
+    await other.engine.close();
+    const again = await host(local, kept, nowhere);
+    const home = await until(again.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === remote && home.bots.length > 0),
+    );
+    expect(home).toMatchObject({ current: false, connected: false, bots: [{ name: "Alder" }] });
+    expect(
+      Object.values(home.tasksByBot)
+        .flat()
+        .find((task) => task.key === key),
+    ).toMatchObject({
+      sessionId: null,
+      preview: null,
+      status: "idle",
+      unread: false,
+    });
+    expect(again.client.state.transcripts).toEqual({});
+    expect(again.useBotHome(remote)).toBe(false);
+    await again.forget(remote);
+    expect(again.client.state.botHomes).toBeUndefined();
   });
 
   it("F-104 with many large kept chats, reads only the one it opens", async () => {

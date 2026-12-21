@@ -1,10 +1,11 @@
 // How a run ended, in a task's chat on iPhone (conversation.md, sections 7.7, 7.9, 16 and 17):
 // the stop's note, the failed turn's card and the run line, drawn from their rows
 // (presentation/endings.ts). The card leads with the triangle and its title, says the reason, and
-// offers Try again, Copy request ID, Raw and its round Dismiss; dismissed, it folds to a line with
-// its title that opens it again. Try again sends what the desktop's does (`turnErrorOf`): the same
-// message as a new run, on the gateway the chat was opened on, with write held, once per press;
-// a refusal is said under it, scrubbed. Raw is read from core when it opens and shown scrubbed.
+// offers Try again first, Get help on the engine (HelpSheet.tsx), Raw with Copy request ID inside
+// it, and its round Dismiss; dismissed, it folds to a line with its title that opens it again.
+// Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
+// gateway the chat was opened on, with write held, once per press; a refusal is said under it,
+// scrubbed. Raw is read from core when it opens and shown scrubbed.
 // The run line opens, in place, to the run's record (7.7): the model and the effort the task asks
 // for, each only when reported. The run id is a level down, in the sheet touch and hold on the
 // line opens with "Copy run id" (RunActivity.tsx). What it can't do on a phone: it has no hover,
@@ -24,6 +25,7 @@ import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "re
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
@@ -41,11 +43,12 @@ import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { HelpSheet } from "./HelpSheet.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
-/** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
-export type EndingEnv = { taskKey: string; bot: string; opened: GatewayStamp };
+/** What an ending acts in: the task, its bot's id and name, and the gateway the chat was opened on. */
+export type EndingEnv = { taskKey: string; botId: string; bot: string; opened: GatewayStamp };
 
 /** The stop's note, or a finish that beat Stop: 13 points of muted text after the run's mark. */
 export function StopNote({ row }: { row: StopNoteRow }) {
@@ -159,6 +162,7 @@ export function TurnError({
   >(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const pressing = useRef(false);
   const mounted = useRef(false);
@@ -263,9 +267,8 @@ export function TurnError({
 
   const copyRequest = async () => {
     if (!row.requestId) return;
-    // The clipboard refused: Raw shows the id, to select by hand.
-    if (!(await copy(row.requestId, W.copiedRequestId)) && !rawOpen && mounted.current)
-      showRaw(true);
+    // The clipboard refused: the id above the button is there to select by hand.
+    await copy(row.requestId, W.copiedRequestId);
   };
 
   if (dismissed)
@@ -341,23 +344,23 @@ export function TurnError({
           {refused}
         </Txt>
       )}
-      {(row.tryAgain || row.requestId || row.raw) && (
+      {(row.tryAgain || row.help || row.raw) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
           {row.tryAgain && (
             <Button
               testID="turn-error-retry"
               label={W.tryAgain}
+              variant={row.tryAgainLeads ? "primary" : "default"}
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}
             />
           )}
-          {row.requestId && (
+          {row.help && (
             <Button
-              testID="turn-error-copy"
-              label={W.copyRequestId}
-              variant="quiet"
-              onPress={() => void copyRequest()}
+              testID="turn-error-help"
+              label={HELP_WORDS.title}
+              onPress={() => setHelpOpen(true)}
             />
           )}
           {row.raw && (
@@ -368,13 +371,18 @@ export function TurnError({
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,
-                justifyContent: "center",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
                 paddingHorizontal: S["space-3"],
               }}
             >
               <Txt weight="medium" color="text-muted">
                 {row.details ? W.details : W.raw}
               </Txt>
+              <View style={{ transform: [{ rotate: rawOpen ? "90deg" : "0deg" }] }}>
+                <ChevronIcon color={c["text-faint"]} size={12} />
+              </View>
             </Pressable>
           )}
         </View>
@@ -394,6 +402,11 @@ export function TurnError({
               >
                 {row.requestId}
               </Txt>
+              <Button
+                testID="turn-error-copy"
+                label={W.copyRequestId}
+                onPress={() => void copyRequest()}
+              />
             </View>
           )}
           {row.details && !payloadOpen && (
@@ -426,6 +439,12 @@ export function TurnError({
               <RunRaw taskKey={env.taskKey} runId={row.runId} read={read} />
             ))}
         </View>
+      )}
+      {helpOpen && (
+        <HelpSheet
+          subject={{ botId: env.botId, run: { key: env.taskKey, runId: row.runId } }}
+          onClose={() => setHelpOpen(false)}
+        />
       )}
     </View>
   );

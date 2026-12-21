@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { ComputerHost, ComputerResult, ComputerSession } from "../computer.ts";
+import {
+  FRAME_MS,
+  inspectInstallation,
+  macTime,
+  type ComputerHost,
+  type ComputerPreview,
+  type ComputerResult,
+  type ComputerSession,
+} from "../computer.ts";
 import type { DirectCall } from "../server.ts";
 import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
@@ -8,7 +16,6 @@ import { viewerAction } from "./computer-actions.ts";
 
 // An input must reach the driver while the picture is current. A stalled viewer hands back
 // even if its socket is still open (for example, after a renderer crash).
-const FRESH_MS = 1200;
 const IDLE_MS = 4000;
 const refused = { refused: "This view has ended." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
@@ -25,12 +32,18 @@ type Remote = View & {
   frames: Frame[];
 };
 type Hold = { stop: AbortController; remote?: Remote; ready: boolean; transferring: boolean };
+type Capture = {
+  before: Hold | undefined;
+  capturedAfter: number | undefined;
+  until: number;
+  picture: Promise<ComputerPreview>;
+};
 const matches = (which: View, payload: Payload) =>
   which.taskId === payload.taskId && which.view === payload.view;
 
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
-  host: ComputerHost | null,
+  host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
   pause: () => Promise<ComputerResult> | undefined,
   activity?: ReturnType<typeof computerActivity>,
 ) {
@@ -39,6 +52,7 @@ export function computerView(
   const views = () => ({
     live: new WeakMap<AbortSignal, View & { until: number }>(),
     displaced: new WeakMap<AbortSignal, View>(),
+    full: undefined as Capture | undefined,
   });
   let session: ReturnType<typeof views> | undefined = views();
   const stoppedTurns = new Map<string, string>();
@@ -163,9 +177,20 @@ export function computerView(
         socket.aborted
       )
         return { refused: "This view is unavailable." };
-      if (!local(taskId)) return { refused: "This task isn't on this Mac." };
+      if (!local(taskId)) return { refused: "This task isn't on this machine." };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
+      // Starting a view must never wake a missing app or retire a waiting Allow card.
+      // An active host already checks each frame itself.
+      if (host.installation && !activity?.active()) {
+        const status = await inspectInstallation(host.installation, socket);
+        if (socket.aborted || !local(taskId)) return refused;
+        if (session !== current || stoppedTurns.has(taskId)) return ended;
+        if (status !== "ready") {
+          if (status !== "locked" && status !== "display") return ended;
+          return { value: { status, control: false, working: false } };
+        }
+      }
       const { live, displaced } = current;
       activity?.watch(socket, caller?.deviceName, IDLE_MS, () => {
         // Watching can precede the bot's first computer call. Stop covers the turn on view too.
@@ -173,11 +198,23 @@ export function computerView(
         if (turn) stoppedTurns.set(taskId, turn.id);
       });
       if (session !== current) return ended;
-      const before = held;
-      const capturedAfter =
-        before?.ready && !before.remote?.busy ? before.remote?.inputs : undefined;
-      const until = performance.now() + FRESH_MS;
-      const frame = await host.preview(full);
+      // The pipe and the app link can both share a pending full picture. A later viewer
+      // joins the original read, including the time and control state it started with.
+      const requested = performance.now();
+      const capture = (full && current.full) || {
+        before: held,
+        capturedAfter: held?.ready && !held.remote?.busy ? held.remote?.inputs : undefined,
+        until: requested + FRAME_MS,
+        picture: host.preview(full),
+      };
+      if (full) current.full = capture;
+      const { before, capturedAfter, until } = capture;
+      let frame: ComputerPreview;
+      try {
+        frame = await capture.picture;
+      } finally {
+        if (current.full === capture) current.full = undefined;
+      }
       if (socket.aborted || !local(taskId)) return refused;
       if (session !== current) return ended;
       if (before?.remote && before === held && frame.status !== "frame") release();
@@ -213,7 +250,8 @@ export function computerView(
           control: paused,
           ...(paused && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
-          ...(frameId && { frameId, validForMs: FRESH_MS }),
+          // The viewer counts from its own request, which can be later than capture start.
+          ...(frameId && { frameId, validForMs: Math.floor(until - requested) }),
         },
       };
     };
@@ -238,13 +276,14 @@ export function computerView(
       const action = viewerAction(payload.input, remote.size);
       if (!frame || !action || remote.busy) return refused;
       remote.frames = [];
+      const now = macTime();
       const remaining = Math.floor(frame.until - performance.now());
       if (remaining <= 0) return refused;
       remote.busy = true;
       remote.inputs++;
       const signal = AbortSignal.any([remote.stop.signal, AbortSignal.timeout(remaining)]);
       try {
-        const result = await remote.session.perform(action, signal);
+        const result = await remote.session.perform(action, signal, now + remaining);
         if (
           held !== active ||
           signal.aborted ||

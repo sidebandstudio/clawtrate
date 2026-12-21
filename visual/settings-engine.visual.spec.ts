@@ -77,8 +77,8 @@ async function onEngine(page: Page, bound = false, listed = false) {
         error: null,
         accounts,
         models: [
-          ["codex", "default", "Codex's default", listed],
-          ["claude", "default", "Claude Code's default", false],
+          ["codex", "default", "Codex picks", listed],
+          ["claude", "default", "Claude Code picks", false],
           ...(listed
             ? [
                 ["codex", "gpt-5.5", "GPT-5.5", true],
@@ -263,7 +263,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
     // machines-settings.visual.spec.ts; here only This Mac's Details.
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
-      const settings = await openSettings(page, "Machines");
+      const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await settings
@@ -275,8 +275,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-details-dark-${size.name}.png`);
     });
 
-    test("Providers: an agent that couldn't be checked, with Check again", async ({ page }) => {
-      const settings = await openSettings(page, "Providers");
+    test("Subscriptions: an agent that couldn't be checked, with Check again", async ({ page }) => {
+      const settings = await openSettings(page, "Subscriptions");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -304,10 +304,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
     });
 
-    test("Providers: Check again keeps focus while it looks, then gives it to the row", async ({
+    test("Subscriptions: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Providers");
+      const settings = await openSettings(page, "Subscriptions");
       // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
@@ -361,8 +361,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-account="codex:codex"]')).toBeFocused();
     });
 
-    test("Usage: the limits alone, each subscription beside its agent's logo", async ({ page }) => {
-      const settings = await openSettings(page, "Usage");
+    test("#3706: Your plan: the limits alone, each plan's card beside its agent's logo", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "Your plan");
       // The engine's subscriptions, as its client folds their limits.
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
@@ -378,12 +380,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               providers: [
                 {
                   provider: "claude",
+                  account: "claude:claude",
                   displayName: "Claude Code",
                   windows: [{ label: "5-hour", usedPercent: 32, resetAt }],
                   error: null,
                 },
                 {
                   provider: "codex",
+                  account: "codex:codex",
                   displayName: "Codex",
                   windows: [{ label: "Weekly", usedPercent: 64, resetAt }],
                   error: null,
@@ -395,14 +399,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
       await expect(settings.getByText(/Budgets|By bot/)).toHaveCount(0);
-      for (const [name, logo] of [
-        ["Claude Code · 5-hour", "claude-code"],
-        ["Codex · Weekly", "codex"],
-      ] as const) {
-        const row = settings.getByTestId("limit").filter({ hasText: name });
-        await expect(row.locator(`.agent-tile[data-logo="${logo}"] svg`)).toBeVisible();
-        await expect(row.locator(".c-limit-which")).toHaveText(name);
-      }
+      // One card, for the one plan the engine lists; Claude Code's limits belong to no plan here.
+      const card = settings.getByTestId("limit");
+      await expect(card).toHaveCount(1);
+      await expect(card).toHaveAttribute("data-account", "codex:codex");
+      await expect(card.locator('.agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(card.locator(".c-limit-which")).toHaveText("Your ChatGPT plan");
+      await expect(card.locator(".c-limit-big")).toHaveText("64%");
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
     });
 
@@ -427,8 +430,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
-      // It opens on Providers: wide, with the keyboard on its heading; at phone width, where the
-      // list stands alone, on Providers in the list.
+      // It opens on Your plan: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on Your plan in the list.
       await expect(
         size.phone
           ? settings.locator(".b-nav-item[aria-current]").first()
@@ -451,7 +454,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           );
         });
       });
-      const sections = await settings.locator(".b-nav-item").allTextContents();
+      // Your iPhone is a way into Computers, not a section: its own check is #3737's.
+      const sections = await settings
+        .locator(".b-nav-item:not([data-testid='settings-your-phone'])")
+        .allTextContents();
       expect(sections.length).toBeGreaterThan(3);
       for (const name of sections) {
         const item = settings.locator(".b-nav-item").filter({ hasText: name }).first();
@@ -531,13 +537,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="subscription"]');
-      // The agent alone while it reports no plan.
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
       // The agent's own, with no plan reported: Default.
-      await expect(name).toHaveText("Codex · Default");
+      await expect(name).toHaveText("Your ChatGPT plan · Default");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Codex · Default. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Your ChatGPT plan · Default. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -564,7 +569,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       }, long);
-      await expect(name).toHaveText(`Codex · ${long}`);
+      await expect(name).toHaveText(`Your ChatGPT plan · ${long}`);
       expect(
         await name.evaluate((each) => {
           const box = each.getBoundingClientRect();
@@ -576,8 +581,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       // An agent that marks no default: no detail under it.
-      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toHaveText(
-        "Codex's default",
+      await expect(menu.getByRole("menuitemradio", { name: "Codex picks" })).toHaveText(
+        "Codex picks",
       );
       await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
@@ -589,17 +594,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, PANE);
       await onEngine(page, true, true);
       const tab = page.getByTestId("bot-settings");
-      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName(
+        "How hard it thinks: Medium",
+      );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
       // Closed, the agent's default alone; open, the model it runs today under it.
-      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
       await expect(tab.getByTestId("model-select")).not.toContainText("today");
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
-        "Codex's defaultGPT-5.5 today",
+        "Codex picksGPT-5.5 today",
         "GPT-5.5",
         "GPT-5.5 mini",
       ]);
@@ -620,7 +627,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }, NO_FAST_MODE);
       await tab.getByRole("switch", { name: "Fast mode" }).click();
       await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
-        "Codex's default doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+        "Codex picks: no fast mode. To use fast mode, choose a model that offers it.",
       );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
       await expect(tab).not.toContainText("Couldn't change fast mode");
@@ -630,8 +637,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Settings on the engine, light, at ${size.name}`, () => {
     test.use(contextFor(size, "light"));
 
-    test("Providers: each through its program, beside that program's logo", async ({ page }) => {
-      const settings = await inSettings(page, "light", "Providers");
+    test("Subscriptions: each through its program, beside that program's logo", async ({
+      page,
+    }) => {
+      const settings = await inSettings(page, "light", "Subscriptions");
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
@@ -645,7 +654,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
-        "Codex · Default",
+        "Your ChatGPT plan · Default",
       );
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });

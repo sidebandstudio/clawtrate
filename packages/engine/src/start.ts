@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
-import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
+import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -64,6 +66,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -84,6 +87,7 @@ import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.t
 import { EngineClosingError, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
+  google?: GoogleOptions;
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
   /**
@@ -427,6 +431,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let namer: Namer | undefined;
   let asker: Asker | undefined;
   let worker: Worker | undefined;
+  let accounts: ReturnType<typeof googleAccounts> | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
   let taskFiles: TaskFiles | undefined;
@@ -475,6 +480,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Looks and sign-ins end with the engine; an install runs on to its end.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
+      const accountsClosed = accounts?.close();
       const serverClosed = server?.close();
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
@@ -490,6 +496,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const giveUp = new Promise<void>((resolve) => {
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
+      await accountsClosed;
       await serverClosed;
       await lanClosed;
       await controlClosed;
@@ -508,6 +515,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // A subscription's home is never the engine's own folder or inside it.
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
+      "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
@@ -610,12 +618,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    accounts = googleAccounts(record, options.google);
     tools = createToolEndpoint({
       record,
       botsRoot,
       home: folder,
       files,
       clock,
+      ...(accounts.use && { google: accounts.use }),
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"
@@ -679,6 +689,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    const screen =
+      options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -687,7 +699,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
-      // The packaged Mac helper is the only standalone host. An embedded app keeps its local path.
+      ...(screen && { virtualScreen: true as const }),
       ...(options.control?.platform === "darwin" &&
         options.computerHost?.preview &&
         tools.computer && { macComputer: true as const }),
@@ -705,8 +717,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
+        ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
         ...tools.computer,
+        ...(screen && { "computer.view": screen }),
         ...uploads.callers,
         ...heldUntilWorking(namer.callers),
         ...heldUntilWorking(asker.callers),
@@ -809,6 +823,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
                 botsRoot,
                 importFrom,
                 engineHome: folder,
+                profile,
                 now: clock.now,
               })),
         },

@@ -1125,6 +1125,130 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // `{ agent, tools }`; null before any said.
     sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
   },
+  {
+    version: 66,
+    // Missing grants are off. The access log outlives a bot, within its retention limits.
+    sql: `
+      ALTER TABLE receipts ADD COLUMN connection_hash TEXT;
+      ALTER TABLE bots ADD COLUMN bot_sequence INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN grant_since INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE connections (
+        connected_by TEXT NOT NULL,
+        reported INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider = 'google'),
+        address TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        state TEXT NOT NULL CHECK (state IN ('connected', 'disconnected', 'needs-reconnect')),
+        scopes_json TEXT NOT NULL,
+        connected_at INTEGER NOT NULL
+      );
+      CREATE TABLE connection_grants (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        mode TEXT NOT NULL CHECK (mode IN ('allow', 'ask')),
+        CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),
+        PRIMARY KEY (connection_id, bot_id, capability)
+      );
+      CREATE INDEX grants_by_bot ON connection_grants (bot_id, connection_id);
+      CREATE TABLE connection_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        removed_by TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change', 'bot.remove')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL
+      );
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
+  {
+    version: 67,
+    // 1 on a bot's whole message that is a progress note on the way to its turn's answer
+    // (`TaskAnswer`); null on every other message, and on every message before.
+    sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",
+  },
+  {
+    version: 68,
+    // The actions a person answered "Always allow" for, as JSON; null when there are none. Kept
+    // here alone, as its rules are.
+    sql: "ALTER TABLE bots ADD COLUMN allowed_json TEXT;",
+  },
+  {
+    version: 69,
+    sql: `
+      ALTER TABLE connections ADD COLUMN scope_loss_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE connections ADD COLUMN subject_key TEXT;
+      CREATE UNIQUE INDEX connections_by_subject ON connections(subject_key);
+    `,
+  },
+  {
+    version: 70,
+    // Keep line_json empty for missed runs. A reader that sees an unfamiliar line hides its text.
+    sql: "ALTER TABLE messages ADD COLUMN missed_run_json TEXT;",
+  },
+  {
+    version: 71,
+    // Allow busy as in 35. Dropping turns now cascades to its attempts even with deferred keys.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE attempts_old AS SELECT * FROM turn_attempts;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'busy', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT,
+        works_on TEXT,
+        recovery_json TEXT
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO turn_attempts SELECT * FROM attempts_old;
+      DROP TABLE attempts_old;
+    `,
+  },
+  {
+    version: 72,
+    // The sequence of the `grant.changed` that set each grant. A bot's use of it is current only
+    // when it was set after the bot's last relevant change. A grant from before carries 0.
+    sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
+  },
+  {
+    version: 73,
+    // The line a make says once its bot's creation settles: that it was made, or that it could
+    // not be. A make from before has its line already.
+    sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
+  },
+  {
+    version: 74,
+    // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
+    sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -146,8 +146,8 @@
   - text: Otto asked you a question
   - button "Review"
   - button "Attach files"
-  - textbox "Answer above, or message Otto"
+  - textbox "Type your answer, or pick one above"
   - button "Stop Otto"
-  - button "Hold until you answer" [disabled]
+  - button "Send answer" [disabled]
   - status
 - status

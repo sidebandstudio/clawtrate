@@ -74,11 +74,11 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - 'group "Otto, thinking: Thinking · nothing new for 3 min."': Thinking · nothing new for 3 min · 1 action
+    - 'group "Otto, thinking: Writing · nothing new for 3 min."': Writing · nothing new for 3 min · 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - status

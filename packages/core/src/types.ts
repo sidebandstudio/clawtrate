@@ -140,6 +140,8 @@ export type ConnectionState = {
   routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
+  /** A read-only virtual display, available to a paired manager. */
+  virtualScreen?: boolean;
   /**
    * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
    * on a gateway and on an engine from before calls, which is sent nothing of one.
@@ -185,10 +187,9 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
@@ -292,7 +293,7 @@ export type ReadingPlace = { item: string; offset: number };
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
  * that must reach that same gateway carries it back, and the host sends nothing unless both
- * still hold (`ClawtrateClient.requireSameGateway`).
+ * still hold.
  */
 export type GatewayStamp = { gatewayId: string | null; target: number };
 
@@ -318,6 +319,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -342,6 +344,15 @@ export type SendLimits = {
   /** Files in one message. */
   files: number;
 };
+
+/**
+ * One action a bot does without asking, from an approval the person answered "Always allow": a
+ * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ */
+export type AllowedAction =
+  | { kind: "command"; command: string }
+  | { kind: "file_change"; path: string }
+  | { kind: "tool"; tool: string };
 
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
@@ -388,6 +399,8 @@ export type Bot = {
     writeOnly?: string[];
     status: { deny: Record<string, string>; writeOnly?: string };
   };
+  /** On the engine, what the bot does without asking, as the person answered "Always allow". */
+  allowed?: AllowedAction[];
   /**
    * On the engine, the tools its agent's program last said a session has, by the program's names
    * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
@@ -417,12 +430,33 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  /** The request's id as its card in the task's transcript is named: a request's own id is only its turn's. */
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+};
+
 export type Task = {
   key: string;
   botId: string;
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -442,9 +476,15 @@ export type Task = {
   isMain?: boolean;
   /** Pinned on the gateway (`sessions.patch` `pinned`); pinned tasks come first under their bot. */
   pinned?: boolean;
-  /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
+  /** What the task waits on while `status` is `waiting`, and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
@@ -636,7 +676,7 @@ export type ChatDocument = { id: string; name: string };
 /**
  * A file a person sent with their message, as the gateway's history names it
  * (`__openclaw.media`, OpenClaw 2026.10.6): its name, type and size, never the
- * reference the gateway keeps it under, which stays in the host (`sentSources`).
+ * reference the gateway keeps it under, which stays in the host.
  * A picture shows from the sending app's own copy, or read back from the gateway
  * at a protected address (`readSentPicture`).
  */
@@ -654,6 +694,17 @@ export type SentThreadLink = {
   key: string;
   title: string;
   state: "open" | "archived" | "gone" | "unlinked";
+};
+
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
 };
 
 export type TranscriptItem = {
@@ -752,6 +803,12 @@ export type TranscriptItem = {
    */
   steered?: boolean;
   /**
+   * On the engine, a person's steer of a running turn that its agent's program has not been given
+   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
+   * then.
+   */
+  steerWaiting?: true;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.
@@ -780,6 +837,8 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
   /**
    * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
    * its call id. History draws the calls up to it before the message, where the engine's record
@@ -801,6 +860,12 @@ export type TranscriptItem = {
    * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
    */
   heardUpTo?: number;
+  /**
+   * On the engine, a bot's words on the way to its answer: the conversation draws them with the
+   * run's actions, not as its reply. Absent on the answer and on every message before the engine
+   * marked them.
+   */
+  progress?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1375,7 +1440,7 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * A read of a task's last rows on the gateway `gatewayId`, asked for while the
  * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
  * read failed.
  */
@@ -1396,8 +1461,25 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  name: string;
+  kind?: "here" | "code" | "ssh";
+  current: boolean;
+  connected: boolean;
+  gatewayId?: string | null;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -1532,7 +1614,7 @@ export type ClawtrateState = {
   openclawUpdating?: OpenClawUpdateState;
   /**
    * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
-   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * quiet line and whose history isn't held, by task: each for the row it was
    * read for. Gone with the rest of the state when the host is pointed at another gateway.
    */
   quietTails?: Record<string, QuietTail>;
@@ -1604,7 +1686,7 @@ export type NameRecordChange = {
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
   /**
-   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * How far a rename that writes its file and its settings apart got:
    * `file` until its file is known to name it, `settings` from then on. Absent in a change an
    * earlier build made with one request, whose bot list alone says whether it landed.
    */

@@ -422,7 +422,8 @@
   gap: var(--space-2);
 }
 
-.rrepeat-on {
+.rrepeat-on,
+.rrepeat-status {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -435,7 +436,8 @@
   animation: rrepeat-in var(--dur-base) var(--ease-out) both;
 }
 
-.rrepeat-on p {
+.rrepeat-on p,
+.rrepeat-status p {
   flex: 1;
   min-width: 0;
 }
@@ -450,6 +452,12 @@
   width: 16px;
   height: 16px;
   color: var(--accent);
+}
+
+.rrepeat-status {
+  background: var(--warn-soft);
+  box-shadow: none;
+  color: var(--text);
 }
 
 .rrepeat-card {

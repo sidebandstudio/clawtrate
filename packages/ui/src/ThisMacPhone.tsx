@@ -16,6 +16,7 @@ import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
   PhoneCodeSheet,
   PhoneSheetHead,
+  usePressOnAsk,
   type JoinedPhone,
   type ShownPhoneCode,
 } from "./PhoneCodeSheet.tsx";
@@ -189,10 +190,15 @@ function useWifiCode() {
 export function ThisMacPhoneCards({
   connection,
   owner,
+  ask,
+  onAsked,
 }: {
   connection: ConnectionState;
   /** Whose the sheet is (`phoneSheetKey`): another closes it, and drops a code being made. */
   owner: string;
+  /** Settings › Your iPhone's press (`usePressOnAsk`). */
+  ask: number;
+  onAsked: () => void;
 }) {
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
@@ -215,6 +221,7 @@ export function ThisMacPhoneCards({
       setOpened(screen);
     });
   };
+  usePressOnAsk(ask, !making, press, onAsked);
   return (
     <PhoneRow making={making} onPress={press}>
       {opened && (

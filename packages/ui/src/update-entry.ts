@@ -11,6 +11,7 @@ export type UpdateEntry = {
   state:
     | "engine"
     | "engine-updating"
+    | "engine-updated"
     | "offered"
     | "downloading"
     | "verifying"
@@ -27,7 +28,7 @@ export type UpdateEntry = {
   /** The accessible name: the visible words first. */
   name: string;
   tone: "plain" | "ready" | "warn";
-  icon: "download" | "restart" | "clock" | "warn" | "busy";
+  icon: "download" | "restart" | "clock" | "warn" | "busy" | "check";
   press: "updates" | "panel" | "none";
   /** Downloading: the share received, 0 to 100, rounded down to tens. */
   received?: number;
@@ -39,9 +40,11 @@ const OPEN = ". Open Updates";
 export function updateEntry(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null = s?.pendingTrack ?? null,
-  engineBehind = false,
+  engineOfferOrFailure = false,
   /** The engine's own update is under way, or restarting the engine. */
   engineUpdating = false,
+  /** Hold the button under its open panel until the person dismisses the result. */
+  engineUpdated = false,
 ): UpdateEntry | null {
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>
     `${text}${version ? `: Clawtrate ${version}` : ""}${press === "updates" ? OPEN : ""}`;
@@ -53,12 +56,19 @@ export function updateEntry(
     version?: string,
     press: UpdateEntry["press"] = "updates",
   ): UpdateEntry => ({ state: kind, text, name: named(text, version, press), tone, icon, press });
-  if (!s || !showUpdateFooter(s, pending) || (s.state.kind === "downloading" && s.state.background))
-    return engineUpdating
-      ? entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "none")
-      : engineBehind
-        ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
-        : null;
+  if (
+    !s ||
+    !showUpdateFooter(s, pending) ||
+    (s.state.kind === "downloading" && s.state.background)
+  ) {
+    if (engineUpdating)
+      return entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "panel");
+    if (engineUpdated)
+      return entry("engine-updated", "Engine updated", "check", "plain", undefined, "panel");
+    return engineOfferOrFailure
+      ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
+      : null;
+  }
   const state = s.state;
   switch (state.kind) {
     case "offered":

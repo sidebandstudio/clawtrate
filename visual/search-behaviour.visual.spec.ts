@@ -774,48 +774,6 @@ test("F-033: a retry of the selected task's history doesn't reopen it once the s
   expect((await sessionsAfter(page, key)).at(-1)).toBe("closeSession");
 });
 
-test("the fixture reads a history again after pairing, and drops a read that a disconnect overtook", async ({
-  page,
-}) => {
-  const key = "agent:otto:disk-space";
-  // Paired by the second "Check now": the histories it loads can be read again.
-  await openFixture(page, "scene=pairing&search=on", "light");
-  const reread = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    await fixture.send({ type: "retry" });
-    await fixture.send({ type: "retry" });
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    // A second view opens the task, so the dropped history is read again.
-    await fixture.sendFrom("other", { type: "openSession", key });
-    const reading = fixture.getState().transcripts[key]?.status;
-    fixture.release();
-    return [reading, fixture.getState().transcripts[key]?.status];
-  }, key);
-  expect(reread).toEqual(["loading", "ready"]);
-
-  // A disconnect before the history answers clears the task; the late answer doesn't bring it back.
-  await openFixture(page, `scene=main&search=on`, "light");
-  const after = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    await fixture.sendFrom("other", { type: "openSession", key });
-    await fixture.send({ type: "disconnect" });
-    fixture.release();
-    return fixture.getState().transcripts[key];
-  }, key);
-  expect(after).toBeUndefined();
-});
-
 test("F-033: closing search stops the per-bot searches still queued", async ({ page }) => {
   await search(page, "backup", `${BASE}&src=truncated`);
   await page.evaluate(() =>

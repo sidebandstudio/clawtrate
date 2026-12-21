@@ -1,5 +1,6 @@
-// The subscriptions' limits, read from the engine's latest shell.
-import type { ShellSubscription } from "@clawtrate/engine/wire";
+// The subscriptions' limits, read from the engine's latest shell, and the runs it counts.
+import type { WorkCounts } from "@clawtrate/core";
+import type { ShellSubscription, WorkCounts as EngineWorkCounts } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { limitsOf, type SubscriptionLimits } from "../fold/usage.ts";
 import { NOT_CONNECTED } from "../requests.ts";
@@ -39,5 +40,25 @@ export const USAGE_COMMANDS = {
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
     return limitsOf(subscriptions, (agent) => client.offers(agent));
+  },
+  async readWorkCounts(command, { client }): Promise<WorkCounts> {
+    heldTo(client, command.stamp);
+    const counts = (await client.read("work.counts", { since: command.since })) as EngineWorkCounts;
+    heldTo(client, command.stamp);
+    const sources: readonly WorkCounts["rows"][number]["source"][] = [
+      "person",
+      "routine",
+      "bot",
+      "other",
+    ];
+    return {
+      since: counts.since,
+      rows: counts.rows.map((row) => ({
+        botId: row.botId,
+        routineId: row.checkInId,
+        source: sources.find((each) => each === row.source) ?? "other",
+        runs: row.runs,
+      })),
+    };
   },
 } satisfies Handlers;

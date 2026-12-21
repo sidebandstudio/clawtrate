@@ -537,6 +537,15 @@
   margin-top: 4px;
 }
 
+/* A progress note the bot wrote on the way to its answer, quiet among the run's actions. */
+.run-note {
+  max-width: min(640px, 100%);
+  margin: 6px 0;
+  padding: 0 6px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .run-record {
   display: flex;
   flex-wrap: wrap;
@@ -800,6 +809,11 @@
   flex: none;
   width: 18px;
   height: 18px;
+}
+
+/* Held to the conversation's width, so a long row is cut short and its time stays in view. */
+.tool-fold[data-single] {
+  max-width: 100%;
 }
 
 .run-single {

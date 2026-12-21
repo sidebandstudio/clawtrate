@@ -6,7 +6,7 @@
 // instruction, and never a line. The checks read: the connection as the client holds it, one
 // read of the gateway's identity just now, and on desktop the host's own last look at this
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
-// and reading again, is the client's (`ClawtrateClient.repairHelp`).
+// and reading again, is the client's.
 
 import { gatewayWords, scrubHeld } from "./diagnostic-words.ts";
 export { gatewayWords, MAX_HELP_WORDS_CHARS, scrubHeld } from "./diagnostic-words.ts";
@@ -23,6 +23,7 @@ import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
+ * `engine` to `folder`, with `attempt`, only on an engine (`engine-client`'s `commands/help.ts`);
  * the account to routine ones only when Help was opened from a bot's failure, and `desktop` only
  * from a bot's refused attempt at a computer's screen (`diagnostics-bot.ts`).
  */
@@ -33,6 +34,10 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "engine",
+  "program",
+  "subscription",
+  "folder",
   "account",
   "sign-in",
   "model",
@@ -102,7 +107,10 @@ export type HelpRepair =
 export type HelpState = {
   status: "checking" | "ready" | "repairing";
   origin: HelpOrigin;
-  /** At most `HELP_CHECK_IDS.length`, one per check, in that order. */
+  /**
+   * At most `HELP_CHECK_IDS.length`, one per check (an engine's `program` once per program), in
+   * that order.
+   */
   checks: HelpCheck[];
   /** The last repair's outcome, until the next check or repair begins. */
   repair: HelpRepair | null;
@@ -116,8 +124,6 @@ export type HelpState = {
 
 /** How long the check's read may take before the gateway is said not to have answered it. */
 export const HELP_READ_MS = 10_000;
-/** How long a repair waits for the gateway's greeting on the route already chosen. */
-export const HELP_RECONNECT_MS = 15_000;
 /** The longest of a check's fixed sentences (its line, reason or source), with a version in it. */
 export const MAX_HELP_LINE_CHARS = 512;
 

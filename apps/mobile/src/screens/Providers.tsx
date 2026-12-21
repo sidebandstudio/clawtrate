@@ -1,4 +1,4 @@
-// Settings › Providers on the engine, from the iPhone: each agent's subscriptions with the words the
+// Settings › Subscriptions on the engine, from the iPhone: each agent's subscriptions with the words the
 // desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
 // subscription is renamed as on the desktop. Signing in needs the machine itself, so the page says
 // where in one grey line, or for an agent that signs in only in its own terminal, shows the command
@@ -13,6 +13,7 @@ import {
   nameProblem,
   providerRowState,
   RUNS_ON_WORDS as W,
+  signedInDot,
   signedOut,
   subscriptionGroups,
   subscriptionName,
@@ -32,7 +33,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 export const PROVIDERS_TITLE = W.section;
 /** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
-export const SIGN_IN_ON_COMPUTER = "To sign in, open Providers in Clawtrate on your computer.";
+export const SIGN_IN_ON_COMPUTER = "To sign in, open Subscriptions in Clawtrate on your computer.";
 /** An agent that signs in only in its own terminal, over the command the engine gave for it. */
 export const signInWith = (name: string, where: string) =>
   `To sign in to ${name}, run this on ${where}.`;
@@ -107,7 +108,7 @@ export function Providers({
         {groups.flatMap((group) =>
           group.accounts.map((account, at) => {
             const on = botsOn(account, accounts.bindings);
-            const { line, warn } = providerRowState(
+            const { line, warn, signIn } = providerRowState(
               account,
               accounts.accounts,
               on.length,
@@ -124,6 +125,10 @@ export function Providers({
                   label={name}
                   line={line}
                   lineTone={warn ? "warn" : undefined}
+                  {...(signedInDot(signIn) && {
+                    value: W.signedIn,
+                    valueDot: "connected" as const,
+                  })}
                   strong
                   testID={`provider-${account.id}`}
                 />

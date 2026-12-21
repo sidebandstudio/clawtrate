@@ -7,7 +7,6 @@ import type {
   ConnectionState,
   DiscoveryState,
   GatewayStamp,
-  HostInfo,
   Run,
   Task,
   TaskCall,
@@ -33,6 +32,7 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  mainTaskKey,
   noReplyWords,
   readingContextOf,
   saidErrorRows,
@@ -43,6 +43,7 @@ import {
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
@@ -94,11 +95,15 @@ import {
   focusPending,
   oldestPending,
   OpenTaskContext,
+  pendingCards,
   TrailingCards,
 } from "./cards/index.ts";
 import { approvalView, questionName } from "./cards/model.ts";
+import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  followDraft,
+  onComposerSent,
   reachable,
   type AddDraft,
   type AttachFiles,
@@ -106,7 +111,7 @@ import {
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
-import { takeCardArrival } from "./notify.ts";
+import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsClawtrateTool,
   callsWithoutRow,
@@ -152,7 +157,7 @@ import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./forma
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
-import { EngineLine } from "./EngineLine.tsx";
+import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -171,6 +176,8 @@ import { ReplyFiles } from "./ReplyFiles.tsx";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
+import { FollowingContext } from "./brief/Repeat.tsx";
+import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -196,6 +203,14 @@ const draftsPerEngineSince = () => {
   return perEngine;
 };
 
+function scrolledAway(element: HTMLElement, pinned: number | null): boolean {
+  return (
+    pinned !== null &&
+    pinned - element.scrollTop >= 1 &&
+    element.scrollHeight - element.scrollTop - element.clientHeight >= 1
+  );
+}
+
 /**
  * One transcript item. Your message is a bubble; the bot's item is its
  * bubbles, action cards and "Thought" lines in their order (section 7).
@@ -203,11 +218,13 @@ const draftsPerEngineSince = () => {
 const Turn = memo(function Turn({
   taskKey,
   item,
+  live = false,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  live?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -226,7 +243,7 @@ const Turn = memo(function Turn({
         item.blocks.some((block) => block.kind === "text" && block.text !== "") ||
         undefined
       }
-      data-testid="transcript-turn"
+      data-testid={live ? "live-turn" : "transcript-turn"}
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
@@ -294,6 +311,13 @@ const Turn = memo(function Turn({
             )}
           </SentFiles>
         </MessageUnit>
+      )}
+      {/* On the engine, a steer its turn's agent has not been given yet is not part of the reply:
+          it says so until the engine records that it was given. */}
+      {item.steerWaiting && (
+        <div className="msg-caption" data-testid="steer-waiting">
+          <span>Telling it now…</span>
+        </div>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
@@ -573,6 +597,7 @@ const TranscriptView = memo(function TranscriptView({
   onAnnounce,
   wrap,
   whole,
+  approvalInView,
 }: {
   exchanges: ThemeExchange[];
   task: Task;
@@ -585,6 +610,8 @@ const TranscriptView = memo(function TranscriptView({
   wrap: HTMLDivElement | null;
   /** Something looks for a message in the transcript, such as Find: every message is drawn. */
   whole: boolean;
+  /** The approval "Needs you" points at is on screen, so the pill doesn't repeat it. */
+  approvalInView: boolean;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
@@ -856,6 +883,10 @@ const TranscriptView = memo(function TranscriptView({
     element.addEventListener("toggle", onToggle, true);
     return () => element.removeEventListener("toggle", onToggle, true);
   }, []);
+  const followsEnd = useCallback(() => {
+    const element = scroller.current;
+    return following.current && !!element && !scrolledAway(element, followTop.current);
+  }, []);
   const follow = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -863,11 +894,7 @@ const TranscriptView = memo(function TranscriptView({
     // moved up from where the end was put was scrolled away by the reader, and onScroll will
     // stop following it: so does this, instead of pulling it back (#3402).
     // A hidden transcript measures zero, so it counts as at the end and keeps following.
-    if (
-      followTop.current !== null &&
-      followTop.current - element.scrollTop >= 1 &&
-      element.scrollHeight - element.scrollTop - element.clientHeight >= 1
-    ) {
+    if (scrolledAway(element, followTop.current)) {
       pinAt(null);
       following.current = false;
       setAtEnd(false);
@@ -1044,6 +1071,15 @@ const TranscriptView = memo(function TranscriptView({
     setSeenActivity(activity);
   }, [activity, toEnd]);
 
+  // A message the person sends from here shows, even while they were reading older ones.
+  useEffect(
+    () =>
+      onComposerSent((key) => {
+        if (key === task.key) jumpToLatest();
+      }),
+    [task.key, jumpToLatest],
+  );
+
   // A question asked from the reading view lands here: the latest message, the question in view.
   useEffect(
     () =>
@@ -1176,6 +1212,8 @@ const TranscriptView = memo(function TranscriptView({
         earlier = [];
         continue;
       }
+      // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
+      if (item.progress && !commandsShown && !thinkingShown) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.
@@ -1229,7 +1267,9 @@ const TranscriptView = memo(function TranscriptView({
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
-          {item.engineLine ? (
+          {item.missedRun ? (
+            <MissedRunLine line={item.missedRun} />
+          ) : item.engineLine ? (
             <EngineLine line={item.engineLine} bot={bot.name} />
           ) : updateLine ? (
             <UpdateLine
@@ -1244,6 +1284,7 @@ const TranscriptView = memo(function TranscriptView({
             <Turn
               taskKey={task.key}
               item={item}
+              live={live.briefItem === item.id}
               incomplete={live.incomplete.has(item.id)}
               starter={starter}
             />
@@ -1323,18 +1364,20 @@ const TranscriptView = memo(function TranscriptView({
               <TaskContext task={task} />
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
-              <QuoteNavigation
-                transcript={transcript}
-                loadingEarlier={loadingEarlier}
-                askEarlier={askEarlier}
-                onOpen={drawWhole}
-                jumps={jumps}
-              >
-                {visible}
-                <BudgetLine bot={bot} />
-                <TrailingCards except={live.drawsCards} />
-                {live.foot}
-              </QuoteNavigation>
+              <FollowingContext.Provider value={followsEnd}>
+                <QuoteNavigation
+                  transcript={transcript}
+                  loadingEarlier={loadingEarlier}
+                  askEarlier={askEarlier}
+                  onOpen={drawWhole}
+                  jumps={jumps}
+                >
+                  {visible}
+                  <BudgetLine bot={bot} />
+                  <TrailingCards except={live.drawsCards} />
+                  {live.foot}
+                </QuoteNavigation>
+              </FollowingContext.Provider>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
             </MessageProvider>
@@ -1366,7 +1409,7 @@ const TranscriptView = memo(function TranscriptView({
                 </MessageProvider>
               </WholeReadsProvider>
             )}
-            {live.needsYou && !atEnd ? (
+            {live.needsYou && !atEnd && !approvalInView ? (
               <button
                 type="button"
                 className="jump-latest"
@@ -1542,6 +1585,8 @@ type LiveParts = {
    * attempt's first reply, where that work begins, by that row's id.
    */
   resumedBefore: Map<string, ReactNode>;
+  /** The active run's published brief, already drawn in its message row. */
+  briefItem: string | null;
   /** History items that end a reply cut off by a stop or a failure. */
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
@@ -1729,13 +1774,25 @@ export function buildLive(
   const liveRun = active ?? options.leaving?.run;
   const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
   const liveBlock: ReactNode[] = [];
+  let briefItem: string | null = null;
 
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
     const start = foot.length;
     const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
-    const held = run === active || heldByEngine(run, transcript);
+    // Once the published brief has its own row, draw it there through the end of the run.
+    // Moving it from the live reply to history would replace a button mid-press.
+    if (
+      run === active &&
+      run.textComplete &&
+      run.textItemId &&
+      transcript.items.some(
+        (item) => item.id === run.textItemId && item.runId === run.id && drawnBrief(item),
+      )
+    )
+      briefItem = run.textItemId;
+    const held = (run === active && !briefItem) || heldByEngine(run, transcript);
     // The live run a restart put back says so, once its agent took it, before its reply.
     if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
       foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
@@ -1865,6 +1922,7 @@ export function buildLive(
     foot,
     endingsBefore,
     resumedBefore,
+    briefItem,
     incomplete,
     echoes,
     folded,
@@ -1984,7 +2042,6 @@ export function Conversation({
   refreshNote,
   interactive,
   connection,
-  info,
   online,
   current,
   inert = false,
@@ -2042,7 +2099,6 @@ export function Conversation({
   /** This connection may send, stop and answer (`canWrite`). */
   interactive: boolean;
   connection: ConnectionState;
-  info: HostInfo;
   /** The gateway is connected, so a task without a transcript can load. */
   online: boolean;
   /**
@@ -2210,7 +2266,6 @@ export function Conversation({
   const reconnecting = task
     ? reconnectHold({
         connection,
-        readOnly: info.readOnly === true,
         interactive,
         confirmed: confirmation ?? confirmed,
         transcript,
@@ -2250,17 +2305,56 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  // A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it
+  // under its own id (#3784): once, before its composer reads, the stand-in's draft follows it.
+  const standIn = task?.isMain === true ? mainTaskKey(task.botId) : null;
+  const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
+  const arrival = standIn !== null && standIn !== task!.key ? shown : null;
+  // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
+  // so its words, caret, focus, files and chips are as they were, but only when its draft moved. A
+  // draft kept for the listed conversation already stays its own, and the stand-in's stays apart.
+  const [drawn, setDrawn] = useState(() => {
+    if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
+    return { shown, composer: task?.key, carried: false };
+  });
+  // Decided once per change of key: a second drawing of the same change (as StrictMode makes) finds
+  // the draft moved already, and keeps the first drawing's answer.
+  const followed = useRef<{ from: string | null; to: string | null; moved: boolean } | null>(null);
+  if (drawn.shown !== shown) {
+    const fromStandIn = arrival !== null && drawn.shown === `${draftScope ?? ""}|${standIn}`;
+    if (followed.current?.from !== drawn.shown || followed.current.to !== shown)
+      followed.current = {
+        from: drawn.shown,
+        to: shown,
+        moved:
+          arrival !== null && followDraft(draftScope, connection.gatewayId, standIn!, task!.key),
+      };
+    const carried = fromStandIn && followed.current.moved;
+    setDrawn({ shown, composer: carried ? drawn.composer : task?.key, carried });
+  }
+  // The stand-in's files no longer wait in its own composer once they moved: a restart counts them
+  // once. Files that stayed with the stand-in keep their warning.
+  useEffect(() => {
+    if (drawn.carried) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+  }, [drawn.carried, draftScope, standIn]);
+  const homeName = useClawtrateSelector(
+    (state) => state.botHomes?.find((home) => home.current)?.name,
+  );
   const [measureName, nameClipped] = useClippedText(bot?.name);
+  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
-        ? `${bot.name}. Show details.`
-        : `${bot.name}, ${task.title}. Show details.`
-      : `${bot.name}, no task selected. Show details.`
+        ? `${who}. Show details.`
+        : `${who}, ${task.title}. Show details.`
+      : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle =
-    task && !firstRun && task.isMain !== true
+  const pillTitle = homeName
+    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+        .filter(Boolean)
+        .join(" · ")
+    : task && !firstRun && task.isMain !== true
       ? nameClipped && bot
         ? `${bot.name} · ${task.title}`
         : task.title
@@ -2274,24 +2368,49 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
+  // While the approval itself is on screen, the "Needs you" pill doesn't repeat it. The strip
+  // above the box stays, so the card doesn't move as it comes into view (#3576).
+  const oldestCard = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+  const approvalDomId = oldestCard?.kind === "approval" ? cardDomId(oldestCard) : null;
+  const [approvalInView, setApprovalInView] = useState(false);
+  useEffect(() => {
+    setApprovalInView(false);
+    const element = approvalDomId === null ? null : document.getElementById(approvalDomId);
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) =>
+      setApprovalInView(entries.some((entry) => entry.isIntersecting)),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [approvalDomId]);
   // A chosen notification's card (notifications.md, section 4): once the task holds a card that
-  // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
-  // or once the task is read and no longer waits.
-  const cardArrival = useRef<string | null>(null);
+  // waits, it comes into view and takes focus, as Review does. On the engine that is the very
+  // card the notification named, never another one waiting beside it. The wait ends with another
+  // task, or once the task is read and no longer waits on that card.
+  const cardArrival = useRef<CardArrival | null>(null);
   const arrivalKey = task?.key ?? null;
   const taskWaits = task?.status === "waiting";
+  const askingId = task?.asking?.requestId;
   useEffect(() => {
-    if (arrivalKey !== null && takeCardArrival(arrivalKey)) cardArrival.current = arrivalKey;
+    const taken = arrivalKey === null ? null : takeCardArrival(arrivalKey);
+    if (taken) cardArrival.current = taken;
     if (cardArrival.current === null) return;
-    if (cardArrival.current !== arrivalKey) {
+    if (cardArrival.current.taskKey !== arrivalKey) {
       cardArrival.current = null;
       return;
     }
-    const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
-    if (oldest) {
+    const { requestId } = cardArrival.current;
+    const pending = transcript ? pendingCards(transcript, { canApprove, canAnswer }) : [];
+    const card =
+      requestId === undefined ? pending[0] : pending.find((each) => each.id === requestId);
+    if (card) {
       cardArrival.current = null;
-      requestAnimationFrame(() => focusPending(oldest));
-    } else if (transcript?.status === "ready" && !taskWaits) cardArrival.current = null;
+      requestAnimationFrame(() => focusPending(card));
+    } else if (
+      transcript?.status === "ready" &&
+      (requestId === undefined ? !taskWaits : askingId !== requestId)
+    )
+      cardArrival.current = null;
   });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(
@@ -2301,7 +2420,7 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !info.readOnly && !connection.fullPairing && !connection.engine;
+  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
@@ -2683,6 +2802,7 @@ export function Conversation({
         transcript={transcript}
         wrap={transcriptWrap}
         whole={finding || revealing}
+        approvalInView={approvalInView}
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
@@ -2715,9 +2835,7 @@ export function Conversation({
             <MissingFolder
               botId={bot.id}
               words={folder}
-              onRemove={
-                onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
-              }
+              onRemove={onDeleteBot && connection.canAdmin ? () => onDeleteBot(bot) : null}
             />
           )}
         </ReplyFiles>
@@ -2728,16 +2846,11 @@ export function Conversation({
   const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
   const notes = task && !firstRun && bot && (
     <>
-      <UsageNotes bot={bot} canSet={!info.readOnly} />
+      <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task.isMain === true && (
-        <JobLine
-          bot={bot}
-          connection={connection}
-          readOnly={info.readOnly}
-          firstConversation={firstConversation}
-        />
+        <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}
@@ -2804,9 +2917,16 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            <bdi ref={measureName} className="title-pill-name">
-              {bot.name}
-            </bdi>
+            {homeName ? (
+              <span className="title-pill-home">
+                <bdi className="title-pill-name">{bot.name}</bdi>
+                <bdi className="title-pill-machine">{homeName}</bdi>
+              </span>
+            ) : (
+              <bdi ref={measureName} className="title-pill-name">
+                {bot.name}
+              </bdi>
+            )}
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}
@@ -2867,7 +2987,7 @@ export function Conversation({
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${draftScope ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
@@ -2878,6 +2998,7 @@ export function Conversation({
               // Writable only when connected and not held: while Send waits, every write control is
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
+              canAnswer={connection.canAnswer}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
@@ -2924,7 +3045,7 @@ export function Conversation({
         !interactive &&
         !saved &&
         reconnecting === null &&
-        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

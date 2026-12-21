@@ -5,7 +5,7 @@
 // Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
 // to copy, and turns Ready at once on Check again. A bot made on it in New bot starts on Copilot's
 // own model and answers; it shows no Ask before changes, which waits until Copilot's asking is
-// checked on the real program; it shows GitHub Copilot where the other agents show: its Runs on row and sheet, Providers, and Usage, where one
+// checked on the real program; it shows GitHub Copilot where the other agents show: its Runs on row and sheet, Subscriptions, and Your plan, where one
 // line says it reports no limits. A message whose first word is a slash command is refused by the
 // engine in its own words, its words stay in the field, and nothing reaches the agent. With
 // CLAWTRATE_COPILOT_PICTURES set to a folder, each place is also saved there as pictures: dark at
@@ -142,7 +142,7 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();
@@ -170,7 +170,7 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
   }
 });
 
-test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask before changes yet, and shows Copilot in Runs on, Providers and Usage", async ({
+test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask before changes yet, and shows Copilot in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "ready");
@@ -212,10 +212,10 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Providers", exact: true }).click();
+    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("GitHub Copilot");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Usage", exact: true }).click();
+    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
     // One line, and no "No limits reported" above it; OpenCode and Kiro, not on this Mac, aren't named.
     const never = page.getByTestId("limit-never");
     await expect(never).toHaveText("GitHub Copilot doesn't report its limits.");

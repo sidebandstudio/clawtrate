@@ -1,5 +1,5 @@
 import { interfaceDesign } from "./studio-design.ts";
-import type { ClawtrateBridge } from "@clawtrate/core";
+import { sha256Hex, utf8Bytes, type ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   encodeWallpaper,
@@ -35,10 +35,18 @@ import {
   unpackTheme,
 } from "../src/appearance/wallpaper.ts";
 import type * as Storage from "../src/appearance/wallpaper-storage.ts";
-import { getPicture, pictureId, putPicture } from "../src/appearance/wallpaper-storage.ts";
+import {
+  getClip,
+  getPicture,
+  putPicture,
+  wallpaperId,
+} from "../src/appearance/wallpaper-storage.ts";
+import { storedClip } from "../src/appearance/moving-read.ts";
+import { PICTURE_MAX_BYTES, VIDEO_MAX_BYTES } from "../src/appearance/moving.ts";
 
 vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
   ...(await original<typeof Storage>()),
+  getClip: vi.fn(),
   getPicture: vi.fn(),
   putPicture: vi.fn(),
 }));
@@ -46,7 +54,7 @@ vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
 const builtIn = THEMES.find((t) => t.id === "clawtrate")!;
 const photo =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const wallpaper = pictureId(photo);
+const wallpaper = sha256Hex(utf8Bytes(photo));
 const theme = { ...builtIn, id: "custom-1234567890abcdef", wallpaper };
 const file = JSON.parse(themeFileText(builtIn, "dark"));
 const pixel = (color: number, alpha = 255) => Uint8ClampedArray.of(color, color, color, alpha);
@@ -73,6 +81,97 @@ afterEach(() => {
 });
 
 describe("wallpaper drawings", () => {
+  it("#4028: asynchronous wallpaper checks preserve photo and clip IDs even without Web Crypto", async () => {
+    const bytes = Uint8Array.of(0, 255, 17, 2, 198);
+    const clip = new Blob([bytes]);
+    const id = sha256Hex(bytes);
+    const digest = vi.spyOn(crypto.subtle, "digest");
+    await expect(wallpaperId(photo)).resolves.toBe(wallpaper);
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(digest).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("crypto", undefined);
+    await expect(wallpaperId(photo)).resolves.toBe(wallpaper);
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+  });
+
+  it("#4028: large clips stay off the page thread and still open if a worker cannot start", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    vi.spyOn(clip, "size", "get").mockReturnValue(PICTURE_MAX_BYTES);
+    const id = sha256Hex(utf8Bytes("GIF89a123456"));
+    const read = vi.spyOn(clip, "arrayBuffer");
+    const stop = vi.fn();
+    const sent = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = stop;
+        onmessage?: (event: { data: { ok: boolean; doc: string } }) => void;
+        postMessage(blob: Blob) {
+          sent(blob);
+          this.onmessage?.({ data: { ok: true, doc: id } });
+        }
+      },
+    );
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(sent).toHaveBeenCalledWith(expect.any(Blob));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("Unavailable");
+        }
+      },
+    );
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("#4028: only the original saved clip plays and oversized clips are never read whole", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    const id = sha256Hex(new Uint8Array(await clip.arrayBuffer()));
+    vi.mocked(getClip)
+      .mockResolvedValueOnce(clip)
+      .mockResolvedValueOnce(new Blob([clip, "x"]));
+    expect(await (await storedClip(id)).text()).toBe("GIF89a123456");
+    await expect(storedClip(id)).rejects.toThrow(RENDER_ERROR);
+    for (const [start, limit] of [
+      ["GIF89a123456", PICTURE_MAX_BYTES],
+      ["0000ftyp1234", VIDEO_MAX_BYTES],
+    ] as const) {
+      const large = new Blob([start]);
+      vi.spyOn(large, "size", "get").mockReturnValue(limit + 1);
+      const read = vi.spyOn(large, "arrayBuffer");
+      vi.mocked(getClip).mockResolvedValueOnce(large);
+      await expect(storedClip(id)).rejects.toThrow(RENDER_ERROR);
+      expect(read).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#4028: a wallpaper that left stops its worker without retrying the clip on the page", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    vi.spyOn(clip, "size", "get").mockReturnValue(PICTURE_MAX_BYTES);
+    const read = vi.spyOn(clip, "arrayBuffer");
+    const stop = vi.fn();
+    let current = true;
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = stop;
+        postMessage() {
+          current = false;
+          throw new Error("The worker failed as the theme changed");
+        }
+      },
+    );
+    vi.mocked(getClip).mockResolvedValueOnce(clip);
+    const id = sha256Hex(utf8Bytes("GIF89a123456"));
+    await expect(storedClip(id, () => current)).rejects.toThrow();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("draws a bounded local PNG or a flattened JPEG from the decoded pixels", () => {
     const { toDataURL, context } = drawing();
     const bitmap = { width: 4400, height: 2200 } as ImageBitmap;
@@ -579,5 +678,5 @@ it("checks local photos before previewing them, with a small gallery copy and th
   await expect(previewPhoto(wallpaper, false)).rejects.toThrow(UNREADABLE);
   vi.mocked(getPicture).mockResolvedValue("bad");
   await expect(previewPhoto(wallpaper, true)).rejects.toThrow(RENDER_ERROR);
-  await expect(previewPhoto(pictureId("bad"), false)).rejects.toThrow(UNREADABLE);
+  await expect(previewPhoto(await wallpaperId("bad"), false)).rejects.toThrow(UNREADABLE);
 });

@@ -14,6 +14,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +36,7 @@ import { macVoice } from "../../src/main/call-voice.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
 // Compile both architectures once as fixture setup. The compiler can take longer than a
-// behavioral check on a busy Mac. Each signing case still gets its own untouched copy.
+// behavioral check on a busy Mac. Each case that signs still gets its own untouched copy.
 let speechBinary: string;
 function buildFixture() {
   if (speechBinary) return;
@@ -136,6 +137,9 @@ describe.runIf(process.platform === "darwin")(
       const probe = spawnSync(file, ["--probe"], { encoding: "utf8", timeout: 30_000 });
       expect(probe.status, probe.stderr).toBe(0);
       expect(probeLine(probe.stdout), probe.stdout).toBe(true);
+      const call = spawnSync(file, ["--call-probe"], { encoding: "utf8", timeout: 30_000 });
+      expect(call.status, call.stderr).toBe(0);
+      expect(probeLine(call.stdout), call.stdout).toBe(true);
       const voice = spawnSync(file, ["--voice"], { encoding: "utf8", timeout: 30_000 });
       expect(voice.status, voice.stderr).toBe(0);
       expect(JSON.parse(voice.stdout)).toEqual({ available: expect.any(Boolean) });
@@ -211,32 +215,29 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
   });
 
   it("stops before signing anything that is not accounted for", () => {
-    const cases: [string, (contents: string) => void, RegExp][] = [
-      [
-        "a helper nobody staged",
-        (c) => copyFileSync("/usr/bin/true", join(c, "Helpers", "Other")),
-        /Helpers: Other/,
-      ],
-      [
-        "a second executable",
-        (c) => copyFileSync("/usr/bin/true", join(c, "MacOS", "Other")),
-        /MacOS: Other/,
-      ],
+    // Nothing is signed before the refusal, as each case checks, so one app serves them all, each
+    // case's addition taken out again. A slow runner can take most of a second to copy an
+    // executable, and an app for each case took this check past its time limit.
+    const { app: bundle, helper } = app();
+    const contents = join(bundle, "Contents");
+    const cases: [string, string, RegExp][] = [
+      ["a helper nobody staged", join(contents, "Helpers", "Other"), /Helpers: Other/],
+      ["a second executable", join(contents, "MacOS", "Other"), /MacOS: Other/],
       [
         "a loose file in Frameworks",
-        (c) => copyFileSync("/usr/bin/true", join(c, "Frameworks", "lib.dylib")),
+        join(contents, "Frameworks", "lib.dylib"),
         /Frameworks: lib\.dylib/,
       ],
-      ["plug-ins", (c) => mkdirSync(join(c, "PlugIns")), /Contents: PlugIns/],
+      ["plug-ins", join(contents, "PlugIns"), /Contents: PlugIns/],
     ];
-    for (const [name, add, message] of cases) {
-      const { app: bundle, helper } = app();
-      add(join(bundle, "Contents"));
+    for (const [name, added, message] of cases) {
+      if (name === "plug-ins") mkdirSync(added);
+      else copyFileSync("/usr/bin/true", added);
       expect(() => signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE]), name).toThrow(message);
       // Nothing was signed: the helper still has only the linker's signature.
       expect(entitlementKeys(helper, "arm64"), name).toEqual([]);
+      rmSync(added, { recursive: true });
     }
-    const { app: bundle } = app();
     expect(() => signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE, "ClawtrateConsole"])).toThrow(
       /Helpers \(missing\): ClawtrateConsole/,
     );
@@ -289,7 +290,7 @@ let sinks = 0;
  * A session on the driver. With `stalled`, its output goes to a FIFO nothing reads until `drain`,
  * after the session ended: a reader that stopped reading.
  */
-function session({ stalled = false } = {}): Session & { drain(): Promise<void> } {
+function session({ stalled = false, call = false } = {}): Session & { drain(): Promise<void> } {
   let sink: number | undefined;
   if (stalled) {
     const fifo = join(driverFolder, `sink-${(sinks += 1)}`);
@@ -297,14 +298,14 @@ function session({ stalled = false } = {}): Session & { drain(): Promise<void> }
     // Opened for writing too, so it never reads as closed, and without waiting for a reader.
     sink = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);
   }
-  const child = spawn(sessionDriver(), [], {
+  const child = spawn(sessionDriver(), call ? ["--call-listen"] : [], {
     stdio: ["pipe", sink ?? "pipe", "pipe", "pipe"],
   });
   const run = {
     child,
     out: "",
     err: "",
-    exit: new Promise<number | null>((done) => child.on("exit", (code) => done(code))),
+    exit: new Promise<number | null>((done) => child.on("close", (code) => done(code))),
     event: (line: string) => (child.stdio[3] as Writable).write(`${line}\n`),
     stop: () => child.stdin!.write("stop\n"),
     lines: () =>
@@ -678,5 +679,228 @@ describe.runIf(process.platform === "darwin")("a reply read on this Mac", () => 
     const positions = result.lines.map((entry) => (entry as { spoken: number }).spoken);
     expect(positions.length).toBeGreaterThan(0);
     expect(positions.every((n, i) => n > (positions[i - 1] ?? 0) && n < 4000)).toBe(true);
+  });
+});
+
+describe.runIf(process.platform === "darwin")("listening between turns on this Mac", () => {
+  const ready = { ready: true };
+
+  async function call(lines: string[]) {
+    const run = session({ call: true });
+    for (const line of lines) run.event(line);
+    await marked(run);
+    run.stop();
+    expect(await run.exit).toBe(0);
+    expect(capture(run)).toBeDefined();
+    return run;
+  }
+
+  it("#3662: each pause in a call settles one phrase, even when the person repeats it", async () => {
+    const run = await call([
+      "ready",
+      "words green",
+      "words green",
+      "words green light",
+      "final Green light.",
+      "silence",
+      "final",
+      "time 90",
+      "level 0",
+      "final Green light.",
+      "final Last one.",
+    ]);
+    expect(run.lines().filter((line) => !("level" in (line as object)))).toEqual([
+      ready,
+      { words: "green" },
+      { words: "green light" },
+      { utterance: "Green light." },
+      { utterance: "Green light." },
+      { utterance: "Last one." },
+    ]);
+    expect(run.notes().filter((n) => n.piece)).toHaveLength(5);
+    expect(run.notes().filter((n) => n.settle)).toHaveLength(0);
+  });
+
+  it("#3662: a quiet gap asks for a final result once and never sends the caption on its own", async () => {
+    const run = await call([
+      "ready",
+      "time 10",
+      "words first",
+      "time 11",
+      "level 0.5",
+      "time 12",
+      "level 0",
+      "time 12.25",
+      "level 0",
+      "time 14",
+      "level 0",
+      "words first draft",
+      "final First.",
+      "words second",
+      "time 15.25",
+      "level 0",
+      "silence",
+      "words unfinished",
+    ]);
+    expect(run.notes().filter((n) => n.settle)).toHaveLength(2);
+    expect(run.lines().filter((line) => !("level" in (line as object)))).toEqual([
+      ready,
+      { words: "first" },
+      { utterance: "First." },
+      { words: "second" },
+      { utterance: "" },
+      { words: "unfinished" },
+    ]);
+  });
+
+  it("#3662: an empty result clears one caption and listening continues after a long pause", async () => {
+    const run = await call([
+      "ready",
+      "words maybe",
+      "final",
+      "time 120",
+      "silence",
+      "final Ready now.",
+    ]);
+    expect(run.lines()).toEqual([
+      ready,
+      { words: "maybe" },
+      { utterance: "" },
+      { utterance: "Ready now." },
+    ]);
+  });
+
+  it("#3662: a refusal, lost input or broken recognition ends the call without sending a partial phrase", async () => {
+    for (const [events, expected] of [
+      [["refused speech"], [{ refused: "speech" }]],
+      [["refused microphone"], [{ refused: "microphone" }]],
+      [
+        ["ready", "words+error part"],
+        [ready, { failed: "Speech recognition ran into a problem." }],
+      ],
+      [
+        ["ready", "words uncertain", "fail The microphone changed."],
+        [ready, { words: "uncertain" }, { failed: "The microphone changed." }],
+      ],
+      [
+        ["ready", "final " + "x".repeat(32001)],
+        [ready, { failed: "Speech recognition ran into a problem." }],
+      ],
+    ] as const) {
+      const run = session({ call: true });
+      for (const line of events) run.event(line);
+      expect(await run.exit).toBe(0);
+      expect(run.lines()).toEqual(expected);
+      expect(capture(run)?.queued).toBe(expected.length - 1);
+    }
+  });
+
+  it("#3662: hanging up while permission is pending or words are changing cancels without a last message", async () => {
+    for (const lines of [[], ["ready", "words still speaking"]]) {
+      const run = session({ call: true });
+      for (const line of lines) run.event(line);
+      await marked(run);
+      run.child.stdin!.end();
+      expect(await run.exit).toBe(0);
+      expect(capture(run)).toBeDefined();
+      expect(run.lines()).toEqual(lines.length ? [ready, { words: "still speaking" }] : []);
+    }
+  });
+
+  it("#3662: recognition pauses before the bot speaks and starts with a clean phrase afterwards", async () => {
+    const run = session({ call: true });
+    try {
+      run.event("ready");
+      run.event("words earlier");
+      await marked(run);
+      run.child.stdin!.write("pa");
+      run.child.stdin!.write("use\npause\n");
+      await until(() => run.out.includes('"paused"'), "the pause acknowledgement");
+      run.event("final An earlier reply");
+      run.event("words Echo");
+      run.event("final Echo");
+      run.event("level 0.8");
+      run.event("mark");
+      await until(() => run.notes().filter((n) => n.mark).length === 2, "all playback callbacks");
+      run.child.stdin!.write("resume\nresume\n");
+      await until(() => run.out.includes('"resumed"'), "the new request");
+      run.event("final Another question");
+      await until(() => run.out.includes("Another question"), "words after the reply");
+      run.stop();
+      expect(await run.exit).toBe(0);
+      expect(run.notes().filter((n) => "recognizing" in n)).toEqual([
+        { recognizing: false },
+        { recognizing: true },
+      ]);
+      expect(run.lines()).toEqual([
+        ready,
+        { words: "earlier" },
+        { paused: true },
+        { resumed: true },
+        { utterance: "Another question" },
+      ]);
+    } finally {
+      run.child.stdin!.end();
+    }
+  });
+
+  it("#3662: a pause with no final response stops input instead of sending the last caption", async () => {
+    const run = session({ call: true });
+    try {
+      for (const line of ["ready", "words a draft", "time 2", "level 0"]) run.event(line);
+      await until(() => !!capture(run), "the stalled recognition ending", 8000);
+      expect(await run.exit).toBe(0);
+      expect(run.lines()).toEqual([
+        ready,
+        { words: "a draft" },
+        { level: 0 },
+        { failed: "Speech recognition ran into a problem." },
+      ]);
+    } finally {
+      run.child.stdin!.end();
+    }
+  });
+
+  it("#3662: unread pause and resume replies cannot keep a call open without a reader", async () => {
+    const run = session({ call: true, stalled: true });
+    try {
+      run.event("ready");
+      // Fill the pipe with complete turns while leaving room in the helper's queue.
+      run.event("turns 12 30000");
+      await marked(run);
+      expect(capture(run)).toBeUndefined();
+      run.child.stdin!.write("pause\nresume\n".repeat(64));
+      await until(
+        () =>
+          run.err.includes('"capture"') || (run.err.match(/"recognizing"/g)?.length ?? 0) === 128,
+        "a bounded stop or all the playback switches",
+      );
+      expect(capture(run)).toBeDefined();
+      // One ready line, twelve turns and at most sixteen unread replies.
+      expect(capture(run)?.queued).toBeLessThanOrEqual(1 + 12 + 16);
+      expect(await run.exit).toBe(0);
+    } finally {
+      run.child.stdin!.end();
+      await run.exit;
+      await run.drain();
+    }
+  });
+
+  it("#3662: a reader that stops taking settled phrases cannot leave the microphone on or grow the queue forever", async () => {
+    const run = session({ call: true, stalled: true });
+    run.event("ready");
+    run.event("turns 128 30000");
+    try {
+      await until(() => capture(run) !== undefined, "the microphone off");
+      expect(capture(run)?.queued).toBeLessThan(128);
+      expect(await run.exit).toBe(0);
+    } finally {
+      run.child.stdin!.end();
+      await run.drain();
+    }
+    const received = run.lines();
+    expect(received[0]).toEqual(ready);
+    for (const [i, line] of received.slice(1).entries())
+      expect(line).toEqual({ utterance: i + " " + "x".repeat(30000) });
   });
 });

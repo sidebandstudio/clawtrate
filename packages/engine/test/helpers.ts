@@ -1,15 +1,37 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { ENGINE_ID, openDatabase } from "../src/schema.ts";
 
+/** No task kept when a person marked it unread before migration 74. */
+export const BEFORE_MARKED_UNREAD = "ALTER TABLE tasks DROP COLUMN marked_unread_at;";
+/** A make kept no line to say once its bot settles before migration 73. */
+export const BEFORE_MADE_LINES = `${BEFORE_MARKED_UNREAD} ALTER TABLE bot_makes DROP COLUMN line_json;`;
+/** No grant kept the sequence that set it before migration 72. Migration 71 needs no undo. */
+export const BEFORE_GRANT_SINCE = `${BEFORE_MADE_LINES} ALTER TABLE connection_grants DROP COLUMN since;`;
+/** Earlier messages keep only the text of a missed run, before migration 70. */
+export const BEFORE_MISSED_RUNS = `${BEFORE_GRANT_SINCE} ALTER TABLE messages DROP COLUMN missed_run_json;`;
+/** No account kept its Google subject or lost scopes before migration 69. */
+export const BEFORE_SUBJECT_KEYS = `${BEFORE_MISSED_RUNS} DROP INDEX connections_by_subject; ALTER TABLE connections DROP COLUMN subject_key; ALTER TABLE connections DROP COLUMN scope_loss_json;`;
+/** Bots kept no actions allowed for good before migration 68. */
+export const BEFORE_BOT_ALLOWED = `${BEFORE_SUBJECT_KEYS} ALTER TABLE bots DROP COLUMN allowed_json;`;
+/** No message was marked a progress note before migration 67. */
+export const BEFORE_PROGRESS = `${BEFORE_BOT_ALLOWED} ALTER TABLE messages DROP COLUMN progress;`;
+/** No account metadata, grants or access history before migration 66. */
+export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+   ALTER TABLE bots DROP COLUMN grant_since;
+   ALTER TABLE bots DROP COLUMN bot_sequence;
+   ALTER TABLE receipts DROP COLUMN connection_hash;`;
 /** Bots kept no tools their agent reported before migration 65. */
-export const BEFORE_BOT_TOOLS = "ALTER TABLE bots DROP COLUMN tools_json;";
+export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_TOOLS;
+/** A record from the release before the last migration (74): undoes that migration alone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_MARKED_UNREAD;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -236,8 +258,25 @@ export const BEFORE_SUBSCRIPTIONS = `
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 
+// Run the real migrations once per test file. Keep only the bytes of a
+// private, closed database. Opening each copy gives it a new engine id.
+let emptySchema: Buffer | undefined;
+function migratedSchema(): Buffer {
+  if (emptySchema) return emptySchema;
+  const path = recordPath();
+  const db = openDatabase(path);
+  try {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(ENGINE_ID);
+  } finally {
+    db.close();
+  }
+  emptySchema = readFileSync(path);
+  return emptySchema;
+}
+
 /** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
+  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
   let next = 0;
   const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
   onTestFinished(() => record.close());
@@ -251,6 +290,32 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
     db.close();
   }
   return record;
+}
+
+export function testConnection(record: EngineRecord, botId?: string) {
+  const account = {
+    provider: "google",
+    address: "notes@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const payload = { ...account, connectedBy: new ConnectionPerson() };
+  const [connectionId] = record.commit({ id: "add", kind: "connection.record", payload, at: 500 })
+    .receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  if (botId) {
+    const grant = {
+      botId,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const { receipt } = record.commit({ id: "enable", kind: "grant.set", payload: grant, at: 501 });
+    if (receipt.status !== "accepted") throw new Error("Missing grant");
+  }
+  return { account, connectionId };
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

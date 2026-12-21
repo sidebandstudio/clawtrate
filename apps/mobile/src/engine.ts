@@ -9,10 +9,14 @@ import {
   threadLinkMarkdown,
   type AttachmentStore,
   type BridgeCommand,
+  type BridgeResultFor,
   type BridgeSession,
-  type ClawtrateClient,
   type ClawtrateState,
+  type GatewayStamp,
   type LinkedThread,
+  type OutgoingAttachment,
+  type UsageBusy,
+  type UsageReport,
 } from "@clawtrate/core";
 import {
   createEngineClient,
@@ -25,24 +29,28 @@ import {
   type HostClient,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { engineProfile } from "./engine-profile.ts";
+import { engineProfile, type ProfileReads, type Shown } from "./engine-profile.ts";
 
 /** What the app calls on its client, apart from the session's commands. */
 export type PhoneClient = HostClient &
-  Pick<
-    ClawtrateClient,
-    | "refreshProfileBot"
-    | "readProfileSettings"
-    | "readProfileInstruction"
-    | "readProfileSkills"
-    | "readProfileSkillCard"
-    | "readProfileSkillFile"
-    | "readProfileModel"
-    | "readComposerMenu"
-    | "linkTasks"
-    | "peekTakeBack"
-    | "readUsage"
-  >;
+  ProfileReads & {
+    readProfileSkillFile(botId: string, stamp: GatewayStamp, path: string): Promise<Shown>;
+    readComposerMenu(
+      key: string | null,
+      trigger: "/" | "@",
+      query?: string,
+    ): Promise<BridgeResultFor<Extract<BridgeCommand, { type: "readComposerMenu" }>>>;
+    linkTasks(keys: readonly string[]): LinkedThread[];
+    peekTakeBack(
+      key: string,
+      messageId: string,
+    ): { text: string; attachments: OutgoingAttachment[] };
+    readUsage(
+      request: Omit<Extract<BridgeCommand, { type: "readUsage" }>, "type" | "stamp">,
+      stamp?: GatewayStamp,
+      current?: () => boolean,
+    ): Promise<UsageReport | UsageBusy>;
+  };
 
 /** Calls aren't on the phone yet: it sends the engine none of a call's commands. */
 const PHONE_NO_CALLS: ReadonlySet<BridgeCommand["type"]> = new Set([
@@ -134,7 +142,7 @@ function refused(engine: EngineClient): boolean {
 export function engineClient(
   open: (url: string) => EngineSocket,
   url: string,
-  as: { credential: string } | { device: PairedDevice },
+  as: { credential: string } | { device: PairedDevice; engineId?: string | undefined },
   attachments: AttachmentStore,
 ): {
   client: PhoneClient;
@@ -151,6 +159,29 @@ export function engineClient(
   };
   // The composer checks a message against the limits `attachments` holds files to.
   const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
+  // A saved address can come to point at another machine. Never publish its welcome
+  // to the session, even if it accepts the same device credential.
+  if ("device" in as) {
+    let expected = as.engineId;
+    engine.store.subscribe(({ connection }) => {
+      if (connection.status !== "connected" || !connection.gatewayId) return;
+      expected ??= connection.gatewayId;
+      if (connection.gatewayId === expected) return;
+      engine.disconnect();
+      engine.store.update((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: "error",
+          error: {
+            code: "WRONG_ENGINE",
+            message: "A different machine answered at this address.",
+            hint: null,
+          },
+        },
+      }));
+    });
+  }
   const engineSession = createEngineSession(engine, { attachments });
   const elsewhere = (command: BridgeCommand) =>
     (command.type === "connect" && command.url !== url) ||

@@ -90,7 +90,7 @@ export function waitWords(wait: SendWait, connection: EngineConnection): string 
   const on = engineMachine(connection);
   if (on === undefined) return COMPOSER_WORDS[wait];
   return wait === "elsewhere"
-    ? "This chat is from another machine. Go back and open the task again to send there."
+    ? "This chat is from another computer. Go back and open the task again to send there."
     : `Waiting for ${on}. Your words stay here.`;
 }
 

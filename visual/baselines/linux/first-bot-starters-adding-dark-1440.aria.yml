@@ -53,7 +53,7 @@
         - text: Sol Ask it for a morning brief and regular check-ins
         - status: Added
       - listitem:
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - text: Keeper Ask it about its computer’s disks, logs and backups
         - status "Adding Keeper": Adding…
   - contentinfo:
     - button "Adding starter bots…" [disabled]

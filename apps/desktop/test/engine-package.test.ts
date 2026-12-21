@@ -25,6 +25,8 @@ import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { releaseConnections } from "../packaging/connections.ts";
+import { buildEnvironment } from "../packaging/release-beta.ts";
 import { LINK_FILE, LINK_IDENTIFIER } from "../packaging/computer-link.ts";
 import { Stopping } from "../packaging/engine-stop.ts";
 import * as enginePackaging from "../packaging/engine-package.ts";
@@ -411,7 +413,12 @@ function world(options: WorldOptions = {}) {
       const folder = args.at(-2)!;
       expect(tree(folder)).toEqual(
         TARGETS.filter((target) => !isLinuxTarget(target))
-          .flatMap((target) => [target, join(target, "node"), join(target, LINK_FILE)])
+          .flatMap((target, i) => [
+            target,
+            join(target, "node"),
+            join(target, LINK_FILE),
+            ...(i === 0 ? [join(target, "connections.node")] : []),
+          ])
           .sort(),
       );
       for (const path of tree(folder)) {
@@ -436,12 +443,17 @@ function world(options: WorldOptions = {}) {
     if (command === "/usr/bin/codesign") {
       const file = args.at(-1)!;
       const link = basename(file) === LINK_FILE;
-      const identifier = link ? LINK_IDENTIFIER : NODE_IDENTIFIER;
-      if (!link) expect(basename(file)).toBe("node");
+      const keychain = basename(file) === "connections.node";
+      const identifier = keychain
+        ? "dev.clawtrate.engine.connections"
+        : link
+          ? LINK_IDENTIFIER
+          : NODE_IDENTIFIER;
+      if (!link && !keychain) expect(basename(file)).toBe("node");
       if (args.includes("--sign")) {
         expect(args[args.indexOf("--identifier") + 1]).toBe(identifier);
         expect(args).toEqual(expect.arrayContaining(["--options", "runtime", "--timestamp"]));
-        expect(args.includes("--entitlements")).toBe(!link);
+        expect(args.includes("--entitlements")).toBe(!link && !keychain);
         // The signature changes the file, as codesign's does.
         writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from("signed\n")]));
         return ok();
@@ -450,7 +462,7 @@ function world(options: WorldOptions = {}) {
         expect(args).toEqual(expect.arrayContaining(["--strict", "--all-architectures"]));
         return ok();
       }
-      if (link && args.includes("--entitlements")) return ok();
+      if ((link || keychain) && args.includes("--entitlements")) return ok();
       if (args.includes("--entitlements"))
         return ok(
           "<plist><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/></dict></plist>",
@@ -476,6 +488,7 @@ function world(options: WorldOptions = {}) {
     return NODES.get(target)!;
   };
   const deps: Deps = {
+    buildConnections: (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
     runner,
     buildLink: vi.fn((file: string, target: EngineTarget, team: string | null, digest: string) => {
       const binary = machO(12, 0, `${target} ${team} ${digest}\n`);
@@ -523,9 +536,13 @@ function archive(root: string, target: EngineTarget) {
 function expectNotarized(w: ReturnType<typeof world>) {
   expect(NODE_IDENTIFIER).toBe("dev.clawtrate.engine.node");
   expect(LINK_IDENTIFIER).toBe("dev.clawtrate.engine.computer-link");
-  expect(w.notarized.size).toBe(4);
+  expect(w.notarized.size).toBe(5);
+  const firstMac = TARGETS.find((target) => !isLinuxTarget(target))!;
+  const connections = w.notarized.get(join(firstMac, "connections.node"));
+  expect(connections?.includes("signed\n")).toBe(true);
   for (const target of TARGETS.filter((t) => !isLinuxTarget(t))) {
     const files = archive(w.root, target);
+    expect(files.get("lib/connections.node")).toEqual(connections);
     for (const name of ["node", LINK_FILE]) {
       const copy = w.notarized.get(join(target, name));
       expect(copy?.includes("signed\n")).toBe(true);
@@ -657,7 +674,7 @@ describe("the Node.js download", () => {
 });
 
 it.each(["signed", "unsigned"])(
-  "#3348: the %s Mac build ships only the CLI, Node and the bare link on both architectures",
+  "#3348: the %s Mac build has only three executables on both architectures",
   async (kind) => {
     const w = world({ platform: "darwin" });
     const flags = kind === "unsigned" ? ["--unsigned"] : [];
@@ -677,6 +694,7 @@ it.each(["signed", "unsigned"])(
       const files = archive(w.root, target);
       expect([...files.keys()].filter((name) => name.startsWith("lib/"))).toEqual([
         "lib/ClawtrateLink",
+        ...(kind === "signed" ? ["lib/connections.node"] : []),
         "lib/engine.mjs",
         "lib/node",
       ]);
@@ -1119,7 +1137,7 @@ describe("a signed package", () => {
     const signs = w.calls.filter(
       (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
     );
-    expect(signs).toHaveLength(4);
+    expect(signs).toHaveLength(5);
     expectNotarized(w);
     for (const call of signs)
       expect(call.args).toEqual(
@@ -1151,7 +1169,7 @@ describe("a signed package", () => {
     expect(existsSync(outOf(w.root))).toBe(false);
   });
 
-  it("signs and notarizes both Mac programs for the pinned team and signs the feed", async () => {
+  it("signs and notarizes the Mac programs for the pinned team and signs the feed", async () => {
     const w = world();
     const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
     expect(written).toContain(SIGNATURE_FILE);
@@ -1166,11 +1184,11 @@ describe("a signed package", () => {
     const signs = w.calls.filter(
       (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
     );
-    expect(signs).toHaveLength(4);
+    expect(signs).toHaveLength(5);
     expectNotarized(w);
     for (const call of signs) {
       expect(call.args).toEqual(expect.arrayContaining(["--options", "runtime", "--timestamp"]));
-      if (basename(call.args.at(-1)!) === LINK_FILE) {
+      if (basename(call.args.at(-1)!) !== "node") {
         expect(call.args).not.toContain("--entitlements");
         continue;
       }
@@ -1203,6 +1221,64 @@ describe("a signed package", () => {
     expect(w.searchList()).toEqual(w.original);
     expect(tree(w.state).filter((name) => name.startsWith("clawtrate-signing-"))).toEqual([]);
     expect(tree(join(w.state, "locks"))).toEqual([]);
+  });
+
+  it("#3633: packages disable sign-in by default and carry only the selected public release settings", () => {
+    expect(JSON.parse(releaseConnections({}))).toEqual({ clientId: "", groups: [] });
+    expect(
+      JSON.parse(
+        releaseConnections({
+          CLAWTRATE_GOOGLE_CLIENT_ID: "desktop",
+          CLAWTRATE_GOOGLE_GROUPS: "mail",
+        }),
+      ),
+    ).toEqual({ clientId: "", groups: [] });
+    const clientId = randomUUID();
+    const config = releaseConnections({
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: clientId,
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: " calendar,unrecognized ",
+      OTHER: "ignored",
+    });
+    expect(JSON.parse(config)).toEqual({ clientId, groups: ["calendar"] });
+  });
+
+  it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
+    // Made-up public settings, given to the release as the maintainer would.
+    const settings = {
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+    };
+    const w = world();
+    let engineEnv: NodeJS.ProcessEnv | undefined;
+    w.deps.env = { ...w.deps.env, ...settings };
+    w.deps.buildConnections = (file, env) => {
+      engineEnv = env;
+      writeFileSync(file, "native\n", { mode: 0o755 });
+    };
+    await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    const engine = releaseConnections(engineEnv!);
+    expect(JSON.parse(engine)).toEqual({
+      clientId: "test-desktop-client",
+      groups: ["mail", "calendar"],
+    });
+    const app = buildEnvironment(
+      { PATH: "/usr/bin", ...settings },
+      { keychain: "/private/k/release.keychain-db", identity: "0".repeat(40), teamId: TEAM },
+      1_790_000_000,
+    );
+    expect(releaseConnections(app)).toBe(engine);
+  });
+
+  it("#3633: ships the signed keychain module in both Mac engines alone", async () => {
+    const w = world();
+    await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    for (const target of TARGETS) {
+      const top = `clawtrate-engine-${VERSION}-${target}`;
+      const item = readTarGz(readFileSync(join(outOf(w.root), `${top}.tar.gz`))).find(
+        (entry) => entry.path === `${top}/lib/connections.node`,
+      );
+      expect(item?.data.toString()).toBe(isLinuxTarget(target) ? undefined : "native\nsigned\n");
+    }
   });
 
   it("gives no vault value to any tool's arguments or environment", async () => {

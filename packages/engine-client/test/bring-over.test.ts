@@ -665,6 +665,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
         gatewayId: connection.gatewayId,
         target: connection.target,
         hello: connection.hello,
+        clientId: connection.clientId!,
       },
     });
     if (found.state !== "started") throw new Error(`read as ${found.state}`);

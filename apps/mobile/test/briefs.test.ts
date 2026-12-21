@@ -50,15 +50,30 @@ function setUp(briefs: Briefs | null, settings = new Map<string, string>()) {
     calls.push({ kind, payload });
     return null;
   };
-  const push = createPush(host, { call, store, onShell: () => () => {} }, kept);
+  const pair = (engineId?: string) =>
+    createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+  const push = pair();
   const lastSet = () => calls.findLast(({ kind }) => kind === "device.push.set")?.payload;
-  return { push, kept, lastSet };
+  return { push, kept, lastSet, pair };
 }
 
 const fakeBriefs = () => ({
   key: vi.fn(async () => ({ p256dh: VECTOR.p256dh, auth: VECTOR.auth })),
   names: vi.fn(async (_json: string) => {}),
   forget: vi.fn(async () => {}),
+});
+
+it("#3721: the phone shares preview consent while keeping matching bot notification choices separate", () => {
+  const { pair } = setUp(fakeBriefs());
+  const first = pair("one");
+  const second = pair("two");
+  first.setBot("bot-otto", false);
+  expect(second.choices.get().off).toEqual([]);
+  expect(pair("one").choices.get().off).toEqual(["bot-otto"]);
+  first.showWords!.set(true);
+  expect(second.showWords!.on.get()).toBe(true);
+  second.showWords!.set(false);
+  expect(first.showWords!.on.get()).toBe(false);
 });
 
 describe("F-724: Show what bots say", () => {

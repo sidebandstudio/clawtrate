@@ -95,7 +95,7 @@ export function ThreadChipFace({ chip }: { chip: ThreadChip }) {
         <b>{chip.title}</b>
         <span>
           {chip.state === "elsewhere" && links?.engine === true
-            ? "On another machine"
+            ? THREAD_LINK_WORDS.computer
             : THREAD_LINK_WORDS[chip.state]}
         </span>
       </>

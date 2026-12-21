@@ -145,6 +145,13 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("the main window and a task on the engine", () => {
+  it("#3970: opening Work keeps the gear's target without building the hidden settings page", () => {
+    const html = draw(true);
+    expect(html).toContain('aria-controls="work-tabpanel-settings"');
+    expect(html).toContain('id="work-tabpanel-settings"');
+    expect(html).not.toContain('data-testid="bot-settings"');
+  });
+
   it("has no Computer tab, and a pane kept on it opens on Details", () => {
     const html = draw(true);
     expect(html).toContain('id="work-tab-details"');
@@ -187,7 +194,7 @@ describe("the main window and a task on the engine", () => {
           {
             provider: "codex",
             id: "default",
-            name: "Codex's default",
+            name: "Codex picks",
             available: true,
             levels: ["low", "high"],
             defaultLevel: "high",
@@ -205,7 +212,7 @@ describe("the main window and a task on the engine", () => {
     });
     const html = text(draw(true, undefined, listed));
     expect(html).toContain(
-      'aria-label="Model: Codex\'s default" data-label="hidden" disabled="" data-testid="task-model-select"',
+      'aria-label="Model: Codex picks" data-label="hidden" disabled="" data-testid="task-model-select"',
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
@@ -302,10 +309,9 @@ describe("the same on a gateway", () => {
     expect(html).toContain('id="work-tabpanel-computer"');
   });
 
-  it("keeps the rail's gateway menu, the offer and Request access", () => {
+  it("keeps the rail's gateway menu and Request access", () => {
     expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
     expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
-    expect(draw(false)).toContain("full control");
     expect(draw(false, { write: false })).toContain("Request access");
   });
 });
@@ -580,28 +586,29 @@ describe("Settings' parts on the engine", () => {
       expect(words).not.toContain(hidden);
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
-      "Providers",
-      "Usage",
-      "Machines",
+      "Your plan",
+      "Subscriptions",
+      "Computers",
       "General",
       "Appearance",
       "Updates",
     ]);
-    // Providers has no default model on the engine: found by its name alone.
+    // Your plan counts no tokens on the engine: found by its name alone.
     expect(engine[0]![2]).toBeNull();
     // Machines has the desk's line, and is found by what it holds.
     const machines = engine.find(([section]) => section === "gateway")!;
-    expect(machines[2]).toBe("Where your bots live, other machines, and phones");
+    expect(machines[2]).toBe("Where your bots live, other computers, and phones");
     expect(machines[3]).toEqual([
       "computer",
       "machine",
       "server",
       "SSH",
       "phone",
+      "iPhone",
       "pair",
       "devices",
     ]);
-    expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
+    expect(settingEntries(false).map((entry) => entry.slice(0, 3))).toEqual(SETTINGS_SECTIONS);
   });
 });
 
@@ -619,7 +626,7 @@ describe("the engine's first launch on a clean Mac", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
     // The rail's foot says the strip's wait.
-    expect(connecting).toContain('aria-label="This computer, connecting to your machine."');
+    expect(connecting).toContain('aria-label="This computer, connecting to your computer."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');

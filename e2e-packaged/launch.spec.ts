@@ -2,7 +2,7 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
+import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -17,14 +17,13 @@ import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
+import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { checkDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
@@ -267,6 +266,28 @@ test("opens dark, with no theme chosen yet", async () => {
     ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
   }));
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
+});
+
+test("#4067: the packaged window reads its preloaded interface font once", async () => {
+  const preload = page.locator('link[rel="preload"][as="font"]:not([crossorigin])');
+  await expect(preload).toHaveCount(1);
+  const href = await preload.evaluate((link: HTMLLinkElement) => link.href);
+  expect(href).toMatch(/\/figtree-latin-wght-normal-[^/]+\.woff2$/);
+
+  // The launch check attaches after navigation. Reload to count from the first request.
+  const fonts: string[] = [];
+  const read = (request: Request) => {
+    if (request.url() === href) fonts.push(request.url());
+  };
+  page.on("request", read);
+  try {
+    await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(fonts).toEqual([href]);
+  } finally {
+    page.off("request", read);
+  }
 });
 
 const send = (command: object) =>

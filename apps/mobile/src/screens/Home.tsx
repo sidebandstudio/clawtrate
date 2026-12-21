@@ -7,7 +7,15 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   LayoutAnimation,
   Pressable,
@@ -55,15 +63,30 @@ import {
   settingsButtonValue,
   Top,
 } from "../components/Top.tsx";
-import { Button, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
-import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
+import {
+  homeModel,
+  needsList,
+  newTaskBots,
+  type homeWork,
+  type WorkRow,
+  type BotRow,
+} from "../lists.ts";
+import { needsYouRows, settledAfter } from "../../../../packages/ui/src/needs-you/fold.ts";
+import {
+  moreLine,
+  NEEDS_YOU,
+  NO_LONGER_WAITING,
+  type NeedsYouRow,
+} from "../../../../packages/ui/src/needs-you/words.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
@@ -82,7 +105,9 @@ function Row({
   selected = false,
 }: BotItem & { compact?: boolean; pinned?: boolean; selected?: boolean; divided?: boolean }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
   const nameText = redact(row.name);
@@ -122,7 +147,7 @@ function Row({
       {working ? "Working" : row.time}
     </Txt>
   ) : null;
-  const preview = row.preview !== "" && (
+  const preview = (machine || row.preview !== "") && (
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}
@@ -130,7 +155,7 @@ function Row({
       numberOfLines={stack ? 2 : 1}
       style={{ flex: 1 }}
     >
-      {redact(row.preview)}
+      {[machine, redact(row.preview)].filter(Boolean).join(" · ")}
     </Txt>
   );
   return (
@@ -138,7 +163,7 @@ function Row({
       <Pressable
         testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
         accessibilityRole="button"
-        accessibilityLabel={redact(row.spoken)}
+        accessibilityLabel={redact(machine ? `${row.spoken}, ${machine}` : row.spoken)}
         accessibilityState={{ selected }}
         {...held}
         onPress={() => onOpen()}
@@ -309,7 +334,8 @@ const CHATS_MS = 200;
 /** The chevron at a bot row's leading edge that shows its chats under it (F-793). */
 function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggle: () => void }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const reduce = useReduceMotion(true);
   const turn = useSharedValue(open ? 1 : 0);
   // Turns only when the person folds or unfolds, not when Reduce Motion is first read.
@@ -327,7 +353,9 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
     <Pressable
       testID={`chats-toggle-${redact(bot.id)}`}
       accessibilityRole="button"
-      accessibilityLabel={redact(`${bot.name}'s chats`)}
+      accessibilityLabel={redact(
+        [`${bot.name}'s chats`, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
+      )}
       accessibilityState={{ expanded: open }}
       onPress={() => onToggle()}
       style={({ pressed }) => ({
@@ -377,7 +405,8 @@ function InlineChat({
   swipe: Swipe | null;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const stack = stacked(useWindowDimensions().fontScale);
   const main = !chat.nested;
   // The Main chat's title is the bot's name, which the row above already says.
@@ -394,7 +423,9 @@ function InlineChat({
     <Pressable
       testID={`home-chat-${redact(chat.key)}`}
       accessibilityRole="button"
-      accessibilityLabel={redact(`${spoken}, ${chat.bot.name}`)}
+      accessibilityLabel={redact(
+        [spoken, chat.bot.name, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
+      )}
       accessibilityState={{ selected: chat.selected }}
       onPress={() => onOpen()}
       style={({ pressed }) => ({
@@ -521,19 +552,21 @@ function WorkItem({
   divided: boolean;
   selected: boolean;
 }) {
-  const { redact, redactExcerpt } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, redactExcerpt } = runtime;
   const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const title = redactExcerpt(row.title);
   const pinned = row.task?.pinned === true;
   const name = row.task?.isMain ? null : redact(row.bot.name);
   const badge = row.badge === "Draft" ? null : row.badge;
-  const when = badge ?? rowTime(row.at || null, now);
+  const when = row.settled ? NO_LONGER_WAITING : (badge ?? rowTime(row.at || null, now));
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
     <Txt
-      weight="strong"
+      weight={row.settled ? "regular" : "strong"}
+      color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
       numberOfLines={stack ? undefined : 1}
       style={{ flexShrink: 1 }}
@@ -569,11 +602,13 @@ function WorkItem({
           title,
           pinned ? "pinned" : null,
           name,
+          sharedMachineLabel(runtime),
           when,
           row.unread ? "Unread" : null,
           row.draft !== undefined ? "Draft" : null,
           preview,
           call,
+          row.change,
         ]
           .filter(Boolean)
           .join(", ")}
@@ -653,6 +688,16 @@ function WorkItem({
               {call}
             </Txt>
           )}
+          {row.change && (
+            <Txt
+              testID={`${group}-change-${redact(row.key)}`}
+              size={S["text-sm"]}
+              color="text-muted"
+              numberOfLines={stack ? undefined : 2}
+            >
+              {redactExcerpt(row.change)}
+            </Txt>
+          )}
           {stack && status}
         </View>
       </Pressable>
@@ -675,9 +720,53 @@ type Work = ReturnType<typeof homeWork> & {
   toggle: () => void;
 };
 
+/**
+ * The requests that left Home's Needs you since it listed them, kept quiet until opened, as the
+ * Mac's rail keeps them (`settledAfter`): another engine starts the list anew.
+ */
+function useSettledNeeds(state: ClawtrateState) {
+  const { bots, tasksByBot } = state;
+  const place = JSON.stringify([state.connection.target, state.connection.gatewayId]);
+  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
+  const empty = {
+    place,
+    tasksByBot,
+    open,
+    settled: [] as NeedsYouRow[],
+    aside: [] as NeedsYouRow[],
+  };
+  const [held, setHeld] = useState(empty);
+  if (held.place !== place) setHeld(empty);
+  else if (held.tasksByBot !== tasksByBot) {
+    const statusOf = (row: NeedsYouRow) =>
+      tasksByBot[row.botId]?.find((task) => task.key === row.taskKey)?.status;
+    setHeld({
+      place,
+      tasksByBot,
+      open,
+      ...settledAfter(held.open, open, held.settled, held.aside, statusOf),
+    });
+  }
+  const dismiss = (requestId: string) =>
+    setHeld((now) => ({
+      ...now,
+      settled: now.settled.filter((each) => each.asking.requestId !== requestId),
+    }));
+  return { settled: held.settled, dismiss };
+}
+
 type Entry =
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
-  | { kind: "heading"; id: string; name: string; more?: boolean; bots?: boolean }
+  | {
+      kind: "heading";
+      id: string;
+      name: string;
+      more?: boolean;
+      bots?: boolean;
+      /** How many requests wait, beside Needs you. */
+      count?: number;
+    }
+  | { kind: "needs-more"; id: string; hidden: number; open: boolean }
   | { kind: "main"; id: string; row: BotRow; group: BotRow[]; pinned: boolean }
   | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
   | { kind: "section"; id: string; name: string }
@@ -688,6 +777,8 @@ type Entry =
 
 export function Home({
   state,
+  embedded = false,
+  otherMachines,
   firstBot,
   work,
   showStatus = true,
@@ -710,6 +801,8 @@ export function Home({
   onRoutines,
 }: {
   state: ClawtrateState;
+  embedded?: boolean;
+  otherMachines?: ReactNode;
   firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
   showStatus?: boolean;
@@ -736,11 +829,14 @@ export function Home({
   onSearch: () => void;
   onRoutines?: (() => void) | undefined;
 }) {
-  const { redact, sample, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, sample, drafts, send } = runtime;
+  const machine = sharedMachineLabel(runtime);
+  const multiple = !!machine;
   const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
-  const refresh = useHomeRefresh<Entry>(active);
+  const refresh = useHomeRefresh<Entry>(active && !embedded);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
@@ -784,6 +880,8 @@ export function Home({
   // The task row swiped open, apart from the bots': its entry's id.
   const [swipedTask, setSwipedTask] = useState<string | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const settledNeeds = useSettledNeeds(state);
+  const [needsOpen, setNeedsOpen] = useState(false);
   // The section goes with its last bot, and comes back folded.
   if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
   const everyBotHidden =
@@ -826,7 +924,7 @@ export function Home({
     if (gatewayId === null) return;
     animateNext();
     // Written with only the bots that still exist, so a deleted bot's id goes with this change.
-    const kept = { ...unfoldedKept, [gatewayId]: [...unfolded] };
+    const kept = { ...loadFolded(settings, UNFOLDED_KEY), [gatewayId]: [...unfolded] };
     setUnfoldedKept(toggleFolded(settings, kept, gatewayId, botId, UNFOLDED_KEY));
   };
   const toggleChatsAll = (botId: string) => {
@@ -905,7 +1003,10 @@ export function Home({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
-  const newBot = !!onNewBot && canWrite(state.connection);
+  const newBot =
+    !!onNewBot &&
+    canWrite(state.connection) &&
+    (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
   const preset =
@@ -922,9 +1023,9 @@ export function Home({
       rows.forEach((row, i) => {
         entries.push({
           kind: "work",
-          id: `${group}:${row.card ?? row.key}`,
+          id: `${group}:${row.settled ?? row.card ?? row.key}`,
           row,
-          group,
+          group: row.settled ? "settled" : group,
           divided: i !== 0 && row.key !== selectedKey && rows[i - 1]?.key !== selectedKey,
         });
       });
@@ -932,9 +1033,22 @@ export function Home({
       entries.push({ kind: "heading", id: "all-heading", name: "All tasks" });
       add("all", work.all);
     } else {
-      if (work.needs.length) {
-        entries.push({ kind: "heading", id: "needs", name: "Needs you" });
-        add("need", work.needs);
+      const needs = needsList(state, work.needs, settledNeeds.settled, needsOpen);
+      if (needs.shown.length) {
+        entries.push({
+          kind: "heading",
+          id: "needs",
+          name: NEEDS_YOU,
+          ...(work.needs.length > 0 && { count: work.needs.length }),
+        });
+        add("need", needs.shown);
+        if (needs.folds)
+          entries.push({
+            kind: "needs-more",
+            id: "needs-more",
+            hidden: needs.hidden,
+            open: needsOpen,
+          });
       }
       if (work.recent.length) {
         entries.push({ kind: "heading", id: "recent", name: "Recent", more: true });
@@ -1047,8 +1161,64 @@ export function Home({
       )}
     </>
   );
-  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const heading = machine && (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: S["space-2"],
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+      }}
+    >
+      <Txt
+        accessibilityRole="header"
+        size={S["text-lg"]}
+        weight="strong"
+        style={{ flexGrow: 1, flexShrink: 1 }}
+      >
+        {machine}
+      </Txt>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+        <Dot tone={dot === "disconnected" ? "off" : dot} />
+        <Txt size={S["text-sm"]} color="text-muted">
+          {status}
+        </Txt>
+      </View>
+      {(dot === "error" || dot === "disconnected") && (
+        <Button
+          small
+          label="Reconnect"
+          spoken={`Reconnect to ${machine}`}
+          onPress={() => void send({ type: "retry" }).catch(() => {})}
+        />
+      )}
+    </View>
+  );
+  const taskHosts = state.bots.map((bot) => (
+    <BotTaskHost
+      key={bot.id}
+      hosts={hosts}
+      state={state}
+      bot={bot}
+      now={now}
+      openKey={selectedKey}
+      onTaskGone={onTaskGone}
+      onOpenBeside={onOpenBeside}
+    />
+  ));
   if (actions.orderEditor) return actions.orderEditor;
+  if (embedded)
+    return (
+      <>
+        {actions.notice}
+        {roster()}
+        {taskHosts}
+        {actions.sectionSheet}
+      </>
+    );
   return (
     <ScreenFrame
       top={!navBar}
@@ -1250,18 +1420,7 @@ export function Home({
         roster()
       )}
       {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
-      {state.bots.map((bot) => (
-        <BotTaskHost
-          key={bot.id}
-          hosts={hosts}
-          state={state}
-          bot={bot}
-          now={now}
-          openKey={selectedKey}
-          onTaskGone={onTaskGone}
-          onOpenBeside={onOpenBeside}
-        />
-      ))}
+      {taskHosts}
       {actions.sectionSheet}
     </ScreenFrame>
   );
@@ -1285,8 +1444,17 @@ export function Home({
           setSwiped(null);
           setSwipedTask(null);
         }}
-        contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
-        {...refresh}
+        contentContainerStyle={{
+          paddingHorizontal: embedded ? 0 : S["space-2"],
+          paddingBottom: multiple ? S["space-4"] : S["space-8"],
+        }}
+        {...(!embedded && refresh)}
+        ListHeaderComponent={
+          <>
+            {!embedded && refresh.ListHeaderComponent}
+            {heading}
+          </>
+        }
         ref={listRef}
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
@@ -1313,6 +1481,17 @@ export function Home({
                   >
                     {item.name}
                   </Txt>
+                  {item.count !== undefined && (
+                    <Txt
+                      testID={`home-${item.id}-count`}
+                      accessibilityLabel={`${item.count} waiting`}
+                      size={S["text-sm"]}
+                      color="text-muted"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {String(item.count)}
+                    </Txt>
+                  )}
                   {item.more && work && (
                     <Pressable
                       accessibilityRole="button"
@@ -1330,6 +1509,26 @@ export function Home({
                   {item.bots && botControls}
                 </View>
               );
+            case "needs-more":
+              return (
+                <Pressable
+                  testID="home-needs-more"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: item.open }}
+                  onPress={() => setNeedsOpen((was) => !was)}
+                  style={({ pressed }) => ({
+                    minHeight: TOUCH.taskRow,
+                    justifyContent: "center",
+                    paddingHorizontal: S["space-3"],
+                    borderRadius: S["radius-sm"],
+                    backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                  })}
+                >
+                  <Txt size={S["text-md"]} color="text-muted">
+                    {moreLine(item.hidden, item.open)}
+                  </Txt>
+                </Pressable>
+              );
             case "work": {
               const row = item.row;
               const host = taskActions.get(row.bot.id);
@@ -1344,7 +1543,11 @@ export function Home({
                   group={item.group}
                   held={task ? host.row(task, row.unread) : {}}
                   circle={task ? host.circle(task) : null}
-                  onOpen={() => (swipedTask !== null ? setSwipedTask(null) : work?.open(row))}
+                  onOpen={() => {
+                    if (swipedTask !== null) return setSwipedTask(null);
+                    if (row.settled) settledNeeds.dismiss(row.settled);
+                    work?.open(row);
+                  }}
                 />
               );
               return swipe.length === 0 ? (
@@ -1502,6 +1705,7 @@ export function Home({
                 <ChevronIcon color={c["text-faint"]} />
               </Pressable>
             )}
+            {otherMachines}
           </>
         }
       />

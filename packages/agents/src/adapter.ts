@@ -482,8 +482,16 @@ export interface RequestAction {
   readonly command?: string;
   readonly paths?: readonly string[];
   readonly tool?: string;
-  /** Why the program says it asks, in its own words: Codex gives one with a command or a change. */
+  /**
+   * Why the program says it asks, in its own words: Codex gives one with a command or a change,
+   * Claude Code a command's description.
+   */
   readonly reason?: string;
+  /**
+   * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
+   * person may allow it for good (`allowedOf`). A path is the bot's folder's.
+   */
+  readonly exact?: true;
 }
 
 export interface RequestEvent {
@@ -496,6 +504,9 @@ export interface RequestEvent {
   readonly status: RequestStatus;
   readonly action?: RequestAction;
 }
+
+/** The most usage windows kept for a subscription, including before a session has a listener. */
+export const MAX_SUBSCRIPTION_WINDOWS = 64;
 
 /** One window of a limit, with only what the program gave. */
 export interface LimitWindow {
@@ -556,7 +567,7 @@ export type TurnFailure =
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended";
+      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
       readonly message?: string;
     }
   | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }

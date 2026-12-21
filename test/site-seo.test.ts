@@ -36,6 +36,8 @@ function jsonLdBlocks(html: string): unknown[] {
 describe("clawtrate.dev technical SEO metadata", () => {
   const PAGES = [
     ["index.html", "https://clawtrate.dev/"],
+    ["integrations/index.html", "https://clawtrate.dev/integrations/"],
+    ["pricing/index.html", "https://clawtrate.dev/pricing/"],
     ["use-cases/index.html", "https://clawtrate.dev/use-cases/"],
     ["privacy/index.html", "https://clawtrate.dev/privacy/"],
     ["docs/index.html", "https://clawtrate.dev/docs/"],
@@ -58,7 +60,10 @@ describe("clawtrate.dev technical SEO metadata", () => {
       expect(metaContent(html, "name", "twitter:card")).toBe("summary_large_image");
       expect(metaContent(html, "name", "twitter:title")).toBeTruthy();
       expect(metaContent(html, "name", "twitter:description")).toBeTruthy();
-      expect(metaContent(html, "name", "twitter:image")).toBe("https://clawtrate.dev/social.png");
+      const image = metaContent(html, "property", "og:image");
+      expect(image).toMatch(/^https:\/\/clawtrate\.dev\/(media\/)?social[\w-]*\.png$/);
+      expect(metaContent(html, "name", "twitter:image")).toBe(image);
+      expect(existsSync(new URL(new URL(image!).pathname.slice(1), SITE))).toBe(true);
 
       const blocks = jsonLdBlocks(html);
       expect(blocks.length).toBeGreaterThan(0);
@@ -110,6 +115,8 @@ describe("clawtrate.dev technical SEO metadata", () => {
       "https://clawtrate.dev/",
       "https://clawtrate.dev/docs/",
       "https://clawtrate.dev/download/mac/",
+      "https://clawtrate.dev/integrations/",
+      "https://clawtrate.dev/pricing/",
       "https://clawtrate.dev/privacy/",
       "https://clawtrate.dev/use-cases/",
     ]);
@@ -146,17 +153,41 @@ describe("clawtrate.dev technical SEO metadata", () => {
 
   it("explains a missing page and links home even without the illustration or scripts", () => {
     const main = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(read("404.html"))![1]!;
-    const content = main.replace(/<svg\b[\s\S]*?<\/svg>/g, "");
+    const content = main.replace(/<svg\b[\s\S]*?<\/svg\s*>/g, "");
     const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(content)![1]!;
     expect(heading.replace(/<[^>]+>/g, "")).toMatch(/404.*page not found/i);
-    expect(content).toMatch(/<a\b[^>]*href="\/"[^>]*>\s*Back home\s*<\/a>/i);
+    expect(content).toMatch(/<a\b[^>]*href="\/"[^>]*>\s*Back home\s*<\/a\s*>/i);
   });
 
   it("keeps the mobile hero image lighter than the desktop hero image", () => {
-    const mobile = statSync(new URL("media/studio-small.webp", SITE)).size;
-    const desktop = statSync(new URL("media/studio.webp", SITE)).size;
-    expect(mobile).toBeLessThan(desktop);
+    const home = read("index.html");
+    for (const theme of ["session", "session-day"]) {
+      const file = "media/" + theme;
+      expect(home).toContain(file + "-small.webp 800w");
+      expect(home).toContain(file + ".webp 1402w");
+      const mobile = statSync(new URL(file + "-small.webp", SITE)).size;
+      const desktop = statSync(new URL(file + ".webp", SITE)).size;
+      expect(mobile).toBeLessThan(desktop);
+    }
   });
+});
+
+it("#3718: the iPhone policy names the providers, notification storage, removal and a contact", () => {
+  const section =
+    read("privacy/index.html").match(/<section id="iphone">([\s\S]+?)<\/section>/)?.[1] ?? "";
+  const words = section.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  for (const detail of [
+    "OpenAI",
+    "Anthropic",
+    "Keychain",
+    "device token",
+    "Forget this computer",
+    "Apple Push Notification service",
+    "identifiers for the run and the approval request",
+    "sample bots",
+  ])
+    expect(words).toContain(detail);
+  expect(section).toContain('href="https://sideband.studio/contact"');
 });
 
 it("#3641: the Mac guide, downloads and waitlist lead to the current privacy page", () => {
@@ -164,16 +195,22 @@ it("#3641: the Mac guide, downloads and waitlist lead to the current privacy pag
   for (const [path, prefix] of [
     ["index.html", ""],
     ["use-cases/index.html", "../"],
+    ["integrations/index.html", "../"],
+    ["pricing/index.html", "../"],
     ["docs/index.html", "../"],
     ["download/mac/index.html", "../../"],
   ] as const) {
-    expect(read(path), path).toContain(`href="${prefix}privacy/">Privacy</a>`);
+    expect(read(path).replace(/<\/a\s+>/g, "</a>"), path).toContain(
+      `href="${prefix}privacy/">Privacy</a>`,
+    );
   }
-  const home = read("index.html");
-  const waitlist = home.match(/<section id="waitlist"[\s\S]*?<\/section>/)![0];
-  expect(waitlist).toContain('href="privacy/#waitlist"');
+  expect(read("index.html")).toContain('id="waitlist" data-moved href="pricing/#waitlist"');
+  const waitlist = read("pricing/index.html").match(
+    /<section\b[^>]*id="waitlist"[\s\S]*?<\/section>/,
+  )![0];
+  expect(waitlist).toContain('href="../privacy/#waitlist"');
   expect(page).toContain('id="waitlist"');
-  expect(page).toContain('href="../#waitlist"');
+  expect(page).toContain('href="../pricing/#waitlist"');
   expect(page.replace(/\s+/g, " ")).toContain("Remove me");
   for (const [, ref] of page.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
     if (ref!.startsWith("https:")) continue;

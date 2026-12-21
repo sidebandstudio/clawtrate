@@ -98,7 +98,7 @@ export type EngineJoin = {
   /** On a device, loopback is the phone's own: only the Simulator reaches its computer there. */
   loopback: boolean;
   /** Keeps the session the engine handed over, with the name it was given, and moves onto it. */
-  joined: (host: string, device: PairedDevice, name: string) => Promise<void>;
+  joined: (host: string, device: PairedDevice, name: string, engineId: string) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
   now?: () => number;
@@ -162,11 +162,11 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         return went;
       };
       const stop = client.store.subscribe(() => {
-        const { status, error } = client.state.connection;
-        if (status === "connected" && paired) {
+        const { status, error, gatewayId } = client.state.connection;
+        if (status === "connected" && paired && gatewayId) {
           const device = paired;
           end(
-            join.joined(host, device, name).then(
+            join.joined(host, device, name, gatewayId).then(
               () => "paired" as const,
               () => "failed" as const,
             ),
