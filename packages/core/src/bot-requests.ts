@@ -194,8 +194,7 @@ export function newBotLineWords(line: NewBotLine): string {
 
 /**
  * Whether anybody has written to a bot, as this device's state shows it: a task besides its main
- * conversation, or a message in its main conversation as last read here. The gateway's own
- * history is read again before Undo is sent (`ClawtrateClient.undoNewBot`).
+ * conversation, or a message in its main conversation as last read here.
  */
 export function writtenTo(
   state: Pick<ClawtrateState, "tasksByBot" | "transcripts">,

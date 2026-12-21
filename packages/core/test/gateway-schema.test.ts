@@ -7,9 +7,6 @@
 // value and credential is made up.
 
 import { describe, expect, it } from "vitest";
-import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { gatewayStamp } from "../src/types.ts";
-import { parseBridgeCommand } from "../src/bridge.ts";
 import {
   changeRefusal,
   choiceWords,
@@ -599,51 +596,5 @@ describe("#794: All OpenClaw settings: search", () => {
     const found = searchSettings(many, "");
     expect(found.shown).toHaveLength(MAX_SHOWN_SETTINGS);
     expect(found.matched).toBe(100);
-  });
-});
-
-describe("#794: All OpenClaw settings: the engine's search", () => {
-  it("reads the schema once per connection and each search's values fresh, with a secret's never in the answer", async () => {
-    const fake = new AccountsGateway();
-    fake.config.gateway = {
-      port: 18790,
-      bind: "loopback",
-      auth: { mode: "token", token: REDACTED_SECRET },
-    };
-    fake.gateway.handlers["config.schema"] = () => SCHEMA;
-    fake.gateway.handlers["config.schema.lookup"] = (params) => ({
-      reloadKind: (params as { path: string }).path.startsWith("gateway") ? "restart" : "hot",
-    });
-    const { client } = await accountsClient({ gateway: fake });
-    const stamp = {
-      ...gatewayStamp(client.state.connection),
-      hello: client.state.connection.hello,
-    };
-    const found = await client.searchGatewaySettings("gateway", stamp);
-    expect(found.total).toBe(settings.length);
-    expect(found).toMatchObject({ more: false, stamp });
-    // A choice under `gateway`: its listed value, and no control.
-    expect(found.rows.find((each) => each.path === "gateway.bind")).toMatchObject({
-      value: "loopback",
-      set: true,
-      reload: "restart",
-      offered: false,
-    });
-    const token = found.rows.find((each) => each.path === "gateway.auth.token")!;
-    expect(token).toMatchObject({ set: true, secret: true, offered: false });
-    expect(JSON.stringify(found)).not.toContain(REDACTED_SECRET);
-    await client.searchGatewaySettings("port", stamp);
-    expect(fake.gateway.calls("config.schema")).toHaveLength(1);
-    // Nothing of a search is kept in the state.
-    expect(JSON.stringify(client.state)).not.toContain("Who can reach OpenClaw");
-    // The bridge takes a bounded search with the screen's connection.
-    expect(parseBridgeCommand({ type: "searchGatewaySettings", query: "port", stamp })).toEqual({
-      type: "searchGatewaySettings",
-      query: "port",
-      stamp,
-    });
-    expect(() =>
-      parseBridgeCommand({ type: "searchGatewaySettings", query: "x".repeat(81), stamp }),
-    ).toThrow();
   });
 });

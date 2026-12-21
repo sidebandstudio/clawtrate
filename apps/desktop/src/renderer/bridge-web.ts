@@ -21,12 +21,14 @@ export async function createWebBridge(): Promise<ClawtrateBridge> {
  * The web preview has no listening or voice of its own. A page an end-to-end check opens with
  * `clawtrateScriptedCall` set to "on" before it loads gets the scripted ones from the core, which
  * never use a microphone, a recognizer or a voice, and the check drives them through the same
- * global. Any other page is left as it is.
+ * global. Set to "refused", the listener is refused the microphone each time it is asked. Any
+ * other page is left as it is.
  */
 function withScriptedCall(bridge: ClawtrateBridge): ClawtrateBridge {
   const page = globalThis as { clawtrateScriptedCall?: unknown };
-  if (page.clawtrateScriptedCall !== "on") return bridge;
-  const speech = scriptedCallSpeech();
+  const scene = page.clawtrateScriptedCall;
+  if (scene !== "on" && scene !== "refused") return bridge;
+  const speech = scriptedCallSpeech(scene === "refused" ? { refuse: "microphone" } : {});
   const voice = scriptedVoice();
   page.clawtrateScriptedCall = { speech, voice };
   bridge.speech = speech;

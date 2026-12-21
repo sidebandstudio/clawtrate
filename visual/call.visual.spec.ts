@@ -6,7 +6,17 @@
 // driven by the page clock, held before the page loads and run in steps, never waited for.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, OTTO_DISK, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+  THEMES,
+  type Theme,
+} from "./fixture.ts";
 import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -36,10 +46,15 @@ type Host = {
 test.use(contextFor(WIDE, "dark"));
 
 /** Hold the clock before navigation: loading the app and its fonts can take more than a second. */
-async function open(page: Page, extra = "&calls=history&callspeech=on", scene = SCENE) {
+async function open(
+  page: Page,
+  extra = "&calls=history&callspeech=on",
+  scene = SCENE,
+  theme: Theme = "dark",
+) {
   await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
   await page.clock.pauseAt(NOW);
-  await page.goto(`/?${scene}${extra}&theme=dark`);
+  await page.goto(`/?${scene}${extra}&theme=${theme}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect(field(page)).toBeVisible();
@@ -228,7 +243,7 @@ async function expectThinkingJump(page: Page) {
 }
 
 test.describe("a call", () => {
-  test("#3535: Call to Listening: Calling first, then the strip with who hears; Dictate waits for the call", async ({
+  test("#3535: Call to Listening: Calling first, then the strip with who hears; Dictate is not offered during the call", async ({
     page,
   }) => {
     await open(page, "&calls=history&callspeech=on&speech=words");
@@ -242,8 +257,7 @@ test.describe("a call", () => {
     await expect(state(page)).toHaveText("0:00 · Listening");
     await expect(hears(page)).toHaveText("Mic on · only Otto hears you");
     await expect(callButton(page)).toHaveText("On call");
-    await expect(dictate(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(dictate(page)).toHaveAttribute("title", "The call is using your microphone");
+    await expect(dictate(page)).toHaveCount(0);
     await run(page, 1_000);
     await expect(page.getByTestId("call-time")).toHaveText("0:01");
   });
@@ -336,6 +350,31 @@ test.describe("a call", () => {
     await run(page, 200);
     expect(await listener(page)).toMatchObject({ microphoneOn: true, listens: 2 });
     await expect(hears(page)).toHaveText("Mic on · only Otto hears you");
+  });
+
+  test("#3878: muted while the bot works and reads its reply, the line says it can still answer; once read, that it waits", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("Otto is working");
+    await mute(page).click();
+    expect(await listener(page)).toMatchObject({ microphoneOn: false });
+    await expect(state(page)).toContainText("Muted");
+    await expect(hears(page)).toHaveText("You're muted · Otto can still answer");
+    await run(page, WORK_MS + 100);
+    expect((await voice(page)).spoken).toEqual([REPLY]);
+    await expect(hears(page)).toHaveText("You're muted · Otto can still answer");
+    await run(page, readMs(REPLY));
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 0 });
+    await expect(hears(page)).toHaveText("You're muted · Otto waits for you");
+    expect((await listener(page)).microphoneOn).toBe(false);
+    await mute(page).click();
+    await run(page, 200);
+    await expect(state(page)).toContainText("Listening");
+    expect((await listener(page)).microphoneOn).toBe(true);
   });
 
   test("#3535: the transcript sheet opens over the chat, closes with its button and with Esc, and the call continues", async ({
@@ -630,8 +669,8 @@ test("#3535: every key and control on the composer's row during a call, and what
     await run(page, 100);
     return (await writes()).slice(before).map((each) => each.type);
   };
-  // Dictate waits: nothing.
-  expect(await after(() => dictate(page).click({ force: true }))).toEqual([]);
+  // Dictate is not offered while the call has the microphone.
+  await expect(dictate(page)).toHaveCount(0);
   // Call: a nudge, nothing written.
   expect(await after(() => callButton(page).click())).toEqual([]);
   // Transcript and Mute: nothing written.
@@ -1272,3 +1311,77 @@ test("#3535: Escape closes the send menu above the transcript before the sheet",
   await expect(field(page)).toHaveValue("Next");
   expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
 });
+
+// The records of each state of a call, wide and at phone width, dark and light: on, muted, ended
+// with its row in the chat, and the microphone refused with the field still there to type in.
+for (const theme of THEMES)
+  for (const size of [WIDE, PHONE])
+    test.describe(`a call's states, ${theme} at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+      const name = (what: string) => `call-${what}-${theme}-${size.name}.png`;
+      const shoot = async (page: Page, what: string) => {
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(name(what));
+      };
+
+      test(`#3878: a call on, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await expect(dictate(page)).toHaveCount(0);
+        await shoot(page, "on");
+      });
+
+      test(`#3878: a call muted, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await mute(page).click();
+        await expect(hears(page)).toHaveText("You're muted · Otto waits for you");
+        await shoot(page, "muted");
+      });
+
+      // The same words as muted, but for the line: a picture only. The turn's end, and the line
+      // going back to "waits for you", is checked on a real engine (e2e-engine/call-turns.spec.ts).
+      test(`#3878: a call muted while Otto works on a typed message, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await mute(page).click();
+        await field(page).fill("Typed while muted");
+        await composer(page).getByTestId("send").click();
+        await run(page, 200);
+        await expect(composer(page).getByRole("button", { name: "Stop Otto" })).toBeVisible();
+        await expect(state(page)).toContainText("Muted");
+        await expect(hears(page)).toHaveText("You're muted · Otto can still answer");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(name("muted-working"));
+      });
+
+      test(`#3878: a call ended, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await toSpeaking(page);
+        await run(page, readMs(REPLY));
+        await expect(state(page)).toContainText("Listening");
+        await hangUp(page).click();
+        await expect(line(page)).toHaveText(ENDED);
+        await expect(dictate(page)).toBeVisible();
+        await shoot(page, "ended");
+      });
+
+      test(`#3878: a call with the microphone refused, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await open(page, "&calls=history&callspeech=refused", SCENE, theme);
+        await callButton(page).click();
+        await run(page, 200);
+        await expect(page.getByTestId("dictation-line")).toHaveText(
+          "Clawtrate can’t use the microphone.",
+        );
+        await expect(strip(page)).toHaveCount(0);
+        await expect(field(page)).toBeEditable();
+        await shoot(page, "refused");
+      });
+    });

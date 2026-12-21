@@ -7,7 +7,15 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   LayoutAnimation,
   Pressable,
@@ -61,7 +69,21 @@ import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
-import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
+import {
+  homeModel,
+  needsList,
+  newTaskBots,
+  type homeWork,
+  type WorkRow,
+  type BotRow,
+} from "../lists.ts";
+import { needsYouRows, settledAfter } from "../../../../packages/ui/src/needs-you/fold.ts";
+import {
+  moreLine,
+  NEEDS_YOU,
+  NO_LONGER_WAITING,
+  type NeedsYouRow,
+} from "../../../../packages/ui/src/needs-you/words.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { sharedMachineLabel } from "../machine.ts";
@@ -538,12 +560,13 @@ function WorkItem({
   const pinned = row.task?.pinned === true;
   const name = row.task?.isMain ? null : redact(row.bot.name);
   const badge = row.badge === "Draft" ? null : row.badge;
-  const when = badge ?? rowTime(row.at || null, now);
+  const when = row.settled ? NO_LONGER_WAITING : (badge ?? rowTime(row.at || null, now));
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
     <Txt
-      weight="strong"
+      weight={row.settled ? "regular" : "strong"}
+      color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
       numberOfLines={stack ? undefined : 1}
       style={{ flexShrink: 1 }}
@@ -585,6 +608,7 @@ function WorkItem({
           row.draft !== undefined ? "Draft" : null,
           preview,
           call,
+          row.change,
         ]
           .filter(Boolean)
           .join(", ")}
@@ -664,6 +688,16 @@ function WorkItem({
               {call}
             </Txt>
           )}
+          {row.change && (
+            <Txt
+              testID={`${group}-change-${redact(row.key)}`}
+              size={S["text-sm"]}
+              color="text-muted"
+              numberOfLines={stack ? undefined : 2}
+            >
+              {redactExcerpt(row.change)}
+            </Txt>
+          )}
           {stack && status}
         </View>
       </Pressable>
@@ -686,9 +720,53 @@ type Work = ReturnType<typeof homeWork> & {
   toggle: () => void;
 };
 
+/**
+ * The requests that left Home's Needs you since it listed them, kept quiet until opened, as the
+ * Mac's rail keeps them (`settledAfter`): another engine starts the list anew.
+ */
+function useSettledNeeds(state: ClawtrateState) {
+  const { bots, tasksByBot } = state;
+  const place = JSON.stringify([state.connection.target, state.connection.gatewayId]);
+  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
+  const empty = {
+    place,
+    tasksByBot,
+    open,
+    settled: [] as NeedsYouRow[],
+    aside: [] as NeedsYouRow[],
+  };
+  const [held, setHeld] = useState(empty);
+  if (held.place !== place) setHeld(empty);
+  else if (held.tasksByBot !== tasksByBot) {
+    const statusOf = (row: NeedsYouRow) =>
+      tasksByBot[row.botId]?.find((task) => task.key === row.taskKey)?.status;
+    setHeld({
+      place,
+      tasksByBot,
+      open,
+      ...settledAfter(held.open, open, held.settled, held.aside, statusOf),
+    });
+  }
+  const dismiss = (requestId: string) =>
+    setHeld((now) => ({
+      ...now,
+      settled: now.settled.filter((each) => each.asking.requestId !== requestId),
+    }));
+  return { settled: held.settled, dismiss };
+}
+
 type Entry =
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
-  | { kind: "heading"; id: string; name: string; more?: boolean; bots?: boolean }
+  | {
+      kind: "heading";
+      id: string;
+      name: string;
+      more?: boolean;
+      bots?: boolean;
+      /** How many requests wait, beside Needs you. */
+      count?: number;
+    }
+  | { kind: "needs-more"; id: string; hidden: number; open: boolean }
   | { kind: "main"; id: string; row: BotRow; group: BotRow[]; pinned: boolean }
   | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
   | { kind: "section"; id: string; name: string }
@@ -802,6 +880,8 @@ export function Home({
   // The task row swiped open, apart from the bots': its entry's id.
   const [swipedTask, setSwipedTask] = useState<string | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const settledNeeds = useSettledNeeds(state);
+  const [needsOpen, setNeedsOpen] = useState(false);
   // The section goes with its last bot, and comes back folded.
   if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
   const everyBotHidden =
@@ -943,9 +1023,9 @@ export function Home({
       rows.forEach((row, i) => {
         entries.push({
           kind: "work",
-          id: `${group}:${row.card ?? row.key}`,
+          id: `${group}:${row.settled ?? row.card ?? row.key}`,
           row,
-          group,
+          group: row.settled ? "settled" : group,
           divided: i !== 0 && row.key !== selectedKey && rows[i - 1]?.key !== selectedKey,
         });
       });
@@ -953,9 +1033,22 @@ export function Home({
       entries.push({ kind: "heading", id: "all-heading", name: "All tasks" });
       add("all", work.all);
     } else {
-      if (work.needs.length) {
-        entries.push({ kind: "heading", id: "needs", name: "Needs you" });
-        add("need", work.needs);
+      const needs = needsList(state, work.needs, settledNeeds.settled, needsOpen);
+      if (needs.shown.length) {
+        entries.push({
+          kind: "heading",
+          id: "needs",
+          name: NEEDS_YOU,
+          ...(work.needs.length > 0 && { count: work.needs.length }),
+        });
+        add("need", needs.shown);
+        if (needs.folds)
+          entries.push({
+            kind: "needs-more",
+            id: "needs-more",
+            hidden: needs.hidden,
+            open: needsOpen,
+          });
       }
       if (work.recent.length) {
         entries.push({ kind: "heading", id: "recent", name: "Recent", more: true });
@@ -1388,6 +1481,17 @@ export function Home({
                   >
                     {item.name}
                   </Txt>
+                  {item.count !== undefined && (
+                    <Txt
+                      testID={`home-${item.id}-count`}
+                      accessibilityLabel={`${item.count} waiting`}
+                      size={S["text-sm"]}
+                      color="text-muted"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {String(item.count)}
+                    </Txt>
+                  )}
                   {item.more && work && (
                     <Pressable
                       accessibilityRole="button"
@@ -1405,6 +1509,26 @@ export function Home({
                   {item.bots && botControls}
                 </View>
               );
+            case "needs-more":
+              return (
+                <Pressable
+                  testID="home-needs-more"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: item.open }}
+                  onPress={() => setNeedsOpen((was) => !was)}
+                  style={({ pressed }) => ({
+                    minHeight: TOUCH.taskRow,
+                    justifyContent: "center",
+                    paddingHorizontal: S["space-3"],
+                    borderRadius: S["radius-sm"],
+                    backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                  })}
+                >
+                  <Txt size={S["text-md"]} color="text-muted">
+                    {moreLine(item.hidden, item.open)}
+                  </Txt>
+                </Pressable>
+              );
             case "work": {
               const row = item.row;
               const host = taskActions.get(row.bot.id);
@@ -1419,7 +1543,11 @@ export function Home({
                   group={item.group}
                   held={task ? host.row(task, row.unread) : {}}
                   circle={task ? host.circle(task) : null}
-                  onOpen={() => (swipedTask !== null ? setSwipedTask(null) : work?.open(row))}
+                  onOpen={() => {
+                    if (swipedTask !== null) return setSwipedTask(null);
+                    if (row.settled) settledNeeds.dismiss(row.settled);
+                    work?.open(row);
+                  }}
                 />
               );
               return swipe.length === 0 ? (

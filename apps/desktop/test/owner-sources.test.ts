@@ -141,10 +141,6 @@ const ALLOWED: Record<string, string> = {
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
   "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
-  "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
-  "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
-  "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",
-  "packages/core/src/client.ts:OFFER_ANSWERS": "static, the five answers to the full-control offer",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",
   "packages/core/src/runs.ts:HARD_TIMEOUT_PHASES": "static, three phases",
@@ -247,9 +243,11 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
-    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
+    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
-    "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+    "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
+  "apps/desktop/src/main/notifications.ts:startNotifications>ending":
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes, and all at stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
@@ -301,13 +299,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage-engine.ts:sources>named":
     "one read: the runs the sending tasks' results name, dropped when the report is answered",
   // Values that go into the bounded state, captured only by an update that runs at once.
-  "packages/core/src/client.ts:completeCreation>message.attachments":
-    "the new outgoing message's files, empty; kept only in the outbox, under its bound",
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",
   // Weak: an entry lives only as long as the object it is keyed by.
-  "packages/core/src/client.ts:connectionWrites":
-    "weak, keyed by the host storage shared by its clients",
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
@@ -328,30 +322,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:unknownKeys":
     "capped at `MAX_UNKNOWN_KEYS` (64) keys of 96 characters",
   // One read: kept while one list read is in flight, then dropped.
-  "packages/core/src/client.ts:afterActivityOnce>steered":
-    "transient, the held messages released as steers in one synchronous update, at most the task's outbox (16)",
   "packages/core/src/runs.ts:settleJoinedSteerRuns>joined":
     "one call; the steer ids of one task's ended runs, at most `MAX_RUN_LIST` × `MAX_STEERS_PER_RUN`, dropped when it returns",
-  "packages/core/src/client.ts:keepLinkedRuns>linked":
-    "one call; the run ids other followed tasks' sends name, at most `MAX_TRACKED_TASKS` × `MAX_LINKED_RUNS`, dropped when it returns",
-  "packages/core/src/client.ts:backfillApprovalKind>pendingBefore":
-    "one list read; the task's pending approvals, at most `MAX_PENDING_APPROVAL_COUNT`",
-  "packages/core/src/client.ts:backfillApprovalKind>mine":
-    "one list read; the bounded cards of that list that belong to the task",
-  "packages/core/src/client.ts:backfillQuestions>pendingBefore":
-    "one list read; the task's pending questions, at most `MAX_PENDING_QUESTIONS_PER_TASK`",
-  "packages/core/src/client.ts:readRecipientRuns>historyIds":
-    "one history read; the run ids that read established, at most 40 messages' runs, dropped when it returns",
-  "packages/core/src/client.ts:readRecipientRuns>activeBefore":
-    "one history read; the run ids active before it was asked, at most the named ids', dropped when it returns",
-  "packages/core/src/client.ts:resumeUpgrade>granted":
-    "one hello; the gateways named by the access waiters it grants, at most `MAX_ACCESS_WAITERS`, dropped once its identity answers",
-  "packages/core/src/client.ts:botDeleteContext>listedUnder":
-    "one delete; the bot each listed task is under as the delete is sent, at most `MAX_LISTED_TASKS`, dropped with the context",
-  "packages/core/src/client.ts:readTranscript>settled":
-    "one history read; its skill notes' verdicts, at most `MAX_SKILL_VERDICTS`, then the task's `skillVerdicts` value, counted there",
-  "packages/core/src/client.ts:readRecipientRuns>inferred":
-    "one history read; the run ids whose end that read does not establish, at most 40 messages' runs, dropped when it returns",
   // The renderer's side of the web bridge, in a browser tab, not the host.
   "packages/core/src/remote-bridge.ts:createRemoteBridge>listeners":
     "renderer; one per subscription, removed by its unsubscribe",

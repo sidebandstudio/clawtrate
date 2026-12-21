@@ -1,0 +1,7 @@
+#!/bin/sh
+# Maestro stops its runner between flows. Xcode treats that as a failure and can spend
+# minutes collecting Simulator diagnostics after Maestro exits (mobile-dev-inc/Maestro#3633).
+if [ "$1" = test-without-building ] && [ "$2" = -xctestrun ] && [ "${3##*/}" = maestro-driver-ios-config.xctestrun ]; then
+  set -- "$@" -collect-test-diagnostics never
+fi
+exec /usr/bin/xcodebuild "$@"

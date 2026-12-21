@@ -10,7 +10,6 @@ import {
   listedBots,
   randomId,
   type ClawtrateState,
-  type HostInfo,
   type Routine,
   type RoutineFields,
   type RoutineWrite,
@@ -121,14 +120,12 @@ function Field({
 
 export function Editor({
   state,
-  info,
   target,
   onClose,
   onSaved,
   onDetails,
 }: {
   state: ClawtrateState;
-  info: HostInfo;
   target: EditorTarget;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
@@ -142,7 +139,7 @@ export function Editor({
   const { connection, bots, routines: store } = state;
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  const admin = connection.status === "connected" && connection.canAdmin;
   // The machine the routine runs on.
   const on = machineName(connection);
   const who = atStart(on);

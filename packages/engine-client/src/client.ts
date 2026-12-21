@@ -527,7 +527,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
-        return requests.settle(frame);
+        // A refusal can quote what it was sent, this device's own credential too.
+        return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
         bots = frame.bots;
         const previousSubscriptions = subscriptions;

@@ -45,7 +45,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
 const KEY = "t1";
 const bot = { id: "ada", name: "Ada", role: "", status: "working" } as unknown as Bot;
 const task = { key: KEY, botId: "ada", title: "Garden", status: "running" } as unknown as Task;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 
 let sequence = 0;
 type StoredEvent = Parameters<typeof applyEvents>[1][number];
@@ -160,7 +160,6 @@ function render(transcript: Transcript): string {
           refreshNote: false,
           interactive: true,
           connection: state.connection,
-          info,
           online: true,
           current: true,
           granted: false,

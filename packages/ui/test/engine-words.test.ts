@@ -429,7 +429,7 @@ describe("each changed line, on the engine and on a gateway", () => {
 
 /** The engine's screens as drawn: none says "gateway". */
 describe("no engine screen says gateway", () => {
-  const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, engine: true };
+  const info: HostInfo = { kind: "desktop", version: "test", engine: true };
   const bridgeOf = (connection: ConnectionState) =>
     ({
       info,
@@ -444,9 +444,7 @@ describe("no engine screen says gateway", () => {
       createElement(BridgeProvider, {
         bridge: bridgeOf(connection),
         children: createElement(ConnectScreen, {
-          info,
           connection,
-          discovery: initialState.discovery,
           mismatch,
         }),
       }),
@@ -567,22 +565,5 @@ describe("no engine screen says gateway", () => {
       expect(html).toContain("<p>Your agents, orchestrated.</p>");
       expect(html).not.toContain("OpenClaw");
     }
-  });
-
-  it("keeps the tagline on the gateway's connection screen", () => {
-    const connection = { ...initialState.connection, status: "connecting" as const };
-    const gatewayInfo: HostInfo = { kind: "desktop", version: "test", devGateway: null };
-    const html = renderToStaticMarkup(
-      createElement(BridgeProvider, {
-        bridge: { ...bridgeOf(connection), info: gatewayInfo } as ClawtrateBridge,
-        children: createElement(ConnectScreen, {
-          info: gatewayInfo,
-          connection,
-          discovery: initialState.discovery,
-          mismatch: null,
-        }),
-      }),
-    );
-    expect(html).toContain("Your agents, orchestrated.");
   });
 });

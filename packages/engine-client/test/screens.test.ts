@@ -30,7 +30,7 @@ vi.mock("../../ui/src/actions/view-state.ts", async (original) => ({
   useView: (_task: string, _key: string, fallback: unknown) => [fallback, () => {}],
 }));
 
-const info = { kind: "desktop", version: "test", devGateway: null } as const;
+const info = { kind: "desktop", version: "test" } as const;
 
 /** A bridge over a state that stays as it is. */
 function bridgeOf(state: ClawtrateState): ClawtrateBridge {

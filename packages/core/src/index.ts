@@ -109,7 +109,6 @@ export * from "./remote-bridge.ts";
 export * from "./scopes.ts";
 export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
-export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
 export * from "./connection-settings.ts";
@@ -117,35 +116,6 @@ export * from "./failure-words.ts";
 export * from "./whole-reads.ts";
 export const OPENCLAW_PROFILE_LINE =
   "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
-export {
-  AccessRequestError,
-  ClawtrateClient,
-  DEFAULT_TURN_LIMIT_MS,
-  defaultApprovalInstructions,
-  GatewayNotAllowedError,
-  MAX_FILE_READS,
-  MAX_MESSAGE_CHARS,
-  DISCOVERY_NOT_READY,
-  CHANGED_WHILE_CHOOSING,
-  GATEWAY_SWITCH_WAITING,
-  GatewayChangedError,
-  ADMIN_NEEDS_WRITE,
-  CONNECT_REFUSED,
-  LOCAL_ROUTE_ONLY,
-  SendTooLargeError,
-  SETUP_ENDPOINT_CHANGED,
-  SETUP_PAIRING_APPEARED,
-  SETUP_PAIRING_GONE,
-  TASK_TURN_UNREAD,
-  validateGatewayUrl,
-  hasUnsettledWork,
-  type ProvedRoute,
-  type SetupEndpointCheck,
-  type ClientOptions,
-  type FileReadOptions,
-  type SendMode,
-  type SendOptions,
-} from "./client.ts";
 export type * from "./desktop-updates.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 

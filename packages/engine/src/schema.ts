@@ -1244,6 +1244,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // not be. A make from before has its line already.
     sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
   },
+  {
+    version: 74,
+    // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
+    sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

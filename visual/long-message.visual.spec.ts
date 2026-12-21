@@ -1,7 +1,6 @@
 // A message history keeps only the start of (#1257), in the fixture mode: it says so under its
 // bubble with Show all, which draws it whole where the reader is; a read that fails says why and
-// keeps the notice; Copy and Reply take the whole text. The gateway's half is in
-// packages/core/test/whole-replies.test.ts.
+// keeps the notice; Copy and Reply take the whole text.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 

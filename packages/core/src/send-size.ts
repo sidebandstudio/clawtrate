@@ -8,6 +8,9 @@ import { utf8Length } from "./encoding.ts";
 import { CLAWTRATE_WORK_CONTEXT, goesUnmarked } from "./send-marker.ts";
 import type { SendLimits } from "./types.ts";
 
+/** Longest message text the client sends. */
+export const MAX_MESSAGE_CHARS = 32_000;
+
 /** A file as a request carries it, its content aside: what its size depends on. */
 export type SizedFile = { fileName: string; mimeType: string; bytes: number };
 

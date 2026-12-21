@@ -7,8 +7,11 @@
 // counted here. `docs/decisions.md` states these same totals, and a test
 // checks that they agree.
 
-import { MAX_FILE_BYTES, MAX_PENDING_ATTACHMENT_BYTES } from "./attachments.ts";
-import { MAX_RETAINED_ATTACHMENT_BYTES } from "./client.ts";
+import {
+  MAX_FILE_BYTES,
+  MAX_PENDING_ATTACHMENT_BYTES,
+  MAX_RETAINED_ATTACHMENT_BYTES,
+} from "./attachments.ts";
 import { MAX_NOT_RUN_FILE_BYTES } from "./not-run.ts";
 import { ownerRows } from "./owners.ts";
 import { MAX_RAW_BYTES, MAX_RAW_ENTRY_CHARS } from "./runs.ts";
@@ -36,7 +39,7 @@ export type ViewerLimits = {
  */
 export function hostWorstCase(limits: ViewerLimits): Record<string, number> {
   const viewer = worstViewerChars(limits.openTasksPerViewer);
-  const owners = ownerRows(limits.viewers);
+  const owners = ownerRows();
   const parts: Record<string, number> = {
     state: WORST_STATE_CHARS,
     rawPayloads: MAX_RAW_BYTES + MAX_RAW_ENTRY_CHARS,

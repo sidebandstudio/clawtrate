@@ -460,8 +460,9 @@ describe("through the session", () => {
     expect(new Set(waits)).toEqual(new Set([RESTART_RETRY_MS]));
 
     // Back, and another app changes the bots, the chat and the task before this one is in.
-    await engine([[{ type: "say", pieces: ["Back."] }]], { home: first.home, port: first.port });
-    const other = await peer(first.address);
+    const restarted = await engine([[{ type: "say", pieces: ["Back."] }]], { home: first.home });
+    me.routeTo(restarted);
+    const other = await peer(restarted.address);
     await bot(other, "Grace", "Keeps the seed list.");
     for (const key of [chat, task]) {
       await other.apply({ type: "openSession", key });
@@ -484,6 +485,7 @@ describe("through the session", () => {
         ),
     );
     expect(me.client.state.bots.map(({ name }) => name).sort()).toEqual(["Ada", "Grace"]);
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
     expect(said(me, chat)).toEqual(said(other, chat));
     expect(said(me, task)).toEqual(said(other, task));
     expect(said(me, task)).toHaveLength(2);
@@ -512,9 +514,11 @@ describe("through the session", () => {
       current: "1.0.0",
       newest: "2.0.0",
     });
-    let back: Promise<unknown> = Promise.resolve();
+    let back = Promise.resolve();
     restart = () => {
-      back = first.close().then(() => engine([], { home: first.home, port: first.port }));
+      back = first.close().then(async () => {
+        me.routeTo(await engine([], { home: first.home }));
+      });
     };
     const version = me.client.state.connection.serverVersion;
     await me.apply({ type: "updateEngine" });
@@ -530,6 +534,7 @@ describe("through the session", () => {
       phase: "rolled-back",
       version,
     });
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
     await me.apply({ type: "dismissEngineUpdate" });
     expect(me.client.state.engineUpdate).toBeUndefined();
   });

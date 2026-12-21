@@ -3,18 +3,8 @@
 // preview, but no `sessions.changed` says so; the list is read again on the next event
 // (docs/research/skill-notes.md). The rows are the shape development gateways return.
 
-import { ClawtrateClient, QUIET_TAIL_ROWS, type ClientOptions } from "../src/index.ts";
-import { FAST } from "./client-harness.ts";
-import {
-  FakeGateway,
-  GatewayError,
-  guidesOptions,
-  helloOk,
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "./fake-gateway.ts";
+import { QUIET_TAIL_ROWS } from "../src/index.ts";
+import { FakeGateway, GatewayError, helloOk, memoryStorage, tokenKey } from "./fake-gateway.ts";
 
 export const PIP_KEY = "agent:pip:trail";
 /** The gateway's clock: rows and the list are its times. */
@@ -200,40 +190,4 @@ export function phoneStorage(extra: Record<string, string> = {}) {
     [tokenKey(URL_B)]: record,
     ...extra,
   });
-}
-
-/** A client as the phone runs it, read-only, connected to `a` (and able to switch to `b`). */
-export async function phoneClient(
-  a: QuietGateway,
-  options: {
-    b?: QuietGateway;
-    storage?: ReturnType<typeof memoryStorage>;
-    client?: ClientOptions;
-    /** False for a host that asks for no reads of tasks' last rows. */
-    readsTails?: boolean;
-    /** False when the gateway isn't named at first: ready is enough. */
-    named?: boolean;
-  } = {},
-) {
-  const storage = options.storage ?? phoneStorage();
-  const host = {
-    ...testHost(a.fake, storage),
-    createWebSocket: (url: string) =>
-      (url === URL_B && options.b ? options.b : a).fake.createWebSocket(url),
-  };
-  const client = new ClawtrateClient(host, {
-    ...FAST,
-    ...guidesOptions(storage),
-    readOnly: true,
-    // The phone has read every task, unless a test says which.
-    ...(options.readsTails === false ? {} : { readQuietTail: () => true }),
-    ...options.client,
-  });
-  await client.start();
-  await until(
-    () =>
-      client.state.discovery.status === "ready" &&
-      (options.named === false || client.state.connection.gatewayId !== null),
-  );
-  return { client, storage };
 }

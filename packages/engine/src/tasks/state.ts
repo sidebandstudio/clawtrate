@@ -48,6 +48,9 @@ export const toTask = (row: Row): Task => ({
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,
+  ...(row.unread === 1 && row.marked_unread_at != null
+    ? { markedUnreadAt: Number(row.marked_unread_at) }
+    : {}),
   archivedAt: row.archived_at === null ? null : Number(row.archived_at),
   startedBy:
     row.started_by_bot == null
@@ -231,7 +234,11 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
   },
   "task.marked"(db, event) {
-    setTask(db, event, { unread: event.payload.unread === true ? 1 : 0 });
+    const marked = event.payload.unread === true && event.payload.byPerson === true;
+    setTask(db, event, {
+      unread: event.payload.unread === true ? 1 : 0,
+      marked_unread_at: marked ? event.occurredAt : null,
+    });
   },
   "task.archived"(db, event) {
     setTask(db, event, { archived_at: event.occurredAt, unread: 0 });
@@ -412,8 +419,8 @@ export const TASK_READERS: Record<string, Reader> = {
     // The engine's own lines are not searched.
     const scanned = withFold(db)
       .prepare(
-        `SELECT messages.id, messages.task_id, messages.role, messages.created_at, tasks.bot_id,
-           tasks.title,
+        `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
+           messages.check_in_id, tasks.bot_id, tasks.title,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
          WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
@@ -433,6 +440,8 @@ export const TASK_READERS: Record<string, Reader> = {
       title: String(row.title),
       messageId: String(row.id),
       role: String(row.role),
+      // A routine's message is the person's role, sent by the routine.
+      ...(row.check_in_id == null ? {} : { checkInId: String(row.check_in_id) }),
       createdAt: Number(row.created_at),
       excerpt: excerpt(String(row.hit), folded),
     }));

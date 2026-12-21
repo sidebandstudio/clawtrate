@@ -3,12 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { ClawtrateClient } from "../src/client.ts";
 import { gatewayBotHidden, listedBots, listedTasks } from "../src/gateway-bot.ts";
 import { mapAgents } from "../src/mapping.ts";
 import type { Bot, Task } from "../src/types.ts";
-import { FAST, URL_A } from "./client-harness.ts";
-import { deferred, FakeGateway, memoryStorage, sleep, testHost, until } from "./fake-gateway.ts";
 
 // As `agents.list` reports them: the gateway's default is "atlas", and a bot whose id is
 // "main" is an ordinary one. The default is recognized by `defaultId` alone.
@@ -116,107 +113,7 @@ describe("F-562: the gateway's own bot", () => {
   });
 });
 
-async function connected(saved: Record<string, string> = {}) {
-  const gateway = new FakeGateway();
-  gateway.handlers["agents.list"] = () => roster;
-  const storage = memoryStorage(saved);
-  const client = new ClawtrateClient(testHost(gateway, storage), FAST);
-  await client.start();
-  await client.connect({ url: URL_A, token: "bootstrap" });
-  await until(() => client.state.discovery.status === "ready");
-  return { client, gateway, storage };
-}
-
 describe("F-562: Show the gateway's own bot", () => {
-  it("F-562: is off by default, is kept by the host, and asks nothing of the gateway", async () => {
-    const { client, gateway, storage } = await connected();
-    expect(client.state.showGatewayBot).toBe(false);
-    // Every bot stays in the state: cards, links and Delete still find the gateway's own.
-    expect(ids(client.state.bots)).toEqual(["atlas", "main", "pip"]);
-    const asked = gateway.requests.length;
-    await client.setShowGatewayBot(true);
-    expect(client.state.showGatewayBot).toBe(true);
-    expect(storage.data.get("show-gateway-bot")).toBe("true");
-    await client.setShowGatewayBot(false);
-    expect(storage.data.get("show-gateway-bot")).toBe("false");
-    // Nothing but reads, whatever the client's own timers ask meanwhile.
-    expect(
-      gateway.requests.slice(asked).filter((each) => !/\.(list|get|history)$/.test(each.method)),
-    ).toEqual([]);
-    client.stop();
-
-    const again = await connected({ "show-gateway-bot": "true" });
-    expect(again.client.state.showGatewayBot).toBe(true);
-    again.client.stop();
-  });
-
-  it("F-562: a choice made while startup reads the kept one stays, and a stopped startup's late read changes nothing", async () => {
-    const storage = memoryStorage({ "show-gateway-bot": "false" });
-    const gate = deferred<void>();
-    let held = false;
-    const get = storage.get;
-    storage.get = async (read) => {
-      const value = await get(read);
-      if (read === "show-gateway-bot" && !held) {
-        held = true;
-        await gate.promise;
-      }
-      return value;
-    };
-    const client = new ClawtrateClient(testHost(new FakeGateway(), storage), FAST);
-    try {
-      const starting = client.start();
-      await until(() => held);
-      await client.setShowGatewayBot(true);
-      gate.resolve();
-      await starting;
-      await sleep(20);
-      expect(client.state.showGatewayBot).toBe(true);
-      expect(storage.data.get("show-gateway-bot")).toBe("true");
-    } finally {
-      gate.resolve();
-      client.stop();
-    }
-  });
-
-  it("F-562: the composer's @ menu offers the bots the sidebar lists, and the gateway's own with the switch on", async () => {
-    const { client, gateway } = await connected();
-    gateway.handlers["cron.list"] = () => ({ jobs: [] });
-    const names = async () =>
-      (await client.readComposerMenu("agent:pip:main", "@")).map((row) => row.name);
-    expect(await names()).toEqual(["Main", "Pip"]);
-    await client.setShowGatewayBot(true);
-    expect(await names()).toEqual(["Atlas", "Main", "Pip"]);
-    client.stop();
-  });
-
-  it("F-562: a choice the host could not keep is not taken", async () => {
-    const { client, storage } = await connected();
-    storage.set = () => Promise.reject(new Error("The disk is full."));
-    await expect(client.setShowGatewayBot(true)).rejects.toThrow("The disk is full.");
-    expect(client.state.showGatewayBot).toBe(false);
-    client.stop();
-  });
-
-  it("F-562: two quick changes keep the last one asked, in storage and in the state, when the first write finishes last", async () => {
-    const { client, storage } = await connected();
-    const set = storage.set.bind(storage);
-    const first = deferred<void>();
-    let writes = 0;
-    storage.set = async (key, value) => {
-      if (key === "show-gateway-bot" && (writes += 1) === 1) await first.promise;
-      return set(key, value);
-    };
-    const on = client.setShowGatewayBot(true);
-    const off = client.setShowGatewayBot(false);
-    await sleep(20);
-    first.resolve();
-    await Promise.all([on, off]);
-    expect(storage.data.get("show-gateway-bot")).toBe("false");
-    expect(client.state.showGatewayBot).toBe(false);
-    client.stop();
-  });
-
   it("F-562: the bridge takes the command with a flag and nothing else", () => {
     expect(parseBridgeCommand({ type: "setShowGatewayBot", on: true })).toEqual({
       type: "setShowGatewayBot",

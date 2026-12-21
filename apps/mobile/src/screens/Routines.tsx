@@ -739,10 +739,21 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
+    /** The read the first page was for: another one starts the list over. */
+    key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
+  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
+  if (
+    first.status === "ready" &&
+    older &&
+    older.base !== first.value &&
+    older.key === readKey &&
+    !older.reading
+  )
+    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
   const page = first.status === "ready" && older?.base === first.value ? older : null;
   const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
@@ -765,9 +776,9 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, value: history, reading: true, error: null });
+    setOlder({ base, key: readKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
-      setOlder((held) => (held?.base === base ? { base, value, reading: false, error } : held));
+      setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(
       (result) => settle(withOlderRuns(history, result), null),
       (error: unknown) => settle(history, error instanceof Error ? error.message : String(error)),

@@ -293,7 +293,7 @@ export type ReadingPlace = { item: string; offset: number };
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
  * that must reach that same gateway carries it back, and the host sends nothing unless both
- * still hold (`ClawtrateClient.requireSameGateway`).
+ * still hold.
  */
 export type GatewayStamp = { gatewayId: string | null; target: number };
 

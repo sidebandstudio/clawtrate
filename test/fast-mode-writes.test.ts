@@ -17,7 +17,6 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/core/src/bot-profile.ts": "reads the bot's and the gateway's defaults for the phone",
     "packages/core/src/state-bounds.ts": "keeps the row's three fields",
     "packages/core/src/bridge.ts": "checks the switches' commands",
-    "packages/core/src/client.ts": "passes the bot's switch on; keeps a row's speed",
     "packages/core/src/task-model.ts": "writeTaskModel sends the task's switch",
     "packages/ui/src/TaskModel.tsx": "the task's switch",
     "packages/ui/src/task-model.ts": "the grey line after the task's switch",

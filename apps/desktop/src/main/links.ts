@@ -1,4 +1,4 @@
-// Clawtrate links from the operating system (docs/design/links.md). macOS sends
+// Clawtrate links from the operating system (`chat-link.ts`). macOS sends
 // them as `open-url`, also the one that launches the app; Windows starts the
 // app, or a second copy that hands over, with the command the scheme is
 // registered with, `"<app>" -- "%1"`. Each link is validated here, and only the

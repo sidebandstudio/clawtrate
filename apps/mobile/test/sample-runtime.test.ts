@@ -1,6 +1,5 @@
 // "Try sample bots" as the screens get it: a runtime on the engine's shape. Out of
 // tsconfig.node.json: the runtime brings React Native's globals (#1144).
-import { ClawtrateClient } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { sampleRuntime, type Runtime } from "../src/runtime.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
@@ -30,7 +29,6 @@ describe("sample bots' runtime", () => {
     expect(runtime.engine).toBe(true);
     expect(runtime.engineSession).toBeUndefined();
     expect(runtime.setupCodes).toBeUndefined();
-    expect(runtime.client).not.toBeInstanceOf(ClawtrateClient);
     expect(runtime.client.state.connection.engine).toBe(true);
     await expect(
       runtime.send({ type: "createTask", botId: "otto", text: "New", label: null }),

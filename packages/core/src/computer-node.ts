@@ -1071,7 +1071,7 @@ export function setupCodeToken(code: string): string | null {
       .replace(/_/gu, "/");
     const bytes = fromBase64(standard.padEnd(Math.ceil(standard.length / 4) * 4, "="));
     if (!bytes) return null;
-    // The same UTF-8 decoding setup-code.ts uses: malformed bytes are refused.
+    // Strict UTF-8: malformed bytes are refused.
     const escaped = Array.from(bytes, (byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
     const payload = JSON.parse(decodeURIComponent(escaped)) as { bootstrapToken?: unknown };
     const token = payload.bootstrapToken;

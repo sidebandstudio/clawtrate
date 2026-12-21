@@ -598,6 +598,49 @@ for (const rate of [6, 30]) {
   });
 }
 
+/**
+ * The line above the bar's animation as declared, read from its style and its keyframes rather
+ * than from a running animation, which may already be over: the properties each keyframe sets,
+ * or none when it has no animation.
+ */
+const localMotion = (page: Page) =>
+  page.getByTestId("dictation-local").evaluate((el) => {
+    const name = getComputedStyle(el).animationName;
+    if (name === "none") return [];
+    const frames = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .find(
+        (rule): rule is CSSKeyframesRule => rule instanceof CSSKeyframesRule && rule.name === name,
+      );
+    return [...(frames?.cssRules ?? [])].map((frame) => [...(frame as CSSKeyframeRule).style]);
+  });
+
+test("#3878: the line above the bar says where the words go, fades in by opacity alone, and starts over when Dictate is pressed again", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await mic(page).click();
+  const local = page.getByTestId("dictation-local");
+  await expect(local).toHaveText(
+    "Speech becomes text on this Mac. Nothing is sent until you send it.",
+  );
+  await expect(bar(page)).toHaveAccessibleDescription(
+    "Speech becomes text on this Mac. Nothing is sent until you send it.",
+  );
+  expect(await localMotion(page)).toEqual([["opacity"]]);
+  // Discarded before the fade ends: the line goes with the bar, and the row is back at once.
+  await discard(page).click();
+  await expect(local).toHaveCount(0);
+  await expect(field(page)).toBeVisible();
+  await mic(page).click();
+  await expect(local).toBeVisible();
+  expect(await localMotion(page)).toEqual([["opacity"]]);
+  await run(page, 120 + 700);
+  await done(page).click();
+  await run(page, WAIT_MS);
+  await expect(local).toHaveCount(0);
+});
+
 test("#3471: under reduced motion the level is still while the words still arrive", async ({
   page,
 }) => {
@@ -611,8 +654,10 @@ test("#3471: under reduced motion the level is still while the words still arriv
   await run(page, 1_400);
   await expect(words(page)).toHaveText("Clear the transcode cache and keep the old copy");
   expect(await levels(page)).toEqual(held);
-  // Nothing in the bar animates or transitions.
+  // Nothing in the bar animates or transitions, nor the line above it.
   expect(await bar(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await expect(page.getByTestId("dictation-local")).toBeVisible();
+  expect(await localMotion(page)).toEqual([]);
 });
 
 for (const theme of THEMES)

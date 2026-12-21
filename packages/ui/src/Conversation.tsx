@@ -7,7 +7,6 @@ import type {
   ConnectionState,
   DiscoveryState,
   GatewayStamp,
-  HostInfo,
   Run,
   Task,
   TaskCall,
@@ -33,6 +32,7 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  mainTaskKey,
   noReplyWords,
   readingContextOf,
   saidErrorRows,
@@ -43,6 +43,7 @@ import {
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
@@ -101,6 +102,7 @@ import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  followDraft,
   onComposerSent,
   reachable,
   type AddDraft,
@@ -2040,7 +2042,6 @@ export function Conversation({
   refreshNote,
   interactive,
   connection,
-  info,
   online,
   current,
   inert = false,
@@ -2098,7 +2099,6 @@ export function Conversation({
   /** This connection may send, stop and answer (`canWrite`). */
   interactive: boolean;
   connection: ConnectionState;
-  info: HostInfo;
   /** The gateway is connected, so a task without a transcript can load. */
   online: boolean;
   /**
@@ -2266,7 +2266,6 @@ export function Conversation({
   const reconnecting = task
     ? reconnectHold({
         connection,
-        readOnly: info.readOnly === true,
         interactive,
         confirmed: confirmation ?? confirmed,
         transcript,
@@ -2306,6 +2305,38 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  // A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it
+  // under its own id (#3784): once, before its composer reads, the stand-in's draft follows it.
+  const standIn = task?.isMain === true ? mainTaskKey(task.botId) : null;
+  const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
+  const arrival = standIn !== null && standIn !== task!.key ? shown : null;
+  // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
+  // so its words, caret, focus, files and chips are as they were, but only when its draft moved. A
+  // draft kept for the listed conversation already stays its own, and the stand-in's stays apart.
+  const [drawn, setDrawn] = useState(() => {
+    if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
+    return { shown, composer: task?.key, carried: false };
+  });
+  // Decided once per change of key: a second drawing of the same change (as StrictMode makes) finds
+  // the draft moved already, and keeps the first drawing's answer.
+  const followed = useRef<{ from: string | null; to: string | null; moved: boolean } | null>(null);
+  if (drawn.shown !== shown) {
+    const fromStandIn = arrival !== null && drawn.shown === `${draftScope ?? ""}|${standIn}`;
+    if (followed.current?.from !== drawn.shown || followed.current.to !== shown)
+      followed.current = {
+        from: drawn.shown,
+        to: shown,
+        moved:
+          arrival !== null && followDraft(draftScope, connection.gatewayId, standIn!, task!.key),
+      };
+    const carried = fromStandIn && followed.current.moved;
+    setDrawn({ shown, composer: carried ? drawn.composer : task?.key, carried });
+  }
+  // The stand-in's files no longer wait in its own composer once they moved: a restart counts them
+  // once. Files that stayed with the stand-in keep their warning.
+  useEffect(() => {
+    if (drawn.carried) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+  }, [drawn.carried, draftScope, standIn]);
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,
   );
@@ -2389,7 +2420,7 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !info.readOnly && !connection.fullPairing && !connection.engine;
+  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
@@ -2804,9 +2835,7 @@ export function Conversation({
             <MissingFolder
               botId={bot.id}
               words={folder}
-              onRemove={
-                onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
-              }
+              onRemove={onDeleteBot && connection.canAdmin ? () => onDeleteBot(bot) : null}
             />
           )}
         </ReplyFiles>
@@ -2817,16 +2846,11 @@ export function Conversation({
   const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
   const notes = task && !firstRun && bot && (
     <>
-      <UsageNotes bot={bot} canSet={!info.readOnly} />
+      <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task.isMain === true && (
-        <JobLine
-          bot={bot}
-          connection={connection}
-          readOnly={info.readOnly}
-          firstConversation={firstConversation}
-        />
+        <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}
@@ -2963,7 +2987,7 @@ export function Conversation({
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${draftScope ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
@@ -3021,7 +3045,7 @@ export function Conversation({
         !interactive &&
         !saved &&
         reconnecting === null &&
-        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

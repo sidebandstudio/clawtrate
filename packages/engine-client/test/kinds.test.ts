@@ -1,5 +1,5 @@
 // Every command is answered by this slice or refused with `NotAvailable`: never a silent nothing.
-import type { BridgeCommand, ClawtrateClient } from "@clawtrate/core";
+import type { BridgeCommand } from "@clawtrate/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ANSWERED,
@@ -111,8 +111,7 @@ describe("the commands a session answers", () => {
     expect([...session.openTasks()]).toEqual([]);
   });
 
-  it("offers a host what it uses of core's client", () => {
-    expectTypeOf<ClawtrateClient>().toExtend<HostClient>();
+  it("offers a host what it uses of the engine's client", () => {
     expectTypeOf<ReturnType<typeof createEngineClient>>().toExtend<HostClient>();
   });
 });
