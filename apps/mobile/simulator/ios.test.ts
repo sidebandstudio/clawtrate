@@ -9674,17 +9674,22 @@ describe("the iOS app", () => {
             homeRow({ id: `bot-${ada}` }),
           ]);
           launch({ engine: "joined" });
+          // At the largest text size the row's midpoint can be under the toolbar even when
+          // the computer name below it is visible. Scroll to and tap the same part of the link.
+          const computerLink = {
+            id: tag === "ax5" ? "settings-machine-line" : "gateway-details-open",
+          };
           const settings = await beforePicture(
             tag === "default" ? "engine-settings-computer" : "engine-settings-computer-ax5",
             [
               waitFor({ id: "home" }, 120_000),
               homeRow({ id: `bot-${ada}` }),
               ...openSettings,
-              // At the largest text size a swipe can pass the only position where the
-              // whole row fits. Stop at the row, then wait there for its connected label.
+              // A swipe can pass the only position where the whole row fits. Wait for its
+              // connected label after the scroll stops.
               {
                 scrollUntilVisible: {
-                  element: { id: "gateway-details-open" },
+                  element: computerLink,
                   direction: "DOWN",
                   timeout: SETTINGS_SCROLL_MS,
                   visibilityPercentage: 50,
@@ -9705,7 +9710,7 @@ describe("the iOS app", () => {
             `engine-settings-computer-page-${tag}`,
             [
               ...settings,
-              tap({ id: "gateway-details-open" }),
+              tap(computerLink),
               waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
               tap({ id: "machine-open" }),
               waitFor({ id: "gateway-details" }, 20_000),
