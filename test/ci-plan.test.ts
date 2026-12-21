@@ -765,7 +765,9 @@ describe("what the skipped jobs run", () => {
     const omitted = tests.filter((file) => !selected(file));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
-    expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
+    expect(
+      inside([...MOBILE_PATHS, "test/ios-jobs.test.ts", "test/ci-ios-gate.test.ts"], imports),
+    ).toEqual([]);
   });
 
   it("#2761: a verified repository run leaves every workspace test outside it on main", () => {
@@ -819,6 +821,26 @@ describe("what the skipped jobs run", () => {
     }
     for (const path of phone.paths.filter((entry) => entry.startsWith("!")))
       expect(rest.paths).toContain(path.slice(1));
+  });
+
+  it("#2761: the Simulator workflow and its gate keep the iPhone checks", () => {
+    const workflow = ".github/workflows/ios.yml";
+    const gate = "test/ci-ios-gate.test.ts";
+    const source = "apps/mobile/simulator/jobs.ts";
+    const phone = unitJobs({ event: "pull_request", files: [source] });
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const files of [
+        [workflow],
+        [source, gate],
+        [workflow, gate, source, "test/ios-jobs.test.ts"],
+      ]) {
+        expect(unitJobs({ event, files })).toEqual(phone);
+        expect(plan({ event, files }).plan.test).toBe(true);
+      }
+      expect(unitJobs({ event, files: [gate] }).shards).toEqual([1]);
+      for (const shared of [".github/workflows/ci.yml", "packages/core/src/state.ts"])
+        expect(unitJobs({ event, files: [workflow, shared] }).shards).toHaveLength(8);
+    }
   });
 
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
