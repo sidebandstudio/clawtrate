@@ -561,6 +561,11 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
+  /**
+   * Steers and answers given to its machine and not yet confirmed: while any is, the session goes
+   * on with no other turn, and a close ends its turn as not confirmed.
+   */
+  unconfirmed: number;
   /** Opened fresh because its task's conversation was made under another subscription. */
   moved: boolean;
   /** Its conversation is new: no stored one was asked for. */
@@ -1122,6 +1127,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!turn.ended) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
     void closeSession(turn.taskId, held);
   };
+  /** Counts input given to a machine until the machine says how it went. */
+  const unconfirmedUntil = async (held: Held, given: Promise<void>): Promise<void> => {
+    if (held.machine === undefined) return given;
+    held.unconfirmed += 1;
+    try {
+      await given;
+    } finally {
+      held.unconfirmed -= 1;
+    }
+  };
   const interrupt = (turn: Running): void => {
     const held = turn.session;
     if (held === undefined) return;
@@ -1172,7 +1187,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (sessions.get(taskId) === held) void closeSession(taskId, held);
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
-      if (turn?.session === held) finish(turn, "failed", { kind: "process_ended" });
+      if (turn?.session !== held) return;
+      // What it was given and never confirmed is why it ended, more than its program's end.
+      if (held.unconfirmed > 0) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
+      else finish(turn, "failed", { kind: "process_ended" });
       return;
     }
     // Claude Code says it with no id, the new conversation's id following.
@@ -1455,7 +1473,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       kept.key === keyOf(bot, machine) &&
       kept.home === confirmedHome(bot) &&
       !drops(kept.choice, choice) &&
-      !remodel
+      !remodel &&
+      kept.unconfirmed === 0
     );
   };
 
@@ -1588,6 +1607,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           realFolder: realFolderOf(bot.folder),
           subscription,
           machine,
+          unconfirmed: 0,
           moved,
           fresh: resume === null,
           gone: false,
@@ -2003,7 +2023,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
             // now after a refusal is steered again, and each attempt writes its own events.
             mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
-            await held.session.steerTurn(input);
+            await unconfirmedUntil(held, held.session.steerTurn(input));
             return undefined;
           }
         } catch {
@@ -2030,7 +2050,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const held = turn?.asking.has(requestId) ? turn.session : undefined;
       if (held !== undefined) {
         try {
-          await held.session.respond({ requestId, answer });
+          await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
           return undefined;
         } catch {
           if (held.machine !== undefined) return void unconfirmedThere(turn!, held);

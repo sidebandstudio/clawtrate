@@ -426,15 +426,20 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
 // the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
-// answer is sent as a message).
+// answer is sent as a message). For a turn on a machine they do: one running when the process
+// ended may have reached the program there, which may still have it, so it never goes again.
+const diesOnMachine = (state: StateView, turnId: string) =>
+  state.turn(turnId)?.worksOn === undefined ? {} : { diesWithAgent: true };
 
 /** Gives the answer to the turn that is waiting for it. */
 const respond = (
+  state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
   answer: Answer,
 ): NewEffect => ({
   kind: "request.respond",
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  ...diesOnMachine(state, request.turnId),
 });
 
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
@@ -884,7 +889,13 @@ const PERSON: Record<string, Decider> = {
     const own = ownFiles(carries.files, newId);
     return {
       events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries, ...own } }],
-      effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
+      effects: [
+        {
+          kind: "turn.steer",
+          payload: { taskId, turnId, messageId, text: body },
+          ...diesOnMachine(state, turnId),
+        },
+      ],
     };
   },
 
@@ -1066,6 +1077,7 @@ const PERSON: Record<string, Decider> = {
               text: message.text,
               ...(given && { given }),
             },
+            ...diesOnMachine(state, running.id),
           },
         ],
       };
@@ -1112,7 +1124,7 @@ const PERSON: Record<string, Decider> = {
       const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(request, answer)],
+        effects: [respond(state, request, answer)],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -1135,7 +1147,7 @@ const PERSON: Record<string, Decider> = {
     const running = state.turn(request.turnId)?.status === "running";
     return {
       events: [skipped],
-      effects: running ? [respond(request, { optionId: DECLINE })] : [],
+      effects: running ? [respond(state, request, { optionId: DECLINE })] : [],
     };
   },
 };
@@ -1532,7 +1544,7 @@ const RUNNER: Record<string, Decider> = {
           payload: { turnId: turn.id, requestId, answer },
         },
       ],
-      effects: [respond(ids, standing)],
+      effects: [respond(state, ids, standing)],
     };
   },
 

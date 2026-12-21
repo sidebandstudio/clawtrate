@@ -19,6 +19,7 @@ import {
 } from "../src/index.ts";
 import { createSituation } from "../src/situation.ts";
 import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
+import { recoverRunning } from "../src/effects.ts";
 import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
 import { BEFORE_HANDED, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
@@ -481,6 +482,67 @@ describe("a steered message", () => {
     const told = 'The person unlinked the thread "Budget": you can no longer read it.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
+  });
+
+  it("#2531: a steer or an answer given to a turn on a machine as the process ended is never given again", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const raw = (sql: string, ...values: string[]) => {
+      const db = new DatabaseSync(path);
+      try {
+        return db.prepare(sql).all(...values);
+      } finally {
+        db.close();
+      }
+    };
+    const working = (onMachine: boolean) => {
+      const taskId = taskIdOf(createTask(record, `create-${++n}`));
+      const turnId = String(
+        commit("message.send", { taskId, text: "First" }).events[0]?.payload.startsTurn,
+      );
+      if (onMachine) raw("UPDATE turns SET works_on = 'machine-1' WHERE id = ?", turnId);
+      commit("turn.begin", { turnId, canSteer: true });
+      commit("message.send", { taskId, text: "Steered" });
+      commit("turn.request", {
+        turnId,
+        requestId: "q1",
+        kind: "question",
+        prompt: "Which day?",
+        options: [],
+        status: "open",
+      });
+      commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
+      return turnId;
+    };
+    // By id: a cancelled effect keeps none of its payload.
+    const idsOf = (turnId: string) =>
+      raw(
+        `SELECT effect_id FROM effects WHERE kind IN ('turn.steer', 'request.respond')
+           AND json_extract(payload_json, '$.turnId') = ?`,
+        turnId,
+      ).map((row) => String(row.effect_id));
+    const given = (ids: string[]) =>
+      `SELECT kind, status FROM effects WHERE effect_id IN (${ids.map((id) => `'${id}'`).join(", ")})
+         ORDER BY kind`;
+    const there = idsOf(working(true));
+    const here = idsOf(working(false));
+    // Both were running when the process ended.
+    raw("UPDATE effects SET status = 'running' WHERE kind IN ('turn.steer', 'request.respond')");
+    const db = new DatabaseSync(path);
+    recoverRunning(db, 2000);
+    db.close();
+    expect(raw(given(there))).toEqual([
+      { kind: "request.respond", status: "cancelled" },
+      { kind: "turn.steer", status: "cancelled" },
+    ]);
+    // A turn here goes on as before: tried again, and falls back when it finds no turn.
+    expect(raw(given(here))).toEqual([
+      { kind: "request.respond", status: "pending" },
+      { kind: "turn.steer", status: "pending" },
+    ]);
   });
 
   it("#2531: meant for a turn on a machine the bot has left, is never run anywhere else, a steer or an answer", () => {

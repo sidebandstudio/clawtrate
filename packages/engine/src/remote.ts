@@ -303,6 +303,8 @@ interface Remote {
    * with it.
    */
   turn: { readonly id: string; readonly calls: AbortController } | undefined;
+  /** The last turn the machine said ended. */
+  ran?: string;
   readonly toolServer: ToolServer | undefined;
   /** Ends its tool calls in flight. */
   readonly calls: AbortController;
@@ -501,7 +503,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             remote.calls.abort();
           }
         }
-        if (event.type === "turn_ended" && event.turnId === remote.turn?.id) endTurn();
+        if (event.type === "turn_ended" && event.turnId === remote.turn?.id) {
+          remote.ran = event.turnId;
+          endTurn();
+        }
         if (event.type !== "session" && listeners.size === 0) {
           if (unheard.length < UNHEARD_EVENTS) unheard.push(event);
           return;
@@ -556,13 +561,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      * A call of the session's. One the machine never answers leaves the session in a state this
      * side can't know, such as a turn running there, so it ends here and is closed there.
      */
-    const ask = (name: string, given?: object) =>
+    /** `ended`: the session's, or for a turn's start that turn's, which the session's end ends too. */
+    const ask = (name: string, given?: object, ended = remote.calls.signal) =>
       call(
         link,
         { kind: "call", sid, call: name, ...(given && { input: given }) },
         CALL_WAIT_MS,
         undefined,
-        remote.calls.signal,
+        ended,
       ).then(
         () => {},
         (error: unknown) => {
@@ -583,8 +589,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       async startTurn(turn) {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
-        remote.turn = { id: turn.turnId, calls: new AbortController() };
-        await ask("start", turn).catch((error: unknown) => {
+        const calls = new AbortController();
+        remote.turn = { id: turn.turnId, calls };
+        // Its start ends with the turn: one the machine ran to its end took it, answered or not.
+        await ask("start", turn, calls.signal).catch((error: unknown) => {
+          if (remote.ran === turn.turnId) return;
           endTurn();
           throw error;
         });
