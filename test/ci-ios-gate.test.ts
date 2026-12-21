@@ -36,6 +36,7 @@ const workflow = yaml.load(TEXT) as {
   };
   jobs: {
     resolve: Job & { outputs: Record<string, string> };
+    build: Job & { if: string };
     simulator: Job & { strategy: { matrix: { job: string } } };
   } & Record<string, Job>;
 };
@@ -255,6 +256,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
+      "if: github.event_name != 'pull_request' && !needs.resolve.outputs.check",
       `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}`,
       "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
@@ -296,6 +298,16 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     const run = at((step) => step === checks);
     // The Duo's device type is chosen before the boot, which boots that kind.
     expect([duo < build, build < boot, boot < run]).toEqual([true, true, true]);
+    const shared = workflow.jobs.build;
+    expect(shared.if).toBe("github.event_name != 'pull_request' && !needs.resolve.outputs.check");
+    expect(shared.steps.some((step) => step.run === "pnpm mobile:build")).toBe(true);
+    expect(steps[build]!.if).toBe("needs.build.result == 'skipped'");
+    const download = at((step) => step.uses === "actions/download-artifact@v8");
+    expect(steps[download]!.with?.name).toBe(shared.steps.at(-1)!.with?.name);
+    expect(steps[download]!.if).toBe("needs.build.result == 'success'");
+    expect(steps[download + 1]!.run).toContain("tar -xf");
+    expect(steps[download + 1]!.if).toBe(steps[download]!.if);
+    expect(download + 1).toBeLessThan(boot);
     expect(steps[boot]!.if).toBeUndefined();
     // A failed boot doesn't end the job: the checks boot once more.
     expect(steps[boot]!.run).toBe(
