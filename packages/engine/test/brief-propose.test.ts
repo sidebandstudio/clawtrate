@@ -413,6 +413,51 @@ describe("a press on a proposal's card", () => {
     expect(lineOf(record, taskId).line.receipt).toMatchObject({ time: "08:30", did: "changed" });
   });
 
+  it("#3890: a change proposed for one brief is refused whole for any other brief of its chat, whatever guard it carries", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const named = briefRoutine(record, taskId);
+    propose(record, proposal(taskId, { days: [1, 2, 3, 4, 5], time: "08:30" }));
+    expect(lineOf(record, taskId).line.routineId).toBe(named);
+    // The brief it named is removed, and another is made in the same chat.
+    const removed = record.commit({
+      id: `remove-${++next}`,
+      kind: "checkin.remove",
+      payload: { checkInId: named },
+      at: 6500,
+    });
+    expect(removed.receipt.status).toBe("accepted");
+    const other = briefRoutine(record, taskId);
+    expect(other).not.toBe(named);
+    const before = record.view((state) => state.checkIn(other));
+    const change = record.view((state) => state.changeOf(other));
+    for (const guard of [{ ifChange: change }, {}]) {
+      const saved = update(record, {
+        checkInId: other,
+        schedule: { kind: "cron", expression: "30 8 * * 1-5", timeZone: NY },
+        ...guard,
+        proposal: press(record, taskId, { time: "08:30" }),
+      });
+      expect(saved.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+      expect(saved.events).toEqual([]);
+    }
+    expect(record.view((state) => state.checkIn(other))).toEqual(before);
+    expect(record.view((state) => state.changeOf(other))).toBe(change);
+    expect(lineOf(record, taskId).line.receipt).toBeNull();
+    // A new brief proposed is never a change either, to a brief made since in its chat.
+    const fresh = taskIdOf(createTask(record, "create-fresh"));
+    propose(record, proposal(fresh, { days: [1, 2, 3, 4, 5], time: "08:30" }));
+    const since = briefRoutine(record, fresh);
+    const taken = update(record, {
+      checkInId: since,
+      schedule: { kind: "cron", expression: "30 8 * * 1-5", timeZone: NY },
+      ifChange: record.view((state) => state.changeOf(since)),
+      proposal: press(record, fresh, { time: "08:30" }),
+    });
+    expect(taken.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+    expect(lineOf(record, fresh).line.receipt).toBeNull();
+  });
+
   it("#3807: a save refused, its routine changed since, leaves no receipt", () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));

@@ -127,14 +127,14 @@ export function weeklyOf(schedule: Schedule): Omit<Receipt, "did"> | undefined {
  * proposalId }` among what the card showed, the receipt that write leaves on the card's line, in
  * the same commit: what it did, and the days, time and zone of `routine` as this write leaves it.
  * A press the receipt can't be written for is refused whole: a proposal in another chat, from
- * another bot, already answered, not a proposal at all, or a write that leaves a schedule the card
- * can't say.
+ * another bot, already answered, not a proposal at all, a change to a brief other than the one it
+ * named, or a write that leaves a schedule the card can't say.
  */
 export function proposalReceipt(
   state: StateView,
   command: Command,
   did: Receipt["did"],
-  routine: Pick<CheckIn, "botId" | "taskId" | "schedule">,
+  routine: Pick<CheckIn, "id" | "botId" | "taskId" | "schedule">,
 ): { event: NewEvent } | { refused: string } | undefined {
   if (!("proposal" in command.payload)) return undefined;
   const pressed = command.payload.proposal;
@@ -149,6 +149,8 @@ export function proposalReceipt(
   if (message.taskId !== routine.taskId || line.botId !== routine.botId)
     return { refused: PROPOSAL_REFUSED };
   if (did === "turned-on" && line.routineId !== null) return { refused: PROPOSAL_REFUSED };
+  // A change proposed names its brief: it writes that one only, never another made since.
+  if (did === "changed" && line.routineId !== routine.id) return { refused: PROPOSAL_REFUSED };
   const written = weeklyOf(routine.schedule);
   if (written === undefined) return { refused: PROPOSAL_UNSAID };
   const receipt: Receipt = { did, ...written };
