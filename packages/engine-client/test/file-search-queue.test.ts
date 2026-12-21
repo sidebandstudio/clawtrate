@@ -113,9 +113,11 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     expect(queries(me)).toEqual([]);
     await old.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     expect(await search).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
     await tab;
     const searches = () =>
@@ -348,9 +350,11 @@ describe("a file search and its connection (F-033, #2570)", () => {
     expect(perSocket(me)).toEqual([1]);
     await old.close();
     expect(await asked).toEqual({ status: "cut-off", botId });
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     await flushQueue();
     expect(perSocket(me).slice(1)).toEqual(me.sockets.slice(1).map(() => 0));
   });
@@ -441,7 +445,8 @@ describe("a palette's stamp on its searches (F-033, #2570)", () => {
       .apply({ type: "searchFiles", query: "garden", botId, search: 1, stamp })
       .catch((error: unknown) => error);
     await flushQueue();
-    const b = await engine([], { port: a.port });
+    const b = await engine([]);
+    me.routeTo(b);
     const owner = await peer(b.address);
     for (const name of ["Fern", "Pond"]) await bot(owner, name);
     // Ready is never said while A's state is still being cleared for B.
@@ -457,6 +462,7 @@ describe("a palette's stamp on its searches (F-033, #2570)", () => {
     );
     await flushQueue();
     stop();
+    expect(me.sockets.at(-1)!.requested).toBe(a.address);
     expect(readyAs.every((each) => each === "B connected")).toBe(true);
     expect(await asked).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
     expect(readsWith(me.sockets.at(-1)!, "garden")).toEqual([]);
