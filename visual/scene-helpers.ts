@@ -1,5 +1,6 @@
 // Shared controls and measurements for the scene checks.
 import { type Locator, type Page } from "@playwright/test";
+import { decodePng } from "../tools/brand/src/png.ts";
 import {
   expect,
   NOW,
@@ -181,35 +182,26 @@ export const paintOf = async (page: Page, area: Locator, covered: string[]) => {
     { x: Math.floor(box.width) - strip, y: 12, width: strip - 12, height },
     ...under.map(inside).filter((each) => each.width > 0 && each.height > 0),
   ];
-  const counts = await page.evaluate(
-    async ([shown, hidden, regions, edgeColumns]) => {
-      const read = async (png: string) => {
-        const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-        const context = canvas.getContext("2d")!;
-        context.drawImage(bitmap, 0, 0);
-        return context.getImageData(0, 0, bitmap.width, bitmap.height);
-      };
-      const [a, b] = [await read(shown), await read(hidden)];
-      return regions.map(({ x, y, width, height }, index) => {
-        let count = 0;
-        for (let row = y; row < y + height; row++)
-          for (let column = x; column < x + width; column++) {
-            if (index > 1 && edgeColumns.includes(column)) continue;
-            const i = (row * a.width + column) * 4;
-            if (
-              Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
-              Math.abs(a.data[i + 1]! - b.data[i + 1]!) >= 10 ||
-              Math.abs(a.data[i + 2]! - b.data[i + 2]!) >= 10
-            )
-              count++;
-          }
-        return count;
-      });
-    },
-    [shown.toString("base64"), hidden.toString("base64"), regions, edgeColumns] as const,
-  );
+  // Keep both captures under the same CPU slowdown as the scene. Read their
+  // pixels on the test runner so the slowdown only applies to the app.
+  const a = decodePng(shown);
+  const b = decodePng(hidden);
+  expect([b.width, b.height]).toEqual([a.width, a.height]);
+  const counts = regions.map(({ x, y, width, height }, index) => {
+    let count = 0;
+    for (let row = y; row < y + height; row++)
+      for (let column = x; column < x + width; column++) {
+        if (index > 1 && edgeColumns.includes(column)) continue;
+        const i = (row * a.width + column) * 4;
+        if (
+          Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
+          Math.abs(a.data[i + 1]! - b.data[i + 1]!) >= 10 ||
+          Math.abs(a.data[i + 2]! - b.data[i + 2]!) >= 10
+        )
+          count++;
+      }
+    return count;
+  });
   return { left: counts[0]!, right: counts[1]!, under: counts.slice(2) };
 };
 /** Waits in the page for the layer the page is marked with to stand drawn in `frame`. */

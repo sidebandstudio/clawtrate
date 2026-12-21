@@ -131,6 +131,29 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-facts-dark-${size.name}.png`);
     });
 
+    test("#4050: the PDF facts close when the click moves focus to the page field", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      const about = reader(page).getByRole("button", { name: `About ${GUIDE}` });
+      const facts = reader(page).locator(".info-tip-card");
+      await about.hover();
+      await expect(facts).toBeVisible();
+      // Move focus after pointerup, in the same click. No second press should be needed.
+      await indicator(page).evaluate((field) => {
+        document.addEventListener("click", () => field.focus(), { once: true });
+      });
+      await about.click();
+      await expect(indicator(page)).toBeFocused();
+      await page.mouse.move(0, 0);
+      await expect(facts).toBeHidden();
+      await expect(reader(page).locator(".files-head")).toHaveScreenshot(
+        `pdf-facts-closed-dark-${size.name}.png`,
+      );
+      await about.click();
+      await expect(facts).toBeVisible();
+    });
+
     test("F-307: Find open with its count and its matches marked matches its baseline", async ({
       page,
     }) => {

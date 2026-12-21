@@ -13,12 +13,8 @@ describe("every place in Clawtrate that names fast mode", () => {
   const NAMES_IT: Record<string, string> = {
     "packages/core/src/fast-mode.ts": "reads a row's speed; the words",
     "packages/core/src/accounts.ts": "reads the bot's and the gateway's default, and models.list",
-    "packages/core/src/accounts-engine.ts": "reads the bot's default; setFastMode writes it",
-    "packages/core/src/bot-profile.ts": "reads the bot's and the gateway's defaults for the phone",
-    "packages/core/src/state-bounds.ts": "keeps the row's three fields",
     "packages/core/src/bridge.ts": "checks the switches' commands",
-    "packages/core/src/client.ts": "passes the bot's switch on; keeps a row's speed",
-    "packages/core/src/task-model.ts": "writeTaskModel sends the task's switch",
+    "packages/core/src/task-model.ts": "the task switch's change, as the bridge carries it",
     "packages/ui/src/TaskModel.tsx": "the task's switch",
     "packages/ui/src/task-model.ts": "the grey line after the task's switch",
     "packages/ui/src/bots/FastModeSwitch.tsx": "the switches",
@@ -66,29 +62,17 @@ describe("every place in Clawtrate that names fast mode", () => {
     expect(naming.map(({ path }) => path).sort()).toEqual(Object.keys(NAMES_IT).sort());
   });
 
-  it("writes the bot's default in setFastMode alone, and a task's only through writeTaskModel", () => {
+  it("writes no bot's default here, which the engine keeps, and a task's only as the switch's save", () => {
     const sites = (pattern: RegExp) =>
       naming.flatMap(({ path, text }) =>
         [...text.matchAll(pattern)].map((match) => ({ path, at: match.index })),
       );
-    const engine = naming.find(({ path }) => path.endsWith("accounts-engine.ts"))!.text;
-    const start = engine.indexOf("async setFastMode(");
-    const end = engine.indexOf("\n  }\n", start);
-    const botWrites = sites(/\bfastModeDefault\s*:/g);
-    expect(botWrites.map(({ path }) => path)).toEqual(["packages/core/src/accounts-engine.ts"]);
-    expect(botWrites[0]!.at).toBeGreaterThan(start);
-    expect(botWrites[0]!.at).toBeLessThan(end);
-    // The bot's write is what was pressed: it reads no default to decide.
-    expect(engine.slice(start, end)).not.toMatch(/defaults/);
-    // A speed as a key of something sent: core's one request, and the switch's save that goes
-    // through it (`setTaskModel`).
+    expect(sites(/\bfastModeDefault\s*:/g)).toEqual([]);
+    // A speed as a key of something sent: the task switch's save (`setTaskModel`), which the
+    // engine applies.
     expect(
       [...new Set(sites(/[{,]\s*fastMode\b\s*[:},]/g).map(({ path }) => path))].sort(),
-    ).toEqual([
-      "apps/mobile/src/screens/TaskModel.tsx",
-      "packages/core/src/task-model.ts",
-      "packages/ui/src/TaskModel.tsx",
-    ]);
+    ).toEqual(["apps/mobile/src/screens/TaskModel.tsx", "packages/ui/src/TaskModel.tsx"]);
     for (const { text } of naming) {
       expect(text).not.toMatch(/defaults\s*:\s*\{[^}]*fastMode/);
       expect(text).not.toMatch(/params\s*:\s*\{[^}]*fast_?[mM]ode/);

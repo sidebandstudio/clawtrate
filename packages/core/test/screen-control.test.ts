@@ -10,15 +10,10 @@ import {
   lineOf,
   noScreenControl,
   parseBridgeCommand,
-  readDesktopFacts,
   screenControlRefusal,
-  screenControlRefused,
   type ActionCall,
   type DesktopFacts,
-  type Run,
-  type Step,
 } from "../src/index.ts";
-import { KEY, openTask } from "./client-harness.ts";
 
 const REFUSED = "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable";
 /** What the tool adapter returns for the thrown refusal: these details, and the same JSON as text. */
@@ -84,96 +79,8 @@ describe("F-690: the refused call's card", () => {
   });
 });
 
-function step(
-  id: string,
-  endedAt: number,
-  details: Record<string, unknown>,
-  text = JSON.stringify(details),
-): Step {
-  return {
-    id,
-    toolName: "computer",
-    toolCallId: id,
-    status: details.status === "error" ? "failed" : "done",
-    startedAt: endedAt - 100,
-    endedAt,
-    args: { action: "screenshot" },
-    details,
-    result: { text },
-  } as unknown as Step;
-}
-const runOf = (...steps: Step[]) => ({
-  runs: [{ id: "run-1", state: "completed", steps } as unknown as Run],
-});
-
-describe("F-690: the Computer tab", () => {
-  it("F-690: speaks while the task's newest computer call is the refusal, and not once a later one works", () => {
-    const refused = step("tool:a", 2_000, adapted(REFUSED));
-    expect(screenControlRefused(runOf(refused))).toBe(true);
-    expect(screenControlRefused(runOf(refused, step("tool:b", 3_000, { frameId: "f1" })))).toBe(
-      false,
-    );
-    expect(screenControlRefused(runOf(step("tool:b", 1_000, { frameId: "f1" }), refused))).toBe(
-      true,
-    );
-    // A done step quoting the code in plain text or a JSON message is not a refusal.
-    expect(
-      screenControlRefused(
-        runOf(step("tool:c", 4_000, { status: "ok" }, `${REFUSED}\nwindow Terminal`)),
-      ),
-    ).toBe(false);
-    expect(
-      screenControlRefused(
-        runOf(
-          refused,
-          step(
-            "tool:d",
-            5_000,
-            { status: "ok" },
-            JSON.stringify({ status: "ok", message: REFUSED }),
-          ),
-        ),
-      ),
-    ).toBe(false);
-    expect(screenControlRefused(undefined)).toBe(false);
-  });
-});
-
-const ok = (value: unknown) => ({ status: "fulfilled" as const, value });
-const failed = { status: "rejected" as const, reason: new Error("no answer") };
-const node = (more: Record<string, unknown>) => ({
-  nodeId: "n1",
-  displayName: "Studio",
-  paired: true,
-  commands: ["computer.act", "screen.snapshot"],
-  ...more,
-});
-const noDesktop = ok({ configured: false, available: false });
-
 describe("F-690: Get help's check", () => {
   const outcome = (facts: DesktopFacts) => desktopCheck(facts).outcome;
-
-  it("F-690: reads a machine as able only when it lists both commands, connected now or only paired", () => {
-    expect(readDesktopFacts(ok({ nodes: [node({ connected: true })] }), noDesktop)).toEqual({
-      nodes: { connected: 1, away: 0 },
-      own: { configured: false, available: false, error: null },
-    });
-    expect(
-      readDesktopFacts(
-        ok({
-          nodes: [
-            node({ connected: true, commands: ["computer.act"] }),
-            node({ connected: false }),
-            node({ connected: false, paired: false }),
-          ],
-        }),
-        failed,
-      ),
-    ).toEqual({ nodes: { connected: 0, away: 1 }, own: null });
-    expect(
-      readDesktopFacts(failed, ok({ configured: true, available: false, error: REFUSED })),
-    ).toEqual({ nodes: null, own: { configured: true, available: false, error: REFUSED } });
-  });
 
   it("F-690: one fixed sentence: has something, has nothing, or not known", () => {
     const none = { connected: 0, away: 0 };
@@ -239,41 +146,5 @@ describe("F-690: Get help's check", () => {
     expect(
       parseBridgeCommand({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } }),
     ).toEqual({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } });
-  });
-
-  it("F-690: under a machine's wrapped refusal with one connected machine, Help says couldn't tell", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["node.list"] = () => ({ nodes: [node({ connected: true })] });
-    gateway.handlers["computer.status"] = () => ({ configured: false, available: false });
-    await client.checkHelp({ botId: "otto", desktop: "node" });
-    const check = client.state.help?.checks.find((each) => each.id === "desktop");
-    expect(check?.outcome).toBe("unknown");
-    expect(check?.line).toBe(
-      "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.",
-    );
-    client.stop();
-  });
-
-  it("F-690: the client reads the machines and the gateway's own desktop without preparing it, and nothing for other subjects", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["node.list"] = () => ({ nodes: [node({ connected: false })] });
-    gateway.handlers["computer.status"] = () => ({ configured: false, available: false });
-    const before = gateway.requests.length;
-    await client.checkHelp({ botId: "otto", desktop: true });
-    const sent = gateway.requests.slice(before);
-    expect(sent.find((each) => each.method === "computer.status")?.params).toEqual({
-      probe: false,
-    });
-    const check = client.state.help?.checks.find((each) => each.id === "desktop");
-    expect(check?.outcome).toBe("problem");
-    expect(check?.reason).toMatch(/isn't connected now/);
-    expect(client.state.help?.checks.some((each) => each.id === "account")).toBe(false);
-    client.closeHelp();
-    const later = gateway.requests.length;
-    await client.checkHelp({ botId: "otto", run: { key: KEY, runId: "run-1" } });
-    const methods = gateway.requests.slice(later).map((each) => each.method);
-    expect(methods).not.toContain("node.list");
-    expect(methods).not.toContain("computer.status");
-    client.stop();
   });
 });

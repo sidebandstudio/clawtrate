@@ -239,14 +239,13 @@ test("#3502: a search result for any message of a call opens its row at that lin
   const said = line(page, "call-floor-2");
   for (
     let frame = 0;
-    frame < 60 && !(await said.getAttribute("data-search-focus").catch(() => null));
+    frame < 60 && (await said.getAttribute("data-found").catch(() => null)) === null;
     frame++
   )
     await page.clock.runFor(16);
   // The call's second message, not its first.
   await expect(body(page, "call-floor")).toBeVisible();
   await expect(said).toBeInViewport();
-  await expect(said).toBeFocused();
   await expect(said.locator(".call-line-words")).toHaveClass(/search-hit/);
 });
 

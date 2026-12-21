@@ -201,7 +201,9 @@ describe("device sessions", () => {
       await ask(peer, "call", "connection.understands", { agents: [...KNOWN_AGENTS] }),
     ).toHaveProperty("value");
     for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
-    expect((await me.next()).connections).toEqual([{ ...account, id: connectionId, grants: [] }]);
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, confirmed: false, grants: [] },
+    ]);
     expect(await peer.next()).not.toHaveProperty("connections");
     const grant = { botId: "bot-1", capability: "read", mode: "allow" };
     const command = {
@@ -218,7 +220,7 @@ describe("device sessions", () => {
     me.send(command);
     expect(await me.next()).toMatchObject({ t: "result", ok: true });
     expect((await me.next()).connections).toEqual([
-      { ...account, id: connectionId, grants: [grant] },
+      { ...account, id: connectionId, confirmed: false, grants: [grant] },
     ]);
     expect(await peer.next()).not.toHaveProperty("connections");
     expect(peer.texts.join("")).not.toContain(account.address);
@@ -336,6 +338,46 @@ describe("device sessions", () => {
     });
     expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
   });
+  it("#3348: the installed Mac accepts a paired bot grant without giving a viewer or input access", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "start");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    record.commit({
+      id: "access",
+      kind: "turn.request",
+      at: 4000,
+      payload: {
+        turnId,
+        requestId: "mac",
+        kind: "approval",
+        status: "open",
+        prompt: "Mac access",
+        action: { kind: "access", computer: "consent" },
+        options: [{ id: "allow_once", label: "Allow for this task" }],
+      },
+    });
+    const { port } = await serve(record, {
+      macComputer: "access",
+      callers: Object.fromEntries(macCalls.map((kind) => [kind, () => ({ value: null })])),
+    });
+    const me = await owner(port);
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    expect(frame).toMatchObject({ macComputer: true, macAccessOnly: true });
+    peer.send({
+      t: "command",
+      kind: "request.answer",
+      id: "yes",
+      payload: { turnId, requestId: "mac", answer: { optionId: "allow_once" } },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    for (const kind of ["computer.set", "computer.settings"])
+      expect(await ask(peer, "call", kind)).toEqual({ value: null });
+    for (const kind of ["computer.view", "computer.control", "computer.input"])
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+  });
+
   it("#3348: Mac access allows a paired manager to grant consent but only the Mac can settle a privacy card", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));
@@ -987,7 +1029,9 @@ async function removeMaple(allow: boolean, ownerRemoves = false) {
   await worker.drain();
   expect(record.view((s) => s.bot(botId)?.status)).toBe("removed");
   const kept = [{ botId: "bot-1", capability: "read", mode: "allow" }];
-  expect(record.shell().connections).toEqual([{ ...f.account, id: connectionId, grants: kept }]);
+  expect(record.shell().connections).toEqual([
+    { ...f.account, id: connectionId, confirmed: false, grants: kept },
+  ]);
   return { ...f, worker, botId, reviewed, answer, kept };
 }
 

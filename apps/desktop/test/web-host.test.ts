@@ -1,9 +1,5 @@
-import {
-  createBridgeSession,
-  createStore,
-  initialState,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -40,11 +36,10 @@ beforeAll(async () => {
       get state() {
         return store.get();
       },
-      withdraw: () => {},
     } as unknown as WebHostOptions["runtime"]["client"],
     info: { kind: "web", version: "test" },
     policy: {},
-    session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
+    session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
   host = startWebHost({ runtime, staticDir, host: "127.0.0.1", port: 0, accessToken: TOKEN });
   await new Promise((resolve) => host.server.once("listening", resolve));

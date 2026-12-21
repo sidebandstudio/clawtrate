@@ -27,7 +27,7 @@ import type {
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
@@ -241,6 +241,12 @@ export class ClaudeSession implements AgentSession {
         });
       }
     }
+    // Read after any change it waited on.
+    const refused = refusalNow(this.#input);
+    if (refused !== undefined) {
+      this.#endTurn(turn, { outcome: "failed", failure: { kind: "other", message: refused } });
+      return void (await this.close());
+    }
     const message = this.#message(forConversation(input, this.#resumed));
     if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
     this.#push(turn, message);
@@ -293,6 +299,7 @@ export class ClaudeSession implements AgentSession {
   async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    this.#input.beforeActing?.();
     this.#push(turn, { ...this.#message(input), priority: "next" });
   }
 
@@ -330,6 +337,7 @@ export class ClaudeSession implements AgentSession {
   }
 
   #start(resumeSessionId: string | undefined) {
+    this.#input.beforeActing?.();
     const { resumeSessionId: _stored, model: _model, effort: _effort, ...fresh } = this.#input;
     const chosen = { ...fresh, ...this.#inForce };
     const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
@@ -614,7 +622,9 @@ export class ClaudeSession implements AgentSession {
   #ended() {
     this.#query = null;
     const turn = this.#turn;
-    if (this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND))) {
+    // A fresh conversation only while the program may still act: otherwise it ends as any end does.
+    const missing = this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND));
+    if (missing && refusalNow(this.#input) === undefined) {
       this.#missing = false;
       this.#resuming = false;
       this.#resumed = false;

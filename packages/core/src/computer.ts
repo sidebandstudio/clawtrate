@@ -56,7 +56,6 @@ export const COMPUTER_TABS_METHOD = "clawtrate-computer.tabs";
  * development instance); elsewhere it watches only.
  */
 export const CONTROL_TAKE_METHOD = "clawtrate-computer.control.take";
-export const CONTROL_EVENT = "plugin.clawtrate-computer.control";
 export const STREAM_PATH = "/clawtrate-computer/stream";
 /** The gateway's own browser route, in the hello's methods when its browser control is loaded. */
 export const BROWSER_REQUEST_METHOD = "browser.request";
@@ -116,7 +115,7 @@ export type ComputerStop = {
 /**
  * Where a "Stop <Bot> in this task" is, from the runs it named as the task holds them: stopped
  * only once each run's own end says so, not when this client inferred it (`outcomeKnown`). A
- * refused stop puts the run back to running with its error (`revertStop`); an abort that
+ * refused stop puts the run back to running with its error; an abort that
  * aborted nothing is no stop.
  */
 export function stopProgress(

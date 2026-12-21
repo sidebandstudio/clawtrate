@@ -4,7 +4,7 @@
 //   node apps/mobile/simulator/jobs.ts engine-<job>     one nightly job
 //   node apps/mobile/simulator/jobs.ts duo              the Duo checks
 //   node apps/mobile/simulator/jobs.ts pr               the pull request checks
-//   node apps/mobile/simulator/jobs.ts check <start>    one check by title prefix
+//   node apps/mobile/simulator/jobs.ts check <start>    one or more title prefixes joined with ' + '
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -199,15 +199,24 @@ export function enginePattern(job: number, jobs = ENGINE_JOBS): string {
   return start + "(?!" + any(jobs.slice(0, -1).flat()) + ")";
 }
 
-/** Select a single title. The caller supplies the titles registered on this device. */
-export function checkPattern(start: string, titles: readonly string[]): string {
-  const found = titles.filter((title) => title.startsWith(start));
-  if (found.length === 0) throw new Error(`"${start}" starts no iOS check's title`);
-  if (found.length > 1)
-    throw new Error(
-      `"${start}" starts ${found.length} iOS checks' titles: ${found.map((title) => `"${title.slice(0, 60)}…"`).join(", ")}`,
-    );
-  return "^" + escape(SUITE) + " > " + any([start]);
+/** Select distinct checks from the titles registered on this device. */
+export function checkPattern(input: string, titles: readonly string[]): string {
+  const starts = input.split(" + ");
+  const chosen = new Set<string>();
+  for (const start of starts) {
+    const found = titles.filter((title) => title.startsWith(start));
+    if (found.length === 0) throw new Error(`"${start}" starts no iOS check's title`);
+    if (found.length > 1)
+      throw new Error(
+        `"${start}" starts ${found.length} iOS checks' titles: ${found.map((title) => `"${title.slice(0, 60)}…"`).join(", ")}`,
+      );
+    const title = found[0]!;
+    if (chosen.has(title)) throw new Error(`"${start}" selects the same iOS check twice`);
+    if (starts.length > 1 && title.includes("F-724"))
+      throw new Error("Run F-724 alone. It needs the build with notification briefs.");
+    chosen.add(title);
+  }
+  return "^" + escape(SUITE) + " > " + any(starts);
 }
 
 /** The checks' titles as Vitest collects them here for this device form, running none of them. */

@@ -31,40 +31,6 @@ export const agentsList = {
   ],
 };
 
-export const sessionsList = {
-  count: 3,
-  sessions: [
-    {
-      key: "agent:otto:disk-space",
-      agentId: "otto",
-      sessionId: "s-1",
-      label: "Disk almost full",
-      displayName: "disk-space",
-      lastMessagePreview: "Done. The disk is now at **61%**.",
-      updatedAt: 1_000,
-      status: "done",
-      unread: true,
-    },
-    {
-      key: "agent:otto:backup-check",
-      agentId: "otto",
-      sessionId: "s-2",
-      displayName: "backup-check",
-      derivedTitle: "Weekly backup check",
-      updatedAt: 3_000,
-      hasActiveRun: true,
-    },
-    {
-      key: "agent:main:heat-pump",
-      sessionId: "s-3",
-      displayName: "heat-pump",
-      updatedAt: 2_000,
-      lastRunError: "provider timeout",
-    },
-    { key: "agent:main:old", agentId: "main", archived: true },
-  ],
-};
-
 export const chatHistory = {
   sessionKey: "agent:otto:disk-space",
   hasMore: false,

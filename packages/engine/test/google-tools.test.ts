@@ -125,6 +125,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
 it("#3634: one connected account, two bots: only the granted bot reads its Calendar, until revoked", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
+  expect(s.record.shell().connections?.find((c) => c.id === desk)?.confirmed).toBe(true);
   // The second account is known but not connected.
   s.record.commit({
     id: "club",
@@ -224,6 +225,12 @@ it("#3634: an account whose identity is not confirmed refuses, even with a grant
     payload: { ...payload, connectedAt: 600, connectedBy: new ConnectionPerson() },
   });
   const desk = s.idOf(DESK);
+  // The owner's app is told, so it offers no grant on it.
+  // Said as not confirmed: an engine that says nothing means confirmed.
+  expect(s.record.shell().connections?.find((c) => c.id === desk)).toHaveProperty(
+    "confirmed",
+    false,
+  );
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
@@ -248,9 +255,9 @@ it("#3634: a grant set before the bot changed agent is stale until the owner set
     payload: { botId: "bot-1", agent: "claude" },
   });
   expect(changed.receipt.status).toBe("accepted");
-  // The grant row is still there; it is older than the bot's change.
+  // The grant row is still there; it is older than the bot's change, and the owner's app is told.
   expect(s.record.shell().connections![0]!.grants).toEqual([
-    { botId: "bot-1", capability: "read", mode: "allow" },
+    { botId: "bot-1", capability: "read", mode: "allow", stale: true },
   ]);
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
@@ -258,6 +265,9 @@ it("#3634: a grant set before the bot changed agent is stale until the owner set
   });
   s.written();
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  expect(s.record.shell().connections![0]!.grants).toEqual([
+    { botId: "bot-1", capability: "read", mode: "allow" },
+  ]);
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toMatchObject({ refused: false });
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["ok", "blocked", "ok"]);
 });

@@ -135,6 +135,7 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
+import { connectionsCommand } from "./connections.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1150,6 +1151,11 @@ export function createFixtureBridge(
       sent.push(command);
       return checkIn;
     }
+    const connected = connectionsCommand(command, () => state, set);
+    if (connected) {
+      sent.push(command);
+      return connected;
+    }
     const called = callCommand(command, () => state, set);
     if (called) {
       sent.push(command);
@@ -1511,17 +1517,10 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
-    if (
-      command.type === "connect" ||
-      command.type === "connectDevGateway" ||
-      command.type === "disconnect" ||
-      command.type === "suspend" ||
-      command.type === "setupConnect"
-    )
+    if (command.type === "connect" || command.type === "disconnect" || command.type === "suspend")
       target += 1;
     switch (command.type) {
       case "connect":
-      case "connectDevGateway":
         pairingChecks = 0;
         set(withConnection(idle(), { status: "connecting", gatewayUrl: GATEWAY_URL }));
         setTimeout(() => set(pairing()), 400);
@@ -1582,7 +1581,7 @@ export function createFixtureBridge(
           },
         };
         // The bot's failure it was opened from, read from this fixture's made-up state as the
-        // client reads its own (`ClawtrateClient.botFacts`).
+        // client reads its own.
         const subject =
           state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
         const run = subject?.run

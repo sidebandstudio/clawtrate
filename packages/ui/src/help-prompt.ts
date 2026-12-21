@@ -19,6 +19,16 @@ import {
   type SetupState,
 } from "@clawtrate/core";
 
+/** Get help's own words, on the Mac's panel and the iPhone's sheet alike. */
+export const HELP_WORDS = {
+  title: "Get help",
+  checkAgain: "Check again",
+  checking: "Checking…",
+  engineLead:
+    "These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.",
+  from: (source: string) => `From: ${source}`,
+} as const;
+
 /** How each outcome is said, before its line: to a screen reader, and in the prompt. */
 export const OUTCOME_WORDS: Record<HelpCheck["outcome"], string> = {
   ok: "Fine",

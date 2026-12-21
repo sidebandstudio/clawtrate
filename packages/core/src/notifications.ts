@@ -383,7 +383,7 @@ export type NotifierOptions = {
   view(): NoticeView;
   /**
    * Whether the task's end is still being checked: a failure the gateway marked not to show, whose
-   * history is being read to tell a quiet answer from a failure (`ClawtrateClient.outcomePending`).
+   * history is being read to tell a quiet answer from a failure.
    */
   settling?(taskKey: string): boolean;
   show(notice: TaskNotice): void;

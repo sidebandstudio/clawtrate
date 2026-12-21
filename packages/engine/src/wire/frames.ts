@@ -1,8 +1,8 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong
+//                     task.events, task.snapshot, task.live, pong, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -975,6 +975,11 @@ export interface HandoffOutcome {
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
+/** `WorkItem.asked` is at most this long: what `message_bot` takes as a message. */
+export const MAX_ASKED_CHARS = 20_000;
+/** `WorkItem.askedBot` is at most this long: what `message_bot` takes as a bot. */
+export const MAX_ASKED_BOT_CHARS = 256;
+
 /**
  * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
  * its tools. A client drops one that is not.
@@ -1011,6 +1016,14 @@ export interface WorkItem {
   /** The message_bot handoff survives the removal of its destination. */
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
+  /**
+   * On a call of the engine's `message_bot`: what it asked, word for word. Once it started a task,
+   * the message that task was given; before that, or when it was refused, the message the call
+   * named. At most `MAX_ASKED_CHARS`; a client drops a longer one.
+   */
+  asked?: string;
+  /** With `asked`, on such a call that started no task: the bot as the call named it. */
+  askedBot?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -1948,6 +1961,8 @@ export interface ConnectionGrant {
   botId: string;
   capability: ConnectionCapability;
   mode: "ask" | "allow";
+  /** Set before the bot last changed agent or was set up again: refused at use until set again. */
+  stale?: true;
 }
 
 export interface ShellConnection {
@@ -1958,6 +1973,11 @@ export interface ShellConnection {
   scopes: ConnectionScope[];
   scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
+  /**
+   * Whether the engine has verified the account's Google identity; until then no bot can use it.
+   * Sent either way. An engine from before sends none, which says nothing of it.
+   */
+  confirmed?: boolean;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -2187,7 +2207,9 @@ export type ClientFrame =
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
-  | { t: "leave" };
+  | { t: "leave" }
+  /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
+  | { t: "work"; body: Payload };
 
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
@@ -2235,8 +2257,10 @@ export type ServerFrame =
       briefRoutines?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
-      /** A paired manager can watch this Mac and manage its computer use. */
+      /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
+      /** The Mac accepts grants but has no remote screen or input. */
+      macAccessOnly?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       protocol: number;
@@ -2303,7 +2327,9 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
-  | { t: "pong" };
+  | { t: "pong" }
+  /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
+  | { t: "work"; body: Payload };
 
 export class MalformedFrameError extends Error {
   override readonly name = "MalformedFrameError";
@@ -2372,6 +2398,10 @@ export function decodeClientFrame(text: string): ClientFrame {
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
+    case "work":
+      exactKeys(frame, ["t", "body"]);
+      if (!isObject(frame.body)) return bad("A body is an object.");
+      return { t: "work", body: frame.body };
     default:
       return bad("Unknown frame.");
   }

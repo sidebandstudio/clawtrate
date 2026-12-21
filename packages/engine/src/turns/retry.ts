@@ -226,7 +226,10 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (turn === undefined || bot === undefined) {
       return { events: [cancelled(retry, "gone")], effects: [] };
     }
-    if (state.bot(bot)?.subscription !== retry.subscriptionId) {
+    // The same subscription's name on another machine, or at home after its machine went, is
+    // another sign-in: the retry runs only where the failed turn ran.
+    const bound = state.bot(bot);
+    if (bound?.subscription !== retry.subscriptionId || bound.worksOn !== (turn.worksOn ?? null)) {
       return { events: [cancelled(retry, "moved")], effects: [] };
     }
     if (!folderHolds(state, retry)) return { events: [cancelled(retry, "folder")], effects: [] };

@@ -78,6 +78,8 @@ export type TurnErrorRow = {
   rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
+  /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
+  help: boolean;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -310,6 +312,10 @@ function turnError(
       ((on !== undefined && said.resend?.kind === "again") ||
         retry?.kind === "retained" ||
         retry?.kind === "again"),
+    help:
+      on !== undefined &&
+      !run.retryGatewayChanged &&
+      (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
   };
 }
 

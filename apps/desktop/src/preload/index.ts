@@ -39,6 +39,17 @@ export type DesktopHostApi = {
   setBadge(count: number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
+  /** On Windows, leave F10 with the focused computer view while it handles keys. */
+  computerKeys(focused: boolean): void;
+  /** Open the window's menu at a point in the page's CSS px; on Windows only, where no menu bar shows. */
+  windowMenu(at: { x: number; y: number; keyboard: boolean }): void;
+  /**
+   * Hears each time F10, or Alt pressed and let go alone, asks for the window's menu; on Windows
+   * only. The window takes those keys before the page and every frame in it does.
+   */
+  onWindowMenuKey(listener: () => void): () => void;
+  /** Hears whether the window is in full screen, on each change and once the page loads; on Windows only. */
+  onFullScreen(listener: (full: boolean) => void): () => void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -253,6 +264,18 @@ const api: DesktopHostApi = {
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
+  computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
+  windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
+  onWindowMenuKey(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:window-menu-key", handler);
+    return () => ipcRenderer.removeListener("clawtrate:window-menu-key", handler);
+  },
+  onFullScreen(listener) {
+    const handler = (_event: IpcRendererEvent, full: unknown) => listener(full === true);
+    ipcRenderer.on("clawtrate:full-screen", handler);
+    return () => ipcRenderer.removeListener("clawtrate:full-screen", handler);
+  },
   onMenuShortcut(listener) {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);

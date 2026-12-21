@@ -897,8 +897,12 @@ describe("notifications to a closed device", () => {
 
     await message(me, taskId);
     await sender.received(2);
+    // Each notification goes over its own request. Let both devices receive this
+    // event before starting the next one so the assertions can follow the turns.
     await message(me, taskId);
+    await sender.received(4);
     await message(me, taskId, "request.changed");
+    await sender.received(6);
     const other = await newTask(me, botId);
     await message(me, other, "request.changed");
     await sender.received(8);

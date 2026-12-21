@@ -1,7 +1,6 @@
-// The Claude plan route (#1657) adds no import cycle: `gateway-settings.ts` reaches
-// `accounts-engine.ts` and so `claude-code.ts`, which must not reach the run engine and through it
-// `state-bounds.ts`, whose bounds are built from `gateway-settings.ts`'s own sizes. Loaded first
-// and alone, in a module graph of its own, each has every size it is built from.
+// No import cycle leaves a size undefined (#1657): `state-bounds.ts` builds bounds from
+// `gateway-settings.ts`'s own sizes. Loaded first and alone, in a module graph of its own, each has
+// every size it is built from.
 import { expect, it } from "vitest";
 
 it("F-644: gateway-settings.ts, then state-bounds.ts, load first and alone with every size defined", async () => {

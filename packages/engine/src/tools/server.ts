@@ -8,12 +8,15 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
+  deniedWords,
+  denyingRule,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
-  engineToolPrompt,
   proofIn,
+  refusalText,
   STARTED_TASK_ADDRESS,
+  TOOL_SERVER_NAME,
   type RequestAnswer,
 } from "@clawtrate/agents";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
@@ -37,7 +40,7 @@ import { forgetTool, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
-import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
+import { engineCard, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
 import { publishBrief } from "./publish-brief.ts";
 import { sendFile } from "./send-file.ts";
@@ -133,7 +136,20 @@ interface Grant {
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
   heard: boolean;
+  /**
+   * The session runs on a machine bots work on: that machine's program holds the bot's rules, and
+   * so does this endpoint, as a machine can call it on its own.
+   */
+  readonly elsewhere: boolean;
 }
+
+/**
+ * The header a machine's tool call comes with from the home's side of its link (`remote.ts`): the
+ * turn it was made in, which must still run for the call to.
+ */
+export const CALL_TURN_HEADER = "x-clawtrate-turn";
+/** Why a machine's tool call didn't run: the turn it was made in no longer runs. */
+export const NOT_ITS_TURN = "The turn this call was made in has ended.";
 
 /** Tells a tool its call's work item; what it keeps by that is no part of the call's answer. */
 function tell(placed: ((itemId: string) => void) | undefined, itemId: string): void {
@@ -256,6 +272,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     taskId: grant.taskId,
     record,
     botsRoot,
+    ...(grant.elsewhere && { elsewhere: true }),
     profile: join(options.home, PROFILE_FOLDER),
     files,
     sweepFiles,
@@ -314,7 +331,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const runningTurnOf = (taskId: string): string | undefined =>
     record.snapshot(taskId, 1).turns.find((each) => each.status === "running")?.id;
 
-  const register = (server: McpServer, tool: Tool, context: ToolContext, grant: Grant): void => {
+  /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
+  const register = (
+    server: McpServer,
+    tool: Tool,
+    context: ToolContext,
+    grant: Grant,
+    madeIn: string | undefined,
+  ): void => {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.input },
@@ -339,8 +363,27 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Between acceptance and the program reporting the completed call, a parallel
           // request on this session must not start the same work again.
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
+          if (grant.elsewhere) {
+            const running = runningTurnOf(grant.taskId);
+            // A ticket it brings is one made in that turn and not used yet. A call with none only
+            // where this engine answers it with a receipt, which this engine decides.
+            const brought =
+              typeof extra._meta === "object" &&
+              extra._meta !== null &&
+              ENGINE_TICKET in extra._meta;
+            const ours =
+              claim === undefined
+                ? !brought && grant.receipts !== undefined
+                : claim.turnId === madeIn;
+            if (madeIn === undefined || madeIn !== running || !ours) {
+              throw new ToolRefusal(NOT_ITS_TURN);
+            }
+            const deny = record.view((state) => state.bot(grant.botId)?.rules?.deny) ?? [];
+            const rule = denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__${tool.name}`);
+            if (rule !== undefined) throw new ToolRefusal(refusalText(deniedWords(rule)));
+          }
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
-          const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
+          const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
           const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title, existed, placed } =
@@ -416,9 +459,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     grant.calls.add(call);
     const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call.signal);
-    for (const tool of TOOLS) register(server, tool, context, grant);
-    if (computer) register(server, computer.tool, context, grant);
-    for (const tool of google) register(server, tool, context, grant);
+    const said = request.headers[CALL_TURN_HEADER];
+    const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
+    for (const tool of TOOLS) register(server, tool, context, grant, madeIn);
+    if (computer) register(server, computer.tool, context, grant, madeIn);
+    for (const tool of google) register(server, tool, context, grant, madeIn);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
@@ -454,6 +499,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         receipts: calls.receipts === true ? new Map() : undefined,
         onCall: calls.engineCall,
         heard: false,
+        elsewhere: calls.elsewhere === true,
       };
       grants.set(hash.toString("hex"), grant);
       const ticket =
@@ -475,18 +521,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           tell(placed, itemId);
           return call;
         },
-        // A message's card names the bot it will go to as it is called now; else the adapter's own.
-        card(tool, input) {
-          const bot = tool === messageBot.name ? input.bot : undefined;
-          const target =
-            typeof bot === "string"
-              ? botNamed(
-                  record.view((state) => state.bots()),
-                  bot,
-                )
-              : undefined;
-          return target && engineToolPrompt(tool, input, { botName: target.name });
-        },
+        card: (tool, input) =>
+          engineCard(
+            record.view((state) => state.bots()),
+            tool,
+            input,
+          ),
       };
     },
     answer(turnId, requestId, answer) {

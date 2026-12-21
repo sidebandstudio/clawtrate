@@ -269,7 +269,7 @@ export function startNotifications(options: {
   };
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
-  /** Whether a task's end is still being checked (`ClawtrateClient.outcomePending`). */
+  /** Whether a task's end is still being checked. */
   settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
