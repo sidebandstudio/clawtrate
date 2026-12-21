@@ -37,6 +37,7 @@ import {
   type MachineHub,
   NAME_CHARS,
   NO_ANSWER_THERE,
+  NEVER_STARTED,
   NO_FILES_THERE,
   OUTSIDE_A_TURN_A_MINUTE,
   SESSION_CLOSED,
@@ -1581,6 +1582,32 @@ describe("the home's remote adapter", () => {
     }
   });
 
+  it("#2531: a turn the machine says finished, never having said it took its start, fails", async () => {
+    const at = await opened();
+    void at.session.startTurn({ turnId: "t1", text: "Hi", files: [] }).catch(() => {});
+    at.event({ type: "turn_ended", turnId: "t1", outcome: "finished" });
+    expect(at.seen.at(-1)).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: NEVER_STARTED },
+    });
+    // Said it started: its end is taken as it says.
+    await at.start("t2");
+    at.event({ type: "turn_ended", turnId: "t2", outcome: "finished" });
+    expect(at.seen.at(-1)).toEqual({ type: "turn_ended", turnId: "t2", outcome: "finished" });
+  });
+
+  it("#2531: sends no start for a session already closed", async () => {
+    const at = await opened();
+    void at.session.close();
+    const sent = at.sent.length;
+    await expect(at.session.startTurn({ turnId: "t1", text: "Hi", files: [] })).rejects.toThrow(
+      SESSION_CLOSED,
+    );
+    expect(at.sent.slice(sent)).toEqual([]);
+  });
+
   it("#2531: a start the machine ran to its end is taken, though its answer never came", async () => {
     const at = await opened();
     const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
@@ -1690,6 +1717,104 @@ describe("a machine's own checks, whatever its home asks", () => {
     await at.call("one-more", "start", { turnId: "t-one-more", text: "Hi", files: [] });
     expect(await at.open("too-many")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
     expect(agent.opened).toHaveLength(MAX_SESSIONS + 1);
+  });
+
+  it("#2531: takes a session's id once though both asks for it wait on an idle close", async () => {
+    const program = scripted();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let slow = true;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        // The idle ones end at once, and say so only when the test says.
+        const held = slow;
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          close: () => {
+            const closing = session.close();
+            return held ? gate.then(() => closing) : closing;
+          },
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    for (let n = 0; n < MAX_SESSIONS; n++) {
+      expect(await at.open(`idle-${n}`)()).toMatchObject({ ok: true });
+    }
+    slow = false;
+    // Each ask for "again" makes room by closing an idle one, and waits on it.
+    const first = at.open("again");
+    expect(await at.open("filler")()).toMatchObject({ ok: true });
+    const second = at.open("again");
+    // A place frees meanwhile.
+    expect(await at.call("filler", "close")).toMatchObject({ ok: true });
+    release();
+    const answers = [await first(), await second()];
+    expect(answers.map((answer) => answer.ok).sort()).toEqual([false, true]);
+    expect(program.opened).toHaveLength(MAX_SESSIONS + 2);
+  });
+
+  it("#2531: a start refused late leaves the next turn's tool calls and place alone", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    let refuse = (): void => {};
+    let starts = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // The first start is refused only after the next has begun.
+          startTurn: (turn) =>
+            starts++ === 0
+              ? new Promise<void>((_, reject) => (refuse = () => reject(new Error("Not now."))))
+              : session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const server = program.opened[0]!.toolServer!;
+    const late = at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
+    await settle(() => expect(starts).toBe(1));
+    expect(await at.call("s1", "start", { turnId: "t2", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    refuse();
+    expect(await late).toMatchObject({ ok: false });
+    // A call of t2's still goes home.
+    const url = new URL(server.url);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
+    const status = new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname,
+          method: "POST",
+          headers: { authorization: `Bearer ${server.bearerToken}`, host: url.host },
+        },
+        (response) => resolve(response.statusCode!),
+      );
+      req.on("error", () => {});
+      req.end(body);
+      onTestFinished(() => void req.destroy());
+      void reject;
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual(expect.objectContaining({ kind: "tool", sid: "s1" })),
+    );
+    void status;
   });
 
   it("#2531: carries on only a conversation one of its own sessions reported for that bot", async () => {

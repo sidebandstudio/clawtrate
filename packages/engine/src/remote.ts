@@ -56,6 +56,9 @@ export const NO_FILES_THERE = "Files can't go with a message to a bot on another
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
+/** Why a turn there failed that its machine said finished, never having said it took it. */
+export const NEVER_STARTED =
+  "The machine this bot works on said the run finished without starting it.";
 /** Why a session's call ended when the session closed first. */
 export const SESSION_CLOSED = "The bot's session on the machine it works on closed.";
 /** A call the machine hasn't answered in this long ends: past any program's own start. */
@@ -302,7 +305,7 @@ interface Remote {
    * The turn it runs now: only a tool call for it reaches this engine, and its calls in flight end
    * with it.
    */
-  turn: { readonly id: string; readonly calls: AbortController } | undefined;
+  turn: { readonly id: string; readonly calls: AbortController; taken: boolean } | undefined;
   /** The last turn the machine said ended. */
   ran?: string;
   readonly toolServer: ToolServer | undefined;
@@ -503,7 +506,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             remote.calls.abort();
           }
         }
+        if (event.type === "turn_started" && event.turnId === remote.turn?.id) {
+          remote.turn.taken = true;
+        }
         if (event.type === "turn_ended" && event.turnId === remote.turn?.id) {
+          // A turn finished that its machine never said it took, by its start or its answer, is
+          // not taken as done.
+          if (event.outcome === "finished" && !remote.turn.taken) {
+            const failure = { kind: "other" as const, message: NEVER_STARTED };
+            event = { ...event, outcome: "failed", failure };
+          }
           remote.ran = event.turnId;
           endTurn();
         }
@@ -590,13 +602,19 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
         const calls = new AbortController();
-        remote.turn = { id: turn.turnId, calls };
-        // Its start ends with the turn: one the machine ran to its end took it, answered or not.
-        await ask("start", turn, calls.signal).catch((error: unknown) => {
-          if (remote.ran === turn.turnId) return;
-          endTurn();
-          throw error;
-        });
+        remote.turn = { id: turn.turnId, calls, taken: false };
+        // Its start ends with the turn, or the session: one the machine ran to its end took it,
+        // answered or not.
+        await ask("start", turn, AbortSignal.any([remote.calls.signal, calls.signal])).then(
+          () => {
+            if (remote.turn?.id === turn.turnId) remote.turn.taken = true;
+          },
+          (error: unknown) => {
+            if (remote.ran === turn.turnId) return;
+            endTurn();
+            throw error;
+          },
+        );
       },
       async steerTurn(steer) {
         if ((steer.files?.length ?? 0) > 0) throw new Error(NO_FILES_THERE);

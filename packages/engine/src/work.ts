@@ -809,6 +809,8 @@ export function startWork(options: WorkOptions): Work {
         throw new Said(REFUSED);
       }
       if (opened.size >= MAX_SESSIONS) await closeOldestIdle();
+      // Asked again with its id while that close waited: the first takes it.
+      if (opened.has(sid)) throw new Said(REFUSED);
       if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       if (!isText(instructions) || !(names === undefined || isNames(names))) {
         throw new Said(REFUSED);
@@ -939,7 +941,8 @@ export function startWork(options: WorkOptions): Work {
           try {
             await session.startTurn(turn);
           } catch (error) {
-            held.turnId = undefined;
+            // Only its own: a later turn may run in the session by now.
+            if (held.turnId === turn.turnId) held.turnId = undefined;
             throw error;
           }
           return;
