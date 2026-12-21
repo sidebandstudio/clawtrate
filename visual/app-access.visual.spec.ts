@@ -125,6 +125,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Update the engine to choose which bots can use this account.",
         );
         await expect(access.getByRole("combobox", { name: "Account" })).toBeVisible();
+        // It says nothing of the account's state that the engine didn't.
+        await expect(access.getByTestId("access-account-state")).toHaveCount(0);
         await expect(access.getByRole("combobox", { name: "Bot" })).toHaveCount(0);
         await expect(access.getByTestId("access-bot-line")).toHaveCount(0);
         await expect(access.getByRole("switch")).toHaveCount(0);

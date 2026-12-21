@@ -707,6 +707,15 @@ for (const status of [200, 500]) {
       expect(commands.map(({ type, connectionId }) => [type, connectionId])).toEqual([
         ["disconnectGoogle", desk.desk],
       ]);
+      // Back on its own account, a refusal is there, whatever state the account is in now.
+      await picker.selectOption(desk.desk);
+      if (status === 200) await expect(access.getByRole("alert")).toHaveCount(0);
+      else {
+        await expect(access.getByTestId("access-notice")).toContainText(
+          "This account needs to sign in again",
+        );
+        await expect(access.getByRole("alert")).toHaveText(/\S/);
+      }
     } finally {
       gate.resolve();
       await desk.remove();
@@ -762,6 +771,31 @@ async function heldBridge(page: Page) {
       }),
   };
 }
+
+test("#3881 review: after Disconnect, focus goes to the account picker, also when the updated record comes after the answer", async ({
+  page,
+}) => {
+  const wire = await heldBridge(page);
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { access } = desk;
+    await access.getByRole("button", { name: "Disconnect account" }).click();
+    const ask = access.getByTestId("access-confirm");
+    // The answer reaches the page before the record it changed.
+    await wire.patches();
+    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    const picker = access.getByRole("combobox", { name: "Account" });
+    await expect(picker).toBeFocused();
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
+    await wire.release();
+    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
+    await expect(picker).toBeFocused();
+  } finally {
+    await wire.release().catch(() => {});
+    await desk.remove();
+  }
+});
 
 for (const action of ["Off", "Remove"]) {
   test(`#3881 review: after ${action}, focus goes ${action === "Off" ? "back to its switch" : "to the bot picker"}, also when the updated record comes after the answer`, async ({

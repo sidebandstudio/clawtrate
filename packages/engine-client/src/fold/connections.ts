@@ -55,8 +55,8 @@ export function connectionsOf(
       id: row.id,
       address: row.address,
       state: row.state,
-      // An engine from before the identity check sends no `confirmed`: its accounts are confirmed.
-      confirmed: row.confirmed !== false,
+      // Confirmed only when the engine says so: one from before says nothing of it.
+      confirmed: row.confirmed === true,
       offered,
       // An engine that says whether each grant still works sends `confirmed` either way: decided
       // from what it sends, never by trying a command.

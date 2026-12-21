@@ -2,7 +2,7 @@
 - region "App access":
   - button "Back to settings"
   - heading "App access" [level=3]
-  - text: Google Connected
+  - text: Google
   - combobox "Account":
     - option "desk@example.com" [selected]
     - option "club@example.com"

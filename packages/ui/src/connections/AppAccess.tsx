@@ -170,14 +170,14 @@ export function useAppAccessSection({
   };
   // One action at a time: while one is under way the section's others wait, and what it answers
   // is where it was asked alone: Off and Remove on their account and bot, Disconnect on its
-  // account. Done, focus goes where the action leaves the person: after Remove the bot picker,
-  // whatever arrives after the answer; after any other, the control that asked, or the bot picker
-  // when that control is gone.
+  // account. Done, focus goes where the action leaves the person, whatever arrives after the
+  // answer: after Remove the bot picker, after Disconnect the account picker; after any other, the
+  // control that asked, or the bot picker when that control is gone.
   const run = async (
     work: () => Promise<unknown>,
     said: string,
     of: Scope,
-    then: "opener" | "picker" = "opener",
+    then: "opener" | "picker" | "account" = "opener",
   ) => {
     setBusy(true);
     setFailed(null);
@@ -186,6 +186,7 @@ export function useAppAccessSection({
       announce(said);
       setAsking(null);
       requestAnimationFrame(() => {
+        if (then === "account") return accountPicker.current?.focus();
         const from = then === "opener" ? opener.current : null;
         (from?.isConnected && !from.matches(":disabled")
           ? from
@@ -232,7 +233,10 @@ export function useAppAccessSection({
         </span>
         <span className="b-row-main">
           <span id={`${id}-account`}>{ACCESS_WORDS.google}</span>
-          <small data-testid="access-account-state">{accountLine(account)}</small>
+          {/* An engine from before says nothing true of the account's state: no word for it. */}
+          {account.grantsKnown && (
+            <small data-testid="access-account-state">{accountLine(account)}</small>
+          )}
         </span>
         <select
           ref={accountPicker}
@@ -357,6 +361,7 @@ export function useAppAccessSection({
           () => bridge.invoke({ type: "disconnectGoogle", connectionId: accountId, stamp }),
           `${account.address} disconnected`,
           { accountId },
+          "account",
         ),
       );
     })();
@@ -382,13 +387,40 @@ export function useAppAccessSection({
     </div>
   );
 
+  // What the account's last action answered, whatever state it is in now, once no question about
+  // it is open (an open one shows it itself).
+  const errorLine = error && !stillAsking && (
+    <p className="form-error" role="alert">
+      {error}
+    </p>
+  );
+
   let accessBody: ReactNode = null;
-  if (account && account.state === "disconnected")
-    accessBody = notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address));
+  if (account && !account.grantsKnown)
+    // An engine from before can't say which grants still work, nor truly whether the account is
+    // confirmed: no switch, count or state word could be true.
+    accessBody = (
+      <>
+        <p className="aa-line" data-testid="access-update">
+          {ACCESS_WORDS.chooseNeedsUpdate}
+        </p>
+        {errorLine}
+        {disconnectLink}
+        {disconnectQuestion}
+      </>
+    );
+  else if (account && account.state === "disconnected")
+    accessBody = (
+      <>
+        {notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address))}
+        {errorLine}
+      </>
+    );
   else if (account && !account.confirmed)
     accessBody = (
       <>
         {notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address))}
+        {errorLine}
         {disconnectLink}
         {disconnectQuestion}
       </>
@@ -397,17 +429,7 @@ export function useAppAccessSection({
     accessBody = (
       <>
         {notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address))}
-        {disconnectLink}
-        {disconnectQuestion}
-      </>
-    );
-  else if (account && !account.grantsKnown)
-    // An engine from before can't say which grants still work: no switch or count could be true.
-    accessBody = (
-      <>
-        <p className="aa-line" data-testid="access-update">
-          {ACCESS_WORDS.chooseNeedsUpdate}
-        </p>
+        {errorLine}
         {disconnectLink}
         {disconnectQuestion}
       </>
@@ -416,6 +438,7 @@ export function useAppAccessSection({
     accessBody = (
       <>
         <p className="aa-line">{ACCESS_WORDS.noBots}</p>
+        {errorLine}
         {disconnectLink}
         {disconnectQuestion}
       </>
@@ -513,11 +536,7 @@ export function useAppAccessSection({
             </span>
           </div>
         </div>
-        {error && asking === null && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {errorLine}
         <div className="aa-bar">
           <span className="aa-line">{why ? ACCESS_WORDS.whyNote : ACCESS_WORDS.whyLine}</span>
           <button

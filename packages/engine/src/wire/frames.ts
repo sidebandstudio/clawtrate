@@ -1962,7 +1962,7 @@ export interface ShellConnection {
   connectedAt: number;
   /**
    * Whether the engine has verified the account's Google identity; until then no bot can use it.
-   * An engine from before this check sends none, and its accounts are confirmed.
+   * Sent either way. An engine from before sends none, which says nothing of it.
    */
   confirmed?: boolean;
   /** A missing bot or capability has no access. */

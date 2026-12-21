@@ -63,7 +63,7 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
           : DESK;
   const accounts =
     scene === "older"
-      ? [desk, CLUB].map((each) => ({ ...each, confirmed: true, grantsKnown: false }))
+      ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
       : [desk, CLUB];
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {

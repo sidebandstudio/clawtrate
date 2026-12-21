@@ -98,11 +98,11 @@ describe("the owner's Google accounts in the state", () => {
     expect(gone.accounts[0]!.offered).toEqual([]);
   });
 
-  it("#3881 review: an account from an engine that sends no confirmed is confirmed, as that engine means it, and its grants aren't known", () => {
+  it("#3881 review: an account from an engine that sends no confirmed is never called confirmed, and its grants aren't known", () => {
     const shell = shellWith([fromBefore(account({ id: "desk" }))]);
     expect(connectionsOf(as(["owner"]), shell, [])!.accounts[0]).toMatchObject({
       id: "desk",
-      confirmed: true,
+      confirmed: false,
       grantsKnown: false,
     });
   });
