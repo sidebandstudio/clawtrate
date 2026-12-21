@@ -54,7 +54,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
   const refused = () =>
     (command.type === "machinesFound"
       ? []
-      : command.type === "machineRemove"
+      : command.type === "machineRemove" || command.type === "machineForget"
         ? { state: "remove-failed", at: "no-answer" }
         : command.type === "machinePhoneRemove"
           ? { kind: "failed" }
@@ -68,13 +68,13 @@ export async function answerMachineCommand<C extends MachineCommand>(
           from: [...found.from],
         })) as Answer;
       case "machineAdd":
-        return machines.add(command.name) as Answer;
+        return machines.add(command.name, command.by) as Answer;
       case "machineConnectAgain":
-        return machines.connectAgain() as Answer;
+        return machines.connectAgain(command.by) as Answer;
       case "machineRemove":
-        return (await machines.remove()) as Answer;
+        return (await machines.remove(command.homeId)) as Answer;
       case "machineForget":
-        return (await machines.forgetHere()) as Answer;
+        return (await machines.forgetHere(command.homeId)) as Answer;
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
@@ -83,7 +83,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
         return undefined as Answer;
       }
       default:
-        return (await machines.useMachine(command.computer)) as Answer;
+        return (await machines.useMachine(command.computer, command.homeId)) as Answer;
     }
   } catch {
     // Nothing of the error: its words may be a machine's.

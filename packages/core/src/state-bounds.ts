@@ -10,7 +10,9 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
+  type KeptMachineEntry,
   type KeptMachineState,
   type MachineCheck,
   type MachineRun,
@@ -1291,13 +1293,26 @@ const connection = object<ConnectionState>()({
       revoked: FLAG,
       removal: json(MAX_MACHINE_RESULTS_CHARS),
     }),
+    list: list(
+      MAX_KEPT_MACHINES,
+      object<KeptMachineEntry>()({
+        id: ID,
+        target: NAME,
+        name: NAME,
+        current: FLAG,
+        revoked: FLAG,
+        removal: json(MAX_MACHINE_RESULTS_CHARS),
+      }),
+    ),
     run: object<MachineRun>()({
       name: NAME,
       step: ENUM,
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
+      opened: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
+    setup: object<{ by?: string }>()({ by: ID }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
