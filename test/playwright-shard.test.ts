@@ -7,10 +7,20 @@ for (const [suite, total] of [
   ["visual", 16],
   ["e2e-engine", 6],
 ] as const) {
+  test(`#2761: a ${suite} spec runs alone only when its entire path matches`, () => {
+    const file = tracked(`${suite}/*.spec.ts`)[0]!;
+    const { testMatch } = shardConfig(suite, "1/1", file);
+    expect(testMatch).toHaveLength(1);
+    expect(testMatch![0]!.test(join(ROOT, file))).toBe(true);
+    expect(testMatch![0]!.test(join(ROOT, file.replace(".", "x")))).toBe(false);
+    expect(() => shardConfig(suite, "1/2", file)).toThrow();
+    expect(() => shardConfig(suite, "1/1", `${suite}/.*.spec.ts`)).toThrow();
+  });
+
   test(`#2761: the ${suite} jobs select each tracked spec exactly once`, () => {
     const files = tracked(`${suite}/*.spec.ts`, `${suite}/**/*.spec.ts`);
     const runs = Array.from({ length: total }, (_, i) => {
-      const { testMatch } = shardConfig(suite, `${i + 1}/${total}`);
+      const { testMatch } = shardConfig(suite, `${i + 1}/${total}`, "");
       const selected = files.filter((file) =>
         testMatch!.some((pattern) => pattern.test(join(ROOT, file))),
       );
@@ -31,6 +41,6 @@ test("#2761: long files start on separate shards and equal durations ignore dire
 
 test("#2761: an invalid or empty shard fails before loading a browser", () => {
   for (const shard of ["", "1", "1/0", "0/6", "7/6", "2/6extra", "1/999999999"]) {
-    expect(() => shardConfig("visual", shard)).toThrow();
+    expect(() => shardConfig("visual", shard, "")).toThrow();
   }
 });

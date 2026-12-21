@@ -52,6 +52,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
       site-only: ${{ steps.plan.outputs.site-only }}
+      browser-spec: ${{ steps.plan.outputs.browser-spec }}
       visual-light: ${{ steps.plan.outputs.visual-light }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
@@ -143,7 +144,7 @@ jobs:
           path: node_modules/.cache/tsgo
           key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # App and documentation changes on a pull request can use fewer runners.
+  # Pull requests limited to app code, documentation or one browser spec can use fewer runners.
   # Pushes to main keep the full suite whenever the unit job runs.
   test:
     needs: changes
@@ -205,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.changes.outputs.browser-spec && '[1]' || '[1,2,3,4,5,6]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -222,6 +223,7 @@ jobs:
         run: bash .github/scripts/install-browser.sh
       - run: pnpm e2e:engine
         env:
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
@@ -287,7 +289,7 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # A website-only run needs just one runner. All other visual runs check
+  # A single spec or a website-only run needs one runner. Other visual runs check
   # every screenshot test against the text records in visual/baselines/linux/ and the rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
@@ -300,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.site-only == 'true' && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
+        shard: ${{ fromJSON((needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true') && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -342,6 +344,7 @@ jobs:
       # The plan keeps both themes if only one record of a pair changed.
       - run: pnpm visual --reporter=list,github
         env:
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           CLAWTRATE_VISUAL_SITE_ONLY: ${{ needs.changes.outputs.site-only }}
           CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}
