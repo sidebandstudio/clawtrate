@@ -716,6 +716,8 @@ for (const [event, ...files] of [
     expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
     expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
+    const scope = files[0].endsWith(".test.ts") ? "focused" : "repository";
+    expect(values).toContain(`unit-scope=${scope}\n`);
     if (files[0] === "apps/mobile/simulator/ios.test.ts") {
       expect(values).toContain("tools/credits/test/credits.test.ts,test/ios-jobs.test.ts\n");
     } else if (files[0].endsWith(".test.ts")) {

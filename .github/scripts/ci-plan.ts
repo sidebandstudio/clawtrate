@@ -523,6 +523,7 @@ const DESKTOP_UNITS = {
 };
 
 const HOME_GUARD = "apps/desktop/test/no-home-paths.test.ts";
+const REPOSITORY_TESTS = ["test/**/*.test.ts", HOME_GUARD];
 const PHONE_WORKSPACE_TESTS = [
   HOME_GUARD,
   "apps/mobile/test/**/*.test.ts",
@@ -541,11 +542,11 @@ const PHONE_UNITS = {
   ],
 };
 
-// Vitest can't undo an exclusion with a negated glob. Select the two remaining
-// repository tests explicitly and exclude only the workspaces the queue ran.
 const REMAINING_UNITS = {
+  repository: { shards: [1, 2, 3, 4, 5, 6, 7], paths: [], exclude: REPOSITORY_TESTS },
   client: { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths },
   desktop: { shards: [1, 2, 3, 4, 5], paths: [], exclude: DESKTOP_UNITS.paths },
+  // Vitest cannot undo an exclusion. Include the two desktop scenes explicitly.
   phone: {
     shards: [1, 2, 3, 4, 5, 6],
     paths: [
@@ -557,6 +558,10 @@ const REMAINING_UNITS = {
     exclude: PHONE_WORKSPACE_TESTS,
   },
 };
+
+function partialUnitJob(job: string): job is keyof typeof REMAINING_UNITS {
+  return Object.hasOwn(REMAINING_UNITS, job);
+}
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 export const PHONE_TEST_PROJECTS = new Set([
@@ -617,7 +622,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
     if (!files.every(exists)) return FULL_UNITS;
     const repository = files.some((file) => CHECK_SCRIPTS.has(file));
     const guards = repository
-      ? ["test/**/*.test.ts"]
+      ? REPOSITORY_TESTS
       : [
           "test/ci-*.test.ts",
           "test/addresses.test.ts",
@@ -625,8 +630,9 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
           "test/no-machine-openclaw.test.ts",
           "test/parity.test.ts",
           "test/run-temp.test.ts",
+          HOME_GUARD,
         ];
-    const paths = new Set([...guards, HOME_GUARD, "tools/credits/test/credits.test.ts"]);
+    const paths = new Set([...guards, "tools/credits/test/credits.test.ts"]);
     for (const file of files) {
       // The Linux job lists the Simulator suite. The iOS workflow runs it.
       const test = file === SIMULATOR_SUITE ? PHONE_JOBS_TEST : file;
@@ -640,7 +646,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
-      paths: ["test/**/*.test.ts", HOME_GUARD],
+      paths: REPOSITORY_TESTS,
     };
 
   const sources = files.filter((file) => !browserInput(file) && !DOCS.test(file));
@@ -665,6 +671,23 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (paths.size === 1) return PHONE_UNITS;
   for (const path of PHONE_UNITS.paths) paths.add(path);
   return { shards: PHONE_UNITS.shards, paths: [...paths] };
+}
+
+/** Several different selections use a single job. Only one includes all
+ * repository checks. Any extra workspace tests stay in the run on main. */
+function unitScope(units: Units) {
+  if (units === FULL_UNITS) return "all";
+  if (units === CLIENT_UNITS) return "client";
+  if (units === DESKTOP_UNITS) return "desktop";
+  if (units === PHONE_UNITS) return "phone";
+  if (units.exclude) return "remaining";
+  if (
+    units.shards.length === 1 &&
+    !units.paths.some((path) => path.startsWith("!")) &&
+    REPOSITORY_TESTS.every((path) => units.paths.includes(path))
+  )
+    return "repository";
+  return "focused";
 }
 
 export interface Decision {
@@ -861,20 +884,18 @@ export function queueCandidates(
 ) {
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
-  const units = unitJobs(queued, () => true);
+  const scope = unitScope(unitJobs(queued, () => true));
   const visual =
     selected.visual && !siteOnly(files) && !browserSpec(queued, () => true)
       ? visualLight(queued, exists) || "visual"
       : undefined;
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
-    if (job === "client") return selected.test && units === CLIENT_UNITS;
-    if (job === "desktop") return selected.test && units === DESKTOP_UNITS;
+    if (partialUnitJob(job)) return selected.test && job === scope;
     if (job === "visual" || job === "twinless") return job === visual;
-    if (job === "phone") return selected.test && units === PHONE_UNITS;
     if (!selected[job]) return false;
     if (job === "lint") return !files.some((file) => LINT_TOOL_FILES.includes(file));
-    if (job === "test") return units.paths.length === 0;
+    if (job === "test") return scope === "all";
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
     return true;
   });
@@ -886,7 +907,7 @@ export function useQueueChecks(
   url: string,
 ) {
   for (const job of wanted) {
-    if (job === "client" || job === "desktop" || job === "phone") {
+    if (partialUnitJob(job)) {
       decided.remainingUnits = REMAINING_UNITS[job];
       decided.why.test = `tests outside the ${job} selection in ${url}`;
     } else if (job === "twinless") {
@@ -1018,6 +1039,7 @@ async function main(args: string[]): Promise<void> {
     env.GITHUB_OUTPUT!,
     `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
       `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
+      `unit-scope=${unitScope(units)}\n` +
       `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n` +
       `unit-exclude=${units.exclude?.join(",") ?? ""}\n`,
   );

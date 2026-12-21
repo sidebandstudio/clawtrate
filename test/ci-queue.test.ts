@@ -43,7 +43,7 @@ const jobs = names.map((name) => {
   if (name === "older-clients")
     command = 'bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
   if (visual) command = `pnpm visual --reporter=list,github (twinless ${visual[1]}/16)`;
-  if (unit) command = `pnpm test --shard=${unit[1]}/8`;
+  if (unit) command = `pnpm test --shard=${unit[1]}/8 (all)`;
   const steps = [{ name: "Run " + command, status: "completed", conclusion: "success" }];
   return { ...passed, name, run_id: run.id, steps };
 });
@@ -64,8 +64,17 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
   };
   const engine = ["packages/engine/src/index.ts"];
   expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
-  expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual(["macos", "windows", "lint"]);
-  expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual(["windows-package", "lint"]);
+  expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual([
+    "macos",
+    "windows",
+    "repository",
+    "lint",
+  ]);
+  expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual([
+    "windows-package",
+    "repository",
+    "lint",
+  ]);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
     "desktop",
     "e2e-engine",
@@ -74,28 +83,32 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
   ]);
   expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint"]);
   expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual(["lint"]);
-  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["lint"]);
+  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["repository", "lint"]);
   expect(candidates(["site/index.html"])).toEqual(["test", "lint"]);
   expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([
+    "repository",
     "visual",
     "lint",
   ]);
   const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
   const darkOnly = { event: "push", files: [dark] };
-  expect(candidates([dark])).toEqual(["visual", "lint"]);
+  expect(candidates([dark])).toEqual(["repository", "visual", "lint"]);
   expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
+    "repository",
     "twinless",
     "lint",
   ]);
   expect(candidates(["visual/one.visual.spec.ts", "visual/two.visual.spec.ts"])).toEqual([
+    "repository",
     "twinless",
     "lint",
   ]);
   expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint"]);
   expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual(["lint"]);
   expect(candidates(["README.md"])).toEqual(["lint"]);
-  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["lint"]);
+  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["repository", "lint"]);
   expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual([
+    "repository",
     "e2e-engine",
     "lint",
   ]);
@@ -174,10 +187,12 @@ it("#2761: main reuses whole-tree lint only when the queue restored the tools an
 });
 
 it("#2761: a partial unit run needs every shard of the expected selection on the same attempt", async () => {
+  expect(await passedQueueRun(push, ["test", "repository"], actions(), checkout)).toBeUndefined();
   for (const [key, file, count] of [
     ["desktop", "apps/desktop/test/helper.ts", 5],
     ["client", "packages/engine-client/test/helper.ts", 4],
     ["phone", "apps/mobile/src/App.tsx", 6],
+    ["repository", "e2e-engine/tasks.spec.ts", 7],
   ] as const) {
     const files = [file];
     const input = { files, event: "push" };
@@ -192,7 +207,7 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
         ...job,
         steps: job.steps.map((step) => ({
           ...step,
-          name: step.name.replace("/8", "/" + units.shards.length),
+          name: step.name.replace("/8 (all)", `/${units.shards.length} (${key})`),
         })),
       }));
     const proof = (records: typeof jobs) =>
@@ -209,7 +224,7 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
     expect(decided.plan.test).toBe(true);
     expect(decided.why.test).toContain(checked!.url);
     expect(decided.remainingUnits!.shards).toHaveLength(count);
-    if (key === "client" || key === "desktop") {
+    if (key !== "phone") {
       expect(decided.remainingUnits!.paths).toEqual([]);
       expect(decided.remainingUnits!.exclude).toEqual(units.paths);
     }
@@ -220,7 +235,11 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
         batch.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
       expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
       expect(
-        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+$/, "/8") })),
+        await proof(replace({ name: job.steps[0]!.name.replace(key, "focused") })),
+      ).toBeUndefined();
+      expect(await proof(replace({ name: job.steps[0]!.name.split(" (")[0]! }))).toBeUndefined();
+      expect(
+        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+ /, "/8 ") })),
       ).toBeUndefined();
       expect(
         await proof(batch.map((j) => (j === job ? { ...j, run_attempt: 2 } : j))),
@@ -233,11 +252,16 @@ it("#2761: main accepts both themes only when all sixteen queue shards ran both"
   const input = { event: "push", files: ["visual/baselines/linux/art-light-phone.aria.yml"] };
   const decided = plan(input);
   const selected = queueCandidates(input, decided.plan);
-  expect(selected).toContain("visual");
-  const both = jobs.map((job) => ({
-    ...job,
-    steps: job.steps.map((step) => ({ ...step, name: step.name.replace("twinless", "all") })),
-  }));
+  expect(selected).toEqual(["repository", "visual", "lint"]);
+  const both = jobs
+    .filter((job) => !job.name.startsWith("test (") || job.name === "test (1)")
+    .map((job) => ({
+      ...job,
+      steps: job.steps.map((step) => ({
+        ...step,
+        name: step.name.replace("twinless", "all").replace("1/8 (all)", "1/1 (repository)"),
+      })),
+    }));
   const proof = (batch: typeof jobs) =>
     passedQueueRun(
       push,
@@ -250,13 +274,18 @@ it("#2761: main accepts both themes only when all sixteen queue shards ran both"
   expect(await passedQueueRun(push, ["twinless", "visual"], actions(), checkout)).toBeUndefined();
   for (const shard of visual) {
     const filtered = jobs.find((job) => job.name === shard.name)!;
-    expect(await proof(both.filter((job) => job !== shard))).toBeUndefined();
-    expect(await proof(both.map((job) => (job === shard ? filtered : job)))).toBeUndefined();
+    expect((await proof(both.filter((job) => job !== shard)))?.jobs).toEqual(["repository"]);
+    expect((await proof(both.map((job) => (job === shard ? filtered : job))))?.jobs).toEqual([
+      "repository",
+    ]);
   }
-  expect(await proof([...both, { ...visual[0]!, name: "visual-linux (17)" }])).toBeUndefined();
+  expect((await proof([...both, { ...visual[0]!, name: "visual-linux (17)" }]))?.jobs).toEqual([
+    "repository",
+  ]);
   const checked = await proof(both);
-  expect(checked?.jobs).toEqual(["visual"]);
+  expect(checked?.jobs).toEqual(["repository", "visual"]);
   useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.remainingUnits?.shards).toHaveLength(7);
   expect(decided.plan.visual).toBe(false);
   expect(decided.remainingLight).toBeUndefined();
   expect(decided.why.visual).toContain(checked!.url);

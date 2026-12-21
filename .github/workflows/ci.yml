@@ -46,6 +46,7 @@ jobs:
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
       test: ${{ steps.plan.outputs.test }}
+      unit-scope: ${{ steps.plan.outputs.unit-scope }}
       unit-shards: ${{ steps.plan.outputs.unit-shards }}
       unit-files: ${{ steps.plan.outputs.unit-files }}
       unit-exclude: ${{ steps.plan.outputs.unit-exclude }}
@@ -174,7 +175,8 @@ jobs:
       - *install
       # Use the same selection for the preview lookup and the test run.
       - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Run pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }} (${{ needs.changes.outputs.unit-scope }})
+        run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Run released clients alongside the unit tests. Check each pinned commit
   # and require every connected case to pass.
