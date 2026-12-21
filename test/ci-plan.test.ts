@@ -19,10 +19,12 @@ import {
   OLDER_CLIENT_PATHS,
   plan,
   PR_WORKFLOWS,
+  queueCandidates,
   siteOnly,
   SWITCHES,
   TESTED_DOCS,
   unitJobs,
+  useQueueChecks,
   verdict,
   visualLight,
   visualShards,
@@ -575,6 +577,27 @@ describe("what the skipped jobs run", () => {
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
     expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
+  });
+
+  it("#2761: the queue and main cover each phone and desktop test once after an iPhone edit", () => {
+    const files = ["apps/mobile/src/App.tsx"];
+    const phone = unitJobs({ event: "merge_group", files });
+    expect(QUEUE_JOBS.phone).toEqual(phone.shards.map((n) => `test (${n})`));
+    const run = { event: "push", files };
+    const decision = plan(run);
+    useQueueChecks(decision, queueCandidates(run, decision.plan), "verified");
+    const rest = decision.remainingUnits!;
+    expect(rest.shards).toHaveLength(6);
+    const included = rest.paths.map(globMatcher);
+    const excluded = rest.exclude!.map(globMatcher);
+    const queued = phone.paths.filter((path) => !path.startsWith("!")).map(globMatcher);
+    for (const file of tests) {
+      const before = queued.some((match) => match(file)) && !phone.paths.includes("!" + file);
+      const after = included.some((match) => match(file)) && !excluded.some((match) => match(file));
+      expect(Number(before) + Number(after), file).toBe(1);
+    }
+    for (const path of ["test/visual-light.test.ts", "test/visual-pictures.test.ts"])
+      expect(rest.paths).toContain(path);
   });
 
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
