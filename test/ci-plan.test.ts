@@ -321,7 +321,8 @@ describe("the plan", () => {
     const helper = "packages/engine-client/test/engine.ts";
     const test = "packages/ui/test/search-palette-engine-mounted.test.ts";
     const source = "packages/engine-client/src/client.ts";
-    const client = unitJobs({ event: "pull_request", files: [test] });
+    const client = unitJobs({ event: "pull_request", files: [helper] });
+    expect(client.shards).toHaveLength(5);
     for (const event of ["pull_request", "merge_group"]) {
       const run = { event, files: [helper, test] };
       expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
@@ -407,6 +408,50 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
+  it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
+    const files = [
+      "packages/core/test/steer-record.test.ts",
+      "apps/mobile/test/composer.test.ts",
+      "packages/engine/test/bots/record.test.ts",
+      "packages/ui/test/search-palette-engine-mounted.test.ts",
+      "packages/engine/test/page-preview-recovery.test.ts",
+    ];
+    const guards = [
+      "test/**/*.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+    ];
+    for (const event of ["pull_request", "merge_group"]) {
+      expect(unitJobs({ event, files })).toEqual({ shards: [1], paths: [...guards, ...files] });
+      expect(unitJobs({ event, files }, (file) => file !== files[1]).shards).toHaveLength(8);
+      for (const file of tests.filter((path) => !path.startsWith("test/"))) {
+        const units = unitJobs({ event, files: [file] });
+        expect(units.paths, file).toEqual([...new Set([...guards, file])]);
+      }
+    }
+
+    // A shared helper must never look like a standalone test.
+    const imports: string[] = [];
+    reached(tests, {
+      packages: true,
+      onImport(from, to) {
+        if (unitTestFile(to)) imports.push(`${from} imports ${to}`);
+      },
+    });
+    expect(imports).toEqual([]);
+  });
+
+  it("#2761: Vitest filters never interpret a changed file name as a pattern or another output", () => {
+    const path = "packages/core/test/";
+    const files = (name: string) => [`${path}${name}.test.ts`];
+    for (const changed of [
+      ...["*", "?", "[ab]", "a,b", "a\nb", "../a", "a/../b", "a\\b", "a".repeat(512)].map(files),
+      Array.from({ length: 9 }, (_, i) => `${path}t${i}.test.ts`),
+      [`${path}helper.ts`, ...files("valid")],
+    ])
+      expect(unitJobs({ event: "pull_request", files: changed }, () => true).paths).toEqual([]);
+  });
+
   it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
     const paths = [
       "test/**/*.test.ts",
@@ -484,7 +529,7 @@ describe("what the skipped jobs run", () => {
 
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
     const source = "apps/mobile/test/composer.test.ts";
-    const phone = unitJobs({ event: "pull_request", files: [source] });
+    const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     for (const event of ["pull_request", "merge_group"]) {
       for (const file of [
         "apps/mobile/tsconfig.node.json",
@@ -591,6 +636,7 @@ describe("what the skipped jobs run", () => {
     for (const event of ["push", "schedule", "workflow_dispatch"])
       for (const file of [
         phone,
+        "packages/core/test/steer-record.test.ts",
         "packages/ui/src/Composer.tsx",
         "packages/engine-client/test/engine.ts",
         "packages/engine-client/src/client.ts",
@@ -896,10 +942,10 @@ describe("ci.yml", () => {
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
     expect(workflow.jobs.test).toMatchObject({
       strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
+      env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
-          env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
         }),
       ]),
     });
@@ -930,8 +976,7 @@ describe("ci.yml", () => {
 
     const prepare = "node .github/scripts/warm-preview.ts";
     const units = workflow.jobs.test!.steps;
-    expect(units.at(-2)).toMatchObject({
-      if: "needs.changes.outputs.unit-files == ''",
+    expect(units.at(-2)).toEqual({
       run: prepare + " unit ${{ matrix.shard }}/${{ strategy.job-total }}",
     });
     const engine = workflow.jobs["e2e-engine"]!.steps;

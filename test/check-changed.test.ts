@@ -532,6 +532,8 @@ for (const [event, ...files] of [
   ["pull_request", "e2e-packaged/launch.spec.ts"],
   ["merge_group", "e2e-updates/updates.spec.ts"],
   ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
+  ["pull_request", "packages/core/test/steer-record.test.ts"],
+  ["merge_group", "packages/core/test/one.test.ts", "apps/mobile/test/two.test.ts"],
 ] as const) {
   test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
     const { cwd, put, git, merge } = repository();
@@ -573,7 +575,11 @@ for (const [event, ...files] of [
     expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
     expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
-    expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
+    if (files[0].endsWith(".test.ts")) {
+      expect(values).toContain(
+        `tools/credits/test/credits.test.ts,${[...files].sort().join(",")}\n`,
+      );
+    } else expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
   });
 }
 

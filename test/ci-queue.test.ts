@@ -51,6 +51,7 @@ it("#2761: main repeats partial suites and considers only the complete ones for 
   expect(candidates(engine)).toEqual(wanted);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["e2e-engine"]);
   expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual([]);
+  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual([]);
   expect(candidates(["README.md"])).toEqual([]);
   expect(candidates(["e2e-engine/example.spec.ts"])).toEqual([]);
   expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual(["e2e-engine"]);

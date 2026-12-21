@@ -158,17 +158,15 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.unit-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
     steps:
       - uses: actions/checkout@v7
       - *pnpm
       - *node
       - *install
-      # Only the full unit suite includes the private page previews.
-      - if: needs.changes.outputs.unit-files == ''
-        run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
+      # Use the same selection for the preview lookup and the test run.
+      - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
       - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-        env:
-          CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
 
   # Run released clients alongside the unit tests. Check each pinned commit
   # and require every connected case to pass.
