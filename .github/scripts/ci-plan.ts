@@ -6,7 +6,7 @@
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
-// A job is skipped only when it is unaffected or the queue already ran that native job on the
+// A job is skipped only when it is unaffected or the queue already ran that full job on the
 // exact commit. A path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
-import { NATIVE_JOBS, nativeQueueRun } from "./queue-checks.ts";
+import { QUEUE_JOBS, passedQueueRun } from "./queue-checks.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -713,6 +713,20 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
+/** A queue selection narrower than main's can never satisfy the push.
+ * Assume each path still exists so even a deleted spec gets a fresh run. */
+export function queueCandidates({ event, files }: Run, selected: Plan) {
+  if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
+  const queued = { event: "merge_group", files };
+  const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
+  return jobs.filter((job) => {
+    if (!selected[job]) return false;
+    if (job === "test") return unitJobs(queued, () => true).paths.length === 0;
+    if (job === "e2e-engine") return !browserSpec(queued, () => true);
+    return true;
+  });
+}
+
 /** Read the spec and record paths from Git, even in the planner's sparse checkout. */
 async function committedPlan(run: Run) {
   const inventory =
@@ -722,10 +736,9 @@ async function committedPlan(run: Run) {
       : [];
   if (inventory === null) return print({ ...run, files: null });
   const decided = plan(run);
-  if (run.event === "push" && run.files?.length && run.files.every(knownPath)) {
-    const native = Object.keys(NATIVE_JOBS) as (keyof typeof NATIVE_JOBS)[];
-    const wanted = native.filter((job) => decided.plan[job]);
-    const url = await nativeQueueRun(process.env, wanted);
+  const wanted = queueCandidates(run, decided.plan);
+  if (wanted.length) {
+    const url = await passedQueueRun(process.env, wanted);
     if (url) {
       for (const job of wanted) {
         decided.plan[job] = false;
@@ -733,7 +746,7 @@ async function committedPlan(run: Run) {
       }
       const summary = process.env.GITHUB_STEP_SUMMARY;
       if (summary) {
-        const jobs = wanted.flatMap((job) => [...NATIVE_JOBS[job]]);
+        const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
         appendFileSync(
           summary,
           `These jobs passed on this commit in [the merge queue](${url}).\n\n${jobs.map((name) => "- " + name).join("\n")}\n`,

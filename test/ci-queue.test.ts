@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { NATIVE_JOBS, nativeQueueRun } from "../.github/scripts/queue-checks.ts";
+import { queueCandidates, plan } from "../.github/scripts/ci-plan.ts";
+import { QUEUE_JOBS, passedQueueRun } from "../.github/scripts/queue-checks.ts";
 
 const head = "b".repeat(40);
 const base = "a".repeat(40);
@@ -14,7 +15,7 @@ const push = {
   GITHUB_RUN_ATTEMPT: "1",
 };
 const checkout = () => `${head} ${base}`;
-const wanted = ["macos", "windows", "engine"] as const;
+const wanted = ["macos", "windows", "engine", "test", "e2e-engine"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
   ...passed,
@@ -24,8 +25,13 @@ const run = {
   head_repository: { full_name: repo },
   head_branch: `gh-readonly-queue/main/pr-43-${base}`,
 };
-const names = ["changes", "check", ...Object.values(NATIVE_JOBS).flat()];
-const jobs = names.map((name) => ({ ...passed, name, run_id: run.id }));
+const names = ["changes", "check", ...Object.values(QUEUE_JOBS).flat()];
+const jobs = names.map((name) => {
+  const unit = /^test \((\d+)\)$/.exec(name);
+  const command = unit ? `pnpm test --shard=${unit[1]}/8` : "pnpm e2e:engine";
+  const steps = [{ name: "Run " + command, status: "completed", conclusion: "success" }];
+  return { ...passed, name, run_id: run.id, steps };
+});
 const runs = { total_count: 1, workflow_runs: [run] };
 const list = { total_count: jobs.length, jobs };
 
@@ -36,9 +42,46 @@ function actions(first: unknown = runs, second: unknown = list) {
     .mockResolvedValueOnce(Response.json(second));
 }
 
-it("#2761: main links the passing queue run for this commit and all selected native jobs", async () => {
+it("#2761: main repeats partial suites and considers only the complete ones for reuse", () => {
+  const candidates = (files: string[] | null, event = "push") => {
+    const input = { files, event };
+    return queueCandidates(input, plan(input).plan);
+  };
+  const engine = ["packages/engine/src/index.ts"];
+  expect(candidates(engine)).toEqual(wanted);
+  expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["e2e-engine"]);
+  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual([]);
+  expect(candidates(["README.md"])).toEqual([]);
+  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual([]);
+  expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual(["e2e-engine"]);
+  expect(candidates(["unrecognized/index.ts"])).toEqual([]);
+  expect(candidates(null)).toEqual([]);
+  for (const event of ["merge_group", "pull_request", "workflow_dispatch", "schedule"])
+    expect(candidates(engine, event)).toEqual([]);
+});
+
+it("#2761: a green job must have run the full shard's test command", async () => {
+  for (const name of ["test (2)", "e2e-engine (5)"]) {
+    const job = jobs.find((j) => j.name === name)!;
+    const step = job.steps[0]!;
+    for (const steps of [
+      undefined,
+      [],
+      [step, step],
+      [{ ...step, name: "Run pnpm test --shard=2/5" }],
+      [{ ...step, conclusion: "skipped" }],
+      [{ ...step, status: "in_progress" }],
+    ]) {
+      const changed = jobs.map((j) => (j === job ? { ...job, steps } : j));
+      const request = actions(runs, { ...list, jobs: changed });
+      expect(await passedQueueRun(push, wanted, request, checkout)).toBeUndefined();
+    }
+  }
+});
+
+it("#2761: main links the passing queue run for this commit and every selected job", async () => {
   const request = actions();
-  const url = await nativeQueueRun(push, wanted, request, checkout);
+  const url = await passedQueueRun(push, wanted, request, checkout);
   expect(url).toBe(`https://github.com/${repo}/actions/runs/85`);
   const api = `https://api.github.com/repos/${repo}/actions`;
   const options = { signal: expect.any(AbortSignal), redirect: "error" };
@@ -48,7 +91,7 @@ it("#2761: main links the passing queue run for this commit and all selected nat
   ]);
   const mac = jobs.filter((j) => ["changes", "check", "macos", "macos-package"].includes(j.name));
   const subset = actions(runs, { total_count: mac.length, jobs: mac });
-  expect(await nativeQueueRun(push, ["macos"], subset, checkout)).toBe(url);
+  expect(await passedQueueRun(push, ["macos"], subset, checkout)).toBe(url);
 });
 
 it("#2761: PRs, merge groups, reruns and mismatched checkouts never look up queue results", async () => {
@@ -64,14 +107,14 @@ it("#2761: PRs, merge groups, reruns and mismatched checkouts never look up queu
     { GITHUB_SHA: "not a commit" },
     { PUSH_BASE: "" },
   ])
-    expect(await nativeQueueRun({ ...push, ...change }, wanted, request, checkout)).toBeUndefined();
-  await nativeQueueRun(push, [], request, checkout);
-  await nativeQueueRun(push, wanted, request, () => `${head} ${base} ${head}`);
-  await nativeQueueRun(push, wanted, request, () => `${base} ${head}`);
+    expect(await passedQueueRun({ ...push, ...change }, wanted, request, checkout)).toBeUndefined();
+  await passedQueueRun(push, [], request, checkout);
+  await passedQueueRun(push, wanted, request, () => `${head} ${base} ${head}`);
+  await passedQueueRun(push, wanted, request, () => `${base} ${head}`);
   expect(request).not.toHaveBeenCalled();
 });
 
-it("#2761: ambiguous runs and failures to read Actions keep all native checks", async () => {
+it("#2761: ambiguous runs and failures to read Actions keep all checks", async () => {
   for (const response of [
     {},
     { ...runs, total_count: 2 },
@@ -89,7 +132,7 @@ it("#2761: ambiguous runs and failures to read Actions keep all native checks", 
       { id: "85" },
     ].map((change) => ({ ...runs, workflow_runs: [{ ...run, ...change }] })),
   ])
-    expect(await nativeQueueRun(push, wanted, actions(response), checkout)).toBeUndefined();
+    expect(await passedQueueRun(push, wanted, actions(response), checkout)).toBeUndefined();
   const limited = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 403 }));
   const timeout = vi.fn<typeof fetch>().mockRejectedValue(new Error("timed out"));
   for (const request of [
@@ -98,7 +141,7 @@ it("#2761: ambiguous runs and failures to read Actions keep all native checks", 
     actions(runs, {}),
     actions(runs, { ...list, total_count: 101 }),
   ])
-    expect(await nativeQueueRun(push, wanted, request, checkout)).toBeUndefined();
+    expect(await passedQueueRun(push, wanted, request, checkout)).toBeUndefined();
 });
 
 it("#2761: a skipped, missing, repeated or stale job cannot stand in for a fresh build", async () => {
@@ -115,7 +158,7 @@ it("#2761: a skipped, missing, repeated or stale job cannot stand in for a fresh
     ]) {
       const result = [...other, ...replacements];
       const request = actions(runs, { total_count: result.length, jobs: result });
-      expect(await nativeQueueRun(push, wanted, request, checkout), job.name).toBeUndefined();
+      expect(await passedQueueRun(push, wanted, request, checkout), job.name).toBeUndefined();
     }
   }
 });
