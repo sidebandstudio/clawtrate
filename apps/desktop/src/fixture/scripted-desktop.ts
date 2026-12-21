@@ -1,17 +1,8 @@
-// A scripted desktop for development and tests only: the server side of an RFB 3.8 session with
-// a generated picture that changes, and a record of the keys and pointer events it received. It
-// never ships in the app. This file has no Node APIs, so the fixture mode serves the same picture
-// in the browser; `scripted-desktop-server.ts` puts it behind a loopback TCP port with an Apple
-// account sign-in, as a Mac's Screen Sharing does, for a development gateway's Host Desktop.
+// A scripted desktop for the fixture mode only: the server side of an RFB 3.8 session with a
+// generated picture that changes, and the keys and pointer events it received. It has no Node
+// APIs, so the fixture serves it in the browser.
 
 export const SCREEN_WIDTH = 640;
-/** The development computer's own account: what its sign-in form takes. Invented, never a person's. */
-export const DESKTOP_ACCOUNT = {
-  username: "scripted",
-  password: ["scripted", "desktop"].join("-"),
-};
-/** The file in an instance's run folder the scripted desktop appends received input to. */
-export const DESKTOP_RECORD_FILE = "desktop-input.jsonl";
 export const SCREEN_HEIGHT = 400;
 const VERSION = "RFB 003.008\n";
 
@@ -138,7 +129,7 @@ export type DesktopSession = {
 /**
  * One viewer's session. `start`: "version" begins with the version and a sign-in-free security
  * offer (what a gateway gives a viewer once it has signed in on the computer itself);
- * "clientInit" begins after a sign-in done elsewhere (`scripted-desktop-server.ts`).
+ * "clientInit" begins after a sign-in done elsewhere.
  */
 export function desktopSession(options: {
   send(bytes: Uint8Array): void;

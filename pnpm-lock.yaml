@@ -473,19 +473,6 @@ importers:
 
   tools/credits: {}
 
-  tools/dev-gateway:
-    dependencies:
-      '@openclaw/gateway-client':
-        specifier: 2026.10.6
-        version: 2026.10.6
-    devDependencies:
-      '@types/ws':
-        specifier: 8.18.2
-        version: 8.18.2
-      ws:
-        specifier: 8.23.0
-        version: 8.23.0
-
 packages:
 
   2g@1.0.1:

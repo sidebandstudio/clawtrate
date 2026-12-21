@@ -653,7 +653,7 @@ for (const [event, ...files] of [
       expect(values).toContain(
         `tools/credits/test/credits.test.ts,${[...files].sort().join(",")}\n`,
       );
-    } else expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
+    } else expect(values).toContain("test/**/*.test.ts");
   });
 }
 
@@ -710,7 +710,7 @@ test("#2761: changing a spec or its setup checks the names used to recover an in
   for (const file of ["e2e-engine/tasks.spec.ts", "e2e/ports.ts"]) {
     const { put, run } = repository();
     put(file);
-    expect((await run()).vitest).toContain("./tools/dev-gateway/test/e2e-record.test.ts");
+    expect((await run()).vitest).toContain("./test/e2e-record.test.ts");
   }
 });
 
@@ -742,7 +742,7 @@ test("#2761: browser edits collect their specs locally and still run the checks 
     else
       expect(calls.vitest).toEqual([
         "run",
-        "./tools/dev-gateway/test/e2e-record.test.ts",
+        "./test/e2e-record.test.ts",
         "./test/shared-engine-bots.test.ts",
       ]);
     expect(await run()).toEqual({});
