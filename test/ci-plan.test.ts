@@ -29,6 +29,7 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
+import { NATIVE_JOBS } from "../.github/scripts/queue-checks.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
@@ -699,6 +700,33 @@ describe("what the skipped jobs run", () => {
 
 describe("ci.yml", () => {
   const jobs = Object.keys(workflow.jobs).filter((job) => job !== "changes" && job !== "check");
+
+  it("#2761: the queue and main run the same native jobs with full packaging", () => {
+    for (const [key, names] of Object.entries(NATIVE_JOBS)) {
+      const group = Object.entries(SWITCHES).filter(([, output]) => output === key);
+      const actual: string[] = [];
+      for (const [id] of group) {
+        const job = workflow.jobs[id]! as Job & {
+          strategy?: { matrix: { include: { target: string }[] } };
+        };
+        if (job.strategy) {
+          const matrix = job.strategy.matrix;
+          expect(Object.keys(matrix)).toEqual(["include"]);
+          for (const { target } of matrix.include)
+            actual.push(job.name!.replace("${{ matrix.target }}", target));
+        } else actual.push(job.name ?? id);
+        // Only the PR build can opt out of a target or use fast compression.
+        const definition = JSON.stringify(job).replaceAll(
+          "${{ github.event_name == 'pull_request' && '1' || '' }}",
+          "",
+        );
+        expect(definition, id).not.toMatch(
+          /\bgithub\.(?!com\b)|GITHUB_(?:EVENT|REF|HEAD_REF|BASE_REF)/i,
+        );
+      }
+      expect(actual).toEqual(names);
+    }
+  });
 
   it("#2761: the local preview lists every pull request workflow with a path filter", () => {
     const filtered = tracked(".github/workflows/*.yml", ".github/workflows/*.yaml").filter(
