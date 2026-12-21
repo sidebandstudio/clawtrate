@@ -12,7 +12,6 @@ import {
   type PlaceWhere,
 } from "../src/work/read-places.ts";
 import { keptOf, openingRange, shownOrder } from "../src/work/TableView.tsx";
-import { isHeld } from "../src/work/cells-quote.ts";
 import type { CellRange } from "../src/work/table-copy.ts";
 
 /** Under its heading: Blanket, Bread, Cheese, Apples, Juice; who brings each, and its cost. */
@@ -68,16 +67,6 @@ describe("the cells of a range, by the file's rows", () => {
   });
 });
 
-describe("whether cells are quoted", () => {
-  const quote = { title: "stall.csv", where: "row 5", text: "item\nApples", cut: false };
-  it("is whether their passage waits in the message field: removed, they are not", () => {
-    expect(isHeld([quote], { ...quote })).toBe(true);
-    expect(isHeld([], quote)).toBe(false);
-    expect(isHeld([{ ...quote, where: "row 6" }], quote)).toBe(false);
-    expect(isHeld([{ ...quote, title: "other.csv" }], quote)).toBe(false);
-  });
-});
-
 describe("the cells kept with a file's place", () => {
   const gateway = { target: 1, gatewayId: "gateway-a" };
   const where: PlaceWhere = { gateway, taskKey: "agent:lupin:stall", fileKey: "artifact:m:1" };
@@ -106,6 +95,24 @@ describe("the cells kept with a file's place", () => {
     expect(keptCells(where, "v1", "Hours")).toEqual(cells);
     expect(keptCells(where, "v1", "Costs")).toBeNull();
     expect(keptCells(where, "v1", null)).toBeNull();
+  });
+
+  it("#3864: are kept for a sheet of any name, one named after an object's own keys included", () => {
+    keepPlace(where, { version: "v1", view: "preview", top: null });
+    for (const sheet of ["constructor", "__proto__", "toString", "hasOwnProperty"])
+      expect(keptCells(where, "v1", sheet)).toBeNull();
+    keepCells(where, "v1", "Costs", cells);
+    keepCells(where, "v1", "__proto__", { ...cells, query: "proto" });
+    keepCells(where, "v1", "constructor", { ...cells, query: "made" });
+    expect(keptCells(where, "v1", "__proto__")).toEqual({ ...cells, query: "proto" });
+    expect(keptCells(where, "v1", "constructor")).toEqual({ ...cells, query: "made" });
+    expect(keptCells(where, "v1", "toString")).toBeNull();
+    expect(keptCells(where, "v1", "Costs")).toEqual(cells);
+    keepCells(where, "v1", "__proto__", null);
+    keepCells(where, "v1", "constructor", null);
+    expect(keptCells(where, "v1", "__proto__")).toBeNull();
+    expect(keptCells(where, "v1", "constructor")).toBeNull();
+    expect(keptCells(where, "v1", "Costs")).toEqual(cells);
   });
 
   it("stay when the reader keeps its place again, and go with another gateway", () => {

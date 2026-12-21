@@ -197,22 +197,6 @@
   flex: none;
 }
 
-/* Once the selected cells are quoted, a quiet word with a check stands where Ask about this was. */
-.table-selection .table-quoted {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  min-height: 28px;
-  color: var(--text);
-}
-
-.table-selection .table-quoted svg {
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
-}
-
 .table-copy {
   position: relative;
   flex: none;

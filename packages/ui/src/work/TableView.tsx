@@ -19,7 +19,7 @@ import {
 } from "react";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { htmlTable } from "../rich-copy.ts";
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CopyIcon, SearchIcon } from "../icons.tsx";
+import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
 import type { KeptCells } from "./read-places.ts";
@@ -38,7 +38,7 @@ import {
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
 import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
 import { TableChart } from "./TableChart.tsx";
-import { AskCells, cellsQuote, isHeld, KeptRange } from "./cells-quote.ts";
+import { AskCells, cellsQuote, KeptRange } from "./cells-quote.ts";
 import { ASK_WORDS } from "./ask-about-this.tsx";
 import "./table-view.css";
 
@@ -175,13 +175,15 @@ export function TableView({
 
   // A press outside the table and its "Copy cells", in the file's body, ends the range; a drag ends
   // wherever it is let go. A press in the conversation beside it, its message field among them,
-  // keeps the range while a message is written about it.
+  // keeps the range while a message is written about it, and so does a press on a workbook's sheet
+  // tab: each sheet keeps its own range until it is changed on that sheet.
   useEffect(() => {
     if (range === null) return;
     const press = (event: globalThis.PointerEvent) => {
       const target = event.target as Node;
       const body = gridRef.current?.closest(".reader-body") ?? gridRef.current;
-      if (!gridRef.current?.contains(target) && body?.contains(target)) setRange(null);
+      const sheetTab = target instanceof Element && target.closest("[data-sheet]") !== null;
+      if (!gridRef.current?.contains(target) && body?.contains(target) && !sheetTab) setRange(null);
     };
     document.addEventListener("pointerdown", press, true);
     return () => document.removeEventListener("pointerdown", press, true);
@@ -344,33 +346,25 @@ export function TableView({
   // At the bound, the sentence that says so, for the range it was said for: any other range,
   // however it was made, drops it.
   const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
-  /** The passage the range makes, or null: blank cells under blank headings make none. */
-  const rangeQuote = () =>
-    range && askCells
-      ? cellsQuote({
-          title: askCells.title,
-          sheet,
-          head,
-          rows: shownRows,
-          range,
-          filtered: query !== "",
-          sorted: sort !== null,
-        })
-      : null;
-  // Quoted, the cells stay selected beside the message about them, and say so while their passage
-  // waits in the message field (#3864): removed from it, they can be quoted again.
-  const quoted = (() => {
-    const quote = rangeQuote();
-    return quote !== null && askCells !== null && isHeld(askCells.held, quote);
-  })();
-  /** Whether the range made a passage to quote. */
+  /**
+   * Whether the range made a passage to quote: blank cells under blank headings make none. Quoted,
+   * the cells stay selected beside the message about them (#3864), and each quote adds a passage,
+   * the same cells again included.
+   */
   const askRange = () => {
-    const quote = rangeQuote();
-    if (!quote || !askCells) return false;
-    // The same cells waiting in the field are quoted once; the key goes no further.
-    if (quoted) return true;
+    if (!range || !askCells) return false;
+    const quote = cellsQuote({
+      title: askCells.title,
+      sheet,
+      head,
+      rows: shownRows,
+      range,
+      filtered: query !== "",
+      sorted: sort !== null,
+    });
+    if (!quote) return false;
     const result = askCells.ask(quote);
-    if (result === "full") setAskNote({ range: range!, words: ASK_WORDS.full });
+    if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
     return true;
   };
   const copyMarkdown = () => {
@@ -709,24 +703,18 @@ export function TableView({
             >
               <CopyFace copied={cellsCopy.copied}>Copy cells</CopyFace>
             </button>
-            {askCells &&
-              (quoted ? (
-                <span className="table-quoted" data-testid="cells-quoted">
-                  <CheckIcon aria-hidden="true" />
-                  {ASK_WORDS.quoted}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="primary"
-                  data-testid="ask-about-cells"
-                  title={ASK_WORDS.title}
-                  onClick={askRange}
-                >
-                  {ASK_WORDS.action}
-                </button>
-              ))}
+            {askCells && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-testid="ask-about-cells"
+                title={ASK_WORDS.title}
+                onClick={askRange}
+              >
+                {ASK_WORDS.action}
+              </button>
+            )}
             {askNote?.range === range && (
               // Said aloud by the reader's own action; here it stays in sight.
               <span data-testid="ask-cells-note">{askNote.words}</span>

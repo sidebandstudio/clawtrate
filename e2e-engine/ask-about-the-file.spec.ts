@@ -3,10 +3,10 @@
 // stays in the message field, its quote with it, through the whole window, back beside the
 // conversation, and closing the file and opening it again; asking from the whole window leaves the
 // file there, and the answer comes with the file still beside it. The range is kept by the file's
-// rows, so a sorted or filtered table comes back with the same cells. A file whose content the
-// engine no longer keeps says so, with nothing to try again. And a file the person chooses goes as
-// its bytes alone: nothing of the folder it was in reaches the engine. The bot is the web host's
-// scripted agent.
+// rows, so a sorted or filtered table comes back with the same cells. Two files with the same name
+// are each quoted. A file whose content the engine no longer keeps says so, with nothing to try
+// again. And a file the person chooses goes as its bytes alone: nothing of the folder it was in
+// reaches the engine. The bot is the web host's scripted agent.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -72,7 +72,7 @@ test("#3864: a quoted range and its draft are kept through the whole window and 
   await cell(page, 2, 2).click({ modifiers: ["Shift"] });
   await reader(page).getByTestId("ask-about-cells").click();
   await expect(chips(page)).toHaveCount(1);
-  await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
   await field(page).fill(DRAFT);
   await keptAsLeft(page);
 
@@ -138,11 +138,11 @@ test("#3864: a quoted range in a sorted or filtered table comes back on the same
   // The same cells, quoted, after Source and Preview, and after the file is closed and opened.
   await tab(page, "Source").click();
   await tab(page, "Preview").click();
-  await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
   await expect.poll(() => selectedText(page)).toEqual(apples);
   await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
   await openStall(page);
-  await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
   await expect.poll(() => selectedText(page)).toEqual(apples);
   await expect(cell(page, 0, 0)).toHaveText("Apples");
 
@@ -155,8 +155,40 @@ test("#3864: a quoted range in a sorted or filtered table comes back on the same
   await expect(chips(page)).toHaveCount(2);
   await tab(page, "Source").click();
   await tab(page, "Preview").click();
-  await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
   await expect.poll(() => selectedText(page)).toEqual(["Juice", "Kit", "5"]);
+});
+
+test("#3864: two handed-over files with the same name are each quoted, the same cells of each included", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Bullace");
+  await seedTask(HOST, botId, "Two lists");
+  madeByBot(botId, {
+    "first/report.csv": "item,qty\nPears,2\nPlums,3\n",
+    "second/report.csv": "item,qty\nPears,2\nApples,4\n",
+  });
+  await openTask(page, HOST, "Bullace", "Two lists");
+  await handOver(page, ["first/report.csv", "second/report.csv"]);
+  const report = transcript(page).getByRole("button", {
+    name: /^report\.csv, CSV, .* Open in the Work pane\.$/,
+  });
+  await expect(report).toHaveCount(2);
+
+  // Pears quoted from the first file.
+  await report.first().click();
+  await expect(cell(page, 1, 0)).toHaveText("Plums", { timeout: 30_000 });
+  await cell(page, 0, 0).click();
+  await reader(page).getByTestId("ask-about-cells").click();
+  await expect(chips(page)).toHaveCount(1);
+
+  // The same words in the same place of the second file are offered and quoted on their own.
+  await report.last().click();
+  await expect(cell(page, 1, 0)).toHaveText("Apples", { timeout: 30_000 });
+  await cell(page, 0, 0).click();
+  await reader(page).getByTestId("ask-about-cells").click();
+  await expect(chips(page)).toHaveCount(2);
+  await expect(chips(page).last()).toContainText("report.csvrow 2");
 });
 
 test("#3864: a file whose content is gone says so, with nothing to try again", async ({ page }) => {

@@ -38,8 +38,11 @@ export type KeptPlace = {
   zoom?: KeptZoom;
   /** Where a recording or video was paused or closed, in seconds from its start. */
   played?: number;
-  /** Each table's selected cells (#3864), by its sheet in a spreadsheet ("" for a file's one table). */
-  cells?: Record<string, KeptCells>;
+  /**
+   * Each table's selected cells (#3864), by its sheet in a spreadsheet ("" for a file's one table):
+   * a `Map`, so any sheet's name is only a name.
+   */
+  cells?: ReadonlyMap<string, KeptCells>;
 };
 
 /**
@@ -182,7 +185,7 @@ export function keptCells(
   sheet: string | null,
 ): KeptCells | null {
   const place = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
-  return place?.version === version ? (place.cells?.[sheetKey(sheet)] ?? null) : null;
+  return place?.version === version ? (place.cells?.get(sheetKey(sheet)) ?? null) : null;
 }
 
 /**
@@ -201,11 +204,11 @@ export function keepCells(
   const place = files?.get(where.fileKey);
   if (!files || place?.version !== version) return;
   // Each sheet keeps its own: another sheet's cells stay as they are.
-  const kept = { ...place.cells };
-  if (cells) kept[sheetKey(sheet)] = cells;
-  else delete kept[sheetKey(sheet)];
+  const kept = new Map(place.cells);
+  if (cells) kept.set(sheetKey(sheet), cells);
+  else kept.delete(sheetKey(sheet));
   const next: KeptPlace = { ...place };
-  if (Object.keys(kept).length > 0) next.cells = kept;
+  if (kept.size > 0) next.cells = kept;
   else delete next.cells;
   files.set(where.fileKey, next);
 }

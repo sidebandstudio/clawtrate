@@ -23,8 +23,6 @@ import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
-  /** Said where the action was, once the selected cells are quoted. */
-  quoted: "Quoted",
   title: "Ask about this (⌘L)",
   added: (title: string) => `Quoted ${title} in your message`,
   full: `One message can quote ${MAX_QUOTES} passages. Send it, or remove one, to quote more.`,

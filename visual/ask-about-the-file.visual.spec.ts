@@ -2,9 +2,13 @@
 // written about, the range still selected; the same range and draft after the whole window and
 // back; a sorted table's quoted row coming back on the same file row after Source and Preview;
 // the Library's search saying it matches file names; and a file whose content is gone. Dark, then
-// light, at 1440 and phone width. The scene is apps/desktop/src/fixture/bot-tables.ts.
+// light, at 1440 and phone width. Then its rules: the same cells quoted again add a passage again;
+// each sheet of a workbook keeps its own selection, whatever its name. The scene is
+// apps/desktop/src/fixture/bot-tables.ts.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import { zip } from "../packages/ui/test/docx-fixtures.ts";
+import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -29,6 +33,54 @@ const opener = (page: Page) =>
 
 /** Rows 5 and 6 of the log (the table's fourth and fifth), stop to climb. */
 const RIDGE = ["3:1", "3:2", "3:3", "4:1", "4:2", "4:3"];
+
+/** The workbook's row in the conversation, which opens it in the pane. */
+const budget = (page: Page) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("trail-budget.xlsx", { exact: true }) })
+    .locator(".bot-file-open");
+const sheet = (page: Page, name: string) => reader(page).getByRole("tab", { name, exact: true });
+
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+/** Sheets named as an object's own keys are, after one with an ordinary name. */
+const NAMES = ["Costs", "constructor", "__proto__", "toString"];
+/** A workbook of these sheets, each with its own name in its first row, as base64. */
+const workbook = (names: string[]) =>
+  Buffer.from(
+    zip(
+      workbookFiles({
+        sheets: names.map((name) => ({
+          name,
+          xml: sheetXml([
+            [{ inline: "Crew" }, { inline: "Work" }],
+            [{ inline: "North" }, { inline: name }],
+            [{ inline: "South" }, { inline: "Bridge" }],
+          ]),
+        })),
+        strings: [],
+      }),
+    ),
+  ).toString("base64");
+
+/** The host's answer for any file opened from here on: these bytes, of this type. */
+const serveFile = (page: Page, data: string, mimeType: string) =>
+  page.evaluate(
+    ({ data, mimeType }) => {
+      const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+        command.type === "readChatFile"
+          ? {
+              status: "content",
+              mimeType,
+              bytes: atob(data).length,
+              transfer: { id: null, chunks: 1, data },
+            }
+          : invoke(command as never)) as ClawtrateBridge["invoke"];
+    },
+    { data, mimeType },
+  );
 
 const open = (page: Page, theme: "dark" | "light") =>
   openFixture(page, `scene=artifact-table&${OTTO_DISK}&panel=closed&access=write`, theme);
@@ -55,7 +107,7 @@ async function quoteAndWrite(page: Page, phone: boolean) {
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     await show(page);
   }
-  await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
   await expect.poll(() => places(page)).toEqual(RIDGE);
 }
 
@@ -95,7 +147,6 @@ for (const theme of ["dark", "light"] as const)
         await closeFile(page, size.phone === true);
         await show(page);
         await expect.poll(() => places(page)).toEqual(RIDGE);
-        await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
         await expect(chips(page)).toHaveCount(1);
         await expect(field(page)).toHaveValue(DRAFT);
         await settle(page);
@@ -119,7 +170,6 @@ for (const theme of ["dark", "light"] as const)
         if (size.phone) await show(page);
         await reader(page).getByRole("tab", { name: "Source" }).click();
         await reader(page).getByRole("tab", { name: "Preview" }).click();
-        await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
         await expect(cell(page, 0, 1)).toHaveText("Ridge top");
         await expect.poll(() => places(page)).toEqual(["0:0", "0:1", "0:2", "0:3"]);
         await settle(page);
@@ -169,51 +219,124 @@ for (const theme of ["dark", "light"] as const)
 test.describe("asking about a file, its rules", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("#3864: Quoted shows only while the quote waits in the message field; removed, the cells can be quoted again", async ({
+  test("#3864: quoting the same cells twice adds two passages, by the button and by the key", async ({
     page,
   }) => {
     await open(page, "dark");
     await show(page);
     await cell(page, 3, 1).click();
-    await reader(page).getByTestId("ask-about-cells").click();
+    const ask = reader(page).getByTestId("ask-about-cells");
+    await ask.click();
     await expect(chips(page)).toHaveCount(1);
-    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
-    await chips(page).first().getByRole("button").click();
-    await expect(chips(page)).toHaveCount(0);
-    await expect(reader(page).getByTestId("cells-quoted")).toHaveCount(0);
-    await expect(reader(page).getByTestId("ask-about-cells")).toBeVisible();
+    // Still selected, the same cell is offered again, and quoted again.
     await expect.poll(() => places(page)).toEqual(["3:1"]);
-    // The same cell, by the key: quoted again.
+    await ask.click();
+    await expect(chips(page)).toHaveCount(2);
     await cell(page, 3, 1).focus();
     await page.keyboard.press("ControlOrMeta+l");
+    await expect(chips(page)).toHaveCount(3);
+    await expect(chips(page)).toContainText([
+      "trail-log.csvrow 5",
+      "trail-log.csvrow 5",
+      "trail-log.csvrow 5",
+    ]);
+    await expect(ask).toBeVisible();
+    // A passage removed leaves the others, and the cell still selected.
+    await chips(page).first().getByRole("button").click();
+    await expect(chips(page)).toHaveCount(2);
+    await expect.poll(() => places(page)).toEqual(["3:1"]);
+  });
+
+  test("#3864: in a sorted table, another row with the same words is quoted as its own passage", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await show(page);
+    await reader(page).getByRole("button", { name: "leg", exact: true }).click();
+    const stops = reader(page).getByRole("gridcell", { name: "Lake car park", exact: true });
+    await expect(stops).toHaveCount(2);
+    await stops.first().click();
+    await reader(page).getByTestId("ask-about-cells").click();
     await expect(chips(page)).toHaveCount(1);
-    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+    await stops.last().click();
+    const other = await stops.last().getAttribute("data-cell");
+    await expect.poll(() => places(page)).toEqual([other]);
+    await reader(page).getByTestId("ask-about-cells").click();
+    await expect(chips(page)).toHaveCount(2);
   });
 
   test("#3864: a quote on a workbook's second sheet keeps its cells there, through closing and opening the file", async ({
     page,
   }) => {
     await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed&access=write`, "dark");
-    const book = page
-      .getByTestId("bot-file")
-      .filter({ has: page.getByText("trail-budget.xlsx", { exact: true }) })
-      .locator(".bot-file-open");
-    const sheet = (name: string) => reader(page).getByRole("tab", { name, exact: true });
-    await book.click();
+    await budget(page).click();
     await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
-    await sheet("Hours").click();
+    await sheet(page, "Hours").click();
     await cell(page, 0, 1).click();
     await reader(page).getByTestId("ask-about-cells").click();
     await expect(chips(page)).toContainText("sheet Hours");
     const words = await cell(page, 0, 1).innerText();
     await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
     await expect(reader(page)).toHaveCount(0);
-    await book.click();
+    await budget(page).click();
     await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
-    await sheet("Hours").click();
+    await sheet(page, "Hours").click();
     await expect.poll(() => places(page)).toEqual(["0:1"]);
     await expect(cell(page, 0, 1)).toHaveText(words);
-    await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+  });
+
+  test("#3864: each sheet keeps its own selection when another sheet's tab is clicked", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await budget(page).click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    await sheet(page, "Hours").click();
+    await cell(page, 0, 1).click();
+    await reader(page).getByTestId("ask-about-cells").click();
+    await sheet(page, "Costs").click();
+    await cell(page, 1, 0).click();
+    await reader(page).getByTestId("ask-about-cells").click();
+    await expect(chips(page)).toHaveCount(2);
+    await sheet(page, "Hours").click();
+    await expect.poll(() => places(page)).toEqual(["0:1"]);
+    await sheet(page, "Costs").click();
+    await expect.poll(() => places(page)).toEqual(["1:0"]);
+    await expect(chips(page)).toHaveCount(2);
+  });
+
+  test("#3864: a sheet named constructor, __proto__ or toString is only a name", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await serveFile(page, workbook(NAMES), XLSX);
+    await budget(page).click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    // Costs quoted, then the file closed and opened again: each sheet reads as itself.
+    await cell(page, 0, 1).click();
+    await reader(page).getByTestId("ask-about-cells").click();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await budget(page).click();
+    await expect.poll(() => places(page)).toEqual(["0:1"]);
+    for (const [index, name] of NAMES.entries()) {
+      if (index === 0) continue;
+      await sheet(page, NAMES[index - 1]!).press("ArrowRight");
+      await expect(sheet(page, name)).toHaveAttribute("aria-selected", "true");
+      await expect(cell(page, 0, 1)).toHaveText(name);
+      expect(await places(page)).toEqual([]);
+      // Selected and quoted on this sheet, kept there through another sheet and back.
+      await cell(page, 1, 0).click();
+      await reader(page).getByTestId("ask-about-cells").click();
+      await sheet(page, "Costs").click();
+      await expect.poll(() => places(page)).toEqual(["0:1"]);
+      await sheet(page, name).click();
+      await expect.poll(() => places(page)).toEqual(["1:0"]);
+    }
+    await expect(chips(page)).toHaveCount(NAMES.length);
+    await expect(reader(page).getByTestId("artifact-failed")).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 
   test("#3864: the Library's search matches a folder in a file's path, as its words say", async ({

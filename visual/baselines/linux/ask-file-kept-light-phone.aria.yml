@@ -201,7 +201,7 @@
             - gridcell "Lake again"
       - text: 2 rows, 3 columns
       - button "Copy cells"
-      - text: Quoted
+      - button "Ask about this"
       - status
   - status
 - status

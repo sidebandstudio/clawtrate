@@ -201,7 +201,7 @@
             - gridcell "Back where you started"
       - text: 1 row, 4 columns
       - button "Copy cells"
-      - text: Quoted
+      - button "Ask about this"
       - status
   - status
 - status

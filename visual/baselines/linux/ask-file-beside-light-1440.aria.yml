@@ -255,7 +255,7 @@
             - gridcell "Lake again"
       - text: 2 rows, 3 columns
       - button "Copy cells"
-      - text: Quoted
+      - button "Ask about this"
       - status: 2 rows, 3 columns selected
   - status: Quoted trail-log.csv in your message
 - status

@@ -72,7 +72,6 @@ import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./R
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells, KeptRange } from "./cells-quote.ts";
-import { useQuotes } from "../quotes.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -590,15 +589,9 @@ export function ArtifactReader({
   };
 
   // A table's selected cells are quoted the same way (`AskCells`).
-  // The passages waiting in the task's message field, in the session it reads now, so a table's
-  // cells say they are quoted only while their passage is there.
-  const held = useQuotes({
-    ...place,
-    sessionId: bridge.getState().transcripts[taskKey]?.sessionId || undefined,
-  });
   const cells = useMemo(
-    () => (askQuote ? { title: file.name, ask: askQuote, held } : null),
-    [askQuote, file.name, held],
+    () => (askQuote ? { title: file.name, ask: askQuote } : null),
+    [askQuote, file.name],
   );
   // And kept with the file's place as they change, for this content (#3864): the file opens again,
   // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
