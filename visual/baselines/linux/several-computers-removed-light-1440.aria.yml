@@ -20,7 +20,6 @@
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]
-  - status: Removed Clawtrate from homelab. Your bots and their files stay there.
   - button "This MacYour bots Bots here work while This Mac is on."
   - text: Running
   - button "studio Setup code"

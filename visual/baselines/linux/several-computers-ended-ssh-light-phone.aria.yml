@@ -2,8 +2,6 @@
 - region "box":
   - button "Back to Computers"
   - heading "box" [level=3]
-  - text: This Mac is no longer connected to box It was removed there, or went unused for 30 days.
-  - button "Connect again"
-  - button "Remove Clawtrate from box…"
+  - text: Over SSH Not connected
   - status
 - status

@@ -303,18 +303,18 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
   }
 });
 
-test("#3973: simultaneous Remove from This Mac in two windows persists both removals", async ({
+test("#3973: while one window adds a computer with a setup code, Add a computer in another window says so and starts nothing", async ({
   page,
   context,
 }) => {
+  test.setTimeout(90_000);
   const dir = mkdtempSync(join(tmpdir(), "cm-"));
   const stops: (() => Promise<unknown>)[] = [];
   const gate = Promise.withResolvers<void>();
   const saving = Promise.withResolvers<void>();
-  const bothSent = Promise.withResolvers<void>();
-  let hold = false;
-  let forgets = 0;
-  // Sealed by a stand-in, and the first save after `hold` waits on `gate` before it writes.
+  let hold = true;
+  let connects = 0;
+  // Sealed by a stand-in; the add's own save waits on `gate` before it writes.
   const disk = sealedComputerStore(join(dir, "other"), {
     available: async () => true,
     async encrypt(text) {
@@ -331,77 +331,75 @@ test("#3973: simultaneous Remove from This Mac in two windows persists both remo
         .toString(),
   });
   try {
-    const { machines } = await openHost(page, dir, stops, disk, (command) => {
-      if (command.type === "otherComputerForget" && ++forgets === 2) bothSent.resolve();
+    const secret = randomBytes(32).toString("base64url");
+    const studio = await startEngine({
+      home: join(dir, "studio"),
+      ownerSecret: secret,
+      agents: lookingAgents(),
+      env: {},
+      computer: { host: "studio", os: "test", arch: "arm64" },
     });
-    const where = page.getByTestId("where-bots-live");
-    await expect(where).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(where).toHaveCount(0);
-    for (const name of ["studio", "office"]) {
-      const secret = randomBytes(32).toString("base64url");
-      const engine = await startEngine({
-        home: join(dir, name),
-        ownerSecret: secret,
-        agents: lookingAgents(),
-        env: {},
-        computer: { host: name, os: "test", arch: "arm64" },
-      });
-      stops.push(() => engine.close());
-      const owner = createEngineClient({
-        credential: secret,
-        open: (url) => new WebSocket(url) as unknown as EngineSocket,
-      });
-      stops.unshift(async () => owner.stop());
-      await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-      await expect.poll(() => owner.state.connection.status).toBe("connected");
-      const { code } = (await owner.call("device.code.create", {})) as { code: string };
-      expect(await machines.connect(engineLink(`127.0.0.1:${engine.port}`, code))).toEqual({
-        kind: "connected",
-      });
-      await expect
-        .poll(() =>
-          machines.client.state.botHomes?.some((home) => home.name === name && home.connected),
-        )
-        .toBe(true);
-    }
-    await machines.use("this");
+    stops.push(() => studio.close());
+    const owner = createEngineClient({
+      credential: secret,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    stops.unshift(async () => owner.stop());
+    await owner.connect({ url: `ws://127.0.0.1:${studio.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+
+    const { machines } = await openHost(page, dir, stops, disk, (command) => {
+      if (command.type === "otherComputerConnect" || command.type === "machineAdd") connects++;
+    });
     const second = await context.newPage();
     await second.goto(page.url());
-    /** Computers › `name`'s page, and its Remove sheet open, in `window`: its Remove button. */
-    const chooseRemove = async (window: Page, name: string) => {
+    /** Settings › Computers in `window`, past the first run: its Add a computer button. */
+    const computers = async (window: Page) => {
       const firstRun = window.getByTestId("where-bots-live");
-      if (await firstRun.isVisible()) await window.keyboard.press("Escape");
+      await expect(firstRun).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(firstRun).toHaveCount(0);
       await window.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(window);
       await settings
         .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
-      await settings
-        .locator('[data-machine="code"]')
-        .filter({ hasText: name })
-        .locator(".mh-open")
-        .click();
-      await settings.getByRole("button", { name: new RegExp(`^Remove ${name} from`) }).click();
-      return window
-        .getByTestId("machine-remove")
-        .getByRole("button", { name: "Remove", exact: true });
+      return settings.getByRole("button", { name: /^Add a computer/ });
     };
-    const one = await chooseRemove(page, "studio");
-    const two = await chooseRemove(second, "office");
-    hold = true;
-    await one.click();
+    const addHere = await computers(page);
+    const addThere = await computers(second);
+
+    // The first window's add, held at its save.
+    await addHere.click();
+    await page
+      .getByTestId("add-machine")
+      .getByRole("button", { name: /^Have a setup code/ })
+      .click();
+    const sheet = page.getByTestId("other-computer");
+    await sheet
+      .getByRole("textbox", { name: "Setup code" })
+      .fill(engineLink(`127.0.0.1:${studio.port}`, code));
+    await sheet.getByRole("button", { name: "Connect" }).click();
     await saving.promise;
-    await two.click();
-    await bothSent.promise;
+
+    // The second window's press says why, and opens nothing.
+    await addThere.click();
+    await expect(settingsPage(second).getByTestId("setup-elsewhere")).toHaveText(
+      "A computer is being set up in another window.",
+    );
+    await expect(second.getByTestId("add-machine")).toHaveCount(0);
+    expect(connects).toBe(1);
+
     gate.resolve();
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
     await expect
-      .poll(() => machines.client.state.botHomes?.filter((home) => home.kind === "code") ?? [])
-      .toEqual([]);
-    // The second Remove read what the first wrote: neither comes back.
-    const kept = await disk.load();
-    expect(kept === null ? 0 : 1 + (kept.others?.length ?? 0)).toBe(0);
+      .poll(() => machines.client.state.botHomes?.filter((home) => home.kind === "code").length)
+      .toBe(1);
+    expect(connects).toBe(1);
+    // Once it ended, the line goes in the second window.
+    await expect(settingsPage(second).getByTestId("setup-elsewhere")).toHaveCount(0);
   } finally {
     gate.resolve();
     for (const stop of stops) await stop().catch(() => {});
