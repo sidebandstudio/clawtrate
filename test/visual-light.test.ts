@@ -1,20 +1,16 @@
 // The planner chooses whether to omit light scenes. Check the actual titles
 // Playwright selects with and without that filter. Listing loads no browser.
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
-const cache = mkdtempSync(join(tmpdir(), "visual-light-"));
-afterAll(() => rmSync(cache, { recursive: true, force: true }));
 
 type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 
 /** Each test's file and titles, joined with › . */
-async function list(light: string): Promise<string[]> {
+async function list(light: string, shard?: string): Promise<string[]> {
   const { stdout } = await promisify(execFile)(
     join(ROOT, "node_modules/.bin/playwright"),
     ["test", "-c", "playwright.visual.config.ts", "--list", "--reporter=json"],
@@ -23,15 +19,16 @@ async function list(light: string): Promise<string[]> {
       maxBuffer: 256 * 1024 * 1024,
       env: {
         ...process.env,
-        // Always list the whole suite on stdout, even from a shell set up to replay one job.
+        // Ignore any job selection inherited from the shell.
         CLAWTRATE_VISUAL_LIGHT: light,
-        CLAWTRATE_PLAYWRIGHT_SHARD: undefined,
+        CLAWTRATE_PLAYWRIGHT_SHARD: shard,
         CLAWTRATE_PLAYWRIGHT_SPEC: undefined,
         CLAWTRATE_VISUAL_SITE_ONLY: undefined,
         PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
         PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
         TEST_WORKER_INDEX: undefined,
-        PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(cache, light || "all"),
+        // Reuse Playwright's compiled modules. Each command discovers its own tests.
+        PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(ROOT, "node_modules/.cache/visual-light"),
       },
     },
   );
@@ -48,8 +45,13 @@ const isLight = (title: string) => /\blight\b/.test(title);
 const twin = (title: string) => title.replace(/\blight\b/g, "dark");
 
 describe("the screenshot tests' light scenes", () => {
+  let every: string[];
+  beforeAll(async () => {
+    every = await list("");
+  }, 120_000);
+
   it("#2761: the queue and the remaining light scenes cover every visual check exactly once", async () => {
-    const [every, twinless] = await Promise.all([list(""), list("twinless")]);
+    const [twinless, first] = await Promise.all([list("twinless"), list("twins", "1/2")]);
     const all = new Set(every);
     const twins = every.filter((title) => isLight(title) && all.has(twin(title)));
     expect(twins.length).toBeGreaterThan(1000);
@@ -58,7 +60,9 @@ describe("the screenshot tests' light scenes", () => {
     // Everything else stays, the light tests with no dark twin among it.
     expect(every.filter((title) => !kept.has(title))).toEqual(twins);
     expect(twinless.some((title) => isLight(title) && !all.has(twin(title)))).toBe(true);
-    const remaining = await list("twins");
+    const second = await list("twins", "2/2");
+    expect(Math.abs(first.length - second.length)).toBeLessThanOrEqual(1);
+    const remaining = [...first, ...second];
     expect(remaining.sort()).toEqual(twins.sort());
     expect([...twinless, ...remaining].sort()).toEqual(every.sort());
   }, 120_000);
