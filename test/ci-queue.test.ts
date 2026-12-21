@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { queueCandidates, plan } from "../.github/scripts/ci-plan.ts";
+import { queueCandidates, plan, useQueueChecks } from "../.github/scripts/ci-plan.ts";
 import { QUEUE_JOBS, passedQueueRun } from "../.github/scripts/queue-checks.ts";
 
 const head = "b".repeat(40);
@@ -15,7 +15,8 @@ const push = {
   GITHUB_RUN_ATTEMPT: "1",
 };
 const checkout = () => `${head} ${base}`;
-const wanted = ["macos", "windows", "engine", "test", "e2e-engine"] as const;
+const engineJobs = ["macos", "windows", "engine", "test", "e2e-engine"] as const;
+const wanted = [...engineJobs, "visual"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
   ...passed,
@@ -28,7 +29,12 @@ const run = {
 const names = ["changes", "check", ...Object.values(QUEUE_JOBS).flat()];
 const jobs = names.map((name) => {
   const unit = /^test \((\d+)\)$/.exec(name);
-  const command = unit ? `pnpm test --shard=${unit[1]}/8` : "pnpm e2e:engine";
+  const visual = /^visual-linux \((\d+)\)$/.exec(name);
+  const command = visual
+    ? `pnpm visual --reporter=list,github (twinless ${visual[1]}/16)`
+    : unit
+      ? `pnpm test --shard=${unit[1]}/8`
+      : "pnpm e2e:engine";
   const steps = [{ name: "Run " + command, status: "completed", conclusion: "success" }];
   return { ...passed, name, run_id: run.id, steps };
 });
@@ -42,14 +48,26 @@ function actions(first: unknown = runs, second: unknown = list) {
     .mockResolvedValueOnce(Response.json(second));
 }
 
-it("#2761: main repeats partial suites and considers only the complete ones for reuse", () => {
+it("#2761: main repeats partial unit runs, single specs and unpaired visual changes", () => {
   const candidates = (files: string[] | null, event = "push") => {
     const input = { files, event };
     return queueCandidates(input, plan(input).plan);
   };
   const engine = ["packages/engine/src/index.ts"];
-  expect(candidates(engine)).toEqual(wanted);
-  expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["e2e-engine"]);
+  expect(candidates(engine)).toEqual(engineJobs);
+  expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["e2e-engine", "visual"]);
+  expect(candidates(["visual/one.visual.spec.ts"])).toEqual([]);
+  expect(candidates(["site/index.html"])).toEqual(["test"]);
+  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([]);
+  const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
+  const darkOnly = { event: "push", files: [dark] };
+  expect(candidates([dark])).toEqual([]);
+  expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
+    "visual",
+  ]);
+  expect(candidates(["visual/one.visual.spec.ts", "visual/two.visual.spec.ts"])).toEqual([
+    "visual",
+  ]);
   expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual([]);
   expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual([]);
   expect(candidates(["README.md"])).toEqual([]);
@@ -61,8 +79,20 @@ it("#2761: main repeats partial suites and considers only the complete ones for 
     expect(candidates(engine, event)).toEqual([]);
 });
 
+it("#2761: even a complete queue run leaves the remaining light scenes required on main", () => {
+  const input = { event: "push", files: ["packages/ui/src/App.tsx"] };
+  const decided = plan(input);
+  expect(decided.remainingLight).toBeUndefined();
+  useQueueChecks(decided, queueCandidates(input, decided.plan), "queue-run");
+  expect(decided.remainingLight).toBe(true);
+  expect(decided.plan.visual).toBe(true);
+  expect(decided.plan["e2e-engine"]).toBe(false);
+  expect(decided.plan.test).toBe(true);
+  expect(decided.why.visual).toContain("queue-run");
+});
+
 it("#2761: a green job must have run the full shard's test command", async () => {
-  for (const name of ["test (2)", "e2e-engine (5)"]) {
+  for (const name of ["test (2)", "e2e-engine (5)", "visual-linux (7)"]) {
     const job = jobs.find((j) => j.name === name)!;
     const step = job.steps[0]!;
     for (const steps of [
@@ -70,6 +100,8 @@ it("#2761: a green job must have run the full shard's test command", async () =>
       [],
       [step, step],
       [{ ...step, name: "Run pnpm test --shard=2/5" }],
+      [{ ...step, name: "Run pnpm visual --reporter=list,github (twinless 7/8)" }],
+      [{ ...step, name: "Run pnpm visual --reporter=list,github (twins 7/16)" }],
       [{ ...step, conclusion: "skipped" }],
       [{ ...step, status: "in_progress" }],
     ]) {

@@ -25,6 +25,7 @@ import {
   unitJobs,
   verdict,
   visualLight,
+  visualShards,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
@@ -216,6 +217,7 @@ describe("the plan", () => {
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm visual --reporter=list,github",
+          name: "Run pnpm visual --reporter=list,github (${{ needs.changes.outputs.visual-light || 'all' }} ${{ matrix.shard }}/${{ strategy.job-total }})",
           env: expect.objectContaining({
             CLAWTRATE_VISUAL_SITE_ONLY: "${{ needs.changes.outputs.site-only }}",
           }),
@@ -1009,21 +1011,31 @@ describe("ci.yml", () => {
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
     expect(workflow.jobs.changes).toMatchObject({
-      outputs: { "browser-spec": "${{ steps.plan.outputs.browser-spec }}" },
+      outputs: {
+        "browser-spec": "${{ steps.plan.outputs.browser-spec }}",
+        "visual-shards": "${{ steps.plan.outputs.visual-shards }}",
+      },
     });
-    for (const [job, command, total] of [
-      ["e2e-engine", "pnpm e2e:engine", 6],
-      ["visual-linux", "pnpm visual --reporter=list,github", 16],
+    const full = Array.from({ length: 16 }, (_, i) => i + 1);
+    expect(visualShards(false, "", "")).toEqual(full);
+    expect(visualShards(false, "", "twinless")).toEqual(full);
+    expect(visualShards(false, "", "twins")).toEqual([1, 2, 3, 4, 5]);
+    expect(visualShards(true, "", "")).toEqual([1]);
+    expect(visualShards(false, "visual/example.spec.ts", "")).toEqual([1]);
+    for (const [job, command, shard] of [
+      [
+        "e2e-engine",
+        "pnpm e2e:engine",
+        "${{ fromJSON(needs.changes.outputs.browser-spec && '[1]' || '[1,2,3,4,5,6]') }}",
+      ],
+      [
+        "visual-linux",
+        "pnpm visual --reporter=list,github",
+        "${{ fromJSON(needs.changes.outputs.visual-shards) }}",
+      ],
     ] as const) {
-      const all = Array.from({ length: total }, (_, i) => i + 1);
-      const single =
-        job === "visual-linux"
-          ? "(needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true')"
-          : "needs.changes.outputs.browser-spec";
       expect(workflow.jobs[job]).toMatchObject({
-        strategy: {
-          matrix: { shard: `\${{ fromJSON(${single} && '[1]' || '${JSON.stringify(all)}') }}` },
-        },
+        strategy: { matrix: { shard } },
       });
       expect(workflow.jobs[job]!.steps).toContainEqual(
         expect.objectContaining({

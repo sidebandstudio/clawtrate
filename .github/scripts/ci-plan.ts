@@ -463,6 +463,13 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
   return "twinless";
 }
 
+/** The remaining light scenes account for about a fifth of the full suite. */
+export function visualShards(site: boolean, spec: string, light: string) {
+  if (site || spec) return [1];
+  const length = light === "twins" ? 5 : QUEUE_JOBS.visual.length;
+  return Array.from({ length }, (_, i) => i + 1);
+}
+
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
@@ -579,6 +586,8 @@ export interface Decision {
   plan: Plan;
   /** Why each switch is what it is, one line each. */
   why: Record<keyof Plan, string>;
+  /** Main still needs the light scenes omitted by the queue on this commit. */
+  remainingLight?: boolean;
 }
 
 const OUTPUTS: (keyof Plan)[] = ["code", ...new Set(Object.values(SWITCHES))];
@@ -733,9 +742,10 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   if (decided.plan.test)
     console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
   const site = siteOnly(files);
-  const light = site || spec ? "" : visualLight(run, exists);
+  const light = site || spec ? "" : decided.remainingLight ? "twins" : visualLight(run, exists);
   if (spec) console.log(`Browser checks: ${spec} only`);
   else if (site) console.log("Visual checks: website only");
+  else if (light === "twins") console.log("Visual checks run the remaining light scenes");
   else if (decided.plan.visual)
     console.log(
       light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
@@ -743,9 +753,13 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
-/** A queue selection narrower than main's can never satisfy the push.
- * Assume each path still exists so even a deleted spec gets a fresh run. */
-export function queueCandidates({ event, files }: Run, selected: Plan) {
+/** Only complete suites can replace a main job. The visual job stays on to
+ * run the other half of the filter. Assume even deleted specs still exist. */
+export function queueCandidates(
+  { event, files }: Run,
+  selected: Plan,
+  exists: (path: string) => boolean = () => true,
+) {
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
@@ -753,8 +767,30 @@ export function queueCandidates({ event, files }: Run, selected: Plan) {
     if (!selected[job]) return false;
     if (job === "test") return unitJobs(queued, () => true).paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
+    if (job === "visual")
+      return (
+        !siteOnly(files) &&
+        !browserSpec(queued, () => true) &&
+        visualLight(queued, exists) === "twinless"
+      );
     return true;
   });
+}
+
+export function useQueueChecks(
+  decided: Decision,
+  wanted: ReturnType<typeof queueCandidates>,
+  url: string,
+) {
+  for (const job of wanted) {
+    if (job === "visual") {
+      decided.remainingLight = true;
+      decided.why.visual = `light scenes omitted from ${url}`;
+    } else {
+      decided.plan[job] = false;
+      decided.why[job] = `passed on this commit in ${url}`;
+    }
+  }
 }
 
 /** Read the test and record paths from Git, even in the planner's sparse checkout. */
@@ -770,14 +806,12 @@ async function committedPlan(run: Run) {
     inventory = changed(() => browserFiles(process.cwd()));
   if (inventory === null) return print({ ...run, files: null });
   const decided = plan(run);
-  const wanted = queueCandidates(run, decided.plan);
+  const present = new Set(inventory);
+  const wanted = queueCandidates(run, decided.plan, (file) => present.has(file));
   if (wanted.length) {
     const url = await passedQueueRun(process.env, wanted);
     if (url) {
-      for (const job of wanted) {
-        decided.plan[job] = false;
-        decided.why[job] = `passed on this commit in ${url}`;
-      }
+      useQueueChecks(decided, wanted, url);
       const summary = process.env.GITHUB_STEP_SUMMARY;
       if (summary) {
         const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
@@ -788,7 +822,7 @@ async function committedPlan(run: Run) {
       }
     }
   }
-  return print(run, new Set(inventory), decided);
+  return print(run, present, decided);
 }
 
 // These workflows decide for themselves. Only the local preview reads their
@@ -875,7 +909,9 @@ async function main(args: string[]): Promise<void> {
   });
   appendFileSync(
     env.GITHUB_OUTPUT!,
-    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
+      `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
+      `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
   );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
