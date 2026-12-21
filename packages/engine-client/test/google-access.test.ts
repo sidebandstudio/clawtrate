@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
-import { NotAvailable } from "../src/index.ts";
+import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { bot, engine, peer, until } from "./engine.ts";
 
@@ -306,6 +306,50 @@ describe("the owner's choices on an account", () => {
       }),
     ).rejects.toThrow("Nothing changed. That account isn't shown here anymore.");
     expect(sent().slice(at)).toEqual([]);
+  });
+
+  it("#3881 review: a new connection starts with no accounts, and sends nothing for one before its first shell", async () => {
+    const remote = await googleServer();
+    onTestFinished(remote.close);
+    const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
+    const me = await peer(e.address);
+    const ada = await bot(me, "Ada");
+    await until(me.client, () => me.client.bot(ada)?.status === "ready");
+    remote.fake.address = "desk@example.com";
+    await signInGoogle(
+      me.client,
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+    const desk = await until(me.client, (state) => state.connections?.accounts[0]);
+    const reviewed = me.client.state.connections!.reviewed;
+    // The connection drops, and the next one's first shell is held.
+    me.hold.when = (frame) => frame.t === "shell";
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.status === "connected");
+    expect(me.client.state.connections).toBeUndefined();
+    const { gatewayId, target, hello } = me.client.state.connection;
+    const sent = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.t === "command");
+    const at = sent().length;
+    await expect(
+      me.apply({
+        type: "removeGoogleAccess",
+        connectionId: desk.id,
+        botId: ada,
+        reviewed,
+        stamp: { gatewayId, target, hello },
+      }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    expect(sent().slice(at)).toEqual([]);
+    // This connection's first shell says the account again.
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    await until(me.client, (state) => state.connections?.accounts[0]?.id === desk.id);
   });
 
   it("#3881 review: Disconnect from a view that can't list a bot still takes that bot's access", async () => {

@@ -511,15 +511,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         requests.resend(send, frame);
         updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
-        // connection is answered: nothing reads it as in sync in between.
+        // connection is answered: nothing reads it as in sync in between. The Google accounts
+        // start empty on every connection, a reconnect or another engine: nothing from the last
+        // one is drawn, or guards a write, before this one's first shell says them.
         update((state) => {
           const transcripts = { ...state.transcripts };
           for (const taskId of follows.keys()) {
             const held = transcripts[taskId];
             if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
           }
+          const { connections: _lastConnection, ...rest } = state;
           return {
-            ...state,
+            ...rest,
             connection: welcomed(state.connection, frame, clock.now(), fileLimits),
             transcripts,
           };

@@ -102,7 +102,7 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       scopes: JSON.parse(String(row.scopes_json)) as ConnectionScope[],
       ...(row.scope_loss_json !== "[]" && { scopeLoss: JSON.parse(String(row.scope_loss_json)) }),
       connectedAt: Number(row.connected_at),
-      // Said either way: an engine from before this said nothing, and meant confirmed.
+      // Said either way: the wire format of an engine from before this didn't carry confirmation.
       confirmed: row.subject_key !== null,
       grants: [],
     });

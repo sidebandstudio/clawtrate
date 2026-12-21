@@ -6,6 +6,7 @@
 // no access at all. No real account is used and nothing leaves this computer.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -419,6 +420,10 @@ async function crowdedDesk(page: Page, count = 35) {
     const { port } = web.server.address() as AddressInfo;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+    // The window is ready once it lists the bots: a shortcut pressed before its first state is lost.
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${names[0]}(,|$)`) }),
+    ).toBeVisible();
     await page.keyboard.press("ControlOrMeta+,");
     await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
     const access = page.getByTestId("app-access");
@@ -460,6 +465,15 @@ async function crowdedDesk(page: Page, count = 35) {
       owner,
       signIn,
       remote,
+      runtime: runtime!,
+      port: engine.port,
+      ownerSecret,
+      engineId: engine.engineId,
+      /** The engine stops, as one shut down while the window is open. */
+      halt: async () => {
+        await engine?.close();
+        engine = undefined;
+      },
     };
   } catch (error) {
     await remove();
@@ -941,4 +955,238 @@ test.describe("#3881 review: Today across a clock change", () => {
       await desk.remove();
     }
   });
+});
+
+/** Where the page's keyboard focus is: its element's tag, label and id. */
+const focused = (page: Page) =>
+  page.evaluate(() => ({
+    tag: document.activeElement?.tagName,
+    label: document.activeElement?.getAttribute("aria-label") ?? null,
+    id: document.activeElement?.id ?? "",
+  }));
+
+/**
+ * A stand-in between the window and the engine at `port`: each connection's shell is held until
+ * `release`, `reshape` changes each frame the engine sends, and a grant.remove is answered here as
+ * an unknown command, never reaching the engine.
+ */
+async function between(port: number, reshape: (frame: Record<string, unknown>) => void = () => {}) {
+  const require = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
+  const { WebSocket: Socket, WebSocketServer } = require("ws");
+  const proxy = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  const held: (() => void)[] = [];
+  const removes: string[] = [];
+  let holding = true;
+  proxy.on("connection", (viewer: InstanceType<typeof Socket>) => {
+    const engine = new Socket(`ws://127.0.0.1:${port}/ws`);
+    viewer.on("message", (raw: Buffer) => {
+      const frame = JSON.parse(String(raw)) as Record<string, unknown>;
+      if (frame.t === "command" && frame.kind === "grant.remove") {
+        removes.push(String(frame.kind));
+        viewer.send(
+          JSON.stringify({
+            t: "result",
+            id: frame.id,
+            ok: false,
+            kind: frame.kind,
+            reason: "unknown command",
+          }),
+        );
+        return;
+      }
+      const send = () => engine.send(String(raw));
+      if (engine.readyState === Socket.OPEN) send();
+      else engine.once("open", send);
+    });
+    engine.on("message", (raw: Buffer) => {
+      const frame = JSON.parse(String(raw)) as Record<string, unknown>;
+      reshape(frame);
+      const send = () => viewer.send(JSON.stringify(frame));
+      if (frame.t === "shell" && holding) held.push(send);
+      else send();
+    });
+    viewer.on("close", () => engine.close());
+    engine.on("close", () => viewer.close());
+    engine.on("error", () => viewer.close());
+  });
+  if (!proxy.address()) await new Promise((done) => proxy.once("listening", done));
+  return {
+    port: (proxy.address() as AddressInfo).port,
+    held: () => held.length,
+    removes,
+    release: () => {
+      holding = false;
+      for (const send of held.splice(0)) send();
+    },
+    close: async () => {
+      for (const socket of proxy.clients) socket.terminate();
+      await new Promise<void>((done) => proxy.close(() => done()));
+    },
+  };
+}
+
+test("#3881 review: a reconnect to an older engine draws no grant controls and sends no grant.remove before its first shell, then shows that engine's row", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  // An engine from before it said whether grants still work, its first shell held.
+  const proxy = await between(desk.port, (frame) => {
+    if (frame.t === "welcome") {
+      frame.version = "0.2.151";
+      frame.startId = randomUUID();
+    }
+    if (frame.t === "shell")
+      for (const account of (frame.connections ?? []) as Record<string, unknown>[]) {
+        delete account.confirmed;
+        for (const grant of account.grants as Record<string, unknown>[]) delete grant.stale;
+      }
+  });
+  try {
+    const { access, runtime, engineId, ownerSecret } = desk;
+    await desk.set(desk.made[0]!, "read", "allow");
+    const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await runtime.reattach({ port: proxy.port, engineId, ownerSecret });
+    await expect.poll(proxy.held).toBeGreaterThan(0);
+    // Connected to it, and nothing from the last connection drawn: no state word, no control.
+    await expect.poll(() => runtime.client.state.connection.serverVersion).toBe("0.2.151");
+    await expect(access.getByRole("switch")).toHaveCount(0);
+    await expect(access.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+    await expect(access.getByTestId("access-account-state")).toHaveCount(0);
+    proxy.release();
+    await expect(access.getByTestId("access-update")).toBeVisible();
+    await expect(access.getByTestId("access-account-state")).toHaveCount(0);
+    await expect(access.getByRole("switch")).toHaveCount(0);
+    expect(proxy.removes).toEqual([]);
+  } finally {
+    await desk.remove();
+    await proxy.close();
+  }
+});
+
+/** Disconnect's controls in App access, and its answer line in the account card. */
+const disconnecting = (access: ReturnType<Page["getByTestId"]>) => ({
+  opener: access.getByRole("button", { name: "Disconnect account", exact: true }),
+  confirm: access
+    .getByTestId("access-confirm")
+    .getByRole("button", { name: "Disconnect", exact: true }),
+  cancel: access.getByTestId("access-confirm").getByRole("button", { name: "Cancel", exact: true }),
+  answer: access.getByTestId("access-answer"),
+  picker: access.getByRole("combobox", { name: "Account" }),
+});
+
+test("#3881 review: a Disconnect refused while Today is open shows on Today, in the account card", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  const reply = Promise.withResolvers<void>();
+  try {
+    const { opener, confirm, answer } = disconnecting(desk.access);
+    desk.remote.fake.revokeStatus = 500;
+    desk.remote.fake.beforeRevoke = () => reply.promise;
+    await opener.click();
+    await confirm.click();
+    await expect.poll(() => desk.remote.fake.revocations).toBe(1);
+    await desk.access.getByRole("tab", { name: /^Today/ }).click();
+    await expect(desk.access.getByRole("heading", { name: "No attempts today" })).toBeVisible();
+    reply.resolve();
+    await expect(answer).toHaveText(/\S/);
+    await expect(desk.access.getByRole("alert")).toHaveCount(1);
+    await desk.access.getByRole("tab", { name: "Access", exact: true }).click();
+    await expect(answer).toHaveText(/\S/);
+    await expect(desk.access.getByRole("alert")).toHaveCount(1);
+  } finally {
+    reply.resolve();
+    await desk.remove();
+  }
+});
+
+test("#3881 review: opening and cancelling a Disconnect keeps its earlier refusal, and a new Disconnect clears it once sent", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  const reply = Promise.withResolvers<void>();
+  try {
+    const { opener, confirm, cancel, answer } = disconnecting(desk.access);
+    desk.remote.fake.revokeStatus = 500;
+    await opener.click();
+    await confirm.click();
+    await expect(answer).toHaveText(/\S/);
+    const said = await answer.textContent();
+    await cancel.click();
+    await expect(answer).toHaveText(said!);
+    await opener.click();
+    await expect(answer).toHaveText(said!);
+    await cancel.click();
+    await expect(answer).toHaveText(said!);
+    // Sent again, and held: the earlier answer goes as it is sent.
+    desk.remote.fake.beforeRevoke = () => reply.promise;
+    await opener.click();
+    await confirm.click();
+    await expect.poll(() => desk.remote.fake.revocations).toBe(2);
+    await expect(answer).toHaveCount(0);
+    reply.resolve();
+    await expect(answer).toHaveText(/\S/);
+  } finally {
+    reply.resolve();
+    await desk.remove();
+  }
+});
+
+for (const outcome of ["HTTP 500", "the engine shut down", "success"] as const)
+  test(`#3881 review: confirming Disconnect puts focus on the account picker at once, and it stays there on ${outcome}`, async ({
+    page,
+  }) => {
+    const desk = await crowdedDesk(page, 1);
+    const reply = Promise.withResolvers<void>();
+    try {
+      const { opener, confirm, picker, answer } = disconnecting(desk.access);
+      if (outcome === "HTTP 500") desk.remote.fake.revokeStatus = 500;
+      desk.remote.fake.beforeRevoke = () => reply.promise;
+      await opener.click();
+      await confirm.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => desk.remote.fake.revocations).toBe(1);
+      await expect(picker).toBeFocused();
+      if (outcome === "the engine shut down") await desk.halt();
+      reply.resolve();
+      if (outcome === "success")
+        await expect(desk.access.getByTestId("access-notice")).toContainText(
+          "Account disconnected",
+        );
+      else await expect(answer).toHaveText(/\S/);
+      await expect(picker).toBeFocused();
+    } finally {
+      reply.resolve();
+      await desk.remove();
+    }
+  });
+
+test("#3881 review: with the account picker gone after Disconnect, as on a reconnect, focus is on the App access heading", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  const proxy = await between(desk.port);
+  try {
+    const { opener, confirm, picker } = disconnecting(desk.access);
+    await opener.click();
+    await confirm.click();
+    await expect(picker).toBeFocused();
+    await expect(desk.access.getByTestId("access-notice")).toContainText("Account disconnected");
+    // A reconnect: the account, and its picker, go until this connection's first shell.
+    await desk.runtime.reattach({
+      port: proxy.port,
+      engineId: desk.engineId,
+      ownerSecret: desk.ownerSecret,
+    });
+    await expect.poll(proxy.held).toBeGreaterThan(0);
+    await expect(picker).toHaveCount(0);
+    await expect.poll(() => focused(page)).toMatchObject({ tag: "H3", id: "b-section-title" });
+    proxy.release();
+    await expect(picker).toBeVisible();
+    await expect.poll(() => focused(page)).toMatchObject({ tag: "H3", id: "b-section-title" });
+  } finally {
+    await desk.remove();
+    await proxy.close();
+  }
 });
