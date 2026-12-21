@@ -8,6 +8,7 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
+import { readHelp } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -369,6 +370,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
     "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
   const startId = randomUUID();

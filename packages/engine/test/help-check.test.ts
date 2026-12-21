@@ -1,0 +1,97 @@
+// Get help on the engine (#1649): `help.check` answers from the record and the last look at each
+// agent program, and starts, signs in or asks nothing.
+import { describe, expect, it } from "vitest";
+import type { EngineRecord, Payload } from "../src/index.ts";
+import type { ShellAgent } from "../src/wire/frames.ts";
+import { testRecord } from "./helpers.ts";
+import { owner, serve, type Frame, type Peer } from "./socket.ts";
+
+const row = (agent: "codex" | "claude", state: ShellAgent["state"]): ShellAgent => ({
+  agent,
+  state,
+  ...(agent === "codex" ? { version: "0.98.0" } : {}),
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  lookedAt: 1000,
+  canInstall: false,
+  canSignIn: true,
+  installCommand: null,
+  signInCommand: `${agent} login`,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+});
+
+let ids = 0;
+const commit = (record: EngineRecord, kind: string, payload: Payload) =>
+  record.commit({ id: `c-${++ids}`, kind, payload, at: 5000 }).receipt;
+
+async function read(peer: Peer, payload: Frame): Promise<Frame> {
+  const id = `r-${++ids}`;
+  peer.send({ t: "read", id, kind: "help.check", payload });
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && frame.id === id)
+      return frame.ok === true ? (frame.value as Frame) : { refused: frame.reason };
+  }
+}
+
+describe("help.check", () => {
+  it("#1649: says a bot's program is signed out and why its run failed, from what the engine holds", async () => {
+    const record = testRecord();
+    const [taskId] = commit(record, "task.create", { botId: "bot-1" }).made as string[];
+    const [, turnId] = commit(record, "message.send", { taskId: taskId!, text: "Hello" })
+      .made as string[];
+    commit(record, "turn.begin", { turnId: turnId!, subscriptionId: "codex" });
+    commit(record, "turn.end", {
+      turnId: turnId!,
+      status: "failed",
+      failureKind: "not-signed-in",
+      failureMessage: "Codex is signed out.",
+      resetsAt: null,
+    });
+    const signIns: string[] = [];
+    const server = await serve(record, {
+      programs: {
+        list: () => [row("codex", "ready"), row("claude", "not-found")],
+        signInOf: (subscription) => {
+          signIns.push(subscription.id);
+          return { state: "not-signed-in", signingIn: false, lastSignIn: null };
+        },
+        subscribe: () => () => {},
+        followed: () => {},
+      },
+    });
+    const peer = await owner(server.port);
+
+    expect(await read(peer, { botId: "bot-1", turnId: turnId! })).toEqual({
+      agents: [
+        { agent: "codex", state: "not-signed-in", version: "0.98.0", signInCommand: "codex login" },
+      ],
+      bot: {
+        id: "bot-1",
+        folderMissing: false,
+        subscription: { id: "codex", name: expect.any(String), homeChanged: false, out: null },
+      },
+      turn: { id: turnId, status: "failed", failureKind: "not-signed-in", resetsAt: null },
+    });
+    expect(signIns).toEqual(["codex"]);
+
+    // Asked about no bot: every program as last looked at.
+    expect(await read(peer, {})).toEqual({
+      agents: [
+        { agent: "codex", state: "ready", version: "0.98.0", signInCommand: "codex login" },
+        { agent: "claude", state: "not-found", signInCommand: "claude login" },
+      ],
+    });
+    // A run is asked about only with its own bot.
+    expect(await read(peer, { botId: "bot-1", turnId: "another" })).toEqual({
+      refused: "That run is not this bot's.",
+    });
+    expect(await read(peer, { botId: "nobody" })).toEqual({
+      refused: "That bot is not on this engine.",
+    });
+  });
+});

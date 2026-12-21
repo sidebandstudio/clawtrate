@@ -6,6 +6,7 @@ import { otherComputerAnswer } from "./other-computer.ts";
 import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
+import { engineHelp } from "./engine-help.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
 import { fixtureRoutines, outsideList, routineCommands, type RoutineParams } from "./routines.ts";
 import {
@@ -1825,6 +1826,12 @@ export function createFixtureBridge(
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (state.connection.engine) {
+          const subject =
+            command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
+          set({ ...state, help: engineHelp(state, subject, Date.now()) });
+          return;
+        }
         if (command.type === "helpReadAgain") {
           if (!state.help) return;
           // As core's Read again does: the accounts are read again first, then the checks.

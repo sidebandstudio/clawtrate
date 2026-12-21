@@ -36,19 +36,14 @@ export async function stopChild(child: ChildProcess, timeoutMs = 10_000): Promis
 }
 
 /**
- * The preview host, spawned behind a gate so it cannot run before it is
- * recorded. A test that quits and restarts a client starts its own with this,
- * on its own copy of the host's data, and stops it by its process.
- *
- * A host on the engine (`CLAWTRATE_ENGINE` in `env`) takes no data folder: `dataDir` is null.
- * Any other host asks for the gateway with `--gateway`, since the host's default is the engine.
+ * The preview host on the engine of `instance`, spawned behind a gate so it cannot run before it
+ * is recorded. A test that quits and restarts a client starts its own with this, and stops it by
+ * its process.
  */
 export function startHost(
   instance: string,
   staticDir: string,
-  dataDir: string | null,
   options: {
-    readOnly?: boolean;
     env?: Record<string, string>;
     /** The port to listen on; else the system picks one. */
     port?: number;
@@ -59,7 +54,6 @@ export function startHost(
     process.execPath,
     [
       join(ROOT, "apps/desktop/src/web-host/main.ts"),
-      ...(options.env?.CLAWTRATE_ENGINE === "1" ? [] : ["--gateway"]),
       "--host",
       "127.0.0.1",
       // The system picks a free port; the host prints the one it bound.
@@ -69,9 +63,6 @@ export function startHost(
       instance,
       "--static-dir",
       staticDir,
-      ...(dataDir === null ? [] : ["--data-dir", dataDir]),
-      // A host pinned to the read tier: it never asks for more access.
-      ...(options.readOnly ? ["--read-only"] : []),
     ],
     // The instance is named by the flag alone, never inherited from the environment.
     { cwd: ROOT, env: { ...cliEnv(), ...options.env }, stdio: ["ignore", "pipe", "inherit"] },

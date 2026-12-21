@@ -182,6 +182,8 @@ test.describe("sending", () => {
     await page.keyboard.press("Enter");
     await expect.poll(sent).toEqual(["First words", "Second words"]);
     await expect(field(page)).toHaveValue("");
+    // The draft went: the notice that it was still in the composer goes with it.
+    await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 
   test("F-074: Enter while a file is still being added leaves the draft with an explicit notice", async ({
@@ -228,6 +230,7 @@ test.describe("sending", () => {
     await field(page).focus();
     await page.keyboard.press("Enter");
     await expect.poll(sent).toEqual(["With the notes"]);
+    await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 
   test("F-073: a refused send gives its words and files back, ahead of anything typed since", async ({

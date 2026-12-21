@@ -9,10 +9,14 @@ import {
   threadLinkMarkdown,
   type AttachmentStore,
   type BridgeCommand,
+  type BridgeResultFor,
   type BridgeSession,
-  type ClawtrateClient,
   type ClawtrateState,
+  type GatewayStamp,
   type LinkedThread,
+  type OutgoingAttachment,
+  type UsageBusy,
+  type UsageReport,
 } from "@clawtrate/core";
 import {
   createEngineClient,
@@ -25,24 +29,28 @@ import {
   type HostClient,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { engineProfile } from "./engine-profile.ts";
+import { engineProfile, type ProfileReads, type Shown } from "./engine-profile.ts";
 
 /** What the app calls on its client, apart from the session's commands. */
 export type PhoneClient = HostClient &
-  Pick<
-    ClawtrateClient,
-    | "refreshProfileBot"
-    | "readProfileSettings"
-    | "readProfileInstruction"
-    | "readProfileSkills"
-    | "readProfileSkillCard"
-    | "readProfileSkillFile"
-    | "readProfileModel"
-    | "readComposerMenu"
-    | "linkTasks"
-    | "peekTakeBack"
-    | "readUsage"
-  >;
+  ProfileReads & {
+    readProfileSkillFile(botId: string, stamp: GatewayStamp, path: string): Promise<Shown>;
+    readComposerMenu(
+      key: string | null,
+      trigger: "/" | "@",
+      query?: string,
+    ): Promise<BridgeResultFor<Extract<BridgeCommand, { type: "readComposerMenu" }>>>;
+    linkTasks(keys: readonly string[]): LinkedThread[];
+    peekTakeBack(
+      key: string,
+      messageId: string,
+    ): { text: string; attachments: OutgoingAttachment[] };
+    readUsage(
+      request: Omit<Extract<BridgeCommand, { type: "readUsage" }>, "type" | "stamp">,
+      stamp?: GatewayStamp,
+      current?: () => boolean,
+    ): Promise<UsageReport | UsageBusy>;
+  };
 
 /** Calls aren't on the phone yet: it sends the engine none of a call's commands. */
 const PHONE_NO_CALLS: ReadonlySet<BridgeCommand["type"]> = new Set([

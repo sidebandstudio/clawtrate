@@ -300,8 +300,7 @@ export function App({
     >
       <WaitPressProvider>
         <TailscaleCheckProvider connection={state.connection}>
-          {/* Get help has no checks on the engine yet: it isn't offered there. */}
-          <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
+          <HelpProvider open={openHelp}>
             <div className="app" data-connection={lost ? "lost" : undefined}>
               {drawn === "shell" && (
                 <TitleBar

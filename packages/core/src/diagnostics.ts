@@ -23,6 +23,7 @@ import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
+ * `engine` to `folder`, with `attempt`, only on an engine (`engine-client`'s `commands/help.ts`);
  * the account to routine ones only when Help was opened from a bot's failure, and `desktop` only
  * from a bot's refused attempt at a computer's screen (`diagnostics-bot.ts`).
  */
@@ -33,6 +34,10 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "engine",
+  "program",
+  "subscription",
+  "folder",
   "account",
   "sign-in",
   "model",
@@ -102,7 +107,10 @@ export type HelpRepair =
 export type HelpState = {
   status: "checking" | "ready" | "repairing";
   origin: HelpOrigin;
-  /** At most `HELP_CHECK_IDS.length`, one per check, in that order. */
+  /**
+   * At most `HELP_CHECK_IDS.length`, one per check (an engine's `program` once per program), in
+   * that order.
+   */
   checks: HelpCheck[];
   /** The last repair's outcome, until the next check or repair begins. */
   repair: HelpRepair | null;
