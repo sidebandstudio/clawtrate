@@ -17,6 +17,7 @@ import {
   NO_TYPECHECK_PATHS,
   NO_VISUAL_PATHS,
   OLDER_CLIENT_PATHS,
+  PACKAGE_TESTS,
   plan,
   PR_WORKFLOWS,
   queueCandidates,
@@ -29,6 +30,7 @@ import {
   visualLight,
   visualShards,
   VISUAL_ENGINE_PATHS,
+  VISUAL_SHARED_PATHS,
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
@@ -1050,39 +1052,82 @@ describe("what the skipped jobs run", () => {
     },
   };
 
-  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS", () => {
-    const visual = reached(
-      [
-        "playwright.visual.config.ts",
-        "apps/desktop/vite.fixture.config.ts",
-        "apps/desktop/src/fixture/main.tsx",
-        ...tracked("visual/*.ts", "visual/**/*.ts"),
-      ],
-      browserWalk,
-    );
+  const visualEntries = [
+    "playwright.visual.config.ts",
+    "apps/desktop/vite.fixture.config.ts",
+    "apps/desktop/src/fixture/main.tsx",
+    ...tracked("visual/*.ts", "visual/**/*.ts"),
+  ];
+  const e2eEngineEntries = [
+    "playwright.engine.config.ts",
+    "apps/desktop/vite.web.config.ts",
+    ...tracked("e2e-engine/*.ts"),
+    "apps/desktop/src/web-host/main.ts",
+    ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
+  ];
+
+  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS outside VISUAL_SHARED_PATHS", () => {
+    const visual = reached(visualEntries, browserWalk);
     const listed = VISUAL_ENGINE_PATHS.map(globMatcher);
     expect(
       inside(engineOrMobile, visual).filter((file) => !listed.some((test) => test(file))),
     ).toEqual([]);
-    expect(inside(NO_VISUAL_PATHS, visual)).toEqual([]);
+    expect(inside(NO_VISUAL_PATHS, visual).sort()).toEqual([...VISUAL_SHARED_PATHS].sort());
     for (const path of VISUAL_ENGINE_PATHS) expect(repoFiles, `${path} exists`).toContain(path);
   });
 
   it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_SHARED_PATHS", () => {
-    const e2eEngine = reached(
-      [
-        "playwright.engine.config.ts",
-        "apps/desktop/vite.web.config.ts",
-        ...tracked("e2e-engine/*.ts"),
-        "apps/desktop/src/web-host/main.ts",
-        ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
-      ],
-      browserWalk,
-    );
+    const e2eEngine = reached(e2eEngineEntries, browserWalk);
     const shared = inside(NO_E2E_ENGINE_PATHS, e2eEngine);
     expect(shared.sort()).toEqual([...E2E_ENGINE_SHARED_PATHS].sort());
     expect(inside(MOBILE_PATHS, e2eEngine)).toEqual([]);
     for (const file of shared) expect(pr([file])["e2e-engine"], file).toBe(true);
+  });
+
+  it("#2761: an edit to a package's tests runs every job that loads the file and no other", () => {
+    const tests = (job: string) =>
+      workflow.jobs[job]!.steps.flatMap((step) => step.run?.match(/[\w./-]+\.test\.ts/g) ?? []);
+    const app = [
+      "apps/desktop/electron.vite.config.ts",
+      "apps/desktop/src/main/index.ts",
+      "apps/desktop/src/engine/utility.ts",
+      "apps/desktop/src/preload/index.ts",
+      ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
+      ...tracked("apps/desktop/packaging/*.ts"),
+    ];
+    const updates = [
+      "vitest.config.ts",
+      "test/run-temp.ts",
+      "playwright.updates.config.ts",
+      ...tracked("e2e-updates/*.ts"),
+    ];
+    const entries: Partial<Record<keyof Plan, string[]>> = {
+      // The connected suite reads its releases and starts its client by path.
+      older: [
+        "vitest.older-clients.config.ts",
+        "test/run-temp.ts",
+        ...tracked(
+          "packages/engine/test/older-client*",
+          "packages/engine/test/older-releases.json",
+        ),
+      ],
+      macos: [...tests("macos"), ...updates, ...app],
+      "macos-package": app,
+      windows: [...tests("windows"), ...updates, ...app],
+      "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
+      engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
+      "e2e-engine": e2eEngineEntries,
+      visual: visualEntries,
+    };
+    const files = tracked(`:(glob)${PACKAGE_TESTS}`);
+    for (const [job, from] of Object.entries(entries)) {
+      const loaded = reached(from, { packages: true });
+      expect(
+        files.filter((file) => pr([file])[job as keyof Plan]),
+        job,
+      ).toEqual(files.filter((file) => loaded.has(file)));
+    }
+    for (const file of files) expect(pr([file]), file).toMatchObject({ lint: true, test: true });
   });
 
   it("#3776: pnpm typecheck covers tests, iPhone fixtures and browser specs", async () => {
@@ -1127,10 +1172,6 @@ describe("what the skipped jobs run", () => {
     ];
     const imports = reached(entries, { packages: true });
     expect(inside(MOBILE_PATHS, imports)).toEqual([]);
-    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
-    expect(unit.filter((file) => pr([file]).windows)).toEqual(
-      unit.filter((file) => imports.has(file)),
-    );
   });
 });
 
