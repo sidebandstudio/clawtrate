@@ -3,6 +3,8 @@
 
 import { lstat, mkdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import {
   MAX_NOTICES_SHOWN,
   MAX_NOTIFICATION_FILE_BYTES,
@@ -1935,3 +1937,114 @@ it.each(["old first", "fresh first"])(
     expect(up()).toBeLessThanOrEqual(MAX_REQUESTS_KEPT);
   },
 );
+
+describe("#3875 review: on macOS a notification marked to close is held until Electron ends it", () => {
+  // As Electron 45 does: the system holds a notification only weakly, so once nothing in the app
+  // holds it, it is collected and its events are no longer heard. One that comes up then stays.
+  // A real collection runs between the mark and the system making it.
+  v8.setFlagsFromString("--expose-gc");
+  const collect = vm.runInNewContext("gc") as () => void;
+  const settle = async () => {
+    // A weak reference made in this job keeps its object until the job ends.
+    await new Promise((done) => setTimeout(done, 0));
+    collect();
+  };
+  class StandIn {
+    readonly events: Parameters<SystemNotifier["show"]>[1];
+    readonly native: { closed: boolean };
+    constructor(events: Parameters<SystemNotifier["show"]>[1], native: { closed: boolean }) {
+      this.events = events;
+      this.native = native;
+    }
+    close() {
+      this.native.closed = true;
+    }
+  }
+  /** The system: each notification it was asked for, made later, and what is up. */
+  const weakSystem = () => {
+    const made: { held: WeakRef<StandIn>; native: { closed: boolean; up: boolean } }[] = [];
+    let hold = false;
+    const system: SystemNotifier = {
+      show(_text, events) {
+        const native = { closed: false, up: false };
+        const handle = new StandIn(events, native);
+        made.push({ held: new WeakRef(handle), native });
+        if (!hold) {
+          native.up = true;
+          events.shown();
+        }
+        return handle;
+      },
+    };
+    const deliver = (at: number) => {
+      const entry = made[at]!;
+      entry.native.up = true;
+      // Heard only if the app still holds it.
+      entry.held.deref()?.events.shown();
+    };
+    const up = () => made.filter(({ native }) => native.up && !native.closed).length;
+    const alive = () => made.filter(({ held }) => held.deref() !== undefined).length;
+    return {
+      system,
+      made,
+      deliver,
+      up,
+      alive,
+      hold: (value: boolean) => (hold = value),
+    };
+  };
+
+  it("past the limit: the oldest, not made yet, is still held when made, and closes; 64 stay up", async () => {
+    const run = weakSystem();
+    const app = await host({ system: run.system, platform: "darwin" });
+    const keys = Array.from({ length: 65 }, (_, at) => `agent:marlow:q${at}`);
+    const asking = (count: number) => [
+      ...keys.slice(0, count).map((key, at) => askingFor(key, `q${at}`)),
+      ...keys.slice(count).map((key) => task(key)),
+    ];
+    app.notifications.update(state(keys.map((key) => task(key))), false);
+    run.hold(true);
+    app.notifications.update(state(asking(1)), true);
+    run.hold(false);
+    for (let count = 2; count <= 65; count++) app.notifications.update(state(asking(count)), true);
+    await settle();
+    // Not ended yet, so still held.
+    expect(run.made[0]!.held.deref()).toBeDefined();
+    run.deliver(0);
+    expect(run.made[0]!.native.closed).toBe(true);
+    expect(run.up()).toBe(MAX_REQUESTS_KEPT);
+  });
+
+  it("answered before it is made: still held when made, and closes; none stay up", async () => {
+    const run = weakSystem();
+    const app = await host({ system: run.system, platform: "darwin" });
+    const key = "agent:marlow:only";
+    app.notifications.update(state([task(key)]), false);
+    run.hold(true);
+    app.notifications.update(state([askingFor(key, "only")]), true);
+    app.notifications.update(state([ended(key)]), true);
+    await settle();
+    expect(run.made[0]!.held.deref()).toBeDefined();
+    run.deliver(0);
+    expect(run.made[0]!.native.closed).toBe(true);
+    expect(run.up()).toBe(0);
+  });
+
+  it("held for no more than the limit: of 100 answered before they are made, the oldest 36 are let go", async () => {
+    const run = weakSystem();
+    const app = await host({ system: run.system, platform: "darwin" });
+    const keys = Array.from({ length: 100 }, (_, at) => `agent:marlow:q${at}`);
+    app.notifications.update(state(keys.map((key) => task(key))), false);
+    run.hold(true);
+    for (const [at, key] of keys.entries()) {
+      const before = keys.slice(0, at).map((each) => ended(each));
+      const after = keys.slice(at + 1).map((each) => task(each));
+      app.notifications.update(state([...before, askingFor(key, `q${at}`), ...after]), true);
+      app.notifications.update(state([...before, ended(key), ...after]), true);
+    }
+    await settle();
+    expect(run.made).toHaveLength(100);
+    expect(run.alive()).toBe(MAX_REQUESTS_KEPT);
+    expect(run.made.slice(100 - MAX_REQUESTS_KEPT).every(({ held }) => held.deref())).toBe(true);
+  });
+});

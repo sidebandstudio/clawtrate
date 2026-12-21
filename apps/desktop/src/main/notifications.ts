@@ -332,6 +332,20 @@ export function startNotifications(options: {
     const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
   };
+  // The notifications marked to close once made (`closing`), held until Electron ends each: made
+  // and closed here, failed, or closed. Electron lets a notification go once nothing holds it and
+  // stops hearing it, and one that comes up then is never closed: dropping one is never how it
+  // ends. At most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers
+  // can't grow it; a home's go with that home, and all at stop.
+  const ending = new Set<Kept>();
+  const endWhenMade = (kept: Kept) => {
+    kept.closing = true;
+    ending.add(kept);
+    for (const oldest of ending) {
+      if (ending.size <= MAX_REQUESTS_KEPT) break;
+      ending.delete(oldest);
+    }
+  };
   // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
   const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
   // A new one fits once one kept is up: that one is closed for it.
@@ -361,7 +375,7 @@ export function startNotifications(options: {
     for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT))) {
       forget(kept);
       if (kept.made) kept.handle!.close();
-      else kept.closing = true;
+      else endWhenMade(kept);
     }
   };
   const next = () => {
@@ -414,6 +428,7 @@ export function startNotifications(options: {
     const done = () => {
       kept.gone = true;
       forget(kept);
+      ending.delete(kept);
     };
     const handle = options.system.show(
       { title: notice.title, body: notice.body },
@@ -465,7 +480,7 @@ export function startNotifications(options: {
     for (const kept of shown.filter((each) => settled(each.notice))) {
       forget(kept);
       if (kept.made) kept.handle!.close();
-      else kept.closing = true;
+      else endWhenMade(kept);
     }
   };
 
@@ -513,6 +528,7 @@ export function startNotifications(options: {
       if (homes.has(id)) continue;
       notifier.stop();
       notifiers.delete(id);
+      for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
   };
@@ -673,6 +689,7 @@ export function startNotifications(options: {
       waiting.splice(0);
       for (const { notifier } of notifiers.values()) notifier.stop();
       notifiers.clear();
+      ending.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.
       for (const kept of shown.filter((each) => each.up)) {
         forget(kept);
