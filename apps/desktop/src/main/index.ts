@@ -85,6 +85,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { addedOnceFile, keepOpenAtLogin, opensWindow } from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -338,6 +339,8 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+/** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
+const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
@@ -777,8 +780,15 @@ async function startInterface(): Promise<void> {
     withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
   );
   const starting = startOnEngine();
-  const firstWindow = createWindow(ready.promise);
-  if (!(await starting)) return;
+  // Opened by macOS at login (#4123): as after the last window closed, with no window and no Dock
+  // icon, until the person opens Clawtrate.
+  const atLogin = !opensWindow(realMac, realMac && app.getLoginItemSettings().wasOpenedAtLogin);
+  if (atLogin) app.dock?.hide();
+  const firstWindow = atLogin ? null : createWindow(ready.promise);
+  if (!(await starting)) {
+    if (atLogin) app.quit();
+    return;
+  }
   const { client, info, policy } = engine!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
@@ -1118,10 +1128,15 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
-  if (quitting || firstWindow.isDestroyed()) return;
+  if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
   ready.resolve();
+  // At login with nothing to keep working here, it goes, as the last window's close would.
+  if (atLogin && !staysOnLastClose(process.platform, menuState(), menuItem.active)) {
+    app.quit();
+    return;
+  }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac) {
     const refresh = () =>
@@ -1135,10 +1150,19 @@ async function startInterface(): Promise<void> {
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+    // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
+    const once = addedOnceFile(join(userDir, "login-item-added"));
+    const loginItems = {
+      status: () => app.getLoginItemSettings().status,
+      register: () => app.setLoginItemSettings({ openAtLogin: true }),
+    };
+    const atLoginKept = () => keepOpenAtLogin(realMac, menuState(), loginItems, once);
+    batchSnapshots(thisMac.store.subscribe, atLoginKept);
+    atLoginKept();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
-  if (process.env.CLAWTRATE_SCREENSHOT)
+  if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
