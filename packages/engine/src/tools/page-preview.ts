@@ -108,6 +108,9 @@ async function capture(
   signal: AbortSignal,
   deadline: number,
 ) {
+  // A Mac helper can stall during fork with both preview pipes still open.
+  // Give each disposable browser its own group so we can stop just its helpers.
+  const privateGroup = process.platform === "darwin";
   const child = spawn(
     path,
     [
@@ -137,6 +140,7 @@ async function capture(
           : {}),
       },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+      detached: privateGroup,
       windowsHide: true,
     },
   );
@@ -159,13 +163,24 @@ async function capture(
   const pipe = write;
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
-  let stopped = false;
   // The first reason the capture ended is the one it reports.
   let ended: Error | undefined;
   const stop = (reason: Error = Error("Preview ended.")) => {
-    ended ??= reason;
-    stopped = true;
-    if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+    if (ended) return;
+    ended = reason;
+    // A child's close event waits for its pipes, even after its own exit.
+    pipe.destroy();
+    read.destroy();
+    if (child.exitCode === null && !child.signalCode && !child.killed) {
+      const killed = child.kill("SIGKILL");
+      if (killed && privateGroup && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The browser may have been the last process in the group.
+        }
+      }
+    }
     pending?.reject(ended);
   };
   const crashed = () => stop(new Crashed());
@@ -216,7 +231,7 @@ async function capture(
     }
   });
   function call(method: string, params: object) {
-    if (stopped || signal.aborted) throw ended ?? Error();
+    if (ended || signal.aborted) throw ended ?? Error();
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
