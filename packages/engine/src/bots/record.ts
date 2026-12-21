@@ -64,9 +64,11 @@ import {
   CHOICE_REQUIRED,
   isKnown,
   isOffered,
+  AGENT_NAMES,
   NOT_OFFERED_LINE,
   type BotFailure,
   type BotStatus,
+  type RunsOnLine,
   type ShellBot,
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
@@ -146,6 +148,8 @@ export interface BotView {
   keptCommands(id: string): { commands: string | null; under: string | null } | undefined;
   /** The message whose line is the bot's own rename `renameId`, and its task. */
   renameLine(renameId: string): { messageId: string; taskId: string } | undefined;
+  /** The message whose line is a bot's own change `changeId` of what a bot runs on. */
+  runsOnLine(changeId: string): string | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -303,6 +307,16 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined
         ? undefined
         : { messageId: String(row.id), taskId: String(row.task_id) };
+    },
+    runsOnLine(changeId) {
+      const row = db
+        .prepare(
+          `SELECT id FROM messages WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'runs-on-changed'
+             AND json_extract(line_json, '$.changeId') = ?`,
+        )
+        .get(changeId);
+      return row === undefined ? undefined : String(row.id);
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
@@ -551,6 +565,74 @@ function startingModel(state: StateView, subscription: string): string | null {
   const kept = state.subscriptionState(subscription);
   const { models } = shownList(kept?.models, kept?.modelsAt);
   return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
+}
+
+/** Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone. */
+export const RUNS_ON_NOTHING_TO_UNDO = "There is nothing to undo.";
+/** Why that Undo is refused once the bot runs on something else again. */
+export const RUNS_ON_CHANGED_SINCE =
+  "That bot's model changed again after this, so it was left as it is.";
+
+/**
+ * What a bot of `agent` on `subscription` with `model` runs on, as a `runs-on-changed` line keeps
+ * it: a named subscription's name and the model's as the record lists them now, the subscription's
+ * own list first, then its agent's; a model no list has is named by its id.
+ */
+function runsOnOf(
+  state: StateView,
+  agent: BotAgent,
+  subscription: string,
+  model: string | null,
+  effort: string | null,
+): RunsOnLine {
+  const named = state.subscription(subscription);
+  const listed = (id: string) => {
+    const kept = state.subscriptionState(id);
+    return shownList(kept?.models, kept?.modelsAt).models.find((each) => each.id === model);
+  };
+  const found = model === null ? undefined : (listed(subscription) ?? listed(agent));
+  return {
+    agent,
+    subscriptionId: subscription,
+    subscription: named === undefined || named.isDefault ? null : nameInLine(named.name),
+    modelId: model,
+    model: model === null ? null : nameInLine(found?.name ?? model),
+    effort,
+  };
+}
+
+/**
+ * A bot's own change of what the bot `row` runs on, by its `set_bot_model` tool (`by` "bot", from
+ * the engine's tools alone), as a line in the task it names: the events with that line, or as
+ * they were when nothing it runs on changed.
+ */
+function withRunsOnLine(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  row: BotRow,
+  to: { agent: BotAgent; subscription: string; model: string | null; effort: string | null },
+  events: NewEvent[],
+): NewEvent[] {
+  const { by, taskId } = command.payload;
+  if (!command.id.startsWith(REPORT_ID_PREFIX) || by !== "bot" || typeof taskId !== "string") {
+    return events;
+  }
+  if (state.task(taskId) === undefined) return events;
+  const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort);
+  const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort);
+  if (JSON.stringify(from) === JSON.stringify(now)) return events;
+  const shown = {
+    kind: "runs-on-changed",
+    botId: row.id,
+    changeId: command.id,
+    bot: nameInLine(row.name),
+    from,
+    to: now,
+    undone: false,
+  };
+  const text = `${row.name} now runs on ${AGENT_NAMES[now.agent]}${now.model ? `, ${now.model}` : ""}.`;
+  return [...events, line(state, taskId, text, newId, shown)];
 }
 
 /** The bytes text takes in a frame, as JSON writes it, without its quotes. */
@@ -923,7 +1005,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }));
     }),
 
-  "bot.update": (state, command) =>
+  "bot.update": (state, command, newId) =>
     decide(() => {
       const { payload } = command;
       const change: Payload = {};
@@ -991,9 +1073,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
+        const to = { agent, subscription, model: row.model, effort: row.effort };
         // A retry not run on the subscription it left is not run on this one.
         return {
-          events: [...cancelRetriesForMove(state, row.id, subscription), subscribed],
+          events: withRunsOnLine(state, command, newId, row, to, [
+            ...cancelRetriesForMove(state, row.id, subscription),
+            subscribed,
+          ]),
           effects: [],
         };
       }
@@ -1025,7 +1111,53 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
       events.push(...recordOnly);
-      return { ...decided, events };
+      const to = {
+        agent,
+        subscription: subscription ?? row.subscription,
+        model: "model" in change ? (change.model as string | null) : row.model,
+        effort: "effort" in change ? (change.effort as string | null) : row.effort,
+      };
+      return { ...decided, events: withRunsOnLine(state, command, newId, row, to, events) };
+    }),
+
+  /**
+   * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
+   * one `bot.update` that change was, while the bot still runs on what it set; its line says so.
+   */
+  "bot.runs-on.undo": (state, command, newId) =>
+    decide(() => {
+      const { botId, changeId } = command.payload;
+      const messageId = typeof changeId === "string" ? state.runsOnLine(changeId) : undefined;
+      const message = messageId === undefined ? undefined : state.message(messageId);
+      const shown = message?.line;
+      if (shown?.kind !== "runs-on-changed" || shown.undone || shown.botId !== botId) {
+        return { refused: RUNS_ON_NOTHING_TO_UNDO };
+      }
+      const row = state.bot(shown.botId);
+      if (row === undefined) return { refused: "That bot does not exist." };
+      const { from, to } = shown;
+      if (
+        row.agent !== to.agent ||
+        row.subscription !== to.subscriptionId ||
+        row.model !== to.modelId
+      ) {
+        return { refused: RUNS_ON_CHANGED_SINCE };
+      }
+      const back = {
+        botId: row.id,
+        agent: from.agent,
+        subscription: from.subscriptionId,
+        model: from.modelId,
+        effort: from.effort,
+      };
+      const put = BOT_DECIDERS["bot.update"]!(state, { ...command, payload: back }, newId);
+      if ("refused" in put) return put;
+      const undone = {
+        kind: "bot.runs-on.undone",
+        taskId: message!.taskId,
+        payload: { changeId, messageId },
+      };
+      return { ...put, events: [...put.events, undone] };
     }),
 
   "bot.picture": (state, command) =>
@@ -1283,6 +1415,16 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       "UPDATE bots SET model_subscription = CASE WHEN model IS NULL THEN NULL ELSE ? END WHERE id = ?",
     ).run(typeof modelSubscription === "string" ? modelSubscription : null, bot.id);
+  },
+  "bot.runs-on.undone"(db, event) {
+    db.prepare(
+      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
+    ).run(String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
+    );
   },
   "bot.rename.undone"(db, event) {
     db.prepare(

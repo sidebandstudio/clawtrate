@@ -164,6 +164,14 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
     }
+    case "runs-on-changed": {
+      const { botId, changeId, bot, from, to, undone } = line;
+      return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
+    }
+    case "subscription-checked": {
+      const { check, agent, subscription, models } = line;
+      return { kind: line.kind, check, agent, subscription, models };
+    }
     default:
       return null;
   }

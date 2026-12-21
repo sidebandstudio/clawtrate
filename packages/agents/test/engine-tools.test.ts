@@ -34,6 +34,11 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { text: "Look at the open issues", every_minutes: 30 },
     "Schedule a routine: Look at the open issues, every 30 minutes",
   ],
+  [
+    "set_bot_model",
+    { bot: "Bo", subscription: "codex", model: "gpt-b" },
+    'Change what "Bo" runs on: gpt-b on codex',
+  ],
 ];
 
 /** A tool's bare title, as a program makes it from the name. */
@@ -92,6 +97,7 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
     expect(engineToolPrompt("make_bot", {})).toBe("Make a bot, also asking first");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
+    expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {
@@ -143,6 +149,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
+  list_subscriptions: {},
+  refresh_models: { subscription: "claude" },
+  add_subscription: { agent: "codex" },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

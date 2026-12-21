@@ -1,7 +1,8 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine } from "@clawtrate/core";
+import type { EngineLine, RunsOnSide } from "@clawtrate/core";
 import { blockedWords } from "./bots/rule-words.ts";
+import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -44,6 +45,49 @@ export function skillLineWords(
   }
   if (working) return `Undoing the skill ${line.name}…`;
   return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
+}
+
+/** An agent's subscription as a line names it: "Codex" for its own, "Codex (Work)" for a named one. */
+const subscriptionWords = (agent: string, subscription: string | null) => {
+  const name = ENGINE_AGENT_NAMES[agent] ?? agent;
+  return subscription === null ? name : `${name} (${subscription})`;
+};
+
+/** What a bot runs on, as its line says it: "Opus 4.6 on Claude Code". */
+export function runsOnWords(side: RunsOnSide): string {
+  const where = subscriptionWords(side.agent, side.subscription);
+  return side.model === null ? `${where}, its own choice of model` : `${side.model} on ${where}`;
+}
+
+/**
+ * A bot's move to another agent, subscription or model, the same on every screen: what the task's
+ * bot `bot` did, what Undo is doing, or what it did once the record says so.
+ */
+export function runsOnLineWords(
+  line: Extract<EngineLine, { kind: "runs-on-changed" }>,
+  bot: string,
+  working = false,
+): string {
+  if (line.undone) return `Back to ${runsOnWords(line.from)}.`;
+  if (working) return `Putting back ${runsOnWords(line.from)}…`;
+  const who = line.bot === bot ? "itself" : line.bot;
+  return `${bot} moved ${who} to ${runsOnWords(line.to)}.`;
+}
+
+/** A line's Undo, whole: "Undo: back to Opus 4.6 on Claude Code". */
+export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-changed" }>) =>
+  `Undo: back to ${runsOnWords(line.from)}`;
+
+/** A subscription a bot signed in, or whose models it read again, as its line says it. */
+export function subscriptionLineWords(
+  line: Extract<EngineLine, { kind: "subscription-checked" }>,
+  bot: string,
+): string {
+  const where = subscriptionWords(line.agent, line.subscription);
+  const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
+  return line.check === "signed-in"
+    ? `${bot} added ${where}: signed in, ${models} listed.`
+    : `${bot} read ${where}'s models again: ${models} listed.`;
 }
 
 /**
@@ -100,6 +144,10 @@ export function engineLineWords(
       );
     case "skill-learned":
       return plain(skillLineWords(line, working));
+    case "runs-on-changed":
+      return plain(runsOnLineWords(line, bot, working));
+    case "subscription-checked":
+      return plain(subscriptionLineWords(line, bot));
     default:
       return null;
   }

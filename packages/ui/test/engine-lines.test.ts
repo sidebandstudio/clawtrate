@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineLineWords } from "../src/engine-lines.ts";
+import { engineLineWords, runsOnUndoWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
   const words = engineLineWords(line, "Ada", working);
@@ -71,6 +71,51 @@ describe("the words of the engine's lines", () => {
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
   });
 
+  it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: {
+        ...side,
+        agent: "claude",
+        subscriptionId: "work",
+        subscription: "Work",
+        modelId: "opus",
+        model: "Opus",
+      },
+      undone: false,
+    } as const;
+    expect(said(moved)).toBe("Ada moved itself to Opus on Claude Code (Work).");
+    expect(engineLineWords(moved, "Bo")?.before).toBe(
+      "Bo moved Ada to Opus on Claude Code (Work).",
+    );
+    expect(said(moved, true)).toBe("Putting back Codex, its own choice of model…");
+    expect(said({ ...moved, undone: true })).toBe("Back to Codex, its own choice of model.");
+    expect(runsOnUndoWords(moved)).toBe("Undo: back to Codex, its own choice of model");
+    const checked = {
+      kind: "subscription-checked",
+      check: "signed-in",
+      agent: "claude",
+      subscription: null,
+      models: 1,
+    } as const;
+    expect(said(checked)).toBe("Ada added Claude Code: signed in, 1 model listed.");
+    expect(
+      said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
+    ).toBe("Ada read Codex (Work)'s models again: 0 models listed.");
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
@@ -79,11 +124,14 @@ describe("the words of the engine's lines", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
     expect(imports).toEqual([
-      'import type { EngineLine } from "@clawtrate/core";',
+      'import type { EngineLine, RunsOnSide } from "@clawtrate/core";',
       'import { blockedWords } from "./bots/rule-words.ts";',
+      'import { ENGINE_AGENT_NAMES } from "./bots/words.ts";',
     ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
-    const rules = readFileSync(new URL("../src/bots/rule-words.ts", import.meta.url), "utf8");
-    expect(rules).not.toMatch(/\b(document|window|declare|react)\b/);
+    for (const file of ["../src/bots/rule-words.ts", "../src/bots/words.ts"]) {
+      const words = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(words, file).not.toMatch(/\b(document|window|declare|react)\b/);
+    }
   });
 });

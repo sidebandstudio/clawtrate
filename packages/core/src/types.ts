@@ -1348,6 +1348,32 @@ export type EngineLine =
       timeZone: string;
       phone: boolean | null;
       receipt: ProposalReceipt | null;
+    }
+  /**
+   * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
+   * with its Clawtrate tool; `undoRunsOn` naming `changeId` puts `from` back while the bot still
+   * runs on `to`. `undone` once the record says so.
+   */
+  | {
+      kind: "runs-on-changed";
+      botId: string;
+      changeId: string;
+      bot: string;
+      from: RunsOnSide;
+      to: RunsOnSide;
+      undone: boolean;
+    }
+  /**
+   * `subscription-checked`: the task's bot signed in an agent's subscription (`signed-in`) or read
+   * its models again (`models`), and the look after found it signed in, listing `models` models.
+   * `subscription` is a named one's name; null for the agent's own.
+   */
+  | {
+      kind: "subscription-checked";
+      check: "signed-in" | "models";
+      agent: string;
+      subscription: string | null;
+      models: number;
     };
 
 /**
@@ -1360,6 +1386,20 @@ export type ProposalReceipt = {
   days: number[];
   time: string;
   timeZone: string;
+};
+
+/**
+ * What a bot ran on or runs on, as a `runs-on-changed` line says it: the agent, the subscription
+ * (a named one's name; null for the agent's own), the model (its name; null for the agent's own
+ * choice) and the effort, each with the id the engine names it by.
+ */
+export type RunsOnSide = {
+  agent: string;
+  subscriptionId: string;
+  subscription: string | null;
+  modelId: string | null;
+  model: string | null;
+  effort: string | null;
 };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */

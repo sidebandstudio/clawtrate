@@ -103,6 +103,11 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "remember",
   "forget",
   "replace_memory",
+  // Read the subscriptions and their models as Settings shows them, or read the models again.
+  "list_subscriptions",
+  "refresh_models",
+  // Opens an agent's own sign-in page, which only the person can finish.
+  "add_subscription",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
@@ -215,6 +220,12 @@ export function engineToolPrompt(
         firstWords(input.job),
       );
       return `${what.replace(/[.,;:!?]+$/u, "")}, also asking first`;
+    }
+    case "set_bot_model": {
+      const who = quoted(input.bot) ?? "it";
+      const model = named(input.model) ?? "a model";
+      const on = named(input.subscription);
+      return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
     }
     case "schedule_check_in": {
       const name = quoted(input.name);

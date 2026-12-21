@@ -137,6 +137,25 @@ describe("the engine's own tool rows", () => {
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    [
+      "list_subscriptions",
+      "list the subscriptions",
+      "Listing the subscriptions",
+      "Listed the subscriptions",
+    ],
+    [
+      "add_subscription",
+      "sign in a subscription",
+      "Signing in a subscription",
+      "Signed in a subscription",
+    ],
+    ["set_bot_model", "change a bot's model", "Changing a bot's model", "Changed a bot's model"],
+    [
+      "refresh_models",
+      "read the models again",
+      "Reading the models again",
+      "Read the models again",
+    ],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
   it.each(tools)(

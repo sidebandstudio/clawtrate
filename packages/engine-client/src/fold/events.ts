@@ -414,6 +414,12 @@ export const PROJECT: Record<string, Projector> = {
       record,
       (line) => line.kind === "bot-renamed" && line.renameId === text(event.payload, "renameId"),
     ),
+  "bot.runs-on.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) =>
+        line.kind === "runs-on-changed" && line.changeId === text(event.payload, "changeId"),
+    ),
   "skill.undone": (record, event) =>
     lineUndone(
       record,

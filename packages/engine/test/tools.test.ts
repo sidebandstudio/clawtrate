@@ -1821,6 +1821,10 @@ if (process.argv[2] === "serve") {
       "remember",
       "forget",
       "replace_memory",
+      "list_subscriptions",
+      "add_subscription",
+      "set_bot_model",
+      "refresh_models",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -1835,6 +1839,7 @@ if (process.argv[2] === "serve") {
       "message_bot",
       "schedule_check_in",
       "make_bot",
+      "set_bot_model",
     ]);
     for (const tool of TOOLS) {
       const title = tool.name.replace(

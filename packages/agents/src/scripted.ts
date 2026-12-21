@@ -75,13 +75,15 @@ export type ScriptStep =
   /**
    * Calls one of the engine's own tools by name, as an agent's program does: over the tool server
    * the engine gave the session, with its token. Shown as a tool call that completes with the
-   * call's result, or fails with the tool's words; the next step waits for it.
+   * call's result, or fails with the tool's words; the next step waits for it. With `tell`, it then
+   * says the tool's words, as an agent tells the person what the tool found.
    */
   | {
       readonly type: "tool";
       readonly id: string;
       readonly tool: string;
       readonly input?: Readonly<Record<string, unknown>>;
+      readonly tell?: boolean;
     }
   /**
    * Uses one of the agent program's own tools, by Claude Code's name for it (`mcp__mail__send`,
@@ -412,6 +414,7 @@ class ScriptedSession implements AgentSession {
         const done = { ...item, status: "completed" } as const;
         this.#emitFor(turn, started === undefined ? done : { ...done, startedTaskId: started });
       }
+      if (step.tell === true) this.#say(turn, { type: "say", pieces: [result.text] });
     } catch (error) {
       // Ended with the turn: the turn's own end settles the item.
       if (calling.signal.aborted) return;
