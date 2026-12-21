@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
+import { branchDiff, browserFiles, changes, diffNames, unitFiles } from "./changed-files.ts";
 import { QUEUE_JOBS, passedQueueRun } from "./queue-checks.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
@@ -484,10 +484,34 @@ const clientInput = (file: string) =>
   /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
-// Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
+// Keep the output small and literal. Commas separate Vitest patterns, and
+// neither a glob nor a second line can be part of a selected path.
+const UNIT_ENTRY =
+  /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
+const unitEntries = (files: readonly string[]) =>
+  files.length <= 8 && files.every((file) => file.length <= 512 && UNIT_ENTRY.test(file));
+
 export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  // Test entries are never shared helpers. Keep the checks that read the
+  // test tree, including the CI import guards and the title and privacy rules.
+  if (unitEntries(files)) {
+    if (!files.every(exists)) return FULL_UNITS;
+    const paths = new Set([
+      "test/ci-*.test.ts",
+      "test/addresses.test.ts",
+      "test/lint-guardrails.test.ts",
+      "test/no-machine-openclaw.test.ts",
+      "test/parity.test.ts",
+      "test/run-temp.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+      ...files,
+    ]);
+    return { shards: [1], paths: [...paths] };
+  }
 
   // Shared helpers and records need the full browser suite. The unit tests
   // that can read them are the same ones that read a single spec.
@@ -734,13 +758,17 @@ export function queueCandidates({ event, files }: Run, selected: Plan) {
   });
 }
 
-/** Read the spec and record paths from Git, even in the planner's sparse checkout. */
+/** Read the test and record paths from Git, even in the planner's sparse checkout. */
 async function committedPlan(run: Run) {
-  const inventory =
-    run.files?.some((file) => file.startsWith("visual/baselines/")) ||
-    (run.files?.length && run.files.every(specOrHelper))
-      ? changed(() => browserFiles(process.cwd()))
-      : [];
+  const files = run.files;
+  let inventory: string[] | null = [];
+  if (files?.length && unitEntries(files))
+    inventory = changed(() => unitFiles(process.cwd(), files));
+  else if (
+    files?.some((file) => file.startsWith("visual/baselines/")) ||
+    (files?.length && files.every(specOrHelper))
+  )
+    inventory = changed(() => browserFiles(process.cwd()));
   if (inventory === null) return print({ ...run, files: null });
   const decided = plan(run);
   const wanted = queueCandidates(run, decided.plan);
