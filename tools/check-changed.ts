@@ -62,7 +62,38 @@ const WORKFLOW_TESTS = new Map([
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
 ]);
 
-const STYLE_TESTS = new Map([
+// Some tests read a file by path or start it in a child process. Keep these
+// checks alongside import discovery and any checks for the whole folder.
+const FILE_TESTS = new Map([
+  ["apps/desktop/vite.fixture.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  ["apps/desktop/vite.web.config.ts", ["apps/desktop/test/fixture-isolation.test.ts"]],
+  [
+    "apps/desktop/electron.vite.config.ts",
+    ["apps/desktop/test/fixture-isolation.test.ts", "apps/desktop/test/release.test.ts"],
+  ],
+  ["apps/desktop/test/fixtures/stub-host.ts", ["apps/desktop/test/web-host-robustness.test.ts"]],
+  ["apps/desktop/test/fixtures/throwing-host.ts", ["apps/desktop/test/web-host-cleanup.test.ts"]],
+  ["apps/mobile/simulator/ios.test.ts", ["test/ios-jobs.test.ts"]],
+  ["apps/mobile/scripts/check.ts", ["test/ci-ios-gate.test.ts"]],
+  [
+    "packages/agents/test/acp/fake-acp.mjs",
+    ["packages/agents/test/acp/binding.test.ts", "packages/agents/test/acp/process.test.ts"],
+  ],
+  ["packages/agents/test/acp/fake-kiro.mjs", ["packages/agents/test/acp/kiro.test.ts"]],
+  ["packages/agents/test/codex/fake-codex.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/agents/test/codex/outlived.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/engine/test/held-start-child.ts", ["packages/engine/test/held-start.test.ts"]],
+  ["packages/engine/test/resume-child.ts", ["packages/engine/test/restart-resume.test.ts"]],
+  ["packages/engine/test/start-child.ts", ["packages/engine/test/start.test.ts"]],
+  [
+    "tools/dev-gateway/test/lock-worker.ts",
+    ["tools/dev-gateway/test/instances.test.ts", "tools/dev-gateway/test/lifecycle.test.ts"],
+  ],
+  ["e2e-packaged/first-run/check.ts", ["test/first-run.test.ts"]],
+  ["e2e-packaged/engine-real-update/check.ts", ["test/engine-real-update.test.ts"]],
+  ["e2e-packaged/real-update/summary.ts", ["test/real-update-verdict.test.ts"]],
+  ["playwright.packaged.config.ts", ["test/packaged-overlay-diagnostics.test.ts"]],
+  ["visual/fixture.ts", ["test/visual-pictures.test.ts"]],
   [
     "packages/ui/src/styles/tokens.css",
     [
@@ -85,6 +116,10 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  return [...sharedReaders(file), ...(FILE_TESTS.get(file) ?? [])];
+}
+
+function sharedReaders(file: string): string[] {
   if (PHONE_TEST_PROJECTS.has(file)) return ["test/ci-plan.test.ts"];
   if (IPHONE_SWIFT_INPUTS.includes(file))
     return file === "apps/mobile/test/fixtures/brief-vector.json"
@@ -103,7 +138,7 @@ function readers(file: string): string[] {
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
-    return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
+    return ["packages/ui/test/colour-literals.test.ts"];
   if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
     return file === "playwright.visual.config.ts"
       ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]

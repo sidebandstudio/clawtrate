@@ -300,6 +300,60 @@ test("#2761: Playwright changes check the suites that load their config or timin
   expect(both.vitest?.filter((file) => file === "./test/playwright-shard.test.ts")).toHaveLength(1);
 });
 
+test("#4022: build configuration edits check fixture isolation and release settings", async () => {
+  const { put, run } = repository();
+  put("apps/desktop/vite.fixture.config.ts");
+  const fixture = await run();
+  expect(fixture.vitest).toContain("./apps/desktop/test/fixture-isolation.test.ts");
+  expect(fixture.vitest).not.toContain("./apps/desktop/test/release.test.ts");
+  put("apps/desktop/vite.web.config.ts");
+  put("apps/desktop/electron.vite.config.ts");
+  const { vitest } = await run();
+  expect(vitest?.filter((file) => file.endsWith("/fixture-isolation.test.ts"))).toHaveLength(1);
+  expect(vitest).toContain("./apps/desktop/test/release.test.ts");
+  expect(vitest).toContain("./apps/desktop/electron.vite.config.ts");
+});
+
+test("#4022: editing a child program checks its callers as well as imports", async () => {
+  const { put, run } = repository();
+  put("packages/agents/test/acp/fake-acp.mjs");
+  const child = await run();
+  expect(child.typecheck).toBeUndefined();
+  expect(child.vitest).toEqual([
+    "related",
+    "--run",
+    "--passWithNoTests",
+    "./packages/agents/test/acp/fake-acp.mjs",
+    "./packages/agents/test/acp/binding.test.ts",
+    "./packages/agents/test/acp/process.test.ts",
+  ]);
+  put("packages/engine/test/resume-child.ts");
+  put("apps/desktop/test/fixtures/throwing-host.ts");
+  const { vitest } = await run();
+  expect(vitest).toContain("./packages/engine/test/restart-resume.test.ts");
+  expect(vitest).toContain("./apps/desktop/test/web-host-cleanup.test.ts");
+  expect(vitest).not.toContain("./packages/engine/test/start.test.ts");
+});
+
+test("#4022: packaged scripts keep their readers and share one sandbox check", async () => {
+  const { put, run } = repository();
+  put("e2e-packaged/launch.spec.ts");
+  put("e2e-packaged/first-run/check.ts");
+  put("e2e-packaged/real-update/summary.ts");
+  const { vitest } = await run();
+  expect(vitest?.filter((file) => file === "./test/sandboxed-launches.test.ts")).toHaveLength(1);
+  expect(vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(vitest).toContain("./test/first-run.test.ts");
+  expect(vitest).toContain("./test/real-update-verdict.test.ts");
+  expect(vitest).not.toContain("./test/engine-real-update.test.ts");
+});
+
+test("#4022: a Simulator suite edit checks which iPhone jobs will run it", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  expect((await run()).vitest).toContain("./test/ios-jobs.test.ts");
+});
+
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
   const { put, run } = repository();
   put(".github/workflows/ci.yml");
