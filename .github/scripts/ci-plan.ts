@@ -661,6 +661,22 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   return { passed, lines };
 }
 
+// The event's base can predate the merge GitHub actually checked out. Its
+// first parent is the base only if the second is the submitted PR head.
+function pullRequestBase(merge: string | undefined, head: string | undefined) {
+  try {
+    const commits = execFileSync("git", ["rev-list", "-1", "--parents", "HEAD"], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split(" ");
+    if (commits.length === 3 && commits[0] === merge && commits[2] === head) return commits[1];
+  } catch {
+    // An unverified checkout keeps every check.
+  }
+  return undefined;
+}
+
 /** A missing base or unreadable checkout always plans every job. */
 function changed(read: () => string[]): string[] | null {
   try {
@@ -765,11 +781,14 @@ function main(args: string[]): void {
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
+  const prBase =
+    event === "pull_request" ? pullRequestBase(env.GITHUB_SHA, env.PR_HEAD) : undefined;
+  if (prBase) appendFileSync(env.GITHUB_OUTPUT!, `pr-base=${prBase}\n`);
   const committed = (base: string | undefined, head: string | undefined) =>
     base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =
     event === "pull_request"
-      ? committed(env.PR_BASE, "HEAD")
+      ? committed(prBase, "HEAD")
       : event === "merge_group"
         ? committed(env.MERGE_GROUP_BASE, env.MERGE_GROUP_HEAD)
         : event === "push"

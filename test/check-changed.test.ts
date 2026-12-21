@@ -63,7 +63,14 @@ function repository() {
     });
     return calls;
   };
-  return { cwd, put, run, git };
+  // A PR checkout is the merge of the submitted head into the current base.
+  const merge = (base: string) => {
+    const head = git("rev-parse", "HEAD").toString().trim();
+    git("checkout", "-q", "--detach", base);
+    git("-c", "user.name=Test", "-c", "user.email=test", "merge", "--no-ff", "-qm", "merge", head);
+    return { PR_HEAD: head, GITHUB_SHA: git("rev-parse", "HEAD").toString().trim() };
+  };
+  return { cwd, put, run, git, merge };
 }
 
 test("#2761: a test edit runs that test and the root typecheck, then reuses the pass until an input changes", async () => {
@@ -427,8 +434,54 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(push).toMatch(/typecheck +skipped/);
 });
 
+test("#3992: a PR leaves changes already on main out of the plan and uses its actual base for the compiler cache", () => {
+  const { cwd, put, git, merge } = repository();
+  const old = git("rev-parse", "HEAD").toString().trim();
+  const commit = (file: string) => {
+    put(file);
+    git("add", file);
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "change");
+  };
+  commit("packages/ui/src/Composer.tsx");
+  const base = git("rev-parse", "HEAD").toString().trim();
+  git("checkout", "-q", "--detach", old);
+  commit("e2e-packaged/console-close.spec.ts");
+  const pr = merge(base);
+  const output = join(cwd, "output");
+  const plan = (env: typeof pr) => {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, [join(import.meta.dirname, "../.github/scripts/ci-plan.ts")], {
+      cwd,
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: old,
+        GITHUB_OUTPUT: output,
+        ...env,
+      },
+    });
+    return readFileSync(output, "utf8");
+  };
+  const selected = plan(pr);
+  expect(selected).toContain("windows=true\n");
+  expect(selected).toContain("visual=false\n");
+  expect(selected).toContain("e2e-engine=false\n");
+  expect(selected).toContain(`pr-base=${base}\n`);
+  const full = (values: string) => {
+    expect(values).toContain("visual=true\n");
+    expect(values).toContain("e2e-engine=true\n");
+    expect(values).toContain("engine=true\n");
+    expect(values).not.toContain("pr-base=");
+  };
+  full(plan({ ...pr, PR_HEAD: old }));
+  full(plan({ ...pr, GITHUB_SHA: old }));
+  git("checkout", "-q", "--detach", pr.PR_HEAD);
+  full(plan({ GITHUB_SHA: pr.PR_HEAD, PR_HEAD: old }));
+});
+
 test("#2761: the committed preview and CI see an untouched light record outside the sparse checkout", () => {
-  const { cwd, put, git } = repository();
+  const { cwd, put, git, merge } = repository();
   const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
   const light = "visual/baselines/linux/first-light-phone.aria.yml";
   const commit = () => {
@@ -441,6 +494,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
   const base = git("rev-parse", "HEAD").toString().trim();
   put(dark, "changed");
   commit();
+  const pr = merge(base);
   git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
   expect(existsSync(join(cwd, light))).toBe(false);
   const output = join(cwd, "outputs");
@@ -454,7 +508,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
         ...process.env,
         GITHUB_ACTIONS: "true",
         GITHUB_EVENT_NAME: "pull_request",
-        PR_BASE: base,
+        ...pr,
         GITHUB_OUTPUT: output,
       },
     },
@@ -478,11 +532,12 @@ for (const [event, ...files] of [
   ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
 ] as const) {
   test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
-    const { cwd, put, git } = repository();
+    const { cwd, put, git, merge } = repository();
     const base = git("rev-parse", "HEAD").toString().trim();
     for (const file of files) put(file);
     git("add", ...files);
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
+    const pr = event === "pull_request" ? merge(base) : {};
     git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
     for (const file of files) expect(existsSync(join(cwd, file))).toBe(false);
 
@@ -495,7 +550,7 @@ for (const [event, ...files] of [
         ...process.env,
         GITHUB_ACTIONS: "true",
         GITHUB_EVENT_NAME: event,
-        PR_BASE: event === "pull_request" ? base : undefined,
+        ...pr,
         MERGE_GROUP_BASE: event === "merge_group" ? base : undefined,
         MERGE_GROUP_HEAD: event === "merge_group" ? "HEAD" : undefined,
         GITHUB_OUTPUT: output,
