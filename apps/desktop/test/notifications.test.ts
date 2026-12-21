@@ -1961,3 +1961,64 @@ it("#3875 review: on macOS at most MAX_REQUESTS_KEPT questions are kept past the
   app.notifications.stop();
   expect(shown.filter((each) => each.closes > 0)).toHaveLength(MAX_REQUESTS_KEPT);
 });
+
+it("#3875 review: an earlier launch's restored notice and 64 live ones share the Mac limit, the oldest let go", async () => {
+  const before = "agent:marlow:before";
+  const keys = Array.from({ length: 64 }, (_, i) => `agent:marlow:after-${i}`);
+  const center = notificationCenter();
+  center.release();
+  const prior = await host({ system: center.system, platform: "darwin" });
+  prior.notifications.update(state([task(before)]), false);
+  prior.notifications.update(state([askingFor(before, before)]), true);
+
+  // The first host is force-quit, so its quit handler has not closed the notice.
+  const launch = notificationCenter();
+  launch.listed.push(...center.listed);
+  launch.release();
+  const relaunched = await host({ system: launch.system, platform: "darwin" });
+  relaunched.notifications.update(
+    state([askingFor(before, before), ...keys.map((key) => task(key))]),
+    false,
+  );
+  await flush();
+  relaunched.notifications.update(state([before, ...keys].map((key) => askingFor(key, key))), true);
+  expect(launch.listed.filter((entry) => entry.visible)).toHaveLength(65);
+
+  relaunched.notifications.update(state([before, ...keys].map(ended)), true);
+  // The oldest should have been let go without closing. Close calls reveal what the host retained.
+  expect(launch.listed.filter((entry) => !entry.visible)).toHaveLength(64);
+  expect(launch.listed[0]!.visible).toBe(true);
+});
+
+it.each([true, false])(
+  "#3875 review: of 100 Mac requests only the latest 64 are kept, delivered at once: %s",
+  async (immediate) => {
+    const entries: { closes: number; deliver(): void }[] = [];
+    const system: SystemNotifier = {
+      show(_text, events) {
+        const entry = { closes: 0, deliver: events.shown };
+        entries.push(entry);
+        if (immediate) entry.deliver();
+        return { close: () => (entry.closes += 1) };
+      },
+    };
+    const app = await host({ system, platform: "darwin" });
+    const keys = Array.from({ length: 100 }, (_, i) => `agent:marlow:${i}`);
+    app.notifications.update(state(keys.map((key) => task(key))), false);
+    for (const [i, key] of keys.entries()) {
+      const earlier = keys
+        .slice(0, i)
+        .map((each) => (immediate ? askingFor(each, each) : ended(each)));
+      const later = keys.slice(i + 1).map((each) => task(each));
+      app.notifications.update(state([...earlier, askingFor(key, key), ...later]), true);
+      if (!immediate) app.notifications.update(state([...earlier, ended(key), ...later]), true);
+    }
+    expect(entries.map((entry) => entry.closes)).toEqual(Array(100).fill(0));
+    if (immediate) app.notifications.update(state(keys.map(ended)), true);
+    else for (const entry of entries) entry.deliver();
+    expect(entries.map((entry) => entry.closes)).toEqual([
+      ...Array(36).fill(0),
+      ...Array(64).fill(1),
+    ]);
+  },
+);

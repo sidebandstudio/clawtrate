@@ -338,7 +338,8 @@ export function startNotifications(options: {
   const settledRequests = new Set<string>();
   // An earlier launch's notifications still in the system's list, each about a request: closed
   // once a state here says that request no longer waits, never while it may still wait. Read
-  // once, all of them; dropped when closed or the host stops.
+  // once, all of them; dropped when closed or the host stops, and counted with this launch's in
+  // `MAX_REQUESTS_KEPT`, the oldest let go first.
   const left: { request: RequestOf; close(): void }[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
@@ -391,9 +392,15 @@ export function startNotifications(options: {
       forget(oldest);
       oldest.handle!.close();
     }
+    keepRequests();
+  };
+  // One limit for every request notification kept outside the bound, an earlier launch's and
+  // this one's alike: past it the oldest go, unclosed, an earlier launch's first.
+  const keepRequests = () => {
     const outside = shown.filter((each) => !bounded(each.notice));
-    for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT)))
-      forget(kept);
+    let over = left.length + outside.length - MAX_REQUESTS_KEPT;
+    for (; over > 0 && left.length > 0; over -= 1) left.shift();
+    for (const kept of outside.slice(0, Math.max(0, over))) forget(kept);
   };
   const next = () => {
     while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
@@ -545,7 +552,9 @@ export function startNotifications(options: {
           if (request === null) continue;
           left.push({ request, close: () => each.close() });
         }
+        // Those settled already are closed first; what still may be open counts in the one limit.
         for (const [id, { state }] of notifiers) withdraw(id, state);
+        keepRequests();
       },
       () => {},
     );
