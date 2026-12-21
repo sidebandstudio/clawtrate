@@ -397,9 +397,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const outbox = going.map((each) => each.row);
       return setTranscript(taskId, { ...loadingTranscript(taskId), outbox });
     }
-    const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
+    const { turnLimitMinutes: limit, connection, bots, tasksByBot, transcripts } = store.get();
     const shown = shownRecord(record, hideOwn);
-    const transcript = transcriptOf(taskId, shown, clock.now(), limit, bots, tasksByBot);
+    const transcript = transcriptOf(
+      taskId,
+      shown,
+      clock.now(),
+      limit,
+      bots,
+      tasksByBot,
+      transcripts[taskId],
+    );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
     setTranscript(taskId, {
       ...transcript,
