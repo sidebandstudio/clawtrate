@@ -1,15 +1,27 @@
 // The window opens on the chosen theme's background, as the page last gave it, and on the default
 // dark for anything else.
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, {
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WINDOW_BACKGROUND,
   readWindowBackground,
   windowBackgroundOf,
   writeWindowBackground,
 } from "../src/main/window-background.ts";
+
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  return { ...fs, openSync: vi.fn(fs.openSync) };
+});
 
 let folder: string | null = null;
 const here = () => (folder ??= mkdtempSync(join(tmpdir(), "window-background-")));
@@ -50,5 +62,20 @@ describe("the window's background", () => {
     const link = join(here(), "linked");
     symlinkSync(target, link);
     expect(readWindowBackground(link)).toBe(DEFAULT_WINDOW_BACKGROUND);
+  });
+
+  it("#312: ignores a background replaced by a link just before opening", () => {
+    const path = join(here(), "window-background");
+    const target = join(here(), "elsewhere");
+    writeFileSync(path, "#14202c");
+    writeFileSync(target, "#ffffff");
+    vi.mocked(openSync).mockImplementationOnce((...args) => {
+      rmSync(path);
+      symlinkSync(target, path);
+      return fs.openSync(...args);
+    });
+
+    expect(readWindowBackground(path)).toBe(DEFAULT_WINDOW_BACKGROUND);
+    expect(fs.lstatSync(path).isSymbolicLink()).toBe(true);
   });
 });

@@ -16,13 +16,16 @@ const FADE_GIVE_UP_MS = FADE_MS + 200;
 export const PLAIN_BACKGROUND =
   "(prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce)";
 
+/** The chat and its outgoing frame can both need the same drawing. */
+export type FramePicture = string | { css: string; keep(): () => void };
+
 /** Only the still, with the framing and contrast that belonged to it. */
 export type Still = { solid: boolean } & (
   | { kind: "scene"; canvas: HTMLCanvasElement; tint: string }
   | { kind: "photo"; url: string; strength: number }
   | {
       kind: "frame";
-      url: string;
+      picture: FramePicture;
       layout: Layout;
       look: Look | undefined;
       step: ArtContrast;
@@ -52,9 +55,20 @@ export const stillMotion = () =>
 export function createHold(show: (picture: Held | null) => void): Hold {
   let held: Held | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let release: (() => void) | undefined;
   function put(picture: Held | null) {
     clearTimeout(timer);
     if (held === picture) return;
+    // Starting the fade keeps the same still. Replacing it or leaving the chat lets it go.
+    if (picture?.still !== held?.still) {
+      const next = picture?.still;
+      const previous = release;
+      release =
+        next?.kind === "frame" && typeof next.picture !== "string"
+          ? next.picture.keep()
+          : undefined;
+      previous?.();
+    }
     held = picture;
     show(picture);
   }

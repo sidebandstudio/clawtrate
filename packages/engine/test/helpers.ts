@@ -1,9 +1,11 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { ENGINE_ID, openDatabase } from "../src/schema.ts";
 
 /** No task kept when a person marked it unread before migration 74. */
 export const BEFORE_MARKED_UNREAD = "ALTER TABLE tasks DROP COLUMN marked_unread_at;";
@@ -256,11 +258,34 @@ export const BEFORE_SUBSCRIPTIONS = `
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 
+// Run the real migrations once per test file. Keep only the bytes of a
+// private, closed database. Opening each copy gives it a new engine id.
+let emptySchema: Buffer | undefined;
+function migratedSchema(): Buffer {
+  if (emptySchema) return emptySchema;
+  const path = recordPath();
+  const db = openDatabase(path);
+  try {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(ENGINE_ID);
+  } finally {
+    db.close();
+  }
+  emptySchema = readFileSync(path);
+  return emptySchema;
+}
+
+/** Open this test's record without adding a bot. Only a new file gets the empty schema. */
+export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  const record = openRecord(path, options);
+  onTestFinished(() => record.close());
+  return record;
+}
+
 /** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
   let next = 0;
-  const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(path, { newId: () => `id-${++next}`, ...options });
   const db = new DatabaseSync(path);
   try {
     db.exec(

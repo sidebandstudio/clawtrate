@@ -16,7 +16,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
-import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
 import {
   AGENTS,
   CALL_DROP_MS,
@@ -123,8 +123,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
-  /** Only a Mac host with the private viewer can offer this to paired managers. */
-  macComputer?: true;
+  /** An installed app can accept a bot grant without sharing a viewer. */
+  macComputer?: true | "access";
   virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
@@ -528,7 +528,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             (state) => state.request(turnId, requestId)?.action?.computer,
           );
           const mayGrant =
-            scopes.includes("owner") || (options.macComputer === true && scopes.includes("manage"));
+            scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
           if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
@@ -760,10 +760,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const sent = events.map((event) => viewEvent(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
-    const { sequence, task, ...rest } = result.snapshot;
+    sendSnapshot(connection, taskId, result.snapshot);
+  };
+
+  /** The task as it is now. One that is gone is followed no more, as after its deletion. */
+  const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
+    const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
+    if (task === undefined) unfollowTask(connection, taskId);
+  };
+
+  /**
+   * A bot's purge took its tasks with it, and no event names each one: whoever follows one is sent
+   * it as a follow of it is answered now, the task gone.
+   */
+  const tasksGone = (): void => {
+    for (const connection of connections) {
+      for (const taskId of [...connection.tasks.keys()]) {
+        if (record.view((state) => state.task(taskId)) !== undefined) continue;
+        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
+      }
+    }
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -900,7 +919,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
-      ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.macComputer &&
+        scopes.includes("manage") && {
+          macComputer: true as const,
+          ...(options.macComputer === "access" && { macAccessOnly: true as const }),
+        }),
       ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
@@ -1356,7 +1379,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
-    if (event.kind === "bot.purged") purged(event.payload);
+    if (event.kind === "bot.purged") {
+      purged(event.payload);
+      tasksGone();
+    }
     queueShell();
     markUnread(event);
     notify(event);

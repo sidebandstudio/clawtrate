@@ -1377,8 +1377,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@openclaw/gateway-client and 1 other MIT package
-Includes: @openclaw/gateway-client 2026.10.6, @openclaw/gateway-protocol 2026.10.6
+@openclaw/gateway-protocol 2026.10.6
+https://github.com/openclaw/openclaw
 
 MIT License
 
@@ -3177,8 +3177,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-ipaddr.js and 1 other MIT package
-Includes: ipaddr.js 1.9.1, ipaddr.js 2.5.0
+ipaddr.js 1.9.1
+https://github.com/whitequark/ipaddr.js
 
 Copyright (C) 2011-2017 whitequark
 

@@ -3,6 +3,22 @@ import { MAX_OPAQUE_ID_CHARS, parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3889: the bridge rejects retired gateway setup commands", () => {
+    for (const command of [
+      { type: "connectDevGateway" },
+      { type: "setupLook" },
+      { type: "setupCancel" },
+      { type: "setupConnect" },
+      { type: "setupStart" },
+      { type: "setupReset" },
+      { type: "setupInstall", action: "continue" },
+      { type: "setupInstalled" },
+      { type: "setupRemove", keepData: true },
+      { type: "setupCloseRemoval" },
+    ])
+      expect(() => parseBridgeCommand(command), command.type).toThrow("unknown command");
+  });
+
   it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
     const command = {
       type: "resolveApproval",

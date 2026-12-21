@@ -718,8 +718,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
       ...(options.control?.platform === "darwin" &&
-        options.computerHost?.preview &&
-        tools.computer && { macComputer: true as const }),
+        tools.computer &&
+        (options.computerHost?.preview
+          ? { macComputer: true as const }
+          : options.computerHost?.installation && { macComputer: "access" as const })),
       readers: {
         ...botReaders({
           record,

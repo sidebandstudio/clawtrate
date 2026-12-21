@@ -22,6 +22,7 @@ import {
   type IpcMainInvokeEvent,
   Menu,
   MessageChannelMain,
+  nativeTheme,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -40,6 +41,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -74,6 +76,15 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
+import {
+  CAPTION_HEIGHT,
+  captionColors,
+  contrastColors,
+  menuAt,
+  windowFrame,
+  type CaptionColors,
+} from "./window-frame.ts";
+import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -242,7 +253,12 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
  * null once that frame committed anything else. A navigation within a document commits nothing,
  * so a page that changes its own address does not become the app's page.
  */
-let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+let committedPage: {
+  contents: WebContents;
+  frame: WebFrameMain;
+  /** The focused picture takes function keys while the person controls another computer. */
+  computerKeys: boolean;
+} | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
 // Commands in transit from the previous chat must never follow a change of focus.
@@ -259,7 +275,7 @@ function trackPage(contents: WebContents): void {
     pageCommits += 1;
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame };
+      committedPage = { contents, frame: contents.mainFrame, computerKeys: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
 }
@@ -344,12 +360,14 @@ if (background) app.setActivationPolicy("accessory");
 
 function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
+  // Match the saved ground before the page has supplied its title row colour.
+  const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
+  const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
     ...windowBounds(boundsPath),
     show: false,
-    // The chosen theme's ground, as the page last gave it: dark until a person chooses otherwise.
-    backgroundColor: readWindowBackground(join(app.getPath("userData"), "window-background")),
+    backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // The window controls, centred in the 40 px title row (docs/design/titlebar.md). Measured in
     // a capture of this window: the buttons' circles start 1 px right of this point and their
@@ -357,6 +375,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
+    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    ...windowFrame(process.platform, initialRow && windowCaptionColors(initialRow)),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -386,6 +406,12 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+  } else if (process.platform === "win32") {
+    // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
+    win.setMenuBarVisibility(false);
+    followCaptionColors(win, initialRow!);
+    followMenuKeys(win);
+    followFullScreen(win);
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -402,6 +428,122 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
 
   void win.loadURL(APP_PAGE);
   return win;
+}
+
+/**
+ * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
+ */
+function windowCaptionColors(row: CaptionColors): CaptionColors {
+  if (!nativeTheme.inForcedColorsMode) return row;
+  try {
+    return (
+      contrastColors(
+        systemPreferences.getColor("window"),
+        systemPreferences.getColor("window-text"),
+      ) ?? row
+    );
+  } catch {
+    // Keep the row legible if Windows cannot supply both system colours.
+    return row;
+  }
+}
+
+function followCaptionColors(win: BrowserWindow, initial: CaptionColors): void {
+  let row = initial;
+  const apply = () => {
+    if (!win.isDestroyed()) win.setTitleBarOverlay(windowCaptionColors(row));
+  };
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    row = captionColors(color) ?? row;
+    apply();
+  });
+  nativeTheme.on("updated", apply);
+  win.on("closed", () => nativeTheme.off("updated", apply));
+}
+
+/** Read only the anchor. This may run after the window has already opened the menu. */
+const MENU_BUTTON_POINT = `(() => {
+  const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+  return box?.width ? { x: box.left, y: box.bottom, keyboard: true } : null;
+})()`;
+
+/** The window opens the menu itself, even if its page hasn't started. */
+function followMenuKeys(win: BrowserWindow): void {
+  const keys = menuKeys();
+  const contents = win.webContents;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    keys.forget();
+    clearTimeout(pending);
+    pending = undefined;
+  };
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) cancel();
+  });
+  contents.on("did-navigate", cancel);
+  win.on("blur", cancel);
+  win.on("closed", cancel);
+  contents.on("before-input-event", (event, input) => {
+    // Measuring the button takes a round trip. Keep keys intended for the menu from acting
+    // on the field underneath it. Escape dismisses the request even before the menu appears.
+    if (pending !== undefined && input.type === "keyDown") {
+      if (input.isComposing) return cancel();
+      event.preventDefault();
+      if (input.key === "Escape") cancel();
+      return;
+    }
+    if (!keys.press(input)) return;
+    if (input.key === "F10" && committedPage?.contents === contents && committedPage.computerKeys)
+      return;
+    event.preventDefault();
+    cancel();
+    const menu = Menu.getApplicationMenu();
+    if (!menu) return;
+    const fallback = () =>
+      menu.popup({ window: win, x: 0, y: CAPTION_HEIGHT, sourceType: "keyboard" });
+    if (contents.isLoadingMainFrame()) return fallback();
+    const page = { sender: contents, senderFrame: contents.mainFrame };
+    if (!fromAppPage(page)) return fallback();
+
+    const commits = pageCommits;
+    const open = (point?: unknown) => {
+      if (pending !== timer) return;
+      clearTimeout(timer);
+      pending = undefined;
+      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
+      if (at) menu.popup({ window: win, ...at });
+      else fallback();
+    };
+    // A stalled renderer must not take the native menu with it.
+    const timer = setTimeout(open, 100);
+    pending = timer;
+    // The bridge still reports the key. Only this measurement can position its menu.
+    contents.send("clawtrate:window-menu-key");
+    void contents.executeJavaScript(MENU_BUTTON_POINT).then(open, () => open());
+  });
+  // Only before-mouse-event sees a click in a frame that runs in its own process.
+  contents.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown") cancel();
+  });
+  contents.on("input-event", (_event, input) => {
+    if (input.type === "touchStart") cancel();
+  });
+}
+
+/**
+ * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
+ * there but still says where they would be (titlebar.css). Told on each change, and to a page that
+ * has just loaded.
+ */
+function followFullScreen(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed()) win.webContents.send("clawtrate:full-screen", win.isFullScreen());
+  };
+  win.on("enter-full-screen", tell);
+  win.on("leave-full-screen", tell);
+  win.webContents.on("did-finish-load", tell);
 }
 
 /**
@@ -1044,6 +1186,18 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
+  // This only leaves a real key with the focused page. It cannot send input by itself.
+  ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
+    committedPage.computerKeys = focused === true;
+  });
+  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
+    if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
+  });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
@@ -1167,7 +1321,10 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+            (stop) =>
+              botComputer(
+                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+              ),
             menuItem.activity,
             ended,
           ),

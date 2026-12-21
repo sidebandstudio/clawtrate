@@ -575,6 +575,43 @@ describe("streamed text after a drop", () => {
     expect(ended.live).toEqual({});
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
+
+  it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
+    const queued = event("message.sent", {
+      messageId: "m4",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u4",
+    });
+    const began = event("turn.began", { turnId: "u4", canSteer: false });
+    const piece = { taskId: "t1", turnId: "u4", messageId: "b4", text: "Hel" };
+    const streaming = applyLive(applyEvents(empty, [queued, began]), piece);
+    expect(transcriptOf("t1", streaming, 1).live?.text).toBe("Hel");
+
+    const deleted = applyEvents(streaming, [event("task.deleted", { botId: "ada" })]);
+    const gone = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: deleted.sequence,
+        task: null,
+        messages: [],
+        turns: [],
+        items: [],
+        requests: [],
+        earlier: false,
+      },
+      streaming,
+    );
+    for (const record of [deleted, gone]) {
+      expect(record.task).toBeNull();
+      expect(record.live).toEqual({});
+      expect(transcriptOf("t1", record, 1).live).toBeNull();
+      // A piece sent before the task went and read after it stays out.
+      expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+    }
+  });
 });
 
 describe("the transcript", () => {
@@ -1009,6 +1046,15 @@ describe("the shell and the connection", () => {
     });
     const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
     expect(manager.macComputer).toBe(true);
+    const grants = welcomed(
+      manager,
+      { ...welcome, scopes: ["manage"], macComputer: true, macAccessOnly: true },
+      11,
+    );
+    expect(grants.macAccessOnly).toBe(true);
+    expect(
+      welcomed(grants, { ...welcome, scopes: ["manage"], macComputer: true }, 12).macAccessOnly,
+    ).toBe(false);
     const screen = welcomed(
       connection,
       { ...welcome, scopes: ["manage"], virtualScreen: true },

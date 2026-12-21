@@ -13,6 +13,17 @@ export function tracked(...pathspecs: string[]): string[] {
   return out.toString("utf8").split("\0").filter(Boolean);
 }
 
+// Playwright discovers files on disk, including new specs before git add.
+// Keep this list independent of the glob the shard planner uses.
+export function workingSpecs(cwd: string, suite: "visual" | "e2e-engine"): string[] {
+  const out = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", `${suite}/*.spec.ts`],
+    { cwd, encoding: "utf8" },
+  );
+  return out.split("\0").filter((file) => file && existsSync(join(cwd, file)));
+}
+
 /** A relative import's file: the specifier as written, or with a TypeScript extension. */
 function resolveImport(from: string, specifier: string): string | undefined {
   const base = resolve(dirname(from), specifier);
@@ -23,18 +34,18 @@ function resolveImport(from: string, specifier: string): string | undefined {
 }
 
 /** A workspace package's file that `@clawtrate/<name>[/<entry>]` names, by its package's exports. */
-function resolvePackage(specifier: string): string | undefined {
+function resolvePackage(specifier: string, root: string): string | undefined {
   const match = /^@clawtrate\/([^/]+)(\/.+)?$/.exec(specifier);
   if (!match) return undefined;
   const dir = ["packages", "apps", "tools"]
-    .map((base) => join(ROOT, base, match[1]!))
+    .map((base) => join(root, base, match[1]!))
     .find((each) => existsSync(join(each, "package.json")));
   if (!dir) return undefined;
   const { exports } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
     exports?: Record<string, string>;
   };
   const entry = exports?.[`.${match[2] ?? ""}`];
-  return entry ? resolveImport(join(dir, "package.json"), entry) : undefined;
+  return typeof entry === "string" ? resolveImport(join(dir, "package.json"), entry) : undefined;
 }
 
 // The gate tests walk one checkout several times in the same isolated test file.
@@ -46,17 +57,23 @@ function directImports(file: string, packages: boolean): string[] {
   const imports = packages ? workspaceImports : relativeImports;
   const known = imports.get(file);
   if (known) return known;
+  const targets = readImports(file, packages ? ROOT : undefined);
+  imports.set(file, targets);
+  return targets;
+}
+
+/** One file's imports, without retaining results across local edits. */
+export function readImports(file: string, workspaceRoot?: string): string[] {
   const targets: string[] = [];
   const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
   for (const { fileName } of importedFiles) {
     const target = fileName.startsWith(".")
       ? resolveImport(file, fileName)
-      : packages
-        ? resolvePackage(fileName)
+      : workspaceRoot
+        ? resolvePackage(fileName, workspaceRoot)
         : undefined;
     if (target) targets.push(target);
   }
-  imports.set(file, targets);
   return targets;
 }
 

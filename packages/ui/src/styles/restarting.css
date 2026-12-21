@@ -15,9 +15,10 @@
   animation: restarting-in var(--dur-base) var(--ease-out) both;
 }
 
-/* Under the title bar, which keeps dragging the window and saying Restarting. */
+/* Under the title bar, which keeps dragging the window and saying Restarting: 40 px, or on Windows
+   the caption buttons' height (titlebar.css). */
 .app:has(> .titlebar) > .restarting {
-  top: 40px;
+  top: var(--titlebar-height, 40px);
 }
 
 @container app (max-width: 687px) {

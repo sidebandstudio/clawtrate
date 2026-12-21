@@ -89,15 +89,20 @@ public static int[] List() { int[] all = new int[64]; int n = GetConsoleProcessL
  * by its handle.
  */
 function helperScript(launch: string, userData: string): string {
+  // Owning a console doesn't mean PowerShell has reached Start-Process yet.
+  // Only the launcher in this private profile can report that it returned.
+  const started = quoted(join(userData, "launcher-started"));
+  const command = `$ErrorActionPreference = 'Stop'; ${launch}; [IO.File]::WriteAllText(${started}, ''); Start-Sleep -Seconds 900`;
   return String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$readyBy = [DateTime]::UtcNow.AddSeconds(120)
 Add-Type -Namespace ClawtrateCheck -Name Console -MemberDefinition @'
 ${NATIVE}
 '@
 function Say($value) { [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
 $userData = ${quoted(userData)}
-$launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(launch)}'
+$launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded(command)}'
 $null = $launcher.Handle
 function Look {
   $null = [ClawtrateCheck.Console]::FreeConsole()
@@ -125,8 +130,13 @@ function Look {
 }
 try {
   $first = Look
+  if ($first.refused) { Say $first; return }
+  while (-not [IO.File]::Exists(${started})) {
+    if ($launcher.HasExited) { Say @{ refused = 'the launcher exited before starting the app' }; return }
+    if ([DateTime]::UtcNow -ge $readyBy) { Say @{ refused = 'the launcher did not start the app in time' }; return }
+    Start-Sleep -Milliseconds 100
+  }
   Say $first
-  if ($first.refused) { return }
   for (;;) {
     $asked = [Console]::In.ReadLine()
     if ($asked -eq 'look') { Say (Look); continue }
@@ -167,7 +177,7 @@ function helperArgs(exe: string, args: string[], userData: string, padded?: numb
     "-NoProfile",
     "-NonInteractive",
     "-EncodedCommand",
-    encoded(helperScript(`${launch}; Start-Sleep -Seconds 900`, userData)),
+    encoded(helperScript(launch, userData)),
   ];
 }
 
@@ -220,9 +230,10 @@ interface Started {
   helper: ChildProcessWithoutNullStreams;
   said: AsyncIterator<string>;
 }
-/** A launch whose helper reported its console. */
+/** A launch whose helper reported its console and whose app opened its port. */
 interface Launch extends Started {
   console: Console;
+  port: number;
 }
 const launches: Started[] = [];
 
@@ -231,10 +242,10 @@ const launches: Started[] = [];
  * first line waits on PowerShell compiling its helper, which can take tens of seconds on a runner's
  * first compile while the antivirus looks at it.
  */
-async function next<T>(launch: Pick<Launch, "said">, ms: number): Promise<T> {
+async function next<T>(launch: Pick<Launch, "said">, ms: number, stage: string): Promise<T> {
   const line = await Promise.race([launch.said.next(), sleep(ms).then(() => null)]);
-  if (line === null) throw new Error(`the helper said nothing for ${ms / 1000} seconds`);
-  if (line.done) throw new Error("the helper said nothing more");
+  if (line === null) throw new Error(`no reply during ${stage} after ${ms / 1000} seconds`);
+  if (line.done) throw new Error(`the helper stopped replying during ${stage}`);
   const value = JSON.parse(line.value) as T | Refused;
   if (typeof value === "object" && value !== null && "refused" in value)
     throw new Error(`the helper refused: ${value.refused}`);
@@ -291,13 +302,16 @@ async function launchFromConsole(
   const said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
   const started: Started = { dir, userData, record, exe, helper, said };
   launches.push(started);
-  return Object.assign(started, { console: await next<Console>(started, 120_000) });
+  return Object.assign(started, {
+    console: await next<Console>(started, 120_000, "Windows launcher startup"),
+    port: await debuggingPort(userData),
+  });
 }
 
 /** The processes on the launch's console now, the launcher's own included. */
 async function lookAt(launch: Launch): Promise<number[]> {
   launch.helper.stdin.write("look\n");
-  return (await next<Console>(launch, 60_000)).list;
+  return (await next<Console>(launch, 60_000, "console inspection")).list;
 }
 
 /**
@@ -340,9 +354,7 @@ async function finish(launch: Started): Promise<string[]> {
 
 /** The app's page over its debugging port, once it shows its bots. */
 async function appPage(launch: Launch): Promise<{ browser: Browser; page: Page }> {
-  const browser = await chromium.connectOverCDP(
-    `http://127.0.0.1:${await debuggingPort(launch.userData)}`,
-  );
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${launch.port}`);
   await expect
     .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
     .toBeGreaterThan(0);
@@ -365,13 +377,27 @@ const answers = (url: string) =>
     socket.onerror = () => resolve(false);
   });
 
+// Filled so the relauncher's command line, this one with its executable and type before it, is
+// past what CreateProcess takes while this one is not: by half of what the relauncher adds each way.
+const padded = (exe: string) =>
+  LONGEST_COMMAND_LINE - Math.floor((argument(exe).length + RELAUNCHER_TYPE.length) / 2);
+
 let first: Launch;
+let fallback: PromiseSettledResult<Launch>;
 let browser: Browser | undefined;
 let page: Page;
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  first = await launchFromConsole({ codex: true });
+  // These two launches have separate consoles, profiles and engines. Wait for both
+  // helpers even on failure, so teardown cannot race one that is still starting.
+  const [normal, paddedStart] = await Promise.allSettled([
+    launchFromConsole({ codex: true }),
+    launchFromConsole({ padded }),
+  ]);
+  if (normal.status === "rejected") throw normal.reason;
+  first = normal.value;
+  fallback = paddedStart;
   ({ browser, page } = await appPage(first));
 });
 
@@ -412,7 +438,7 @@ test("#312: started from a console, the app keeps running with its engine after 
   expect(await answers(connection.gatewayUrl!), "the engine answers before the close").toBe(true);
 
   first.helper.stdin.write("close\n");
-  const closed = await next<Closed>(first, 60_000);
+  const closed = await next<Closed>(first, 60_000, "console close");
   // The console really closed: its launcher got the close event, and its host is gone.
   const { held, ...ended } = closed;
   expect(ended, `the console ${first.console.window}, which held ${held.join(", ")}`).toEqual({
@@ -449,48 +475,10 @@ test("#312: started from a console, the app keeps running with its engine after 
     .toEqual([]);
 });
 
-test("#312: a launch Electron logs to standard error stays in its console, one logging to a file leaves", async () => {
-  test.setTimeout(300_000);
-  // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
-  // after `--` is an argument, not a switch.
-  const cases = [
-    [["--enable-logging"], true],
-    [["--enable-logging", "--log-file=日志.log"], true],
-    [["--enable-logging=file"], false],
-    [["--", "--enable-logging"], false],
-  ] as const;
-  // Each launch has its own console and profile. Wait for all four starts
-  // even on failure so teardown cannot race a launcher. Close them in order.
-  const starts = await Promise.allSettled(
-    cases.map(async ([args, stays]) => {
-      const launch = await launchFromConsole({ args: [...args] });
-      await debuggingPort(launch.userData);
-      return { launch, args, stays };
-    }),
-  );
-  for (const start of starts) {
-    if (start.status === "rejected") throw start.reason;
-    const { launch, args, stays } = start.value;
-    const mains = appProcesses(launch.userData).filter(isMain);
-    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-    // The debugging port can open before Windows will let us close the window.
-    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
-    const list = await lookAt(launch);
-    expect(
-      list.includes(mains[0]!.pid),
-      `the app launched with ${args.join(" ")} is on its console`,
-    ).toBe(stays);
-    expect(await finish(launch)).toEqual([]);
-  }
-});
-
 test("#312: a launch whose copy can't start carries on in its console, with its engine", async () => {
   test.setTimeout(180_000);
-  // Filled so the relauncher's command line, this one with its executable and type before it, is
-  // past what CreateProcess takes while this one is not: by half of what the relauncher adds each way.
-  const padded = (exe: string) =>
-    LONGEST_COMMAND_LINE - Math.floor((argument(exe).length + RELAUNCHER_TYPE.length) / 2);
-  const launch = await launchFromConsole({ padded });
+  if (fallback.status === "rejected") throw fallback.reason;
+  const launch = fallback.value;
   const { browser: second, page: shown } = await appPage(launch);
   try {
     const mains = appProcesses(launch.userData).filter(isMain);
@@ -509,4 +497,39 @@ test("#312: a launch whose copy can't start carries on in its console, with its 
     await second.close().catch(() => {});
   }
   expect(await finish(launch)).toEqual([]);
+});
+
+test("#312: a launch Electron logs to standard error stays in its console, one logging to a file leaves", async () => {
+  test.setTimeout(300_000);
+  // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
+  // after `--` is an argument, not a switch.
+  const cases = [
+    [["--enable-logging"], true],
+    [["--enable-logging", "--log-file=日志.log"], true],
+    [["--enable-logging=file"], false],
+    [["--", "--enable-logging"], false],
+  ] as const;
+  // Each launch has its own console and profile. Wait for all four starts
+  // even on failure so teardown cannot race a launcher. Close them in order.
+  const starts = await Promise.allSettled(
+    cases.map(async ([args, stays]) => {
+      const launch = await launchFromConsole({ args: [...args] });
+      return { launch, args, stays };
+    }),
+  );
+  for (const [index, start] of starts.entries()) {
+    if (start.status === "rejected")
+      throw new Error(`Windows logging case ${index + 1} did not start`, { cause: start.reason });
+    const { launch, args, stays } = start.value;
+    const mains = appProcesses(launch.userData).filter(isMain);
+    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+    // The debugging port can open before Windows will let us close the window.
+    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
+    const list = await lookAt(launch);
+    expect(
+      list.includes(mains[0]!.pid),
+      `the app launched with ${args.join(" ")} is on its console`,
+    ).toBe(stays);
+    expect(await finish(launch)).toEqual([]);
+  }
 });

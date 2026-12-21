@@ -34,6 +34,77 @@ export function findIn(text: string, query: string): [number, number] | null {
   return [start, lastFrom + (last > 0xffff ? 2 : 1)];
 }
 
+/** A letter or digit: what a whole word doesn't run on into. */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * The query is found as typed, as whole words: anywhere in the text, ignoring case and accents, and
+ * not inside a longer word ("beacon" is in "the beacon." but not in "beacons").
+ */
+export function hasWords(text: string, query: string): boolean {
+  const q = folded(query.trim()).text;
+  if (!q) return false;
+  const name = folded(text).text;
+  for (let at = name.indexOf(q); at >= 0; at = name.indexOf(q, at + 1)) {
+    const before = name[at - 1];
+    const after = name[at + q.length];
+    if ((!before || !WORD_CHAR.test(before)) && (!after || !WORD_CHAR.test(after))) return true;
+  }
+  return false;
+}
+
+/** A name that is the query itself, ignoring case, accents and the space around it. */
+export const isExactName = (name: string, query: string): boolean => {
+  const q = folded(query.trim()).text;
+  return q !== "" && folded(name.trim()).text === q;
+};
+
+/** How a result ranks: its name or words hold the query as typed; a bot or task named by it. */
+export type Ranked = { exact?: true; named?: true };
+
+/** A query too short to rank anything by: a single character is in too many words. */
+const tooShort = (query: string) => query.trim().length < 2;
+
+/** A bot's or task's name against the query: named by it, with its words, or neither. */
+export function nameRank(name: string, query: string): Ranked {
+  if (tooShort(query)) return {};
+  return {
+    ...(hasWords(name, query) ? { exact: true as const } : {}),
+    ...(isExactName(name, query) ? { named: true as const } : {}),
+  };
+}
+
+/** A message's words against the query: with its words as typed, or not. */
+export const textRank = (text: string, query: string): Ranked =>
+  !tooShort(query) && hasWords(text, query) ? { exact: true } : {};
+
+/** Rows named by the query first, then those with its words, then the rest, each as they came. */
+export const rankRows = <T extends Ranked>(rows: readonly T[]): T[] =>
+  exactFirst(
+    exactFirst(rows, (row) => row.exact === true),
+    (row) => row.named === true,
+  );
+
+/**
+ * Groups holding a row named by the query first, then those holding a row with its words, then
+ * the rest, each as they came: a task named by the query comes before a bot with its words.
+ */
+export function rankGroups<G extends { sections: { rows: Ranked[] }[] }>(
+  groups: readonly G[],
+): G[] {
+  const holds = (group: G, kind: keyof Ranked) =>
+    group.sections.some((section) => section.rows.some((row) => row[kind] === true));
+  return exactFirst(
+    exactFirst(groups, (group) => holds(group, "exact")),
+    (group) => holds(group, "named"),
+  );
+}
+
+/** The rows an exact match picks out first, then the rest, each in the order they came. */
+export function exactFirst<T>(rows: readonly T[], exact: (row: T) => boolean): T[] {
+  return [...rows.filter(exact), ...rows.filter((row) => !exact(row))];
+}
+
 export type IndexedLink = {
   /** The canonical serialization when it parses as an absolute address; else the text as written. */
   address: string;

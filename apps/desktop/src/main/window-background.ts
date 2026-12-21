@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   renameSync,
@@ -22,10 +23,16 @@ export function windowBackgroundOf(raw: unknown): string | null {
 
 export function readWindowBackground(path: string): string {
   try {
+    // Windows lacks O_NOFOLLOW. Reject links up front and check that the handle still
+    // points to the same file before reading its colour.
+    const entry = process.platform === "win32" ? lstatSync(path, { bigint: true }) : null;
+    if (entry && !entry.isFile()) return DEFAULT_WINDOW_BACKGROUND;
     const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const bytes = Buffer.alloc(64);
-      const info = fstatSync(file);
+      const info = fstatSync(file, { bigint: true });
+      if (entry && (info.dev !== entry.dev || info.ino !== entry.ino))
+        return DEFAULT_WINDOW_BACKGROUND;
       if (!info.isFile() || info.size > bytes.length) return DEFAULT_WINDOW_BACKGROUND;
       const length = readSync(file, bytes);
       return (

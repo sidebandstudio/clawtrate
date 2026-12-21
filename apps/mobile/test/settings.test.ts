@@ -36,6 +36,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
+import { USAGE_PLAN } from "../simulator/usage-plan.ts";
 import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
@@ -1704,6 +1705,18 @@ describe("Usage in iPhone Settings", () => {
 });
 
 describe("iPhone Settings on the engine", () => {
+  const own = (agent: string, status = "ok"): GatewayAccount => ({
+    id: `${agent}:${agent}`,
+    provider: agent,
+    label: null,
+    type: null,
+    status,
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+  });
   const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
     ...initialState.connection,
@@ -2072,18 +2085,6 @@ describe("iPhone Settings on the engine", () => {
     ] as const) {
       const screen = await usageSettings(engineRead, undefined, undefined, true);
       try {
-        const own = (agent: string): GatewayAccount => ({
-          id: `${agent}:${agent}`,
-          provider: agent,
-          label: null,
-          type: null,
-          status: "ok",
-          expiresAt: null,
-          kind: "subscription",
-          made: null,
-          keptBy: null,
-          logoutSupported: false,
-        });
         await screen.render({
           connection: { engine: true, computer: "Garden Mac" },
           engineAgents: [...agents],
@@ -2105,6 +2106,56 @@ describe("iPhone Settings on the engine", () => {
       }
     }
   });
+  it("#1479: the Simulator matches the spoken plan with both times even across midnight", async () => {
+    const readAt = new Date(2026, 10, 26, 23, 55).getTime();
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits"
+          ? ({
+              status: "ok",
+              updatedAt: readAt,
+              refreshing: false,
+              providers: [
+                {
+                  provider: "codex",
+                  account: "codex:codex",
+                  displayName: "Codex",
+                  error: null,
+                  windows: [
+                    { label: "5h", usedPercent: 42, resetAt: readAt + 3 * 3_600_000 },
+                    { label: "168h", usedPercent: 18, resetAt: readAt + 4 * 86_400_000 },
+                  ],
+                },
+              ],
+            } satisfies ProviderLimits)
+          : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      await screen.render({
+        now: readAt,
+        connection: { engine: true },
+        accounts: { ...initialState.accounts, accounts: [own("codex")] },
+      });
+      await screen.button("usage-open");
+      // Maestro matches the entire accessibility label.
+      const pattern = new RegExp(`^(?:${USAGE_PLAN})$`);
+      for (const now of [readAt, readAt + 10 * 60_000]) {
+        await screen.render({ now });
+        const label = screen.byId("usage-plan-codex:codex").props.accessibilityLabel;
+        expect(label).toContain(`Read ${readWhen(readAt, now)}.`);
+        expect(label).toMatch(pattern);
+        expect(label.replace(/resets .*?, /, "")).not.toMatch(pattern);
+        expect(label.replace(/ Read .+$/, "")).not.toMatch(pattern);
+        expect(label.replace("weekly", "seven_day")).not.toMatch(pattern);
+      }
+    } finally {
+      screen.dispose();
+    }
+  });
+
   it("#3783: on the engine, Usage says when each limit was read, plainly with no number when it is stale or signed out, and counts the runs apart", async () => {
     const stale = USAGE_NOW - 7 * 3_600_000;
     const plan = (provider: string, usedPercent: number, readAt: number) => ({
@@ -2143,18 +2194,6 @@ describe("iPhone Settings on the engine", () => {
       true,
     );
     try {
-      const own = (agent: string, status = "ok"): GatewayAccount => ({
-        id: `${agent}:${agent}`,
-        provider: agent,
-        label: null,
-        type: null,
-        status,
-        expiresAt: null,
-        kind: "subscription",
-        made: null,
-        keptBy: null,
-        logoutSupported: false,
-      });
       await screen.render({
         connection: { engine: true, computer: "Garden Mac" },
         bots: [

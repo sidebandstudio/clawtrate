@@ -256,13 +256,13 @@ importers:
 
   packages/core:
     dependencies:
-      '@openclaw/gateway-client':
-        specifier: 2026.10.6
-        version: 2026.10.6
       '@openclaw/gateway-protocol':
         specifier: 2026.10.6
         version: 2026.10.6
     devDependencies:
+      '@openclaw/gateway-client':
+        specifier: 2026.10.6
+        version: 2026.10.6
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12

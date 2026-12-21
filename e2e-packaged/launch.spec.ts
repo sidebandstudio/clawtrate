@@ -2,7 +2,7 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
+import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -218,24 +218,29 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
-  // `notifications` keeps each bot's switch and hears the
-  // notification the person chose, and on a Mac `haptic` sends a kind word for the trackpad;
-  // anything else here is a regression.
+  // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
+  // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
+  // alone and `onFullScreen` hears the window enter and leave full screen.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
+    "computerKeys",
     "desktopUpdates",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
     "notifications",
     "onChatLink",
+    "onFullScreen",
     "onLowPower",
     "onMenuShortcut",
     "onMenuUndo",
     "onState",
     "onStatePatch",
     "onThermalState",
+    "onWindowMenuKey",
     "openPicture",
     "pasteSetupLink",
     "platform",
@@ -245,6 +250,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     "undoInPage",
+    "windowMenu",
     "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");
@@ -260,6 +266,28 @@ test("opens dark, with no theme chosen yet", async () => {
     ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
   }));
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
+});
+
+test("#4067: the packaged window reads its preloaded interface font once", async () => {
+  const preload = page.locator('link[rel="preload"][as="font"]:not([crossorigin])');
+  await expect(preload).toHaveCount(1);
+  const href = await preload.evaluate((link: HTMLLinkElement) => link.href);
+  expect(href).toMatch(/\/figtree-latin-wght-normal-[^/]+\.woff2$/);
+
+  // The launch check attaches after navigation. Reload to count from the first request.
+  const fonts: string[] = [];
+  const read = (request: Request) => {
+    if (request.url() === href) fonts.push(request.url());
+  };
+  page.on("request", read);
+  try {
+    await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(fonts).toEqual([href]);
+  } finally {
+    page.off("request", read);
+  }
 });
 
 const send = (command: object) =>
@@ -508,6 +536,62 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   test.skip(!WINDOWS, "on macOS the page's title above is the window's title");
   // The window is shown once its page has painted; until then Windows reports no title.
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
+});
+
+test("F-523: the Windows menu stays clear of the caption buttons at launch and after reload", async () => {
+  test.skip(!WINDOWS, "only the Windows window draws its caption buttons over the page");
+  // Windows' own buttons, where Chromium's Window Controls Overlay says they are, in CSS px.
+  const frame = () =>
+    page.evaluate(() => {
+      const overlay = (
+        navigator as Navigator & {
+          windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect };
+        }
+      ).windowControlsOverlay;
+      const area = overlay?.getTitlebarAreaRect();
+      const row = document.querySelector<HTMLElement>(".titlebar");
+      // The brand opens the window's menu.
+      const menu = row?.querySelector(".window-menu")?.getBoundingClientRect();
+      return {
+        visible: overlay?.visible ?? null,
+        // A second title or menu strip adds height beyond the window's resize borders.
+        borderWidth: outerWidth - innerWidth,
+        borderHeight: outerHeight - innerHeight,
+        // The free area starts after the buttons in a right-to-left window.
+        area: area ? { x: area.x, y: area.y, right: area.right, height: area.height } : null,
+        caption: area ? innerWidth - area.width : null,
+        row: row
+          ? {
+              height: row.getBoundingClientRect().height,
+              padding: parseFloat(getComputedStyle(row).paddingRight),
+              fill: getComputedStyle(row).backgroundColor,
+              menu: menu ? { left: menu.left, right: menu.right, bottom: menu.bottom } : null,
+            }
+          : null,
+        named: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+      };
+    });
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+    const menu = page.getByTestId("titlebar").getByRole("button", { name: /^Clawtrate\b/ });
+    await expect(menu).toHaveAttribute("aria-haspopup", "menu");
+    await expect.poll(async () => (await frame()).visible).toBe(true);
+    const { area, caption, row, named, borderWidth, borderHeight } = await frame();
+    // Allow rounding to device pixels at fractional display scales.
+    expect(borderHeight).toBeLessThanOrEqual(borderWidth + 2);
+    expect(area).toMatchObject({ y: 0, height: 40 });
+    // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
+    expect(caption).toBeGreaterThanOrEqual(130);
+    expect([0, caption]).toContain(area!.x);
+    expect(row!.height).toBe(40);
+    expect(row!.padding).toBeCloseTo(caption! - area!.x + 12, 1);
+    // 12 px in, less the 6 px the brand keeps around itself for its focus ring.
+    expect(row!.menu!.left).toBeCloseTo(area!.x + 6, 1);
+    expect(row!.menu!.right).toBeLessThanOrEqual(area!.right);
+    expect(row!.menu!.bottom).toBeCloseTo(36, 1);
+    expect(named).toBe(row!.fill);
+  }
 });
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {

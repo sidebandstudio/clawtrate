@@ -1,0 +1,6 @@
+- banner
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your agents, orchestrated.
+  - status: Starting Clawtrate on this PC…

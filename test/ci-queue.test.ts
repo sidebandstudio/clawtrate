@@ -15,8 +15,17 @@ const push = {
   GITHUB_RUN_ATTEMPT: "1",
 };
 const checkout = () => `${head} ${base}`;
-const engineJobs = ["macos", "windows", "engine", "older", "test", "e2e-engine"] as const;
-const wanted = [...engineJobs, "visual"] as const;
+const engineJobs = [
+  "macos",
+  "macos-package",
+  "windows",
+  "windows-package",
+  "engine",
+  "older",
+  "test",
+  "e2e-engine",
+] as const;
+const wanted = [...engineJobs, "twinless"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
   ...passed,
@@ -34,7 +43,7 @@ const jobs = names.map((name) => {
   if (name === "older-clients")
     command = 'bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
   if (visual) command = `pnpm visual --reporter=list,github (twinless ${visual[1]}/16)`;
-  if (unit) command = `pnpm test --shard=${unit[1]}/8`;
+  if (unit) command = `pnpm test --shard=${unit[1]}/8 (all)`;
   const steps = [{ name: "Run " + command, status: "completed", conclusion: "success" }];
   return { ...passed, name, run_id: run.id, steps };
 });
@@ -48,49 +57,148 @@ function actions(first: unknown = runs, second: unknown = list) {
     .mockResolvedValueOnce(Response.json(second));
 }
 
-it("#2761: main repeats small unit selections, single specs and unpaired visual changes", () => {
+it("#2761: main distinguishes full and filtered visual suites from single specs", () => {
   const candidates = (files: string[] | null, event = "push") => {
     const input = { files, event };
     return queueCandidates(input, plan(input).plan);
   };
   const engine = ["packages/engine/src/index.ts"];
-  expect(candidates(engine)).toEqual(engineJobs);
-  expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["client", "e2e-engine", "visual"]);
-  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone"]);
-  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual([]);
-  expect(candidates(["visual/one.visual.spec.ts"])).toEqual([]);
-  expect(candidates(["site/index.html"])).toEqual(["test"]);
-  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([]);
+  expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
+  expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual([
+    "macos",
+    "windows",
+    "repository",
+    "lint",
+  ]);
+  expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual([
+    "windows-package",
+    "repository",
+    "lint",
+  ]);
+  expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
+    "desktop",
+    "e2e-engine",
+    "twinless",
+    "lint",
+  ]);
+  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint"]);
+  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual(["lint"]);
+  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["repository", "lint"]);
+  expect(candidates(["site/index.html"])).toEqual(["test", "lint"]);
+  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([
+    "repository",
+    "visual",
+    "lint",
+  ]);
   const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
   const darkOnly = { event: "push", files: [dark] };
-  expect(candidates([dark])).toEqual([]);
+  expect(candidates([dark])).toEqual(["repository", "visual", "lint"]);
   expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
-    "visual",
+    "repository",
+    "twinless",
+    "lint",
   ]);
   expect(candidates(["visual/one.visual.spec.ts", "visual/two.visual.spec.ts"])).toEqual([
-    "visual",
+    "repository",
+    "twinless",
+    "lint",
   ]);
-  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual([]);
-  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual([]);
-  expect(candidates(["README.md"])).toEqual([]);
-  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual([]);
-  expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual(["e2e-engine"]);
+  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint"]);
+  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual(["lint"]);
+  expect(candidates(["README.md"])).toEqual(["lint"]);
+  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["repository", "lint"]);
+  expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual([
+    "repository",
+    "e2e-engine",
+    "lint",
+  ]);
   expect(candidates(["unrecognized/index.ts"])).toEqual([]);
   expect(candidates(null)).toEqual([]);
   for (const event of ["merge_group", "pull_request", "workflow_dispatch", "schedule"])
     expect(candidates(engine, event)).toEqual([]);
 });
 
+it("#2761: main reuses whole-tree lint only when the queue restored the tools and ran lint", async () => {
+  const input = { event: "push", files: ["packages/engine/src/index.ts"] };
+  const decided = plan(input);
+  const candidates = queueCandidates(input, decided.plan);
+  const step = (name: string, conclusion = "success") => ({
+    name,
+    status: "completed",
+    conclusion,
+  });
+  const restore = step("Run actions/cache/restore@v6");
+  const install = step("Run pnpm install --filter . --frozen-lockfile --ignore-scripts", "skipped");
+  const lint = step("Run node tools/lint.ts");
+  const job = { ...passed, run_id: run.id, name: "lint", steps: [restore, install, lint] };
+  const proof = (...extra: unknown[]) => {
+    const records = [...jobs, ...extra];
+    return passedQueueRun(
+      push,
+      candidates,
+      actions(runs, { total_count: records.length, jobs: records }),
+      checkout,
+    );
+  };
+  const checked = await proof(job);
+  expect(checked?.jobs).toEqual([...engineJobs, "lint"]);
+  useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.plan.lint).toBe(false);
+  expect(decided.why.lint).toContain(checked!.url);
+  expect(decided.plan.typecheck).toBe(true);
+
+  // A cold cache or missing lint evidence must not discard verified test and package results.
+  for (const extra of [
+    [],
+    [job, job],
+    [{ ...job, head_sha: base }],
+    [{ ...job, run_attempt: 2 }],
+    [{ ...job, run_id: 22 }],
+    [{ ...job, conclusion: "skipped" }],
+    [{ ...job, steps: null }],
+  ])
+    expect((await proof(...extra))?.jobs).toEqual(engineJobs);
+  for (const part of job.steps) {
+    const rest = job.steps.filter((s) => s !== part);
+    const opposite = part === install ? "success" : "skipped";
+    for (const steps of [
+      rest,
+      [...job.steps, part],
+      [...rest, { ...part, status: "in_progress" }],
+      [...rest, { ...part, conclusion: opposite }],
+    ])
+      expect((await proof({ ...job, steps }))?.jobs).toEqual(engineJobs);
+  }
+  // Filtered steps cannot prove both themes, but the same run still proves the other jobs.
+  const records = [...jobs, job];
+  const mixed = await passedQueueRun(
+    push,
+    [...candidates, "visual"],
+    actions(runs, { jobs: records, total_count: records.length }),
+    checkout,
+  );
+  expect(mixed?.jobs).toEqual([...engineJobs, "lint"]);
+  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]) {
+    const change = { ...input, files: [...input.files, file] };
+    expect(queueCandidates(change, plan(change).plan)).not.toContain("lint");
+  }
+  for (const event of ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
+    expect(plan({ ...input, event }).plan.lint, event).toBe(true);
+});
+
 it("#2761: a partial unit run needs every shard of the expected selection on the same attempt", async () => {
+  expect(await passedQueueRun(push, ["test", "repository"], actions(), checkout)).toBeUndefined();
   for (const [key, file, count] of [
+    ["desktop", "apps/desktop/test/helper.ts", 5],
     ["client", "packages/engine-client/test/helper.ts", 4],
     ["phone", "apps/mobile/src/App.tsx", 6],
+    ["repository", "e2e-engine/tasks.spec.ts", 7],
   ] as const) {
     const files = [file];
     const input = { files, event: "push" };
     const decided = plan(input);
     const selected = queueCandidates(input, decided.plan);
-    expect(selected).toEqual([key]);
+    expect(selected).toEqual([key, "lint"]);
     expect(decided.remainingUnits).toBeUndefined();
     const units = unitJobs({ event: "merge_group", files });
     const batch = jobs
@@ -99,7 +207,7 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
         ...job,
         steps: job.steps.map((step) => ({
           ...step,
-          name: step.name.replace("/8", "/" + units.shards.length),
+          name: step.name.replace("/8 (all)", `/${units.shards.length} (${key})`),
         })),
       }));
     const proof = (records: typeof jobs) =>
@@ -109,13 +217,14 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
         actions(runs, { jobs: records, total_count: records.length }),
         checkout,
       );
-    const url = await proof(batch);
-    expect(url).toBeDefined();
-    useQueueChecks(decided, selected, url!);
+    const checked = await proof(batch);
+    expect(checked?.jobs).toEqual([key]);
+    useQueueChecks(decided, checked!.jobs, checked!.url);
+    expect(decided.plan.lint).toBe(true);
     expect(decided.plan.test).toBe(true);
-    expect(decided.why.test).toContain(url!);
+    expect(decided.why.test).toContain(checked!.url);
     expect(decided.remainingUnits!.shards).toHaveLength(count);
-    if (key === "client") {
+    if (key !== "phone") {
       expect(decided.remainingUnits!.paths).toEqual([]);
       expect(decided.remainingUnits!.exclude).toEqual(units.paths);
     }
@@ -126,7 +235,11 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
         batch.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
       expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
       expect(
-        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+$/, "/8") })),
+        await proof(replace({ name: job.steps[0]!.name.replace(key, "focused") })),
+      ).toBeUndefined();
+      expect(await proof(replace({ name: job.steps[0]!.name.split(" (")[0]! }))).toBeUndefined();
+      expect(
+        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+ /, "/8 ") })),
       ).toBeUndefined();
       expect(
         await proof(batch.map((j) => (j === job ? { ...j, run_attempt: 2 } : j))),
@@ -135,7 +248,50 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
   }
 });
 
-it("#2761: even a complete queue run leaves the remaining light scenes required on main", () => {
+it("#2761: main accepts both themes only when all sixteen queue shards ran both", async () => {
+  const input = { event: "push", files: ["visual/baselines/linux/art-light-phone.aria.yml"] };
+  const decided = plan(input);
+  const selected = queueCandidates(input, decided.plan);
+  expect(selected).toEqual(["repository", "visual", "lint"]);
+  const both = jobs
+    .filter((job) => !job.name.startsWith("test (") || job.name === "test (1)")
+    .map((job) => ({
+      ...job,
+      steps: job.steps.map((step) => ({
+        ...step,
+        name: step.name.replace("twinless", "all").replace("1/8 (all)", "1/1 (repository)"),
+      })),
+    }));
+  const proof = (batch: typeof jobs) =>
+    passedQueueRun(
+      push,
+      selected,
+      actions(runs, { jobs: batch, total_count: batch.length }),
+      checkout,
+    );
+  const visual = both.filter((job) => job.name.startsWith("visual-linux ("));
+  expect(visual).toHaveLength(16);
+  expect(await passedQueueRun(push, ["twinless", "visual"], actions(), checkout)).toBeUndefined();
+  for (const shard of visual) {
+    const filtered = jobs.find((job) => job.name === shard.name)!;
+    expect((await proof(both.filter((job) => job !== shard)))?.jobs).toEqual(["repository"]);
+    expect((await proof(both.map((job) => (job === shard ? filtered : job))))?.jobs).toEqual([
+      "repository",
+    ]);
+  }
+  expect((await proof([...both, { ...visual[0]!, name: "visual-linux (17)" }]))?.jobs).toEqual([
+    "repository",
+  ]);
+  const checked = await proof(both);
+  expect(checked?.jobs).toEqual(["repository", "visual"]);
+  useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.remainingUnits?.shards).toHaveLength(7);
+  expect(decided.plan.visual).toBe(false);
+  expect(decided.remainingLight).toBeUndefined();
+  expect(decided.why.visual).toContain(checked!.url);
+});
+
+it("#2761: a filtered queue run leaves the remaining light scenes required on main", () => {
   const input = { event: "push", files: ["packages/ui/src/App.tsx"] };
   const decided = plan(input);
   expect(decided.remainingLight).toBeUndefined();
@@ -152,11 +308,11 @@ it("#2761: main uses the queue's released-client checks only for the first verif
   const decided = plan(input);
   const jobs = queueCandidates(input, decided.plan);
   expect(jobs).toContain("older");
-  const url = await passedQueueRun(push, jobs, actions(), checkout);
-  expect(url).toBeDefined();
-  useQueueChecks(decided, jobs, url!);
+  const checked = await passedQueueRun(push, jobs, actions(), checkout);
+  expect(checked).toBeDefined();
+  useQueueChecks(decided, checked!.jobs, checked!.url);
   expect(decided.plan.older).toBe(false);
-  expect(decided.why.older).toContain(url!);
+  expect(decided.why.older).toContain(checked!.url);
   for (const event of ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
     expect(plan({ ...input, event }).plan.older, event).toBe(true);
 });
@@ -172,6 +328,7 @@ it("#2761: a green job must have run the full test command", async () => {
       [{ ...step, name: "Run pnpm test --shard=2/5" }],
       [{ ...step, name: "Run pnpm visual --reporter=list,github (twinless 7/8)" }],
       [{ ...step, name: "Run pnpm visual --reporter=list,github (twins 7/16)" }],
+      [{ ...step, name: "Run pnpm visual --reporter=list,github (all 7/16)" }],
       [{ ...step, conclusion: "skipped" }],
       [{ ...step, status: "in_progress" }],
     ]) {
@@ -184,17 +341,26 @@ it("#2761: a green job must have run the full test command", async () => {
 
 it("#2761: main links the passing queue run for this commit and every selected job", async () => {
   const request = actions();
-  const url = await passedQueueRun(push, wanted, request, checkout);
-  expect(url).toBe(`https://github.com/${repo}/actions/runs/85`);
+  const url = `https://github.com/${repo}/actions/runs/85`;
+  expect(await passedQueueRun(push, wanted, request, checkout)).toEqual({ url, jobs: wanted });
   const api = `https://api.github.com/repos/${repo}/actions`;
   const options = { signal: expect.any(AbortSignal), redirect: "error" };
   expect(request.mock.calls).toEqual([
     [`${api}/workflows/ci.yml/runs?event=merge_group&head_sha=${head}&per_page=2`, options],
     [`${api}/runs/85/jobs?per_page=100`, options],
   ]);
-  const mac = jobs.filter((j) => ["changes", "check", "macos", "macos-package"].includes(j.name));
-  const subset = actions(runs, { total_count: mac.length, jobs: mac });
-  expect(await passedQueueRun(push, ["macos"], subset, checkout)).toBe(url);
+});
+
+it("#2761: a native test result cannot stand in for an installer or vice versa", async () => {
+  for (const os of ["macos", "windows"] as const) {
+    const installer = `${os}-package` as const;
+    for (const name of [os, installer]) {
+      const subset = jobs.filter((job) => ["changes", "check", name].includes(job.name));
+      const read = () => actions(runs, { total_count: subset.length, jobs: subset });
+      expect((await passedQueueRun(push, [name], read(), checkout))?.jobs).toEqual([name]);
+      expect(await passedQueueRun(push, [os, installer], read(), checkout)).toBeUndefined();
+    }
+  }
 });
 
 it("#2761: PRs, merge groups, reruns and mismatched checkouts never look up queue results", async () => {

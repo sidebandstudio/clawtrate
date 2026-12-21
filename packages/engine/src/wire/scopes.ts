@@ -230,11 +230,13 @@ export function readScope(kind: string): Scope | undefined {
 
 export function callScope(
   kind: string,
-  macComputer = false,
+  macComputer: boolean | "access" = false,
   virtualScreen = false,
 ): Scope | undefined {
   if (virtualScreen && kind === "computer.view") return "manage";
-  if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
+  if (macComputer === "access" && (kind === "computer.set" || kind === "computer.settings"))
+    return "manage";
+  if (macComputer === true && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
 

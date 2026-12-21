@@ -28,7 +28,9 @@ export function needsChrome(suite: string, shard: string, spec: string, list = u
     );
   if (suite !== "engine") throw new Error("Expected unit or engine.");
   const { testMatch } = shardConfig("e2e-engine", shard, spec);
-  return testMatch?.some((pattern) => pattern.test(join(ROOT, "e2e-engine/page-runtime.spec.ts")));
+  return testMatch?.some((pattern) =>
+    pattern.test(join(ROOT, "e2e-engine/system-preview.spec.ts")),
+  );
 }
 
 if (import.meta.main) {

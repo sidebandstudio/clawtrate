@@ -24,11 +24,11 @@ export const SWITCHES = {
   "older-clients": "older",
   "e2e-engine": "e2e-engine",
   macos: "macos",
-  "macos-package": "macos",
+  "macos-package": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
-  "windows-package": "windows",
+  "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
 
@@ -96,6 +96,12 @@ export const KNOWN = [
 
 // The lists below are git pathspecs, read with :(glob).
 
+/**
+ * The packages' unit tests and their helpers. No app or engine ships them, so a folder in a
+ * job's list leaves them out. A job that loads one names the file.
+ */
+export const PACKAGE_TESTS = "packages/*/test/**";
+
 /** The engine and the packages only it uses. The screenshot fixture also loads their visual dependencies below. */
 export const ENGINE_PACKAGE_PATHS = [
   "packages/engine/**",
@@ -104,48 +110,43 @@ export const ENGINE_PACKAGE_PATHS = [
   "packages/machines/**",
 ];
 
-// Both desktop builds package the engine and run the updater checks.
-const DESKTOP_PATHS = [
+// Both desktop installers include the engine. The updater tests build their own app.
+export const DESKTOP_PACKAGE_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "vitest.config.ts",
-  "playwright.updates.config.ts",
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
+  "apps/desktop/src/window-keys.ts",
   "apps/desktop/src/preload/**",
   "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
-  "apps/desktop/src/host/runtime.ts",
-  "apps/desktop/src/host/instance.ts",
-  "apps/desktop/src/host/engine-runtime.ts",
-  "apps/desktop/src/host/other-computer.ts",
-  "apps/desktop/src/host/machines.ts",
-  "apps/desktop/src/host/saved-view.ts",
-  "apps/desktop/src/host/machine-socket.ts",
-  "apps/desktop/src/host/phone-wifi.ts",
-  "apps/desktop/src/host/google.ts",
-  "apps/desktop/src/host/paired-devices.ts",
-  "apps/desktop/src/host/gateway-before.ts",
-  "apps/desktop/src/host/window-recovery.ts",
+  "apps/desktop/src/host/**",
   "apps/desktop/src/engine/**",
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
-  "apps/desktop/test/update/**",
-  "test/run-temp.ts",
-  "test/temp-dir.ts",
   "tools/brand/src/make-icons.ts",
   "tools/brand/src/png.ts",
   "tools/credits/manual.json",
   "assets/brand/logo.png",
   "assets/brand/generated.json",
-  "e2e/ports.ts",
-  "e2e-updates/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
   ...ENGINE_PACKAGE_PATHS,
+];
+
+const DESKTOP_TEST_PATHS = [
+  "vitest.config.ts",
+  "playwright.updates.config.ts",
+  "apps/desktop/test/update/**",
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
+  "e2e/ports.ts",
+  "e2e-updates/**",
+  "e2e-packaged/desktop-driver.ts",
+  "e2e-packaged/windows.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -161,42 +162,61 @@ export const IPHONE_SWIFT_INPUTS = [
   "apps/mobile/test/fixtures/vertical-bar.swift",
 ];
 
-// The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
-// job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
+// The gate tests walk each job's inputs separately, including shared helpers.
 export const MACOS_PATHS = [
-  ...DESKTOP_PATHS,
-  // The updater uses these two helpers. Only Windows runs the packaged launch suite in CI.
-  "e2e-packaged/desktop-driver.ts",
-  "e2e-packaged/windows.ts",
+  ...DESKTOP_PACKAGE_PATHS,
+  ...DESKTOP_TEST_PATHS,
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
 ];
 
-// The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
-// steps use, the desktop app's main/preload/renderer/setup/engine/packaging layers, the engine packages
-// bundled into the Windows installer, and shared files with Windows-specific branches.
-// test/ci-windows-gate.test.ts checks this list against the job's steps.
-export const WINDOWS_PATHS = [
-  ...DESKTOP_PATHS,
-  "e2e-packaged/**",
+// Windows diagnostics load the launch configuration and its setup. Only
+// the installer job launches the packaged app and runs the launch specs.
+const WINDOWS_SHARED = [
+  ...DESKTOP_PACKAGE_PATHS,
   "playwright.packaged.config.ts",
-  "apps/desktop/test/engine-utility.test.ts",
-  "apps/desktop/test/engine-process.test.ts",
-  "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/scripted-files.ts",
   "e2e/global-setup.ts",
   "e2e/processes.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
-  "e2e-engine/bot-folder.ts",
-  "e2e-engine/handed.ts",
-  "test/windows.test.ts",
-  "test/packaged-overlay-diagnostics.test.ts",
   "packages/ui/src/notify.ts",
+  "packages/ui/src/appearance/ThemePanel.tsx",
+  "packages/ui/src/appearance/theme-panel-place.ts",
+  "packages/ui/src/appearance/theme-panel.css",
+  "packages/ui/src/Menu.tsx",
+  "packages/ui/src/TitleBar.tsx",
+  "packages/ui/src/open-over-window.ts",
+  "packages/ui/src/styles/titlebar.css",
+  "packages/ui/src/work/MacDesktop.tsx",
   "packages/core/src/host.ts",
   "packages/core/src/notifications.ts",
+];
+export const WINDOWS_PACKAGE_PATHS = [
+  ...WINDOWS_SHARED,
+  "e2e/ports.ts",
+  "e2e-packaged/**",
+  "e2e-engine/bot-folder.ts",
+  "e2e-engine/handed.ts",
+  "packages/core/test/sent-attachments-rows.ts",
+];
+export const WINDOWS_PATHS = [
+  ...WINDOWS_SHARED,
+  ...DESKTOP_TEST_PATHS,
+  "e2e-packaged/global-setup.ts",
+  "e2e-packaged/overlay-diagnostics.ts",
+  "apps/desktop/test/engine-utility.test.ts",
+  "apps/desktop/test/engine-process.test.ts",
+  "apps/desktop/test/windows-secure-storage.test.ts",
+  "test/windows.test.ts",
+  "test/packaged-overlay-diagnostics.test.ts",
+  "packages/agents/test/windows-attachments.test.ts",
+  "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/files.test.ts",
+  "packages/engine/test/helpers.ts",
+  "packages/engine/test/socket.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -239,6 +259,12 @@ export const OLDER_CLIENT_PATHS = [
   "vitest.older-clients.config.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
+  "packages/engine/test/helpers.ts",
+  "packages/engine/test/older-client.mjs",
+  "packages/engine/test/older-clients-prepare.sh",
+  "packages/engine/test/older-clients.connected.ts",
+  "packages/engine/test/older-releases.json",
+  "packages/engine/test/socket.ts",
 ];
 
 /** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
@@ -305,18 +331,13 @@ export const NO_TYPECHECK_PATHS = [
   ".npmrc",
 ];
 
-// The Windows job runs these unit tests directly as well as packaging the app.
-const WINDOWS_PACKAGE_TESTS = [
-  "packages/agents/test/windows-attachments.test.ts",
-  "packages/engine/test/windows-attachments.test.ts",
-  "packages/engine/test/files.test.ts",
-];
-const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
-
-// Neither browser suite loads the native builds or unit tests. The engine
-// suite shares two temp helpers with the unit tests, listed below.
+// Neither browser suite loads the native builds or unit tests. Each suite's
+// shared list names the test helpers it does load.
 const NO_BROWSER_PATHS = [
   ...OTHER_WORKFLOW_PATHS,
+  ".github/scripts/stale-drafts.mjs",
+  ".github/scripts/test-keychain.ts",
+  "apps/desktop/electron.vite.config.ts",
   "e2e-packaged/**",
   "e2e-updates/**",
   "test/**",
@@ -331,18 +352,30 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
-  // The browser suites import fixtures from these folders, never test entries.
-  PACKAGE_TEST,
-  // The engine client's test peers run only under Vitest.
-  "packages/engine-client/test/**/*.ts",
+  PACKAGE_TESTS,
+];
+
+/** The made-up files and designs the screenshot tests and their fixture draw. */
+export const VISUAL_SHARED_PATHS = [
+  "packages/core/test/big-picture-fixture.ts",
+  "packages/core/test/guides-published.ts",
+  "packages/ui/test/docx-fixtures.ts",
+  "packages/ui/test/pptx-fixtures.ts",
+  "packages/ui/test/studio-design.ts",
+  "packages/ui/test/xlsx-fixtures.ts",
 ];
 
 /**
  * Paths the screenshot tests and their fixture never reach: `test/ci-plan.test.ts` walks the
- * fixture's and specs' imports to prove none of these is loaded.
+ * fixture's and specs' imports to prove none of these (outside `VISUAL_SHARED_PATHS`) is loaded.
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
+  ".github/scripts/warm-preview.ts",
+  "apps/desktop/vite.web.config.ts",
+  "apps/desktop/src/renderer/main.tsx",
+  "apps/desktop/src/renderer/bridge-web.ts",
+  "apps/desktop/src/renderer/bridge-desktop.ts",
   // The scene checks use the PNG reader, independently of the asset generators.
   "tools/brand/*",
   "tools/brand/src/make-*.ts",
@@ -360,15 +393,35 @@ export const NO_VISUAL_PATHS = [
   "playwright.engine.config.ts",
 ];
 
-/** Files under `test/` that `e2e-engine` imports (temp folder helpers). */
-export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
+// The web host does not launch Electron. Several specs exercise native
+// commands directly, and the renderer imports menu and dictation types.
+export const E2E_ENGINE_SHARED_PATHS = [
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
+  "apps/desktop/src/main/application-menu.ts",
+  "apps/desktop/src/main/dictate.ts",
+  "apps/desktop/src/main/machine-commands.ts",
+  "apps/desktop/src/main/notifications.ts",
+  "apps/desktop/src/main/other-computer-commands.ts",
+  "apps/desktop/src/main/paired-device-commands.ts",
+  "apps/desktop/src/main/phone-wifi-commands.ts",
+  "packages/core/test/big-picture-fixture.ts",
+  "packages/core/test/sent-attachments-rows.ts",
+  "packages/engine/test/google-server.ts",
+  "packages/import/test/make-home.ts",
+  "packages/import/test/openclaw-tables.ts",
+  "packages/ui/test/docx-fixtures.ts",
+  "packages/ui/test/studio-design.ts",
+];
 
 /**
  * Paths the engine end-to-end suite and web preview host never reach: `test/ci-plan.test.ts`
- * walks their imports to prove none of these (outside `E2E_ENGINE_TEST_PATHS`) is loaded.
+ * walks their imports to prove none of these (outside `E2E_ENGINE_SHARED_PATHS`) is loaded.
  */
 export const NO_E2E_ENGINE_PATHS = [
   ...NO_BROWSER_PATHS,
+  "apps/desktop/src/main/*.ts",
+  "apps/desktop/src/main/update/*.ts",
   "tools/brand/**",
   "site/**",
   "visual/**",
@@ -401,22 +454,29 @@ const anyOf = (globs: readonly string[]) => {
   return (path: string) => tests.some((test) => test(path));
 };
 
-const inMacos = anyOf(MACOS_PATHS);
-const isPackageTest = globMatcher(PACKAGE_TEST);
-const inWindows = anyOf(WINDOWS_PATHS);
-const inEngine = anyOf(ENGINE_PATHS);
-const inOlderClients = anyOf(OLDER_CLIENT_PATHS);
+const isPackageTest = globMatcher(PACKAGE_TESTS);
+const jobInputs = (globs: readonly string[]) => {
+  const listed = anyOf(globs);
+  return (path: string) => (isPackageTest(path) ? globs.includes(path) : listed(path));
+};
+
+const inMacos = jobInputs(MACOS_PATHS);
+const inMacPackage = jobInputs(DESKTOP_PACKAGE_PATHS);
+const inWindows = jobInputs(WINDOWS_PATHS);
+const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
+const inEngine = jobInputs(ENGINE_PATHS);
+const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
 const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
 const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
 const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
 const inNoVisual = anyOf(NO_VISUAL_PATHS);
 const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
-const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
 const knownPath = (file: string) => DOCS.test(file) || KNOWN.includes(file.split("/")[0]!);
 
 const needsVisual = (file: string) =>
-  !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
+  VISUAL_SHARED_PATHS.includes(file) ||
+  (!inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file)));
 
 /** The website specs open the files on disk. An app or fixture edit keeps all shards. */
 export function siteOnly(files: readonly string[] | null | undefined) {
@@ -475,22 +535,34 @@ export function visualShards(site: boolean, spec: string, light: string) {
 type Units = { shards: number[]; paths: string[]; exclude?: string[] };
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
+const CLIENT_TESTS = [
+  "test/**/*.test.ts",
+  "packages/ui/test/**/*.test.ts",
+  "packages/engine-client/test/**/*.test.ts",
+  "packages/engine/test/google.test.ts",
+  "packages/engine/test/google-tools.test.ts",
+  "packages/engine/test/restart-review.test.ts",
+  "tools/credits/test/**/*.test.ts",
+  "tools/brand/test/**/*.test.ts",
+];
 const CLIENT_UNITS = {
   shards: [1, 2, 3, 4, 5],
+  paths: [...CLIENT_TESTS, "apps/*/test/**/*.test.ts"],
+};
+const DESKTOP_UNITS = {
+  shards: [1, 2, 3, 4],
   paths: [
-    "test/**/*.test.ts",
-    "apps/*/test/**/*.test.ts",
-    "packages/ui/test/**/*.test.ts",
-    "packages/engine-client/test/**/*.test.ts",
-    "packages/engine/test/google.test.ts",
-    "packages/engine/test/google-tools.test.ts",
-    "packages/engine/test/restart-review.test.ts",
-    "tools/credits/test/**/*.test.ts",
-    "tools/brand/test/**/*.test.ts",
+    ...CLIENT_TESTS,
+    "apps/desktop/test/**/*.test.ts",
+    // These compare desktop files on disk with the phone's colours and words.
+    "apps/mobile/test/design.test.ts",
+    "apps/mobile/test/bot-files.test.ts",
+    "apps/mobile/test/own-pictures.test.ts",
   ],
 };
 
 const HOME_GUARD = "apps/desktop/test/no-home-paths.test.ts";
+const REPOSITORY_TESTS = ["test/**/*.test.ts", HOME_GUARD];
 const PHONE_WORKSPACE_TESTS = [
   HOME_GUARD,
   "apps/mobile/test/**/*.test.ts",
@@ -498,59 +570,92 @@ const PHONE_WORKSPACE_TESTS = [
   "packages/ui/test/turn-error-row.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
-// These repository tests launch Playwright to inspect desktop scenes and pictures.
-const DESKTOP_SCENES = ["test/visual-light.test.ts", "test/visual-pictures.test.ts"];
+// These checks start Playwright for Windows diagnostics or desktop scenes.
+const DESKTOP_PLAYWRIGHT_TESTS = [
+  "test/packaged-overlay-diagnostics.test.ts",
+  "test/visual-light.test.ts",
+  "test/visual-pictures.test.ts",
+];
 const PHONE_UNITS = {
   shards: [1, 2, 3],
   paths: [
     ...PHONE_WORKSPACE_TESTS,
     "test/**/*.test.ts",
-    ...DESKTOP_SCENES.map((file) => "!" + file),
+    ...DESKTOP_PLAYWRIGHT_TESTS.map((file) => "!" + file),
   ],
 };
 
-// Vitest can't undo an exclusion with a negated glob. Select the two remaining
-// repository tests explicitly and exclude only the workspaces the queue ran.
 const REMAINING_UNITS = {
+  repository: { shards: [1, 2, 3, 4, 5, 6, 7], paths: [], exclude: REPOSITORY_TESTS },
   client: { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths },
+  desktop: { shards: [1, 2, 3, 4, 5], paths: [], exclude: DESKTOP_UNITS.paths },
+  // Vitest cannot undo an exclusion. Include the desktop Playwright tests explicitly.
   phone: {
     shards: [1, 2, 3, 4, 5, 6],
     paths: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
-      ...DESKTOP_SCENES,
+      ...DESKTOP_PLAYWRIGHT_TESTS,
     ],
     exclude: PHONE_WORKSPACE_TESTS,
   },
 };
+
+function partialUnitJob(job: string): job is keyof typeof REMAINING_UNITS {
+  return Object.hasOwn(REMAINING_UNITS, job);
+}
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 export const PHONE_TEST_PROJECTS = new Set([
   "apps/mobile/tsconfig.node.json",
   "apps/mobile/tsconfig.render.json",
 ]);
+const PHONE_JOBS_TEST = "test/ios-jobs.test.ts";
 const phoneInput = (file: string) =>
   /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
   PHONE_TEST_PROJECTS.has(file) ||
-  file === "test/ios-jobs.test.ts";
+  file === PHONE_JOBS_TEST ||
+  file === "test/ci-ios-gate.test.ts" ||
+  file === ".github/workflows/ios.yml";
 const clientSource = (file: string) =>
   /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
   /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
-const clientInput = (file: string) =>
-  clientSource(file) ||
-  phoneInput(file) ||
+// The phone imports shared UI logic, but no desktop components, styles or appearance code.
+const desktopSource = (file: string) =>
+  file.startsWith("apps/desktop/") ||
+  file.startsWith("packages/ui/test/") ||
+  file.startsWith("packages/ui/src/appearance/") ||
+  /^packages\/ui\/src\/.+\.(?:tsx|css)$/.test(file);
+const browserInput = (file: string) =>
   /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
 // Keep the output small and literal. Commas separate Vitest patterns, and
 // neither a glob nor a second line can be part of a selected path.
 const UNIT_ENTRY =
-  /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
-const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
-const unitEntries = (files: readonly string[]) =>
+  /^(?:(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/)?test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
+export const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
+// Only the repository tests import these scripts. Shared test helpers and
+// runner configuration still need the full suite.
+const CHECK_SCRIPTS = new Set([
+  ".github/scripts/changed-files.ts",
+  ".github/scripts/ci-plan.ts",
+  ".github/scripts/queue-checks.ts",
+  "test/ci-gate.ts",
+  "tools/check-changed.ts",
+  "tools/lint.ts",
+  "tools/typecheck.ts",
+]);
+const focusedUnits = (files: readonly string[]) =>
   files.length <= 8 &&
-  files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
+  files.every(
+    (file) =>
+      file === SIMULATOR_SUITE ||
+      CHECK_SCRIPTS.has(file) ||
+      file === "docs/development/testing.md" ||
+      (file !== PHONE_JOBS_TEST && file.length <= 512 && UNIT_ENTRY.test(file)),
+  );
 
 export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync): Units {
   const { event, files } = run;
@@ -558,20 +663,26 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
 
   // Test entries are never shared helpers. Keep the checks that read the
   // test tree, including the CI import guards and the title and privacy rules.
-  if (unitEntries(files)) {
+  if (focusedUnits(files)) {
     if (!files.every(exists)) return FULL_UNITS;
-    const paths = new Set([
-      "test/ci-*.test.ts",
-      "test/addresses.test.ts",
-      "test/lint-guardrails.test.ts",
-      "test/no-machine-openclaw.test.ts",
-      "test/parity.test.ts",
-      "test/run-temp.test.ts",
-      HOME_GUARD,
-      "tools/credits/test/credits.test.ts",
+    const repository = files.some((file) => CHECK_SCRIPTS.has(file));
+    const guards = repository
+      ? REPOSITORY_TESTS
+      : [
+          "test/ci-*.test.ts",
+          "test/addresses.test.ts",
+          "test/lint-guardrails.test.ts",
+          "test/no-machine-openclaw.test.ts",
+          "test/parity.test.ts",
+          "test/run-temp.test.ts",
+          HOME_GUARD,
+        ];
+    const paths = new Set([...guards, "tools/credits/test/credits.test.ts"]);
+    for (const file of files) {
       // The Linux job lists the Simulator suite. The iOS workflow runs it.
-      ...files.map((file) => (file === SIMULATOR_SUITE ? "test/ios-jobs.test.ts" : file)),
-    ]);
+      const test = file === SIMULATOR_SUITE ? PHONE_JOBS_TEST : file;
+      if (UNIT_ENTRY.test(test) && !(repository && test.startsWith("test/"))) paths.add(test);
+    }
     return { shards: [1], paths: [...paths] };
   }
 
@@ -580,11 +691,12 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
-      paths: ["test/**/*.test.ts", HOME_GUARD],
+      paths: REPOSITORY_TESTS,
     };
 
-  if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
-    return CLIENT_UNITS;
+  const sources = files.filter((file) => !browserInput(file) && !DOCS.test(file));
+  if (sources.some(clientSource) && sources.every((file) => clientSource(file) || phoneInput(file)))
+    return sources.every(desktopSource) ? DESKTOP_UNITS : CLIENT_UNITS;
 
   const paths = new Set<string>();
   let phone = false;
@@ -604,6 +716,23 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
   if (paths.size === 1) return PHONE_UNITS;
   for (const path of PHONE_UNITS.paths) paths.add(path);
   return { shards: PHONE_UNITS.shards, paths: [...paths] };
+}
+
+/** Several different selections use a single job. Only one includes all
+ * repository checks. Any extra workspace tests stay in the run on main. */
+function unitScope(units: Units) {
+  if (units === FULL_UNITS) return "all";
+  if (units === CLIENT_UNITS) return "client";
+  if (units === DESKTOP_UNITS) return "desktop";
+  if (units === PHONE_UNITS) return "phone";
+  if (units.exclude) return "remaining";
+  if (
+    units.shards.length === 1 &&
+    !units.paths.some((path) => path.startsWith("!")) &&
+    REPOSITORY_TESTS.every((path) => units.paths.includes(path))
+  )
+    return "repository";
+  return "focused";
 }
 
 export interface Decision {
@@ -642,8 +771,10 @@ export function plan(run: Run): Decision {
       decided.plan[output] = true;
       decided.why[output] = "every run";
     }
-    decided.plan.macos = code && inputs.macos === true;
-    decided.why.macos = `the run's macos input${code ? "" : ", and not the Keychain check alone"}`;
+    for (const job of ["macos", "macos-package"] as const) {
+      decided.plan[job] = code && inputs.macos === true;
+      decided.why[job] = `the run's macos input${code ? "" : ", and not the Keychain check alone"}`;
+    }
     decided.plan.visual = code && inputs.visual !== false;
     decided.why.visual = `the run's visual input${code ? "" : ", and not the Keychain check alone"}`;
     decided.plan.keychain = inputs.keychain === true;
@@ -671,21 +802,19 @@ export function plan(run: Run): Decision {
     code.find((file) => !inNoTypecheck(file)),
   );
   set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
-  // Keep shared fixtures and the connected suite. Only unit test entries
-  // are absent from the shipped packages and released-client checks.
-  const inputs = code.filter((file) => !isPackageTest(file));
-  set("older", inputs.find(inOlderClients));
-  set("macos", inputs.find(inMacos));
-  set("engine", inputs.find(inEngine));
+  set("older", code.find(inOlderClients));
+  set("macos", code.find(inMacos));
+  set("macos-package", code.find(inMacPackage));
+  set("engine", code.find(inEngine));
   // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
     "e2e-engine",
-    code.find((file) => !inMobile(file) && (!inNoE2eEngine(file) || inE2eEngineTest(file))),
+    code.find(
+      (file) => !inMobile(file) && (!inNoE2eEngine(file) || E2E_ENGINE_SHARED_PATHS.includes(file)),
+    ),
   );
-  set(
-    "windows",
-    inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
-  );
+  set("windows", code.find(inWindows));
+  set("windows-package", code.find(inWindowsPackage));
   set("visual", code.find(needsVisual));
   return decided;
 }
@@ -761,9 +890,10 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const units = decided.remainingUnits ?? unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
+  const width = Math.max(...OUTPUTS.map((name) => name.length));
   for (const output of OUTPUTS)
     console.log(
-      `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
+      `${output.padEnd(width)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
   if (decided.plan.test) {
     const scope = units.paths.join(", ") || "All tests";
@@ -782,6 +912,8 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   return { decided, units, site, spec, light };
 }
 
+const LINT_TOOL_FILES = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"];
+
 /** Only complete suites can replace a main job. For fixed filters,
  * main runs the other half. Assume even deleted test entries still exist. */
 export function queueCandidates(
@@ -791,20 +923,19 @@ export function queueCandidates(
 ) {
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
-  const units = unitJobs(queued, () => true);
+  const scope = unitScope(unitJobs(queued, () => true));
+  const visual =
+    selected.visual && !siteOnly(files) && !browserSpec(queued, () => true)
+      ? visualLight(queued, exists) || "visual"
+      : undefined;
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
-    if (job === "client") return selected.test && units === CLIENT_UNITS;
-    if (job === "phone") return selected.test && units === PHONE_UNITS;
+    if (partialUnitJob(job)) return selected.test && job === scope;
+    if (job === "visual" || job === "twinless") return job === visual;
     if (!selected[job]) return false;
-    if (job === "test") return units.paths.length === 0;
+    if (job === "lint") return !files.some((file) => LINT_TOOL_FILES.includes(file));
+    if (job === "test") return scope === "all";
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
-    if (job === "visual")
-      return (
-        !siteOnly(files) &&
-        !browserSpec(queued, () => true) &&
-        visualLight(queued, exists) === "twinless"
-      );
     return true;
   });
 }
@@ -815,10 +946,10 @@ export function useQueueChecks(
   url: string,
 ) {
   for (const job of wanted) {
-    if (job === "client" || job === "phone") {
+    if (partialUnitJob(job)) {
       decided.remainingUnits = REMAINING_UNITS[job];
       decided.why.test = `tests outside the ${job} selection in ${url}`;
-    } else if (job === "visual") {
+    } else if (job === "twinless") {
       decided.remainingLight = true;
       decided.why.visual = `light scenes omitted from ${url}`;
     } else {
@@ -832,7 +963,7 @@ export function useQueueChecks(
 async function committedPlan(run: Run) {
   const files = run.files;
   let inventory: string[] | null = [];
-  if (files?.length && unitEntries(files))
+  if (files?.length && focusedUnits(files))
     inventory = changed(() => unitFiles(process.cwd(), files));
   else if (
     files?.some((file) => file.startsWith("visual/baselines/")) ||
@@ -844,12 +975,13 @@ async function committedPlan(run: Run) {
   const present = new Set(inventory);
   const wanted = queueCandidates(run, decided.plan, (file) => present.has(file));
   if (wanted.length) {
-    const url = await passedQueueRun(process.env, wanted);
-    if (url) {
-      useQueueChecks(decided, wanted, url);
+    const checked = await passedQueueRun(process.env, wanted);
+    if (checked) {
+      const { url, jobs: verified } = checked;
+      useQueueChecks(decided, verified, url);
       const summary = process.env.GITHUB_STEP_SUMMARY;
       if (summary) {
-        const jobs = wanted.flatMap((job) => [...QUEUE_JOBS[job]]);
+        const jobs = verified.flatMap((job) => [...QUEUE_JOBS[job]]);
         appendFileSync(
           summary,
           `These jobs passed on this commit in [the merge queue](${url}).\n\n${jobs.map((name) => "- " + name).join("\n")}\n`,
@@ -946,6 +1078,7 @@ async function main(args: string[]): Promise<void> {
     env.GITHUB_OUTPUT!,
     `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
       `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
+      `unit-scope=${unitScope(units)}\n` +
       `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n` +
       `unit-exclude=${units.exclude?.join(",") ?? ""}\n`,
   );

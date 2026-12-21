@@ -111,14 +111,20 @@ async function notifications(viewer: Viewer) {
   return { after, take: (): NoticeTarget | null => host.take(), stop: () => host.stop() };
 }
 
+async function openSettings(page: Page) {
+  await page.goto(own.url);
+  // The page can load before the engine answers and the app installs its shortcut.
+  await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+}
+
 // First, while this file's engine has run nothing yet.
 test("#3783 review: Back to settings then Your plan on a narrow layout starts with Recorded runs closed", async ({
   page,
 }) => {
   await seedBot(own.url, "Beechwood");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(own.url);
-  await page.keyboard.press("ControlOrMeta+,");
+  await openSettings(page);
   const plan = settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
   await plan.click();
   const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
@@ -151,10 +157,7 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
   const reads = () => sent.filter((type) => type === "readWorkCounts").length;
   for (const narrow of [true, false]) {
     await page.setViewportSize(narrow ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await page.goto(own.url);
-    // The app is up before the shortcut: it has opened a bot's conversation.
-    await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+,");
+    await openSettings(page);
     const settings = settingsPage(page);
     const plan = settings.getByRole("button", { name: "Your plan", exact: true });
     const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
@@ -517,8 +520,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   } finally {
     other.close();
   }
-  await page.goto(own.url);
-  await page.keyboard.press("ControlOrMeta+,");
+  await openSettings(page);
   const plan = () => settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
   await plan().click();
   const limits = page.getByTestId("limits");
