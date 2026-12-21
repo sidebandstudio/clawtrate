@@ -38,7 +38,7 @@ Run `pnpm ci:plan` to see which tests a pull request or merge group selects. Doc
 
 Small changes to the [check scripts](../../.github/scripts/ci-plan.ts) run every repository test in that job. The same eight-file limit includes any accompanying unit tests and edits to this guide. Changes to the shared temporary folder helpers or Vitest configuration keep the full suite.
 
-A change to the Simulator test file alone uses one Linux job to list its checks and verify their assignment. The iOS workflow still runs the pull request checks on a Simulator. Changes to iPhone source or test helpers use three jobs, including edits to the phone's test projects and Simulator job list. These jobs keep the repository checks and readers of accompanying guides. They skip the two checks that start Playwright to inspect desktop scenes and pictures.
+A change to the Simulator test file alone uses one Linux job to list its checks and verify their assignment. The iOS workflow still runs the pull request checks on a Simulator. Changes to iPhone source or test helpers use three jobs, including edits to the phone's test projects and Simulator job list. These jobs keep the repository checks and readers of accompanying guides. The tests that start Playwright for desktop scenes, pictures and Windows taskbar diagnostics run on `main` after an iPhone change.
 
 Desktop source, UI components, styles, appearance code and their test helpers use four unit jobs. They keep the iPhone checks that read desktop colours and wording. Shared UI logic, the engine client and edits to both apps use five jobs and test both apps. Browser specs, text records and guides can accompany either selection. Other shared code, configuration changes and unknown diffs keep all eight jobs.
 

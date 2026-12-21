@@ -742,7 +742,11 @@ describe("what the skipped jobs run", () => {
     const excluded = phone.paths
       .filter((path) => path.startsWith("!"))
       .map((path) => path.slice(1));
-    expect(excluded).toEqual(["test/visual-light.test.ts", "test/visual-pictures.test.ts"]);
+    expect(excluded).toEqual([
+      "test/packaged-overlay-diagnostics.test.ts",
+      "test/visual-light.test.ts",
+      "test/visual-pictures.test.ts",
+    ]);
     for (const path of excluded) expect(tests).toContain(path);
     const selected = (file: string) =>
       !excluded.includes(file) && matches.some((match) => match(file));
@@ -796,7 +800,7 @@ describe("what the skipped jobs run", () => {
     }
   });
 
-  it("#2761: the queue and main cover each phone and desktop test once after an iPhone edit", () => {
+  it("#2761: an iPhone edit leaves desktop Playwright checks for main and covers each test once", () => {
     const files = ["apps/mobile/src/App.tsx"];
     const phone = unitJobs({ event: "merge_group", files });
     expect(QUEUE_JOBS.phone).toEqual(phone.shards.map((n) => `test (${n})`));
@@ -813,8 +817,8 @@ describe("what the skipped jobs run", () => {
       const after = included.some((match) => match(file)) && !excluded.some((match) => match(file));
       expect(Number(before) + Number(after), file).toBe(1);
     }
-    for (const path of ["test/visual-light.test.ts", "test/visual-pictures.test.ts"])
-      expect(rest.paths).toContain(path);
+    for (const path of phone.paths.filter((entry) => entry.startsWith("!")))
+      expect(rest.paths).toContain(path.slice(1));
   });
 
   it("#2761: the iPhone test projects and Simulator job list keep the phone checks", () => {
@@ -951,6 +955,8 @@ describe("what the skipped jobs run", () => {
       null,
       [phone, "packages/core/src/state.ts"],
       [phone, "test/visual-light.test.ts"],
+      [phone, "test/packaged-overlay-diagnostics.test.ts"],
+      [phone, "e2e-packaged/overlay-diagnostics.ts"],
       [phone, "apps/mobile/tsconfig.json"],
       [phone, "apps/mobile/tsconfig.other.json"],
       ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
