@@ -44,8 +44,9 @@ export const newestProposal = (items: readonly TranscriptItem[]): Proposed | und
 };
 
 /**
- * Whether a new brief stands proposed in the chat: its newest proposal is one, and this app hasn't
- * cancelled it. One turned on leaves a brief routine in the chat, which Repeat this brief shows.
+ * Whether a new brief stands proposed in the chat: its newest proposal is one, no press on it was
+ * taken, and this app hasn't cancelled it. One turned on leaves a brief routine in the chat, which
+ * Repeat this brief shows.
  */
 export function useNewProposalStands(
   bridge: ClawtrateBridge,
@@ -53,7 +54,7 @@ export function useNewProposalStands(
   items: readonly TranscriptItem[],
 ): boolean {
   const line = newestProposal(items);
-  const fresh = line !== undefined && line.routineId === null;
+  const fresh = line !== undefined && line.routineId === null && !line.receipt;
   const gone = useCancelled(bridge, fresh ? proposalKey(gatewayId, line) : null);
   return fresh && !gone;
 }

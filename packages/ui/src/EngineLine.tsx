@@ -25,11 +25,21 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   );
 }
 
-export function EngineLine({ line, bot }: { line: Line; bot: string }) {
+/** `messageId`: the message the line is in, which a press on a proposal's card names. */
+export function EngineLine({
+  line,
+  bot,
+  messageId,
+}: {
+  line: Line;
+  bot: string;
+  messageId?: string | undefined;
+}) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
-  if (line.kind === "brief-proposed") return <BriefProposal line={line} bot={bot} />;
+  if (line.kind === "brief-proposed")
+    return <BriefProposal line={line} bot={bot} messageId={messageId} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
     const words = freshStartWords(line.product, line.at, bot);

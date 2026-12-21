@@ -1326,7 +1326,8 @@ export type EngineLine =
    * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
    * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
    * nothing; the person turns it on from its card. `routineId` and `change`: the task's brief
-   * routine and its last change when proposed, for a change to it; null for a new one.
+   * routine and its last change when proposed, for a change to it; null for a new one. `receipt`:
+   * what a press on this card wrote, kept by the engine once it took that write; null until then.
    */
   | {
       kind: "brief-proposed";
@@ -1338,7 +1339,20 @@ export type EngineLine =
       time: string;
       timeZone: string;
       phone: boolean | null;
+      receipt: ProposalReceipt | null;
     };
+
+/**
+ * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
+ * chat's brief changed, to these days (0 Sunday to 6 Saturday, in order) at `time` (HH:MM) in
+ * `timeZone`. The engine writes it once, in the same write as the routine's, and never again.
+ */
+export type ProposalReceipt = {
+  did: "turned-on" | "changed";
+  days: number[];
+  time: string;
+  timeZone: string;
+};
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {

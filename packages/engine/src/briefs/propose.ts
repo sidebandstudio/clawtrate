@@ -1,8 +1,10 @@
 // A brief on a schedule, proposed by the task's bot (`propose_brief`): a line in the task that the
 // app draws as a card to check, change and turn on. Nothing is scheduled here. The person turns it
 // on, or changes the task's brief routine, with the same routine commands Routines uses.
+import type { CheckIn } from "../checkins/state.ts";
+import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import { usableTimeZone } from "../situation.ts";
-import type { Decider, Payload } from "../types.ts";
+import type { Command, Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 
 /** A time of day as a proposal gives it: 24-hour HH:MM. */
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -67,6 +69,7 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
       time,
       timeZone,
       phone: typeof phone === "boolean" ? phone : null,
+      receipt: null,
     };
     const text =
       `${routine === undefined ? "Proposed a brief" : "Proposed a change to this chat's brief"}: ` +
@@ -74,5 +77,80 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
     const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
     const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal, line };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+};
+
+/** What a press on a proposal's card wrote, as its line keeps it. */
+type Receipt = { did: "turned-on" | "changed"; days: number[]; time: string; timeZone: string };
+
+/** Runs compared to tell two weekly schedules apart: more than a week of any days. */
+const RUNS_COMPARED = 8;
+
+/**
+ * Whether `schedule` runs as the brief `receipt` says, on its days at its time in its zone: the
+ * same next runs from `at`, however the schedule's days are written.
+ */
+function writes(schedule: Schedule, receipt: Receipt, at: number): boolean {
+  if (schedule.kind !== "cron" || schedule.timeZone !== receipt.timeZone) return false;
+  const [hour, minute] = receipt.time.split(":").map(Number);
+  const expression = `${minute} ${hour} * * ${receipt.days.join(",")}`;
+  const pressed: Schedule = { kind: "cron", expression, timeZone: receipt.timeZone };
+  let from = at;
+  for (let run = 0; run < RUNS_COMPARED; run += 1) {
+    const next = nextRun(schedule, from);
+    if (next === null || next !== nextRun(pressed, from)) return false;
+    from = next;
+  }
+  return true;
+}
+
+/**
+ * The receipt a person's press on a proposal's card leaves on the card's line, in the write it came
+ * with (`checkin.create` turning it on, `checkin.update` changing the chat's brief), or undefined.
+ * The command's `proposal`, `{ messageId, proposalId, days, time, timeZone }`, is what the card
+ * showed. It is written only once, only on a proposal in the routine's own chat by its bot (a new
+ * one only by turning it on), and only when `routine`, as this write leaves it, runs as pressed.
+ */
+export function proposalReceipt(
+  state: StateView,
+  command: Command,
+  did: Receipt["did"],
+  routine: Pick<CheckIn, "botId" | "taskId" | "schedule">,
+): NewEvent | undefined {
+  const pressed = command.payload.proposal;
+  if (typeof pressed !== "object" || pressed === null) return undefined;
+  const { messageId, proposalId, time, timeZone } = pressed as Payload;
+  if (typeof messageId !== "string") return undefined;
+  const message = state.message(messageId);
+  const line = message?.line;
+  if (message === undefined || line?.kind !== "brief-proposed" || line.proposalId !== proposalId)
+    return undefined;
+  if ((line.receipt ?? null) !== null) return undefined;
+  if (message.taskId !== routine.taskId || line.botId !== routine.botId) return undefined;
+  if (did === "turned-on" && line.routineId !== null) return undefined;
+  const days = daysOf((pressed as Payload).days);
+  if (days === undefined || typeof time !== "string" || !TIME.test(time)) return undefined;
+  if (typeof timeZone !== "string" || usableTimeZone(timeZone) !== timeZone) return undefined;
+  const receipt: Receipt = { did, days, time, timeZone };
+  if (!writes(routine.schedule, receipt, command.at)) return undefined;
+  return {
+    kind: "brief.proposal.receipt",
+    taskId: message.taskId,
+    payload: { messageId, proposalId, receipt },
+  };
+}
+
+export const PROPOSE_PROJECTORS: Record<string, Projector> = {
+  /** A press's receipt on its card's line: written once, never over another. */
+  "brief.proposal.receipt"(db, event) {
+    db.prepare(
+      `UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?))
+       WHERE id = ? AND json_extract(line_json, '$.receipt') IS NULL`,
+    ).run(JSON.stringify(event.payload.receipt), String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
+    );
   },
 };

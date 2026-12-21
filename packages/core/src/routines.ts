@@ -565,6 +565,20 @@ export type NewBriefRoutine = Omit<NewRoutine, "delivery"> & {
 };
 
 /**
+ * A press on the card of a brief a bot proposed (`brief-proposed`), sent with the routine write it
+ * makes: the proposal's message and id, and the days (0 Sunday to 6 Saturday), time (HH:MM) and
+ * zone the card showed. The engine keeps them on the card's line as its receipt, once, in the same
+ * write, only when that write leaves the routine so.
+ */
+export type ProposalPress = {
+  messageId: string;
+  proposalId: string;
+  days: number[];
+  time: string;
+  timeZone: string;
+};
+
+/**
  * What an edit of a brief routine writes (`updateBriefRoutine`): only the fields given, each as
  * given; the engine keeps the rest. A routine's bot is never changed by an edit.
  */

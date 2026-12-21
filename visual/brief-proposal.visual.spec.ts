@@ -1,7 +1,8 @@
 // A brief on a schedule a bot proposed in chat (#3807), on the fixture's briefs (`briefs=on`): the
 // card that previews it, the card changed, the receipt once it is on, a change the bot proposed to
-// the brief routine and its receipt once saved, and the brief's two kinds of day after: one with
-// nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
+// the brief routine and its receipt once saved, an earlier card's receipt under a later proposal, a
+// card for a new brief once the chat has one made elsewhere, and the brief's two kinds of day
+// after: one with nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
 // state, after its last brief. While a new brief stands proposed, the offer to repeat the brief
 // above it stands aside. At phone width the card ends above the message box with the gap any last
 // message has, at rest and while editing. The page clock is held before every load.
@@ -23,7 +24,17 @@ const SIZES = [
   { name: "phone", width: 390, height: 844 },
 ] as const;
 
-const STATES = ["preview", "editing", "confirmed", "change", "changed", "failed", "quiet"] as const;
+const STATES = [
+  "preview",
+  "editing",
+  "confirmed",
+  "change",
+  "changed",
+  "failed",
+  "quiet",
+  "earlier",
+  "raced",
+] as const;
 type State = (typeof STATES)[number];
 
 type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -69,11 +80,18 @@ async function arrived(page: Page) {
 /** The person's ask and the bot's proposal, after the chat's last brief, as `state` has them. */
 async function put(page: Page, state: State) {
   await page.evaluate(
-    ({ state, now }) => {
+    ({ state, now, NY }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const chat = "agent:marlow:main";
       const MINUTE = 60_000;
       const change = state === "change" || state === "changed";
+      // What a press on the card wrote, as the engine keeps it on the card's line.
+      const receipt =
+        state === "changed"
+          ? { did: "changed" as const, days: [1, 2, 3, 4, 5], time: "08:30", timeZone: NY }
+          : state === "confirmed" || state === "failed" || state === "quiet" || state === "earlier"
+            ? { did: "turned-on" as const, days: [1, 2, 3, 4, 5], time: "08:00", timeZone: NY }
+            : null;
       const ask: TranscriptItem = {
         id: "ask",
         messageId: "ask",
@@ -102,10 +120,42 @@ async function put(page: Page, state: State) {
           change: change ? "routine-brief" : null,
           days: [1, 2, 3, 4, 5],
           time: change ? "08:30" : "08:00",
-          timeZone: "America/New_York",
+          timeZone: NY,
           phone: null,
+          receipt,
         },
       };
+      // Asked again after it was turned on: a change to that brief, under the first card's receipt.
+      const again: TranscriptItem[] = [
+        {
+          id: "ask-again",
+          messageId: "ask-again",
+          role: "user",
+          timestamp: now - 10 * MINUTE,
+          model: null,
+          blocks: [{ kind: "text", text: "Make my brief 8:30" }],
+        },
+        {
+          id: "proposal-again",
+          messageId: "proposal-again",
+          role: "system",
+          timestamp: now - 9 * MINUTE,
+          model: null,
+          blocks: [],
+          engineLine: {
+            kind: "brief-proposed",
+            botId: "marlow",
+            proposalId: "proposal-again",
+            routineId: "routine-brief",
+            change: "routine-brief",
+            days: [1, 2, 3, 4, 5],
+            time: "08:30",
+            timeZone: NY,
+            phone: null,
+            receipt: null,
+          },
+        },
+      ];
       // A brief its run wrote on a day with nothing new.
       const quiet: TranscriptItem = {
         id: "brief-quiet",
@@ -141,6 +191,16 @@ async function put(page: Page, state: State) {
           if (state === "preview" || state === "editing") return [];
           const at = { ...each, schedule: { ...each.schedule, expr: "0 8 * * 1-5" } };
           if (state === "change") return [{ ...each, change: "routine-brief" }];
+          if (state === "earlier") return [{ ...at, change: "routine-brief" }];
+          // Made elsewhere for 10:00 while this card's Turn on went: the card is a change to it.
+          if (state === "raced")
+            return [
+              {
+                ...each,
+                schedule: { ...each.schedule, expr: "0 10 * * 1-5" },
+                change: "routine-brief",
+              },
+            ];
           // Saved as proposed: changed since the proposal, to its time.
           if (state === "changed")
             return [
@@ -172,16 +232,22 @@ async function put(page: Page, state: State) {
             ...current.transcripts,
             [chat]: {
               ...open,
-              items: [...open.items, ask, line, ...(state === "quiet" ? [quiet] : [])],
+              items: [
+                ...open.items,
+                ask,
+                line,
+                ...(state === "quiet" ? [quiet] : []),
+                ...(state === "earlier" ? again : []),
+              ],
             },
           },
         };
       });
     },
-    { state, now: NOW.getTime() },
+    { state, now: NOW.getTime(), NY: "America/New_York" },
   );
   await run(page, 400);
-  await expect(page.getByTestId("proposal")).toBeVisible();
+  await expect(page.getByTestId("proposal").last()).toBeVisible();
   await arrived(page);
 }
 
@@ -219,6 +285,7 @@ function roomAbove(page: Page, card?: Locator): Promise<number> {
 function recorded(page: Page, state: State): Locator {
   if (state === "failed") return page.getByTestId("repeat-failed");
   if (state === "quiet") return page.getByRole("article", { name: "Evening brief" });
+  if (state === "earlier") return page.getByTestId("proposal").first();
   return page.getByTestId("proposal");
 }
 

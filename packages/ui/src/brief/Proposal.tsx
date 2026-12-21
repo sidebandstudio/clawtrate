@@ -1,18 +1,21 @@
 // A bot's proposal of a brief on a schedule (`engineLine` `brief-proposed`), drawn as a card to
 // check, change and turn on, or to cancel. Nothing is scheduled until the person presses: Turn on
 // is the Repeat card's own create, with its held attempt, so a press again after a lost answer is
-// the same create; Save change is the routine's own guarded edit. What the card shows after comes
-// from the engine's record of the chat's brief routine, the same on every app on the engine.
+// the same create; Save change is the routine's own guarded edit. Each press shows the engine what
+// the card showed, and the write the engine takes keeps that on the card's line as its receipt: what
+// the card says after is that receipt, the same on every app on the engine, never the routines now.
 import {
   BRIEF_READS,
   gatewayStamp,
   type BriefRead,
+  type ProposalPress,
   type Routine,
   type RoutineWrite,
 } from "@clawtrate/core";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
+import { useKeyedRead } from "../routines/read.ts";
 import { viewerZone, zoneCity } from "../routines/schedule.ts";
 import {
   briefHere,
@@ -24,7 +27,6 @@ import {
   newRoutine,
   OnLine,
   RepeatCard,
-  repeats,
   useHourClock,
   writeNote,
   type Choice,
@@ -87,14 +89,6 @@ export function proposedWords({
 /** What is said on a day with nothing new, and on a day the brief can't be written. */
 export const QUIET_WORDS = "A short brief says so. If it can't run, this chat says why instead.";
 
-/** A routine's schedule in a proposal's words, or null for one the card can't hold. */
-function routineWords(routine: Routine, now: number): string | null {
-  const choice = choiceOf(routine, now);
-  if (choice === null) return null;
-  const timeZone = choice.tz === "auto" ? viewerZone() : choice.tz;
-  return proposedWords({ days: choice.days, time: choice.time, timeZone });
-}
-
 /** A line in the card's place: a receipt of what was done, or why there is nothing to do here. */
 function Said({ id, children }: { id: string; children: string }) {
   return (
@@ -104,22 +98,62 @@ function Said({ id, children }: { id: string; children: string }) {
   );
 }
 
-/** Only the newest proposal in a chat is a card; an earlier one says what it proposed. */
-export function BriefProposal({ line, bot }: { line: Proposed; bot: string }) {
-  const env = useContext(CardEnvContext);
-  if (!env) return null;
-  const newest = newestProposal(env.transcript.items);
-  const name = env.bots.find((each) => each.id === line.botId)?.name ?? bot;
-  if (newest !== line)
-    return (
-      <div className="rproposal" data-testid="proposal">
-        <Said id="proposal-earlier">{`${name} proposed ${proposedWords(line)}.`}</Said>
-      </div>
-    );
-  return <ProposalHere env={env} line={line} name={name} />;
+function Wrap({ children }: { children: ReactNode }) {
+  return (
+    <div className="rproposal" data-testid="proposal">
+      {children}
+    </div>
+  );
 }
 
-function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name: string }) {
+/**
+ * A card a press was taken on is its receipt, wherever it is in the chat, as the engine keeps it on
+ * the card: what that press wrote, never what the routines say now. Of the rest, only the newest
+ * proposal in a chat is a card; an earlier one says what it proposed.
+ */
+export function BriefProposal({
+  line,
+  bot,
+  messageId,
+}: {
+  line: Proposed;
+  bot: string;
+  messageId: string | undefined;
+}) {
+  const env = useContext(CardEnvContext);
+  if (!env) return null;
+  const name = env.bots.find((each) => each.id === line.botId)?.name ?? bot;
+  const { receipt } = line;
+  if (receipt)
+    return (
+      <Wrap>
+        {receipt.did === "changed" ? (
+          <Said id="proposal-changed">{`Changed to ${proposedWords(receipt)}.`}</Said>
+        ) : (
+          <Said id="proposal-turned-on">{`Turned on for ${proposedWords(receipt)}.`}</Said>
+        )}
+      </Wrap>
+    );
+  if (newestProposal(env.transcript.items) !== line)
+    return (
+      <Wrap>
+        <Said id="proposal-earlier">{`${name} proposed ${proposedWords(line)}.`}</Said>
+      </Wrap>
+    );
+  return <ProposalHere env={env} line={line} name={name} messageId={messageId} />;
+}
+
+function ProposalHere({
+  env,
+  line,
+  name,
+  messageId,
+}: {
+  env: CardEnv;
+  line: Proposed;
+  name: string;
+  messageId: string | undefined;
+}) {
   const state = useClawtrateState();
   const bridge = useBridge();
   const now = useHourClock();
@@ -127,73 +161,70 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
   const closed = useCancelled(bridge, key);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  // What a press made or saved, until the list shows it.
-  const [made, setMade] = useState<Routine | null>(null);
+  // A press the engine took: the card waits for the receipt that write left on it.
+  const [taken, setTaken] = useState(false);
   const pressing = useRef(false);
-  const { routines, status } = state.routines;
+  const { routines, revision, status } = state.routines;
+  const loaded = status === "loaded";
+  const stamp = () => gatewayStamp(env.connection);
+
+  // The chat's brief routine, by the record: the one a change names, or one kept in this chat (made
+  // since a new one was proposed, the card is a change to it). One a list leaves out is read by its
+  // id: missing from a list never says it was deleted, only that read does.
   const listed = routines.filter((each) => briefHere(each, line.routineId, env.taskKey));
   const kept = listed.find((each) => each.enabled) ?? listed[0];
-  const routine = kept ?? (made && briefHere(made, line.routineId, env.taskKey) ? made : null);
-  const loaded = status === "loaded";
-
-  const wrap = (children: ReactNode) => (
-    <div className="rproposal" data-testid="proposal">
-      {children}
-    </div>
+  const checkId = loaded && !kept && line.routineId !== null ? line.routineId : null;
+  const [checked] = useKeyedRead(
+    checkId && env.connected
+      ? JSON.stringify([stamp(), checkId, revision, env.connection.hello])
+      : null,
+    () => env.invoke({ type: "readRoutine", id: checkId!, stamp: stamp() }),
   );
+  const read = checked.status === "ready" ? checked.value : null;
+  const found = read && briefHere(read, line.routineId, env.taskKey) ? read : null;
+  const checking = !loaded || (checkId !== null && checked.status !== "ready");
+  const routine = kept ?? found;
+  const change = routine !== null;
 
-  // Settled by the record: for a new brief, the chat has one; for a change, the routine has changed
-  // since it was proposed (this card's own save among them), or already is as proposed.
-  const change = line.routineId !== null;
-  const proposedChoice: Choice = {
-    botId: line.botId,
-    days: line.days,
-    time: line.time,
-    tz: line.timeZone,
-    phone: line.phone ?? routine?.deliver?.phone ?? true,
-  };
-  const open =
-    routine !== null &&
-    change &&
-    routine.id === line.routineId &&
-    routine.change === line.change &&
-    Object.keys(changesFrom(routine, proposedChoice, now)).length > 0;
-  const settled = routine !== null && !open;
-  // A receipt of what was done, in one line: what the brief does now is said under its brief.
-  if (settled) {
-    if (!repeats(routine)) return null;
-    const when = routineWords(routine, now) ?? proposedWords(line);
-    return wrap(
-      change ? (
-        <Said id="proposal-changed">{`Changed to ${when}.`}</Said>
-      ) : (
-        <Said id="proposal-turned-on">{`Turned on for ${when}.`}</Said>
-      ),
-    );
-  }
   if (closed)
-    return wrap(
-      <Said id="proposal-cancelled">
-        {change ? "Cancelled. The brief stays as it was." : "Cancelled. Nothing was set up."}
-      </Said>,
+    return (
+      <Wrap>
+        <Said id="proposal-cancelled">
+          {line.routineId !== null
+            ? "Cancelled. The brief stays as it was."
+            : "Cancelled. Nothing was set up."}
+        </Said>
+      </Wrap>
     );
-  // A change to a routine deleted since, or to one whose schedule this card can't hold.
-  if (change && loaded && routine === null)
-    return wrap(<Said id="proposal-gone">The brief this changes was deleted.</Said>);
-  if (change && routine !== null && choiceOf(routine, now) === null)
-    return wrap(
-      <Said id="proposal-cant">{`${name} proposed ${proposedWords(line)}. Change it in Routines.`}</Said>,
+  // A change to a routine its own read says is gone, or to one whose schedule the card can't hold.
+  if (checkId !== null && checked.status === "ready" && found === null)
+    return (
+      <Wrap>
+        <Said id="proposal-gone">The brief this changes was deleted.</Said>
+      </Wrap>
+    );
+  if (routine !== null && choiceOf(routine, now) === null)
+    return (
+      <Wrap>
+        <Said id="proposal-cant">{`${name} proposed ${proposedWords(line)}. Change it in Routines.`}</Said>
+      </Wrap>
     );
   // Offer nothing this app can't do: only an engine whose brief routines name their chat, to one
   // that may change it.
-  if (!env.connection.briefRoutines || !env.connection.canAdmin || (change && !routine?.change))
-    return wrap(
-      <Said id="proposal-cant">
-        {`${name} proposed ${proposedWords(line)}. It can't be turned on from here.`}
-      </Said>,
+  if (
+    !env.connection.briefRoutines ||
+    !env.connection.canAdmin ||
+    messageId === undefined ||
+    (change && !routine.change)
+  )
+    return (
+      <Wrap>
+        <Said id="proposal-cant">
+          {`${name} proposed ${proposedWords(line)}. It can't be turned on from here.`}
+        </Said>
+      </Wrap>
     );
 
-  const stamp = () => gatewayStamp(env.connection);
   const hold = () => {
     if (pressing.current) return false;
     pressing.current = true;
@@ -205,6 +236,15 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
     pressing.current = false;
     setBusy(false);
   };
+  /** What a press shows the engine, for the receipt it keeps on this card once it takes the write. */
+  const card = messageId;
+  const pressOf = (choice: Choice): ProposalPress => ({
+    messageId: card,
+    proposalId: line.proposalId,
+    days: [...choice.days].sort((a, b) => a - b),
+    time: choice.time,
+    timeZone: choice.tz === "auto" ? viewerZone() : choice.tz,
+  });
 
   /** Turn on: the Repeat card's create, its attempt held for this chat and bot. */
   const turnOn = async (choice: Choice) => {
@@ -231,6 +271,7 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
         name,
         () => {},
         () => 0,
+        pressOf(choice),
       )
         // The rest of what is said comes from the record.
         .catch((error): CreateAnswer => ({
@@ -243,24 +284,26 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
       delete entry.running;
       // A lost answer keeps its command id, so a press again is the same create.
       if (!("retry" in answer && answer.retry && entry.commandId)) chat.bots.delete(line.botId);
-      if ("made" in answer) setMade(answer.made);
+      // Made: its receipt is on this card. Another brief already here: the card is a change to it.
+      if ("made" in answer) setTaken(true);
       else if ("error" in answer) setNote(answer.error);
     } finally {
       letGo();
     }
   };
 
-  /** Save change: only what changes, held to the routine as it was proposed against. */
+  /** Save change: only what changes, held to the routine as the card shows it. */
   const save = async (target: Routine, choice: Choice) => {
     const edit = changesFrom(target, choice, Date.now());
-    if (!Object.keys(edit).length || !line.change || !hold()) return;
+    if (!Object.keys(edit).length || !target.change || !hold()) return;
     let result: RoutineWrite;
     try {
       result = await env.invoke({
         type: "updateBriefRoutine",
         id: target.id,
         edit,
-        ifChange: line.change,
+        ifChange: target.change,
+        proposal: pressOf(choice),
         stamp: stamp(),
       });
     } catch (error) {
@@ -268,12 +311,19 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
     } finally {
       letGo();
     }
-    if (result.status === "saved") return setMade(result.routine);
+    if (result.status === "saved") return setTaken(true);
     setNote(writeNote("save", result));
     // Unanswered or refused, the list says what the routine is now.
     await env.invoke({ type: "refreshRoutines" }).catch(() => undefined);
   };
 
+  const proposedChoice: Choice = {
+    botId: line.botId,
+    days: line.days,
+    time: line.time,
+    tz: line.timeZone,
+    phone: line.phone ?? routine?.deliver?.phone ?? true,
+  };
   const reads = routine?.reads?.map((each) => each.kind) ?? [...BRIEF_READS];
   const rows = (
     <>
@@ -291,38 +341,40 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
       </div>
     </>
   );
-  return wrap(
-    <RepeatCard
-      env={env}
-      start={proposedChoice}
-      editing={change ? routine : null}
-      bots={env.bots}
-      routines={routines}
-      ownChat
-      now={now}
-      busy={busy || !loaded}
-      checking={!loaded}
-      held={busy}
-      note={note}
-      onClose={() => undefined}
-      onTurnOn={(choice) => void turnOn(choice)}
-      onSave={(choice) => routine && void save(routine, choice)}
-      onTurnOff={() => undefined}
-      proposal={{
-        title: change ? "Change this brief" : "A brief on a schedule",
-        confirm: change ? "Save change" : "Turn on",
-        ...(change && routine
-          ? {
-              lead: (
-                <div className="rproposal-now" data-testid="proposal-now">
-                  <OnLine routine={routine} bot={name} now={now} />
-                </div>
-              ),
-            }
-          : {}),
-        rows,
-        onCancel: () => cancelProposal(bridge, key),
-      }}
-    />,
+  return (
+    <Wrap>
+      <RepeatCard
+        env={env}
+        start={proposedChoice}
+        editing={routine}
+        bots={env.bots}
+        routines={routines}
+        ownChat
+        now={now}
+        busy={busy || taken || checking}
+        checking={checking}
+        held={busy || taken}
+        note={note}
+        onClose={() => undefined}
+        onTurnOn={(choice) => void turnOn(choice)}
+        onSave={(choice) => routine && void save(routine, choice)}
+        onTurnOff={() => undefined}
+        proposal={{
+          title: change ? "Change this brief" : "A brief on a schedule",
+          confirm: change ? "Save change" : "Turn on",
+          ...(routine
+            ? {
+                lead: (
+                  <div className="rproposal-now" data-testid="proposal-now">
+                    <OnLine routine={routine} bot={name} now={now} />
+                  </div>
+                ),
+              }
+            : {}),
+          rows,
+          onCancel: () => cancelProposal(bridge, key),
+        }}
+      />
+    </Wrap>
   );
 }

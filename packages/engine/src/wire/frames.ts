@@ -666,6 +666,9 @@ export type TaskLine =
    * `phone` when the bot chose whether the phone is told too. Nothing is scheduled by it: the
    * person turns it on from its card with the routine commands. `routineId` and `change` are the
    * task's brief routine and its last change when proposed, for a change to it; null for a new one.
+   * `receipt`: what a press on its card wrote (a brief turned on, or the brief changed, to those
+   * days at that time in that zone), set once by the write it came with (`brief.proposal.receipt`);
+   * null, or absent on a line written before receipts, until then.
    */
   | {
       kind: "brief-proposed";
@@ -677,6 +680,12 @@ export type TaskLine =
       time: string;
       timeZone: string;
       phone: boolean | null;
+      receipt?: {
+        did: "turned-on" | "changed";
+        days: number[];
+        time: string;
+        timeZone: string;
+      } | null;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */

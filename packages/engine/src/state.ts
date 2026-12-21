@@ -6,6 +6,7 @@ import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
+import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView } from "./connections/record.ts";
@@ -456,6 +457,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
+  ...PROPOSE_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,

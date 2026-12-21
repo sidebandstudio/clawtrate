@@ -1270,7 +1270,7 @@ const TranscriptView = memo(function TranscriptView({
           {item.missedRun ? (
             <MissedRunLine line={item.missedRun} />
           ) : item.engineLine ? (
-            <EngineLine line={item.engineLine} bot={bot.name} />
+            <EngineLine line={item.engineLine} bot={bot.name} messageId={item.messageId} />
           ) : updateLine ? (
             <UpdateLine
               line={updateLine}

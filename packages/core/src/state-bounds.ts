@@ -254,6 +254,7 @@ import type {
   EngineImport,
   EngineUpdateState,
   EngineLine,
+  ProposalReceipt,
   MissedRun,
   MessageReaction,
   PairingRequest,
@@ -943,6 +944,11 @@ const skillNote = object<SkillNote>()({
   agentId: id(MAX_SKILL_NOTE_AGENT_CHARS + 2),
   after: NUMBER,
 });
+const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
+// A proposed brief's days (0 to 6, each once), its time ("HH:MM", quoted) and its zone (quoted).
+const PROPOSED_DAYS = list(7, scalar(1));
+const PROPOSED_TIME = text(7);
+const PROPOSED_ZONE = text(MAX_TIME_ZONE_CHARS + 2);
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
@@ -996,19 +1002,26 @@ const engineLine = union<EngineLine, "kind">("kind")({
     change: ENUM,
     undone: FLAG,
   }),
+  // Its ids are the engine's own (a bot's at most 128 characters, the rest UUIDs), its days at
+  // most seven, its time HH:MM, its zone a name the engine knows; its receipt the same.
   "brief-proposed": object<Extract<EngineLine, { kind: "brief-proposed" }>>()({
     kind: ENUM,
-    botId: ID,
-    proposalId: ID,
-    routineId: ID,
-    change: ID,
-    days: list(7, NUMBER),
-    time: ENUM,
-    timeZone: NAME,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    routineId: BRIEF_ID,
+    change: BRIEF_ID,
+    days: PROPOSED_DAYS,
+    time: PROPOSED_TIME,
+    timeZone: PROPOSED_ZONE,
     phone: FLAG,
+    receipt: object<ProposalReceipt>()({
+      did: ENUM,
+      days: PROPOSED_DAYS,
+      time: PROPOSED_TIME,
+      timeZone: PROPOSED_ZONE,
+    }),
   }),
 });
-const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({
     kind: ENUM,

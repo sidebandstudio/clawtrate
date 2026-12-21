@@ -11,6 +11,7 @@ import {
   type ClawtrateBridge,
   type GatewayStamp,
   type NewBriefRoutine,
+  type ProposalPress,
   type Routine,
   type RoutineBrief,
   type RoutineFailure,
@@ -324,6 +325,8 @@ export function afterAbsence<T extends { botId: string | null; at: number }>(
 /**
  * Resolve a single press independently of the message the person pressed it under. `seen` hears of
  * each routine list a read gives and each routine an answer proves, as the chat may not list them.
+ * `press`: a Turn on from a proposal's card, sent with the create for the receipt the engine keeps
+ * on that card. Its create is the card's one write: a replay that finds it made changes nothing.
  */
 export async function createBrief(
   env: CardEnv,
@@ -335,6 +338,7 @@ export async function createBrief(
   name: string,
   seen: Seen,
   mark: () => number,
+  press?: ProposalPress,
 ): Promise<CreateAnswer> {
   // The desktop host can reattach to the same engine on another port.
   // Keep the command id, but take the stamp from this press.
@@ -367,7 +371,7 @@ export async function createBrief(
       await refresh();
       return { listed: true, retry: true };
     }
-    if (!made.enabled || !repeats(made)) {
+    if (!made.enabled || !repeats(made) || press) {
       await refresh();
       return { made, change: null };
     }
@@ -438,7 +442,13 @@ export async function createBrief(
   const send = async (commandId: string): Promise<RoutineWrite> => {
     entry.commandId = commandId;
     try {
-      return await env.invoke({ type: "createBriefRoutine", input, commandId, stamp });
+      return await env.invoke({
+        type: "createBriefRoutine",
+        input,
+        commandId,
+        ...(press === undefined ? {} : { proposal: press }),
+        stamp,
+      });
     } catch (error) {
       return { status: "unknown", error: errorText(error) };
     }
