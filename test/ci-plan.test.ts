@@ -441,10 +441,28 @@ describe("what the skipped jobs run", () => {
     reached(tests, {
       packages: true,
       onImport(from, to) {
-        if (unitTestFile(to)) imports.push(`${from} imports ${to}`);
+        if (unitTestFile(to) || to === "apps/mobile/simulator/ios.test.ts")
+          imports.push(`${from} imports ${to}`);
       },
     });
     expect(imports).toEqual([]);
+  });
+
+  it("#2761: a Simulator test edit lists the checks on Linux and leaves shared iPhone code in the full phone run", () => {
+    const suite = "apps/mobile/simulator/ios.test.ts";
+    const test = "apps/mobile/test/composer.test.ts";
+    for (const event of ["pull_request", "merge_group"]) {
+      const run = { event, files: [suite] };
+      const { shards, paths } = unitJobs(run);
+      expect(shards).toEqual([1]);
+      expect(paths).toContain("test/ios-jobs.test.ts");
+      expect(paths).not.toContain(suite);
+      expect(unitJobs({ event, files: [suite, test] }).paths).toEqual([...paths, test]);
+      expect(unitJobs(run, () => false).shards).toHaveLength(8);
+      for (const file of ["apps/mobile/simulator/harness.ts", "apps/mobile/src/App.tsx"])
+        expect(unitJobs({ event, files: [suite, file] }).shards).toHaveLength(3);
+    }
+    expect(unitJobs({ event: "push", files: [suite] }).shards).toHaveLength(8);
   });
 
   it("#2761: Vitest filters never interpret a changed file name as a pattern or another output", () => {

@@ -550,6 +550,7 @@ for (const [event, ...files] of [
   ["merge_group", "e2e-updates/updates.spec.ts"],
   ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
   ["pull_request", "packages/core/test/steer-record.test.ts"],
+  ["merge_group", "apps/mobile/simulator/ios.test.ts"],
   ["merge_group", "packages/core/test/one.test.ts", "apps/mobile/test/two.test.ts"],
 ] as const) {
   test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
@@ -592,7 +593,9 @@ for (const [event, ...files] of [
     expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
     expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
-    if (files[0].endsWith(".test.ts")) {
+    if (files[0] === "apps/mobile/simulator/ios.test.ts") {
+      expect(values).toContain("tools/credits/test/credits.test.ts,test/ios-jobs.test.ts\n");
+    } else if (files[0].endsWith(".test.ts")) {
       expect(values).toContain(
         `tools/credits/test/credits.test.ts,${[...files].sort().join(",")}\n`,
       );

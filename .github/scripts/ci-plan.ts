@@ -488,8 +488,10 @@ const clientInput = (file: string) =>
 // neither a glob nor a second line can be part of a selected path.
 const UNIT_ENTRY =
   /^(?:packages|apps|tools)\/[a-z0-9][a-z0-9-]*\/test\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9._-]*\.test\.ts$/;
+const SIMULATOR_SUITE = "apps/mobile/simulator/ios.test.ts";
 const unitEntries = (files: readonly string[]) =>
-  files.length <= 8 && files.every((file) => file.length <= 512 && UNIT_ENTRY.test(file));
+  files.length <= 8 &&
+  files.every((file) => file === SIMULATOR_SUITE || (file.length <= 512 && UNIT_ENTRY.test(file)));
 
 export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
   const { event, files } = run;
@@ -508,7 +510,8 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
       "test/run-temp.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/credits/test/credits.test.ts",
-      ...files,
+      // The Linux job lists the Simulator suite. The iOS workflow runs it.
+      ...files.map((file) => (file === SIMULATOR_SUITE ? "test/ios-jobs.test.ts" : file)),
     ]);
     return { shards: [1], paths: [...paths] };
   }

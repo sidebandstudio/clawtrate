@@ -30,7 +30,7 @@ CI runs lint (`oxlint` and `oxfmt`), `tsgo` typecheck and the unit tests on Linu
 
 Run `pnpm ci:plan` to see which tests a pull request or merge group selects. Documentation alone uses one unit job if tests read it. When only one to eight workspace unit tests change, a single job runs those files and the checks for CI, privacy, test titles, temporary folders, lint rules and credits. Only simple file names qualify. If Git cannot find one of those tests after a deletion or rename, CI runs all eight jobs. The platform checks make their own decisions.
 
-Changes to iPhone source or test helpers use three jobs, including edits to the phone's test projects and Simulator job list. These jobs keep the repository checks and readers of accompanying guides. They skip the two checks that start Playwright to inspect desktop scenes and pictures.
+A change to the Simulator test file alone uses one Linux job to list its checks and verify their assignment. The iOS workflow still runs the pull request checks on a Simulator. Changes to iPhone source or test helpers use three jobs, including edits to the phone's test projects and Simulator job list. These jobs keep the repository checks and readers of accompanying guides. They skip the two checks that start Playwright to inspect desktop scenes and pictures.
 
 Edits to the desktop app, shared UI or engine client use five unit jobs for source, styles and test helpers. They cover both apps, the UI, the engine client and tests elsewhere that read those files. The same jobs cover accompanying iPhone edits, browser specs, text records and guides. Other shared code, configuration changes and unknown diffs keep all eight jobs. So do unit runs on `main`.
 
