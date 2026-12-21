@@ -1178,6 +1178,26 @@ it("F-231: one explicit Restart records the attempt before one stand-in handoff 
   expect(feedRequests()).toEqual(["/stable", "/files/app.zip"]);
 });
 
+it("#4005: the quit after a Windows installer starts is recorded as the handoff's", async () => {
+  // The stand-in starts its installer and finishes nothing on quit, as the Windows installer does.
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const service = await start({ installer, quitAfterLaunch });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+  // will-quit
+  service.quitting();
+  service.shutdown();
+  expect((await start()).get().lastAttempt).toMatchObject({
+    kind: "old-version-running",
+    target: "1.1.0",
+    quit: "finished",
+    quitMs: expect.any(Number),
+  });
+});
+
 it.each([
   "attempt-not-saved",
   "mac-designated-requirement",

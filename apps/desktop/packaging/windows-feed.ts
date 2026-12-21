@@ -18,15 +18,12 @@ import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
+import { MAX_DOWNLOAD_BYTES } from "../../../packages/engine/src/desktop-transfer.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { APP_ID } from "../src/main/identity.ts";
 import { parseFeed, parseReleaseDate, FEED_FORMAT } from "../src/main/update/feed.ts";
 import { formatVersion, parseVersion } from "../src/main/update/version.ts";
-import {
-  feedSignatureValid,
-  WINDOWS_FEED_PLATFORM,
-  windowsFeedFieldsValid,
-} from "../src/main/update/windows-feed.ts";
+import { readWindowsFeed, WINDOWS_FEED_PLATFORM } from "../src/main/update/windows-feed.ts";
 import { BETA_FOLDER, releaseFolder } from "./beta-files.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 
@@ -60,6 +57,10 @@ export function windowsInstallerAddress(version: string): string {
   return `${releaseFolder(`v${betaVersion(version)}`)}${name}`;
 }
 
+function checkInstallerSize(size: number): void {
+  if (size > MAX_DOWNLOAD_BYTES) throw new Error("The installer exceeds the app's download limit.");
+}
+
 /**
  * The feed's text for `installer`, a non-empty file, at its release's address or in `folder`.
  * Its bytes are what gets signed, so it is written once and never reformatted.
@@ -75,6 +76,7 @@ export function makeWindowsFeed(options: {
   if (!releaseDate) throw new Error(`${options.releaseDate} is not an ISO time in UTC.`);
   const stat = statSync(options.installer);
   if (!stat.isFile() || stat.size === 0) throw new Error("The installer must be a non-empty file.");
+  checkInstallerSize(stat.size);
   if (basename(options.installer) !== artifactName(version, "win-x64"))
     throw new Error(`The installer must be named ${artifactName(version, "win-x64")}.`);
   let url = windowsInstallerAddress(version);
@@ -118,13 +120,18 @@ export function checkWindowsFeed(options: {
   url?: string;
 }): WindowsFeed {
   const keys = options.keys ?? UPDATE_KEYS;
-  if (!feedSignatureValid(options.feed, options.signature, keys))
-    throw new Error("The Windows feed is not signed by a key the app takes.");
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(options.feed);
-  if (!windowsFeedFieldsValid(text))
+  // The app's own check of the bytes (windows-feed.ts, readWindowsFeed).
+  const windows = readWindowsFeed(options.feed, options.signature, keys);
+  if (!windows.ok) {
+    if (windows.cause === "feed-signature-refused")
+      throw new Error("The Windows feed is not signed by a key the app takes.");
+    if (windows.cause === "too-large")
+      throw new Error("The Windows feed is larger than the app reads.");
     throw new Error(
       `The Windows feed must name ${APP_ID}, ${WINDOWS_FEED_PLATFORM} and that file alone.`,
     );
+  }
+  const text = windows.text;
   const feedUrl = new URL(options.feedUrl ?? WINDOWS_BETA_FEED_URL);
   const loopback =
     feedUrl.protocol === "http:" && feedUrl.hostname === "127.0.0.1"
@@ -137,6 +144,7 @@ export function checkWindowsFeed(options: {
   if (options.version !== undefined && version !== betaVersion(options.version))
     throw new Error(`The Windows feed is for ${version}, not ${options.version}.`);
   const file = feed.files[WINDOWS_FEED_PLATFORM];
+  checkInstallerSize(file.size);
   const url = options.url ?? (options.feedUrl ? undefined : windowsInstallerAddress(version));
   if (url !== undefined && file.url !== url)
     throw new Error(`The Windows feed names ${file.url}, not ${url}.`);
