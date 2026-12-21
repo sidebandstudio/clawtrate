@@ -342,16 +342,24 @@ describe("tools for agents", () => {
       expect(words).toContain(
         "Only the person answers Mac permission dialogs. Never answer one yourself.",
       );
+      // The background engine's refusal is said plainly, never as a permission to fix.
+      expect(words).toContain(
+        "If computer says this Mac's engine runs in the background, tell the person that plainly " +
+          "in one line, and don't send them to permissions, System Settings or a restart: none " +
+          "of them changes it.",
+      );
     }
   });
 
-  it("F-141 a Mac without a host reports computer use unavailable without opening a card", async () => {
+  it("F-141 #3348: a Mac whose engine runs in the background, with no host, says so plainly without opening a card", async () => {
     const e = await engine({ computerHost: null });
     const { token } = await e.working();
     const { call } = await e.client(token);
     expect(await call("computer", { action: "screenshot" })).toEqual({
       error: true,
-      text: "Computer use is unavailable on this Mac.",
+      text:
+        "This Mac's engine runs in the background, where computer use isn't available. " +
+        "System Settings and restarting Clawtrate won't change that.",
     });
     expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
   });
