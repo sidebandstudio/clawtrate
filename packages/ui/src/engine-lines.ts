@@ -59,6 +59,12 @@ export function runsOnWords(side: RunsOnSide): string {
   return side.model === null ? `${where}, its own choice of model` : `${side.model} on ${where}`;
 }
 
+/** What a bot goes back to, as Undo says it: "Codex", or "GPT-5 on Codex" where a model was chosen. */
+function backToWords(side: RunsOnSide): string {
+  const where = subscriptionWords(side.agent, side.subscription);
+  return side.model === null ? where : `${side.model} on ${where}`;
+}
+
 /**
  * A bot's move to another agent, subscription or model, the same on every screen: what the task's
  * bot `bot` did, what Undo is doing, or what it did once the record says so.
@@ -68,15 +74,18 @@ export function runsOnLineWords(
   bot: string,
   working = false,
 ): string {
-  if (line.undone) return `Back to ${runsOnWords(line.from)}.`;
-  if (working) return `Putting back ${runsOnWords(line.from)}…`;
+  if (line.undone)
+    return line.bot === bot
+      ? `${bot} moved back to ${backToWords(line.from)}.`
+      : `${bot} moved ${line.bot} back to ${backToWords(line.from)}.`;
+  if (working) return `Putting back ${backToWords(line.from)}…`;
   const who = line.bot === bot ? "itself" : line.bot;
   return `${bot} moved ${who} to ${runsOnWords(line.to)}.`;
 }
 
-/** A line's Undo, whole: "Undo: back to Opus 4.6 on Claude Code". */
+/** A line's Undo, whole: "Undo: back to Codex", or "Undo: back to GPT-5 on Codex". */
 export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-changed" }>) =>
-  `Undo: back to ${runsOnWords(line.from)}`;
+  `Undo: back to ${backToWords(line.from)}`;
 
 /** A subscription a bot signed in, or whose models it read again, as its line says it. */
 export function subscriptionLineWords(
@@ -87,7 +96,7 @@ export function subscriptionLineWords(
   const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
   return line.check === "signed-in"
     ? `${bot} added ${where}: signed in, ${models} listed.`
-    : `${bot} read ${where}'s models again: ${models} listed.`;
+    : `${bot} read the models for ${where} again: ${models} listed.`;
 }
 
 /**

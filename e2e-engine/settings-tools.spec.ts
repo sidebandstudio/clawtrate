@@ -97,10 +97,8 @@ test("#4093: a bot signs in a subscription, moves itself to it with Undo, and re
       .toMatchObject({ agent: "claude", subscription: "claude", model: "sonnet" });
 
     // Undo puts back what it ran on, and the line says so.
-    await moved
-      .getByRole("button", { name: "Undo: back to Codex, its own choice of model" })
-      .click();
-    await expect(moved.getByRole("status")).toHaveText("Back to Codex, its own choice of model.");
+    await moved.getByRole("button", { name: "Undo: back to Codex" }).click();
+    await expect(moved.getByRole("status")).toHaveText("Ostrel moved back to Codex.");
     await expect
       .poll(() => engine.owner.bot(botId))
       .toMatchObject({ agent: "codex", subscription: "codex", model: null });
@@ -109,7 +107,7 @@ test("#4093: a bot signs in a subscription, moves itself to it with Undo, and re
     // It reads the models again: nothing new or gone, and a line that says so.
     await send('#call refresh_models {"subscription":"claude"}');
     await expect(line.last().getByRole("status")).toHaveText(
-      "Ostrel read Claude Code's models again: 2 models listed.",
+      "Ostrel read the models for Claude Code again: 2 models listed.",
     );
     await expect(said(/New: none\. Gone: none\.$/)).toBeVisible();
 

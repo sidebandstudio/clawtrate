@@ -129,9 +129,9 @@
     - region "Subscription":
       - status: "Otto added Claude Code: signed in, 3 models listed."
     - region "Otto's model":
-      - status: Back to Codex, its own choice of model.
+      - status: Otto moved back to Codex.
     - region "Subscription":
-      - status: "Otto read Codex (Work)'s models again: 1 model listed."
+      - status: "Otto read the models for Codex (Work) again: 1 model listed."
     - status
   - button "Attach files"
   - textbox "Message Otto"

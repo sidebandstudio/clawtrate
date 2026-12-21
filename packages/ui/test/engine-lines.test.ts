@@ -100,9 +100,16 @@ describe("the words of the engine's lines", () => {
     expect(engineLineWords(moved, "Bo")?.before).toBe(
       "Bo moved Ada to Opus on Claude Code (Work).",
     );
-    expect(said(moved, true)).toBe("Putting back Codex, its own choice of model…");
-    expect(said({ ...moved, undone: true })).toBe("Back to Codex, its own choice of model.");
-    expect(runsOnUndoWords(moved)).toBe("Undo: back to Codex, its own choice of model");
+    expect(said(moved, true)).toBe("Putting back Codex…");
+    expect(said({ ...moved, undone: true })).toBe("Ada moved back to Codex.");
+    expect(engineLineWords({ ...moved, undone: true }, "Bo")?.before).toBe(
+      "Bo moved Ada back to Codex.",
+    );
+    expect(runsOnUndoWords(moved)).toBe("Undo: back to Codex");
+    // Where a model was chosen, Undo and the undone line name it.
+    const chosen = { ...moved, from: { ...side, modelId: "gpt-5", model: "GPT-5" } };
+    expect(runsOnUndoWords(chosen)).toBe("Undo: back to GPT-5 on Codex");
+    expect(said({ ...chosen, undone: true })).toBe("Ada moved back to GPT-5 on Codex.");
     const checked = {
       kind: "subscription-checked",
       check: "signed-in",
@@ -113,7 +120,7 @@ describe("the words of the engine's lines", () => {
     expect(said(checked)).toBe("Ada added Claude Code: signed in, 1 model listed.");
     expect(
       said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
-    ).toBe("Ada read Codex (Work)'s models again: 0 models listed.");
+    ).toBe("Ada read the models for Codex (Work) again: 0 models listed.");
   });
 
   it("gives nothing for a kind it doesn't know", () => {

@@ -112,7 +112,7 @@ async function undoAnswers(page: Page, refusal: string | null) {
 const SAID = [
   "Otto added Claude Code: signed in, 3 models listed.",
   "Otto moved itself to Opus 4.6 on Claude Code.",
-  "Otto read Codex (Work)'s models again: 1 model listed.",
+  "Otto read the models for Codex (Work) again: 1 model listed.",
 ];
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -125,9 +125,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const shown = await withLines(page, false, theme);
         await expect(shown.getByRole("status")).toHaveText(SAID);
-        await expect(shown.getByRole("button")).toHaveText([
-          "Undo: back to Codex, its own choice of model",
-        ]);
+        await expect(shown.getByRole("button")).toHaveText(["Undo: back to Codex"]);
         await expect(shown.nth(1)).toHaveAccessibleName("Otto's model");
         await shown.last().scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -137,9 +135,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       test("#4093: the move undone, as the record says", async ({ page }) => {
         const shown = await withLines(page, true, theme);
-        await expect(shown.nth(1).getByRole("status")).toHaveText(
-          "Back to Codex, its own choice of model.",
-        );
+        await expect(shown.nth(1).getByRole("status")).toHaveText("Otto moved back to Codex.");
         await expect(shown.getByRole("button")).toHaveCount(0);
         await shown.last().scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -160,12 +156,8 @@ test.describe("Undo on the move line", () => {
   }) => {
     const shown = (await withLines(page, false)).nth(1);
     await undoAnswers(page, null);
-    await shown
-      .getByRole("button", { name: "Undo: back to Codex, its own choice of model" })
-      .click();
-    await expect(shown.getByRole("status")).toHaveText(
-      "Putting back Codex, its own choice of model…",
-    );
+    await shown.getByRole("button", { name: "Undo: back to Codex" }).click();
+    await expect(shown.getByRole("status")).toHaveText("Putting back Codex…");
     await expect(shown.getByRole("button")).toHaveCount(0);
     const sent = await page.evaluate(() => (window as unknown as { undos: unknown[] }).undos);
     expect(sent).toEqual([{ type: "undoRunsOn", botId: "otto", changeId: "c1" }]);

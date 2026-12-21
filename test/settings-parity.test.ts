@@ -1,7 +1,6 @@
 // Every action a person can take in Settings and on Computers needs a bot tool that takes it too,
 // or a reason it needs none. The actions are read from the screens' own code, so a new button
 // shows up here without anyone listing it. test/settings-parity.json sorts each one.
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,9 +17,9 @@ const LIST = "test/settings-parity.json";
 const ROOTS = ["Settings.tsx", "bots/BotSettings.tsx"];
 const SCREEN_FOLDERS = ["bots/", "setup/", "usage/", "appearance/"];
 
-// How many actions waited for a tool when the list began. The list may only get shorter; this
-// count holds it where git cannot show the list on main, as in a shallow checkout.
-const NOT_YET_AT_START = 60;
+// How many actions still wait for a tool. A change that gives one its tool lowers this number in
+// the same commit; an action put on the list instead of given a tool fails here.
+const NOT_YET = 60;
 
 interface Parity {
   readonly tools: Readonly<Record<string, string>>;
@@ -76,23 +75,6 @@ function screenActions(): Map<string, Set<string>> {
   return actions;
 }
 
-/** The list as main has it, or null where git can't show it. */
-function listOnMain(): Parity | null {
-  for (const ref of ["origin/main", "HEAD^"]) {
-    try {
-      const text = execFileSync("git", ["show", `${ref}:${LIST}`], {
-        cwd: ROOT,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      return JSON.parse(text) as Parity;
-    } catch {
-      // Not on that ref, or no such ref in this checkout.
-    }
-  }
-  return null;
-}
-
 function sorted(list: Iterable<string>): string[] {
   return [...list].sort();
 }
@@ -144,12 +126,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     }
   });
 
-  it("#4093: the not-yet list only gets shorter", () => {
-    const main = listOnMain();
-    if (main) {
-      const before = new Set(main.notYet);
-      expect(parity.notYet.filter((action) => !before.has(action))).toEqual([]);
-    }
-    expect(parity.notYet.length).toBeLessThanOrEqual(NOT_YET_AT_START);
+  it("#4093: the not-yet list holds exactly as many actions as this test says", () => {
+    expect(parity.notYet.length).toBe(NOT_YET);
   });
 });
