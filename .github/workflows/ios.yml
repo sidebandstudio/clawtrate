@@ -291,8 +291,11 @@ jobs:
       # by an earlier run is cleaned up first, as the checks' own boot does.
       - name: Boot the Simulator
         run: node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."
+      # The checks don't depend on each other, so a nightly or a run by hand goes on after a failure
+      # and reports the rest. A third failure ends the job: the device itself may be broken.
       - env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
+          FAILURES: ${{ github.event_name == 'pull_request' && 1 || 3 }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
         run: |
           if [ -n "$ONE_CHECK" ]; then
@@ -302,7 +305,7 @@ jobs:
           else
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
-          pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
+          pnpm mobile:check --bail="$FAILURES" --reporter=verbose --testNamePattern="$pattern"
       # Keep the screenshots and screen hierarchies for a few days.
       # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()

@@ -144,7 +144,7 @@ describe("the iOS job lists", () => {
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(
-      'pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"',
+      'pnpm mobile:check --bail="$FAILURES" --reporter=verbose --testNamePattern="$pattern"',
     );
     expect(ios).toContain("RESULT: ${{ needs.simulator.result }}");
   });
