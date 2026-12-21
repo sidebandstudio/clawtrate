@@ -28,7 +28,14 @@ function defaultBase(cwd: string): string {
 
 const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
-const browserTestFile = (file: string) => /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file);
+const PLAYWRIGHT_SUITES = [
+  ["visual/", "playwright.visual.config.ts"],
+  ["e2e-engine/", "playwright.engine.config.ts"],
+  ["e2e-packaged/", "playwright.packaged.config.ts"],
+  ["e2e-updates/", "playwright.updates.config.ts"],
+] as const;
+const browserTestFile = (file: string) =>
+  file.endsWith(".spec.ts") && PLAYWRIGHT_SUITES.some(([dir]) => file.startsWith(dir));
 const testEntry = (file: string) => unitTestFile(file) || browserTestFile(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
@@ -90,6 +97,9 @@ function readers(file: string): string[] {
     return ["tools/dev-gateway/test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
   if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
     return ["tools/dev-gateway/test/e2e-record.test.ts"];
+  if (file.startsWith("e2e-packaged/"))
+    return ["test/sandboxed-launches.test.ts", "test/no-machine-openclaw.test.ts"];
+  if (file.startsWith("e2e-updates/")) return ["test/no-machine-openclaw.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
@@ -365,10 +375,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   const specs = scripts.filter(
     (file) => browserTestFile(file) && lstatSync(join(cwd, file)).isFile(),
   );
-  for (const [dir, config] of [
-    ["visual/", "playwright.visual.config.ts"],
-    ["e2e-engine/", "playwright.engine.config.ts"],
-  ] as const) {
+  for (const [dir, config] of PLAYWRIGHT_SUITES) {
     const selected = specs.filter((file) => file.startsWith(dir));
     if (!selected.length) continue;
     run(

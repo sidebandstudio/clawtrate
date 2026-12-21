@@ -138,6 +138,19 @@ describe("the plan", () => {
       expect(pr([file]).macos, file).toBe(true);
   });
 
+  it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
+    for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
+      expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+      expect(pr([file, "apps/desktop/src/main/index.ts"]).macos).toBe(true);
+    }
+    for (const file of [
+      "e2e-packaged/desktop-driver.ts",
+      "e2e-packaged/windows.ts",
+      "e2e-updates/updates.spec.ts",
+    ])
+      expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
@@ -403,6 +416,14 @@ describe("what the skipped jobs run", () => {
     const engine = "e2e-engine/tasks.spec.ts";
     const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
     for (const event of ["pull_request", "merge_group"]) {
+      for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-updates/updates.spec.ts"]) {
+        const run = { event, files: [file] };
+        expect(unitJobs(run)).toEqual({ shards: [1], paths });
+        expect(unitJobs(run, () => false).shards).toHaveLength(8);
+        expect(browserSpec(run)).toBe("");
+      }
+      for (const file of ["e2e-packaged/windows.ts", "e2e-updates/global-setup.ts"])
+        expect(unitJobs({ event, files: [file] }).shards).toHaveLength(8);
       for (const files of [
         [visual],
         [engine],

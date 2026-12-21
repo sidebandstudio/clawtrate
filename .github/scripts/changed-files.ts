@@ -17,7 +17,8 @@ export function diffNames(cwd: string, ...revisions: string[]): string[] {
 
 /** The plan's sparse checkout has neither the browser tests nor their records on disk. */
 export function browserFiles(cwd: string): string[] {
-  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "visual", "e2e-engine")
+  const suites = ["visual", "e2e-engine", "e2e-packaged", "e2e-updates"];
+  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...suites)
     .split("\0")
     .filter(Boolean);
 }
