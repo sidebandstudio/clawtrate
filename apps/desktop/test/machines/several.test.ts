@@ -357,14 +357,16 @@ describe("several computers", () => {
     expect((await mini.devices()).length).toBe(1);
   });
 
-  it("renames one machine, and keeps its name for the next start", async () => {
+  it("renames one entry of each kind, and keeps the names for the next start", async () => {
     const { local, fakes, files, runtime } = await four();
     const others = Object.fromEntries(
       runtime.computerCalls.list().map((each) => [each.id, each.name]),
     );
     const mini = idOf(runtime, "mini");
+    const studio = idOf(runtime, "studio");
 
     expect(await runtime.rename(mini, "Mac mini")).toBe(true);
+    expect(await runtime.rename(studio, "Studio Mac Pro")).toBe(true);
     // A name the engine wouldn't take is refused, and nothing changes.
     expect(await runtime.rename(mini, "   ")).toBe(false);
     expect(await runtime.rename("nobody", "Elsewhere")).toBe(false);
@@ -372,7 +374,7 @@ describe("several computers", () => {
     const renamed = Object.fromEntries(
       runtime.computerCalls.list().map((each) => [each.id, each.name]),
     );
-    expect(renamed).toEqual({ ...others, [mini]: "Mac mini" });
+    expect(renamed).toEqual({ ...others, [mini]: "Mac mini", [studio]: "Studio Mac Pro" });
     // The machine is still reached by the name it was added by.
     expect(
       runtime.client.state.connection.machine?.list?.find((each) => each.id === mini),

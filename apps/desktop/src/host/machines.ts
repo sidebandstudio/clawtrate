@@ -1602,7 +1602,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   const renameEntry = async (homeId: string, name: string) => {
     const machine = byId(homeId);
-    if (machine === null) return false;
+    if (machine === null) return computers.rename(homeId, name);
     const label = name.trim();
     if (machine.kept === null || !isDeviceName(label)) return false;
     await keep(machine, { ...machine.kept, label });

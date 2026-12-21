@@ -60,6 +60,8 @@ export type KeptComputer = {
   name: string | null;
   current: boolean;
   engineId?: string;
+  /** The name it was given here, shown in place of its engine's. */
+  label?: string;
 };
 
 type Computers = KeptComputer & { others?: KeptComputer[] };
@@ -84,6 +86,7 @@ const isKept = (value: unknown): value is KeptComputer => {
     typeof kept.device.token === "string" &&
     (kept.name === null || typeof kept.name === "string") &&
     (kept.engineId === undefined || typeof kept.engineId === "string") &&
+    (kept.label === undefined || (typeof kept.label === "string" && isDeviceName(kept.label))) &&
     typeof kept.current === "boolean"
   );
 };
@@ -222,6 +225,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   forget(homeId?: string): Promise<void>;
   useBotHome(homeId: string): boolean;
   retryBotHome(homeId: string): Promise<void>;
+  /** Gives the computer paired by code under `homeId` a name of its own here; false when none is. */
+  rename(homeId: string, name: string): Promise<boolean>;
   readonly local: EngineClient;
   homeClients(): Map<string, EngineClient>;
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
@@ -285,7 +290,7 @@ export async function withOtherComputer(
   const current = () => focused?.client ?? localClient;
   const ended = ({ client }: Remote) =>
     client.state.connection.error?.code === DEVICE_SESSION_ENDED;
-  const nameOf = ({ kept }: Remote) => kept.name || computerOf(kept.host);
+  const nameOf = ({ kept }: Remote) => kept.label || kept.name || computerOf(kept.host);
   const load = async () => {
     const saved = await kept$.load();
     if (!saved) return [];
@@ -353,7 +358,13 @@ export async function withOtherComputer(
     for (const remote of remotes.values()) {
       const own = remote === focused ? state : remote.client.state;
       botHomes.push(
-        botHome(remote.id, remote.kept.name || "Other computer", "code", remote === focused, own),
+        botHome(
+          remote.id,
+          remote.kept.label || remote.kept.name || "Other computer",
+          "code",
+          remote === focused,
+          own,
+        ),
       );
     }
     const connection = focused
@@ -743,6 +754,15 @@ export async function withOtherComputer(
       } finally {
         session.dispose();
       }
+    },
+    async rename(homeId, name) {
+      const remote = remotes.get(homeId);
+      const label = name.trim();
+      if (!remote || ended(remote) || !isDeviceName(label)) return false;
+      remote.kept = { ...remote.kept, label };
+      refresh();
+      await save();
+      return true;
     },
     async forget(homeId) {
       const remote = homeId === undefined ? last : remotes.get(homeId);
