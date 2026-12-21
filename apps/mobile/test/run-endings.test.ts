@@ -18,6 +18,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { until } from "../../../packages/core/test/helpers.ts";
+import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";
@@ -42,6 +43,7 @@ import {
   type EngineChat,
   type ScriptStep,
 } from "./fixtures/engine-chat.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
@@ -105,6 +107,7 @@ vi.mock("expo-clipboard", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
 vi.mock("@legendapp/list/keyboard", async () =>
@@ -672,7 +675,7 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     const buttons = one(drawn, "turn-error").findAll(
       (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
     );
-    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Get help", "Details"]);
     await press(one(drawn, "turn-error-raw-toggle"));
     expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
   });
@@ -794,5 +797,76 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([id, id]);
+  });
+});
+
+describe("#1649: Get help on a failed run, on iPhone", () => {
+  /** The sheet shows the engine's answer: it no longer says Checking…. */
+  const checked = (drawn: Drawn) =>
+    all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0;
+
+  it("#1649: a failed run's Get help opens a sheet of the engine's checks in the Mac's words, and Check again checks the same run", async () => {
+    const made = await failedOnEngine();
+    const drawn = await drawEngine(made);
+    const run = made.t().runs[0]!;
+    expect(all(drawn, "help-sheet")).toHaveLength(0);
+    await press(one(drawn, "turn-error-help"));
+    expect(of(drawn, "helpCheck")).toEqual([
+      {
+        type: "helpCheck",
+        subject: { botId: made.chat.botId, run: { key: made.chat.key, runId: run.id } },
+      },
+    ]);
+    await act(() => until(() => checked(drawn)));
+    const sheet = one(drawn, "help-sheet");
+    expect(textOf(one(drawn, "help-title"))).toBe("Get help");
+    expect(textOf(sheet)).toContain(HELP_WORDS.engineLead);
+    // Each check is its line, its reason and where it came from, read by VoiceOver as one.
+    const checks = made.chat.me.client.state.help!.checks;
+    expect(checks.map((each) => each.id)).toEqual([
+      "engine",
+      "program",
+      "subscription",
+      "folder",
+      "attempt",
+    ]);
+    for (const check of checks) {
+      const row = one(drawn, `help-${check.id}`);
+      expect(textOf(row)).toBe(`${check.line}${check.reason}From: ${check.source}`);
+      expect(modifierOf(row.props, "accessibilityLabel")).toBe(
+        `${OUTCOME_WORDS[check.outcome]}: ${check.line} ${check.reason} From: ${check.source}`,
+      );
+    }
+    expect(textOf(one(drawn, "help-engine"))).toContain(
+      "Clawtrate is connected to your bots' engine.",
+    );
+    expect(textOf(one(drawn, "help-attempt"))).toContain("didn't say why.");
+    expect(one(drawn, "help-attempt").find((node) => node.props.systemName).props.systemName).toBe(
+      "exclamationmark.triangle.fill",
+    );
+
+    await press(one(drawn, "help-check"));
+    expect(of(drawn, "helpCheck").at(-1)).toEqual({ type: "helpCheck" });
+    await act(() => until(() => checked(drawn)));
+    expect(made.chat.me.client.state.help!.subject).toEqual({
+      botId: made.chat.botId,
+      run: { key: made.chat.key, runId: run.id },
+    });
+
+    await press(one(drawn, "help-close"));
+    expect(of(drawn, "helpClose")).toHaveLength(1);
+    expect(all(drawn, "help-sheet")).toHaveLength(0);
+    expect(made.chat.me.client.state.help).toBeNull();
+  });
+
+  it("#1649: while the engine checks, the sheet says Checking… and Check again waits", async () => {
+    const made = await failedOnEngine();
+    const drawn = await drawEngine(made);
+    made.chat.held.hold();
+    await press(one(drawn, "turn-error-help"));
+    expect(textOf(one(drawn, "help-status"))).toBe("Checking…");
+    expect(one(drawn, "help-check").props.accessibilityState).toMatchObject({ disabled: true });
+    await act(() => made.chat.held.release());
+    await act(() => until(() => checked(drawn)));
   });
 });
