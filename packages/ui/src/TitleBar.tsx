@@ -286,8 +286,6 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 export type WindowMenu = {
   /** Opens it at a point in the page, under the brand; `keyboard` when a key asked. */
   open(at: { x: number; y: number; keyboard: boolean }): void;
-  /** For hosts that rely on the brand to handle a menu key. Electron opens it in main. */
-  onKey?(listener: () => void): () => void;
 };
 
 /**
@@ -296,20 +294,9 @@ export type WindowMenu = {
  * F10 and Alt pressed and let go on its own open the menu from anywhere, the brand shown or not.
  */
 function WindowMenuBrand({ menu, children }: { menu: WindowMenu; children: JSX.Element }) {
-  const button = useRef<HTMLButtonElement>(null);
   const altSpace = useRef<"down" | "up" | null>(null);
-  useEffect(
-    () =>
-      menu.onKey?.(() => {
-        const box = button.current?.getBoundingClientRect();
-        if (box)
-          menu.open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard: true });
-      }),
-    [menu],
-  );
   return (
     <button
-      ref={button}
       type="button"
       className="brand window-menu"
       data-testid="brand"

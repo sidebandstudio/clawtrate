@@ -6,7 +6,12 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
 async function chooseFind(page: Page, pointer: boolean) {
-  if (pointer) await page.getByTestId("titlebar").getByRole("button", { name: "Menu" }).click();
+  // The brand opens the Windows menu.
+  if (pointer)
+    await page
+      .getByTestId("titlebar")
+      .getByRole("button", { name: /^Clawtrate\b/ })
+      .click();
   else await page.keyboard.press("F10");
   await page.evaluate(() => {
     const host = window as unknown as {

@@ -54,13 +54,10 @@
   padding: 0 calc(var(--caption-end) + 12px) 0 calc(var(--caption-start) + 12px);
 }
 
-/* The brand that opens the window's menu draws as the brand does elsewhere. Its padding, taken back
-   by its margin, gives the focus ring room. It and the update button stay 4 px clear of the row's
-   edges, so their focus rings stay in the window. */
-.titlebar button.brand {
-  height: min(32px, var(--titlebar-height, 40px) - 8px);
-  margin: 0 -6px;
-  padding: 0 6px;
+/* The brand that opens the window's menu, in the title row or in the one-pane rail, draws as the
+   brand does elsewhere. Only its focus ring shows it is a button. */
+button.brand {
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
@@ -68,6 +65,14 @@
   color: inherit;
   cursor: default;
   -webkit-app-region: no-drag;
+}
+
+/* In the title row its padding, taken back by its margin, gives the focus ring room. It and the
+   update button stay 4 px clear of the row's edges, so their focus rings stay in the window. */
+.titlebar button.brand {
+  height: min(32px, var(--titlebar-height, 40px) - 8px);
+  margin: 0 -6px;
+  padding: 0 6px;
 }
 
 [data-host="desktop"][data-platform="win32"] .titlebar .update-button {
@@ -452,8 +457,8 @@
     display: none;
   }
 
-  /* The Windows app keeps its row too, empty, for the caption buttons. The rail's top band shows
-     the brand; F10 and Alt still open the window's menu. */
+  /* The Windows app keeps its row too, empty, for the caption buttons. The brand at the start of
+     the rail's top band opens the window's menu instead, and F10 and Alt still do. */
   [data-host="desktop"][data-platform="win32"] .titlebar {
     display: flex;
   }

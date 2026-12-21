@@ -252,7 +252,7 @@ export function App({
   const railTop = useMemo(
     () => (
       <>
-        <Brand reading={updated} />
+        <Brand reading={updated} menu={windowMenu} />
         <UpdateButton
           reading={updated}
           waitingMessages={waitingMessages}
@@ -261,7 +261,7 @@ export function App({
         />
       </>
     ),
-    [updated, waitingMessages, openUpdates],
+    [updated, windowMenu, waitingMessages, openUpdates],
   );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);

@@ -1,6 +1,6 @@
 // The Windows app's frame: no system title bar, Windows' caption buttons over the title row's right
-// end in the row's colours, the window's menu at its start, and nothing the page lays over the
-// window under those buttons or over that row. The fixture stands in for the buttons with the room
+// end in the row's colours, the brand that opens the window's menu at its start, and nothing the
+// page lays over the window under those buttons or over that row. The fixture stands in for the buttons with the room
 // env(titlebar-area-*) leaves for them.
 import { test, type Page } from "@playwright/test";
 import {
@@ -28,7 +28,8 @@ const zoomed = (size: Size, zoom: number) =>
   contextFor({ ...size, width: size.width / zoom, height: size.height / zoom });
 
 const bar = (page: Page) => page.getByTestId("titlebar");
-const menuButton = (page: Page) => bar(page).getByRole("button", { name: "Menu" });
+/** The brand, which opens the window's menu on Windows: "Clawtrate", or "Clawtrate Beta". */
+const menuBrand = (page: Page) => bar(page).getByRole("button", { name: /^Clawtrate\b/ });
 const updateButton = (page: Page) => page.locator(".update-button:visible");
 const card = (page: Page) => page.getByRole("button", { name: /Open the gateway menu\.$/ });
 const asked = (page: Page) =>
@@ -100,7 +101,7 @@ for (const size of [DESKTOP, PHONE])
     test.describe(`Windows ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
-      test("F-523: on Windows the title row starts with the window's menu and stops short of the caption buttons", async ({
+      test("F-523: on Windows the title row starts with the brand, which opens the window's menu, and stops short of the caption buttons", async ({
         page,
       }) => {
         await openFixture(page, onWindows(`${CHAT}&updates=ready&buildTrack=nightly`), theme);
@@ -108,12 +109,14 @@ for (const size of [DESKTOP, PHONE])
         await expect(bar(page)).toHaveCSS("-webkit-app-region", "drag");
         await expect(bar(page)).toHaveCSS("height", "40px");
         await expect(bar(page)).toHaveCSS("padding-right", `${CAPTION.width + 12}px`);
-        await expect(menuButton(page)).toHaveAttribute("aria-haspopup", "menu");
         if (size.phone) {
-          // One pane: the row keeps the menu alone; the brand and the update button lead the rail.
-          await expect(bar(page).locator(":scope > :visible")).toHaveCount(1);
+          // One pane: the row is left to the caption buttons. The brand, which opens the menu
+          // there, and the update button lead the rail.
+          await expect(bar(page).locator(":scope > :visible")).toHaveCount(0);
           await expect(page.locator(".rail-top > .brand")).toBeVisible();
+          await expect(page.locator(".rail-top > .brand")).toHaveAttribute("aria-haspopup", "menu");
         } else {
+          await expect(menuBrand(page)).toHaveAttribute("aria-haspopup", "menu");
           await expect(bar(page).getByTestId("brand")).toBeVisible();
           await expect(bar(page).locator(".update-button")).toBeVisible();
         }
@@ -125,12 +128,12 @@ for (const size of [DESKTOP, PHONE])
         await expect(page).toHaveScreenshot(`windows-frame/window-${size.name}-${theme}.png`);
       });
 
-      test("F-523: on Windows the first launch keeps the title row, with the window's menu alone", async ({
+      test("F-523: on Windows the first launch keeps the title row, empty, for the caption buttons", async ({
         page,
       }) => {
         await openFixture(page, onWindows("scene=connect"), theme);
-        await expect(bar(page).getByRole("button")).toHaveText([""]);
-        await expect(menuButton(page)).toBeVisible();
+        await expect(bar(page)).toBeVisible();
+        await expect(bar(page).getByRole("button")).toHaveCount(0);
         // The row drags the window in place of the welcome screen's own band.
         expect(await bands(page)).toEqual(["titlebar"]);
         expect(await underCaption(page, 1)).toEqual([]);
@@ -142,22 +145,22 @@ for (const size of [DESKTOP, PHONE])
 test.describe("Windows window menu", () => {
   test.use(contextFor(DESKTOP, "dark"));
 
-  test("F-523: the menu button opens the window's menu under itself", async ({ page }) => {
+  test("F-523: the brand opens the window's menu under itself", async ({ page }) => {
     await openFixture(page, onWindows(CHAT));
-    await menuButton(page).click();
-    const box = (await menuButton(page).boundingBox())!;
+    await menuBrand(page).click();
+    const box = (await menuBrand(page).boundingBox())!;
     expect(await asked(page)).toEqual([{ x: box.x, y: box.y + box.height, keyboard: false }]);
-    // Enter on the button is a press with no pointer: the menu opens on its first item.
-    await menuButton(page).focus();
+    // Enter on the brand is a press with no pointer: the menu opens on its first item.
+    await menuBrand(page).focus();
     await page.keyboard.press("Enter");
     expect((await asked(page)).map((at) => at.keyboard)).toEqual([false, true]);
   });
 
-  test("F-523: with Menu focused, Alt+Space stays with Windows in either release order", async ({
+  test("F-523: with the brand focused, Alt+Space stays with Windows in either release order", async ({
     page,
   }) => {
     await openFixture(page, onWindows(CHAT));
-    const button = menuButton(page);
+    const button = menuBrand(page);
     await button.focus();
     await page.keyboard.press("Alt+Space");
     await page.keyboard.down("Alt");
@@ -168,20 +171,20 @@ test.describe("Windows window menu", () => {
     expect(await asked(page)).toEqual([]);
 
     await page.keyboard.press("Space");
-    expect(await asked(page)).toEqual([{ x: 4, y: 36, keyboard: true }]);
+    expect(await asked(page)).toEqual([{ x: 6, y: 36, keyboard: true }]);
   });
 
-  test("F-523: a click while Space is still down after Alt+Space opens Menu once", async ({
+  test("F-523: a click while Space is still down after Alt+Space opens the menu once", async ({
     page,
   }) => {
     await openFixture(page, onWindows(CHAT));
-    const button = menuButton(page);
+    const button = menuBrand(page);
     await button.focus();
     await page.keyboard.down("Alt");
     await page.keyboard.down("Space");
     await page.keyboard.up("Alt");
     await button.evaluate((el: HTMLButtonElement) => el.click());
-    expect(await asked(page)).toEqual([{ x: 4, y: 36, keyboard: true }]);
+    expect(await asked(page)).toEqual([{ x: 6, y: 36, keyboard: true }]);
     await page.keyboard.up("Space");
     expect(await asked(page)).toHaveLength(1);
   });
@@ -191,8 +194,8 @@ test.describe("Windows window menu", () => {
     await page.keyboard.press("F10");
     await page.keyboard.press("Alt");
     expect(await asked(page)).toEqual([
-      { x: 4, y: 36, keyboard: true },
-      { x: 4, y: 36, keyboard: true },
+      { x: 6, y: 36, keyboard: true },
+      { x: 6, y: 36, keyboard: true },
     ]);
     // Alt that was part of a shortcut, or held through a press, Shift+F10 (the context menu) and
     // Ctrl+Alt open nothing.
@@ -217,7 +220,7 @@ test.describe("Windows window menu", () => {
     await expect(sheet.locator("dialog:modal")).toBeVisible();
     const close = sheet.getByRole("button", { name: "Close expanded page" });
     await expect(close).toBeFocused();
-    const under = { x: 4, y: 36, keyboard: true };
+    const under = { x: 6, y: 36, keyboard: true };
     await page.keyboard.press("F10");
     await page.keyboard.press("Alt");
     expect(await asked(page)).toEqual([under, under]);
@@ -242,11 +245,47 @@ test.describe("Windows window menu", () => {
     expect(await asked(page)).toHaveLength(4);
   });
 
-  test("F-523: the Mac app and a browser have no menu button", async ({ page }) => {
+  test("#312: where the title row shows no brand, F10 and Alt open the window's menu at its foot", async ({
+    page,
+  }) => {
+    // The welcome screen's row has no brand. The window opens the menu at the row's start, as it
+    // does before the page has started.
+    await openFixture(page, onWindows("scene=connect"));
+    await expect(page.locator(".window-menu")).toHaveCount(0);
+    await page.keyboard.press("F10");
+    await page.keyboard.press("Alt");
+    const foot = { x: 0, y: CAPTION.height, keyboard: true };
+    expect(await asked(page)).toEqual([foot, foot]);
+  });
+
+  test("#312: in one pane the rail's brand opens the Windows menu, and F10 still opens it at the row's foot", async ({
+    page,
+  }) => {
+    // A 900 x 600 window at 150%: one pane, with the brand in the rail and none in the title row.
+    const zoom = 1.5;
+    await page.setViewportSize({ width: 900 / zoom, height: 600 / zoom });
+    await openFixture(page, onWindows(CHAT, zoom));
+    await expect(bar(page).locator(":scope > :visible")).toHaveCount(0);
+    const rail = page.locator(".rail-top > .brand");
+    await expect(rail).toBeVisible();
+    // One target at a time: the row's brand is not shown, so it takes no press or focus.
+    await expect(page.locator(".window-menu:visible")).toHaveCount(1);
+    await expect(rail).toHaveAttribute("aria-haspopup", "menu");
+    await expect(rail).toHaveCSS("-webkit-app-region", "no-drag");
+    await rail.click();
+    const box = (await rail.boundingBox())!;
+    expect(await asked(page)).toEqual([{ x: box.x, y: box.y + box.height, keyboard: false }]);
+    await page.keyboard.press("F10");
+    await page.keyboard.press("Alt");
+    const foot = { x: 0, y: CAPTION.height / zoom, keyboard: true };
+    expect((await asked(page)).slice(1)).toEqual([foot, foot]);
+  });
+
+  test("F-523: on the Mac and in a browser the brand opens no menu", async ({ page }) => {
     for (const host of ["mac", "web"]) {
       await openFixture(page, `${CHAT}&host=${host}`);
       await expect(page.getByTestId("transcript")).toBeVisible();
-      await expect(page.getByRole("button", { name: "Menu", exact: true })).toHaveCount(0);
+      await expect(page.locator("button.brand, .window-menu")).toHaveCount(0);
       await page.keyboard.press("F10");
       await page.keyboard.press("Alt");
       expect(await asked(page)).toEqual([]);
@@ -376,7 +415,7 @@ test.describe("Windows title row at other zooms", () => {
         // As tall as the buttons, 40 DIP, and never less than 24 px.
         const height = Math.max(CAPTION.height / zoom, 24);
         expect((await bar(page).boundingBox())!.height).toBeCloseTo(height, 1);
-        for (const control of [menuButton(page), bar(page).locator(".update-button")]) {
+        for (const control of [menuBrand(page), bar(page).locator(".update-button")]) {
           const box = (await control.boundingBox())!;
           // The 2 px ring sits 2 px out: 4 px inside the row at the top and the foot.
           expect(box.y).toBeGreaterThanOrEqual(4 - 0.01);
@@ -395,7 +434,7 @@ test.describe("Windows title row at other zooms", () => {
       await openFixture(page, `${onWindows(CHAT)}&fullScreen=true`);
       await expect(bar(page)).toHaveCSS("height", "40px");
       await expect(bar(page)).toHaveCSS("padding-right", "12px");
-      await expect(bar(page)).toHaveCSS("padding-left", "4px");
+      await expect(bar(page)).toHaveCSS("padding-left", "12px");
       // Leaving gives the buttons their room back, and entering again takes it away.
       const fullScreen = (full: boolean) =>
         page.evaluate(
@@ -410,7 +449,7 @@ test.describe("Windows title row at other zooms", () => {
       await expect(bar(page)).toHaveCSS("padding-right", "12px");
       // With the buttons' place at the left, the row starts at the window's edge too.
       await openFixture(page, `${onWindows(CHAT)}&caption=left&fullScreen=true`);
-      await expect(bar(page)).toHaveCSS("padding-left", "4px");
+      await expect(bar(page)).toHaveCSS("padding-left", "12px");
       await expect(bar(page)).toHaveCSS("padding-right", "12px");
     });
   });
@@ -434,11 +473,19 @@ for (const [size, zoom] of [
         `${onWindows(`${CHAT}&updates=ready&buildTrack=nightly`, zoom)}&caption=left`,
       );
       expect(await underCaption(page, zoom, "left")).toEqual([]);
-      const box = (await menuButton(page).boundingBox())!;
-      expect(box.x).toBeCloseTo(CAPTION.width / zoom + 4, 1);
       await expect(bar(page)).toHaveCSS("padding-right", "12px");
-      // The menu opens under its button there, from a press and from F10.
-      await menuButton(page).click();
+      if (size.phone) {
+        // One pane: no brand in the row, so F10 opens the menu at the row's foot.
+        await expect(bar(page).locator(":scope > :visible")).toHaveCount(0);
+        await page.keyboard.press("F10");
+        expect(await asked(page)).toEqual([{ x: 0, y: CAPTION.height / zoom, keyboard: true }]);
+        return;
+      }
+      const box = (await menuBrand(page).boundingBox())!;
+      // The brand's focus padding is 6 px, inside the row's 12.
+      expect(box.x).toBeCloseTo(CAPTION.width / zoom + 6, 1);
+      // The menu opens under the brand there, from a press and from F10.
+      await menuBrand(page).click();
       await page.keyboard.press("F10");
       expect(await asked(page)).toEqual([
         { x: box.x, y: box.y + box.height, keyboard: false },

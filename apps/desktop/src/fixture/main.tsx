@@ -121,16 +121,12 @@ if (params.get("host") === "mac") {
 // window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
 // gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
 // tells the page. Each request for the window's menu is kept in `windowMenus`. The window's own
-// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and the
+// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and opens the
+// menu where the window does: under the brand, or at the row's foot where no brand is shown. The
 // caption buttons' colour is named in the theme-color meta tag, as the app names it.
 const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
-const menuKeyListeners = new Set<() => void>();
 const windowMenu = {
   open: (at: (typeof windowMenus)[number]) => void windowMenus.push(at),
-  onKey(listener: () => void) {
-    menuKeyListeners.add(listener);
-    return () => void menuKeyListeners.delete(listener);
-  },
 };
 const windowFullScreen = (full: boolean) =>
   document.documentElement.toggleAttribute("data-full-screen", full);
@@ -169,7 +165,12 @@ if (onWindows) {
     // The window keeps the key from the page.
     event.preventDefault();
     event.stopImmediatePropagation();
-    for (const listener of menuKeyListeners) listener();
+    const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+    windowMenu.open(
+      box?.width
+        ? { x: box.left, y: box.bottom, keyboard: true }
+        : { x: 0, y: 40 / zoom, keyboard: true },
+    );
   };
   window.addEventListener("keydown", watch("keyDown"), true);
   window.addEventListener("keyup", watch("keyUp"), true);

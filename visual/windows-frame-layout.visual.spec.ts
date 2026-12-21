@@ -77,28 +77,41 @@ for (const { name, width, height, query, row } of [
         `${row}px`,
       );
       const bar = page.getByTestId("titlebar");
-      const menu = bar.getByRole("button", { name: "Menu", exact: true });
       await expect(bar).toHaveCSS("-webkit-app-region", "drag");
-      await expect(menu).toHaveCSS("-webkit-app-region", "no-drag");
-      const box = (await menu.boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(row);
-      await menu.click();
+      const onePane = width < 688;
+      if (onePane) {
+        // One pane shows no brand in the row: F10 opens the menu there.
+        await expect(bar.locator(":scope > :visible")).toHaveCount(0);
+      } else {
+        // The brand opens the menu.
+        const menu = bar.getByRole("button", { name: /^Clawtrate\b/ });
+        await expect(menu).toHaveCSS("-webkit-app-region", "no-drag");
+        const box = (await menu.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(row);
+        await menu.click();
+      }
       await page.keyboard.press("F10");
       expect(
-        await page.evaluate(() =>
-          (window as unknown as { windowMenus: { keyboard: boolean }[] }).windowMenus
-            .slice(-2)
-            .map((at) => at.keyboard),
+        await page.evaluate(
+          (count) =>
+            (window as unknown as { windowMenus: { keyboard: boolean }[] }).windowMenus
+              .slice(-count)
+              .map((at) => at.keyboard),
+          onePane ? 1 : 2,
         ),
-      ).toEqual([false, true]);
+      ).toEqual(onePane ? [true] : [false, true]);
       await expect(dialog).toBeVisible();
       if (id === "where-bots-live")
         await dialog.getByRole("button", { name: "Use this computer" }).click();
     }
     await page.getByTestId("first-run").getByRole("button", { name: "Skip for now" }).click();
     await expect(page.getByTestId("first-run")).toHaveCount(0);
-    await expect(page.locator(".app > [data-testid=titlebar] .window-menu")).toBeVisible();
-    await expect(page.locator(".window-menu")).toHaveCount(1);
+    // The window's own row has the menu again, in one pane through the rail's brand, and once.
+    const own = page.locator(".app > [data-testid=titlebar] .window-menu");
+    if (width < 688) await expect(own).toBeHidden();
+    else await expect(own).toBeVisible();
+    expect(await page.locator(".window-menu:visible").count()).toBeLessThanOrEqual(1);
+    await expect(page.locator("dialog .window-menu")).toHaveCount(0);
   });
 }
 
@@ -145,7 +158,7 @@ test("#312: minimizing the theme editor leaves the Windows title row draggable u
   await editor.getByRole("button", { name: "Minimize" }).click();
   await expect(editor).toBeHidden();
   await expect(bar).toHaveCSS("-webkit-app-region", "drag");
-  await expect(bar.getByRole("button", { name: "Menu", exact: true })).toHaveCSS(
+  await expect(bar.getByRole("button", { name: /^Clawtrate\b/ })).toHaveCSS(
     "-webkit-app-region",
     "no-drag",
   );
@@ -187,7 +200,9 @@ test("#312: the minimized Windows theme draft can reopen after machine setup clo
   await settings.locator('[data-machine="here"] .mh-open').click();
   await settings.getByRole("button", { name: "What your bots run on" }).click();
   const setup = page.getByTestId("first-run");
-  await expect(setup.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
+  await expect(
+    setup.getByTestId("titlebar").getByRole("button", { name: /^Clawtrate\b/ }),
+  ).toBeVisible();
   await setup.getByRole("button", { name: "Done" }).click();
   await expect(setup).toHaveCount(0);
 

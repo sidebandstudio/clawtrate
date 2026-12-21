@@ -550,7 +550,8 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
       ).windowControlsOverlay;
       const area = overlay?.getTitlebarAreaRect();
       const row = document.querySelector<HTMLElement>(".titlebar");
-      const menu = row?.querySelector('button[aria-label="Menu"]')?.getBoundingClientRect();
+      // The brand opens the window's menu.
+      const menu = row?.querySelector(".window-menu")?.getBoundingClientRect();
       return {
         visible: overlay?.visible ?? null,
         // A second title or menu strip adds height beyond the window's resize borders.
@@ -573,7 +574,7 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
   for (const reload of [false, true]) {
     if (reload) await page.reload();
     await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    const menu = page.getByTestId("titlebar").getByRole("button", { name: "Menu", exact: true });
+    const menu = page.getByTestId("titlebar").getByRole("button", { name: /^Clawtrate\b/ });
     await expect(menu).toHaveAttribute("aria-haspopup", "menu");
     await expect.poll(async () => (await frame()).visible).toBe(true);
     const { area, caption, row, named, borderWidth, borderHeight } = await frame();
@@ -585,7 +586,8 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
     expect([0, caption]).toContain(area!.x);
     expect(row!.height).toBe(40);
     expect(row!.padding).toBeCloseTo(caption! - area!.x + 12, 1);
-    expect(row!.menu!.left).toBeCloseTo(area!.x + 4, 1);
+    // 12 px in, less the 6 px the brand keeps around itself for its focus ring.
+    expect(row!.menu!.left).toBeCloseTo(area!.x + 6, 1);
     expect(row!.menu!.right).toBeLessThanOrEqual(area!.right);
     expect(row!.menu!.bottom).toBeCloseTo(36, 1);
     expect(named).toBe(row!.fill);

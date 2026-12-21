@@ -5,7 +5,9 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 
 test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
-const menu = (page: Page) => page.getByTestId("titlebar").getByRole("button", { name: "Menu" });
+// The brand opens the Windows menu.
+const menu = (page: Page) =>
+  page.getByTestId("titlebar").getByRole("button", { name: /^Clawtrate\b/ });
 const requests = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { windowMenus: { keyboard: boolean }[] }).windowMenus.map(
@@ -28,7 +30,7 @@ async function settleTask(page: Page) {
   return undo;
 }
 
-test("#312: clicking Windows Menu leaves Undo in the composer while the sidebar offers Undo", async ({
+test("#312: clicking the Windows brand menu leaves Undo in the composer while the sidebar offers Undo", async ({
   page,
 }) => {
   const undo = await settleTask(page);
@@ -49,7 +51,7 @@ test("#312: clicking Windows Menu leaves Undo in the composer while the sidebar 
   await expect(task(page)).toHaveCount(0);
 });
 
-test("#312: clicking Windows Menu, F10 and Alt keep the selection in an unfinished rename", async ({
+test("#312: clicking the Windows brand menu, F10 and Alt keep the selection in an unfinished rename", async ({
   page,
 }) => {
   await task(page).press("F2");
@@ -66,7 +68,7 @@ test("#312: clicking Windows Menu, F10 and Alt keep the selection in an unfinish
   await expect(name).toHaveValue("Router firmware 2");
 });
 
-test("#312: outside an editor Windows Menu takes focus, works by keyboard and leaves Undo to the sidebar", async ({
+test("#312: outside an editor the Windows brand menu takes focus, works by keyboard and leaves Undo to the sidebar", async ({
   page,
 }) => {
   const undo = await settleTask(page);
