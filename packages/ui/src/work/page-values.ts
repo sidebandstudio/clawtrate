@@ -1,9 +1,11 @@
-// What a person set on an interactive page, kept per result: the page's localStorage, which its
-// worker reports after each change (packages/engine/pages/worker.js). The page is given its own
-// result's values back each time it starts, so a switch turned on stays on when the page is
-// expanded, closed, scrolled away or met again after another conversation. Another result, even
-// one from the same source, starts with none. A page never names the result it writes to or
-// reads: the host does.
+// What a person set on an interactive page, kept per result while its frame lives: the page's
+// localStorage, which its worker reports with each change (packages/engine/pages/worker.js). The
+// page is given its own result's values back each time it starts within that frame, so a switch
+// turned on stays on when the frame moves into the expanded view and back. When the frame is
+// removed (another conversation, the page scrolled away, a routine run left), its values go with
+// it, and coming back starts the page over: nothing is half kept, so a return never depends on
+// timing. Keeping them across those is #3925. Another result, even one from the same source,
+// starts with none. A page never names the result it writes to or reads: the host does.
 //
 // They are kept in this window's memory only. A reload of the app, quitting it or a new window
 // starts every page over.
@@ -68,7 +70,7 @@ export function keepPageValues(result: string, pairs: unknown): void {
   else results.delete(result);
 }
 
-/** Forgets what was set on `result`: the person restarted the page. */
+/** Forgets what was set on `result`: the person restarted the page, or its frame was removed. */
 export function forgetPageValues(result: string): void {
   results.delete(result);
 }

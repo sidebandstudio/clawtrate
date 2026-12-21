@@ -50,6 +50,14 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  // The result's values live as long as this frame: removed, it takes them along, and the page
+  // met again starts over (page-values.ts).
+  useEffect(
+    () => () => {
+      if (result !== undefined) forgetPageValues(result);
+    },
+    [result],
+  );
   useEffect(() => {
     if (runtime !== null) return;
     let alive = true;

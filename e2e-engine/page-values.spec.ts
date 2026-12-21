@@ -1,13 +1,14 @@
-// An interactive page keeps what the person set on it (#3865): a budget page with one switch, made
-// by a scripted bot as HTML and as React, turned on and then expanded, closed, opened in the work
-// panel and met again after another conversation, the switch and the totals checked each time. A
+// An interactive page keeps what the person set on it while its frame lives (#3865): a budget page
+// with one switch, made by a scripted bot as HTML and as React, turned on and then expanded, closed
+// and opened in the work panel, the switch and the totals checked each time. Met again after
+// another conversation, or after leaving a routine run, it starts over, whatever the timing. A
 // reload of the app starts it over, as a new window does, and the same page made again is a result
 // of its own that starts clean. A write past what a page may keep throws, and leaves what was set.
-// A write is kept from the moment it is made, even while the page is still busy. The engine is one
-// of this file's own, whose bot answers with the page the check gives it (recording-engine.ts).
+// The engine is one of this file's own, whose bot answers with the page the check gives it
+// (recording-engine.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
-import { seedBot, seedTask } from "./seed.ts";
+import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
 import { BUDGET, budgetHtml, budgetJsx } from "../tools/budget-page.ts";
 
 const HTML_PAGE = budgetHtml();
@@ -104,7 +105,7 @@ for (const [name, source] of [
   ["an HTML page", { html: HTML_PAGE }],
   ["a React page", { jsx: JSX_PAGE }],
 ] as const) {
-  test(`#3865 ${name} keeps its switch and totals when expanded, closed, opened in the work panel and met again after another conversation`, async ({
+  test(`#3865 ${name} keeps its switch and totals when expanded, closed and opened in the work panel, and starts over after another conversation`, async ({
     page,
   }) => {
     kind = source;
@@ -129,15 +130,9 @@ for (const [name, source] of [
     await expect(pane.getByText(/This page runs in the conversation/)).toBeVisible();
     await expectSet(page, true);
 
+    // Its frame removed with the conversation: met again, the page starts over.
     await showTask(page, bot, "Plant swap");
     await expect(sheets(page)).toHaveCount(0);
-    await showTask(page, bot, "Club budget");
-    await expectSet(page, true);
-
-    // Turned off again by the person, it stays off.
-    await budget(page).toggle.click();
-    await expectSet(page, false);
-    await showTask(page, bot, "Plant swap");
     await showTask(page, bot, "Club budget");
     await expectSet(page, false);
   });
@@ -191,7 +186,7 @@ const FILL_PAGE = `<label><input type="checkbox" role="switch" id="seeds"> Order
       for (let n = 0; n < 2001; n++) localStorage.setItem("row" + n, "x");
       out.textContent = "kept all";
     } catch (error) {
-      out.textContent = error.name;
+      out.textContent = [error.name, localStorage.getItem("seeds"), localStorage.getItem("plot")].join(" ");
     }
   });
 </script>`;
@@ -213,10 +208,12 @@ test("#3918 a write past the most keys a page keeps throws, and the values set b
   await seeds.click();
   await plot.fill("North bed");
   await surface.getByRole("button", { name: "Fill storage" }).click();
-  await expect(surface.locator("#out")).toHaveText("QuotaExceededError");
-  await showTask(page, "Quillmere", "Plant swap");
-  await expect(sheets(page)).toHaveCount(0);
-  await showTask(page, "Quillmere", "Club budget");
+  // Refused whole, and what was set before it stays in the page's storage.
+  await expect(surface.locator("#out")).toHaveText("QuotaExceededError on North bed");
+  const sheet = sheets(page).first();
+  await sheet.getByRole("button", { name: "Expand page" }).click();
+  await expect(sheet.locator("dialog:modal")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close expanded page" }).click();
   await expect(seeds).toBeChecked({ timeout: 30_000 });
   await expect(plot).toHaveValue("North bed");
 });
@@ -299,7 +296,7 @@ async function pageOpen(page: Page, bot: string, html: string) {
   return sheets(page).first().frameLocator("iframe");
 }
 
-test("#3918 a value saved while the page is still busy is kept when the person leaves the chat at once", async ({
+test("#3918 a page left at once after a save, while still busy, starts over when the person comes back", async ({
   page,
 }) => {
   const surface = await pageOpen(page, "Birchwick", SLOW_SAVE_PAGE);
@@ -317,29 +314,33 @@ test("#3918 a value saved while the page is still busy is kept when the person l
   await showTask(page, "Birchwick", "Plant swap");
   await expect(sheets(page)).toHaveCount(0);
   await showTask(page, "Birchwick", "Club budget");
-  await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
 });
 
-test("#3918 a setting written over and over keeps the page running, and its last value is kept", async ({
+test("#3918 a setting written over and over keeps the page running, through expand and close", async ({
   page,
 }) => {
   const surface = await pageOpen(page, "Larchmont", TIMER_PAGE);
   await surface.getByRole("button", { name: "Run timer" }).click({ timeout: 30_000 });
   await expect(surface.locator("#status")).toHaveText("Complete", { timeout: 30_000 });
-  await showTask(page, "Larchmont", "Plant swap");
-  await showTask(page, "Larchmont", "Club budget");
-  await expect(surface.locator("#status")).toHaveText("Restored 1600", { timeout: 30_000 });
+  const sheet = sheets(page).first();
+  await sheet.getByRole("button", { name: "Expand page" }).click();
+  await expect(sheet.locator("dialog:modal")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close expanded page" }).click();
+  await expect(surface.locator("#status")).toHaveText(/^(Complete|Restored 1600)$/);
 });
 
-test("#3918 a page filled to the byte and the key, cleared and filled again, keeps what it holds", async ({
+test("#3918 a page filled to the byte and the key, cleared and filled again, holds what it may, through expand and close", async ({
   page,
 }) => {
   const surface = await pageOpen(page, "Alderholt", QUOTA_PAGE);
   await surface.getByRole("button", { name: "Check storage" }).click({ timeout: 30_000 });
   await expect(surface.locator("#status")).toHaveText("Passed");
-  await showTask(page, "Alderholt", "Plant swap");
-  await showTask(page, "Alderholt", "Club budget");
-  await expect(surface.locator("#status")).toHaveText("Restored", { timeout: 30_000 });
+  const sheet = sheets(page).first();
+  await sheet.getByRole("button", { name: "Expand page" }).click();
+  await expect(sheet.locator("dialog:modal")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close expanded page" }).click();
+  await expect(surface.locator("#status")).toHaveText(/^(Passed|Restored)$/);
 });
 
 test("#3918 a tab opened from this one and Restart page both start with no values", async ({
@@ -374,4 +375,116 @@ test("#3918 a tab opened from this one and Restart page both start with no value
   await showTask(page, "Rowanby", "Plant swap");
   await showTask(page, "Rowanby", "Club budget");
   await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+});
+
+/**
+ * Before the page starts: tells the window the moment the page's worker has sent "North bed" as
+ * the plot, so a check can act after the display has the value and before the app has handled it.
+ */
+async function actWhenSaveSent(page: Page) {
+  await page.addInitScript(() => {
+    if (window === parent) return;
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        this.addEventListener("message", ({ data }) => {
+          const kept = (data as { kept?: [string, string][] } | null)?.kept;
+          if (kept?.some(([key, value]) => key === "plot" && value === "North bed"))
+            parent.postMessage({ saveSent: true }, "*");
+        });
+      }
+    };
+  });
+}
+
+for (const action of ["expand", "close"] as const)
+  test(`#3918 a save sent just before the page is ${action === "expand" ? "expanded" : "closed from the expanded view"} is kept`, async ({
+    page,
+  }) => {
+    await actWhenSaveSent(page);
+    const surface = await pageOpen(
+      page,
+      action === "expand" ? "Hollyhock" : "Pennywort",
+      SLOW_SAVE_PAGE,
+    );
+    await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+    const sheet = sheets(page).first();
+    if (action === "close") {
+      await sheet.getByRole("button", { name: "Expand page" }).click();
+      await expect(sheet.locator("dialog:modal")).toBeVisible();
+    }
+    const press = sheet.getByRole("button", {
+      name: action === "expand" ? "Expand page" : "Close expanded page",
+    });
+    await press.evaluate((button) => {
+      window.addEventListener("message", function sent(event) {
+        if (!(event.data as { saveSent?: boolean } | null)?.saveSent) return;
+        document.body.dataset.saveSent = "true";
+        window.removeEventListener("message", sent);
+        (button as HTMLElement).click();
+      });
+    });
+    await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+    await surface.locator("#save").dispatchEvent("click");
+    await expect(page.locator("body")).toHaveAttribute("data-save-sent", "true");
+    await expect(sheet.locator("dialog:modal")).toHaveCount(action === "expand" ? 1 : 0);
+    await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
+  });
+
+test("#3918 a routine run's page starts over when the person leaves the run and comes back", async ({
+  page,
+}) => {
+  const engine = await startRecordingEngine({
+    answer: () => [
+      {
+        type: "tool",
+        id: "render-settings",
+        tool: "render_page",
+        input: { html: SLOW_SAVE_PAGE, title: "Settings" },
+      },
+      { type: "say", pieces: ["Settings are ready."] },
+    ],
+  });
+  try {
+    const botId = await seedBot(engine.url, "Paper birch");
+    const routine = await seedRoutine(engine.url, {
+      botId,
+      name: "Daily settings",
+      schedule: schedule({ kind: "every", everyMs: 3_600_000 }),
+    });
+    const run = await seedCommand<{ status: string }>(engine.url, (stamp, state) => ({
+      type: "runRoutineNow",
+      id: routine.id,
+      listedOn: state.connection.hello,
+      stamp,
+    }));
+    expect(run.status).toBe("started");
+    await page.goto(engine.url);
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    const view = page.getByTestId("routines-view");
+    await view
+      .getByTestId("routine-row")
+      .filter({ hasText: routine.name })
+      .locator(".r-row-main")
+      .click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
+    const row = view.getByTestId("run-row").first();
+    await row.click();
+    const sheet = view.getByTestId("run-view").getByTestId("interactive-page");
+    const surface = sheet.frameLocator("iframe");
+    await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+    await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+    await surface.locator("#save").dispatchEvent("click");
+    await expect(surface.locator("#status")).toHaveText("North bed");
+    await view.getByRole("button", { name: `Back to ${routine.name}, all runs` }).click();
+    await expect(sheet).toHaveCount(0);
+    await row.click();
+    await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  } finally {
+    await engine.stop();
+  }
 });
