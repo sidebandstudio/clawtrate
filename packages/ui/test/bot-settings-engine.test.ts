@@ -133,7 +133,6 @@ function draw(
         tasks: [],
         transcripts: {},
         connection,
-        info,
         visible: true,
         announce: () => {},
         task: null,

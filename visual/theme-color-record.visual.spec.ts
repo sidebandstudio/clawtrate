@@ -276,23 +276,4 @@ test.describe("the color record on the app's tabs and fields", () => {
     );
     expect((await usesAmong(tabs, "--text")).map((box) => box !== null)).toEqual(pressed);
   });
-
-  test("#3362: counts the gateway address in the text color once it is filled, and its placeholder while empty", async ({
-    page,
-  }) => {
-    await openFixture(page, "scene=connect", "dark");
-    const address = page.getByRole("textbox", { name: "Gateway address" });
-    await expect(address).toBeVisible();
-    await address.fill("");
-    await withRecord(page);
-    const empty = async () => ({
-      text: (await usesAmong(address, "--text"))[0],
-      faint: (await usesAmong(address, "--text-faint"))[0] !== null,
-    });
-    expect(await empty()).toEqual({ text: null, faint: true });
-    await address.fill("gateway.example");
-    expect(await empty()).toEqual({ text: await boxOf(address), faint: false });
-    await address.fill("");
-    expect(await empty()).toEqual({ text: null, faint: true });
-  });
 });

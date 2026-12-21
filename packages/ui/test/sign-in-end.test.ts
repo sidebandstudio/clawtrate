@@ -20,7 +20,6 @@ const METHOD = "openai/device-code";
 const info: HostInfo = {
   kind: "desktop",
   version: "test",
-  devGateway: null,
   setup: { look: true, pair: true, platform: "darwin" },
 };
 const bots = [

@@ -56,8 +56,9 @@ function repository() {
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
-    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options) => {
+    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, spec) => {
       calls[name] = options;
+      if (spec) calls.spec = [spec];
       action?.();
     });
     return calls;
@@ -575,6 +576,33 @@ test("#3953: editing an engine spec checks its bot names against the other shard
   const { put, run } = repository();
   put("e2e-engine/mid-reply.spec.ts");
   expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
+});
+
+test("#2761: a single browser edit collects that spec locally and still runs its unit checks", async () => {
+  for (const [file, config] of [
+    ["visual/message.visual.spec.ts", "playwright.visual.config.ts"],
+    ["e2e-engine/tasks.spec.ts", "playwright.engine.config.ts"],
+  ] as const) {
+    const { put, run } = repository();
+    put(file);
+    const calls = await run();
+    expect(calls.spec).toEqual([file]);
+    expect(calls.playwright).toEqual(["test", "-c", config, "--list", "--forbid-only"]);
+    expect(calls.typecheck).toEqual(["tsconfig.json"]);
+    if (file.startsWith("visual/")) expect(calls.vitest).toBeUndefined();
+    else
+      expect(calls.vitest).toEqual([
+        "run",
+        "./tools/dev-gateway/test/e2e-record.test.ts",
+        "./test/shared-engine-bots.test.ts",
+      ]);
+    expect(await run()).toEqual({});
+    put("visual/fixture.ts");
+    const mixed = await run();
+    expect(mixed.playwright).toBeUndefined();
+    expect(mixed.vitest).toContain("./" + file);
+    expect(mixed.vitest?.[0]).toBe("related");
+  }
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

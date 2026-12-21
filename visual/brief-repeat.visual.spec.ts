@@ -3186,7 +3186,7 @@ test.describe("the room, with the card last", () => {
     expect((await place(page)).head).toBe(seen);
   });
 
-  test("the room goes when the person sends a message, or the chat follows one to its end", async ({
+  test("#3983: the room goes when the person sends a message, or the chat follows one to its end", async ({
     page,
   }) => {
     for (const role of ["user", "assistant"] as const) {
@@ -3196,7 +3196,11 @@ test.describe("the room, with the card last", () => {
       await change(page, "brief-last");
       await openCard(page);
       await toEnd(page);
-      await turnOn(page);
+      // Scrolling the button into view before a click can take the reader off the end.
+      const before = await place(page);
+      await pressInPlace(page, "Turn on");
+      await run(page, 1_000);
+      expect(await place(page), role).toEqual(before);
       expect(await kept(page)).toBe(true);
       await change(page, "message", [role, 1, false]);
       await run(page, 200);

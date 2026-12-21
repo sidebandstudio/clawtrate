@@ -9,7 +9,6 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -81,7 +80,6 @@ export function BotSettings({
   tasks,
   transcripts,
   connection,
-  info,
   visible,
   announce,
   usagePage = null,
@@ -99,7 +97,6 @@ export function BotSettings({
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
   /** A page that replaces the tab's content while it is open (the Usage page). */
@@ -341,7 +338,6 @@ export function BotSettings({
           visible={visible}
           name={name}
           connection={connection}
-          info={info}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
         />
@@ -400,7 +396,6 @@ export function BotSettings({
           name={name}
           file={view}
           connection={connection}
-          info={info}
           visible={onScreen}
           announce={announce}
           onBack={() =>
@@ -428,7 +423,6 @@ export function BotSettings({
         bot={bot}
         onPersonality={() => openFile("SOUL.md", true)}
         connection={connection}
-        info={info}
         visible={onScreen}
         announce={announce}
       />
@@ -495,11 +489,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={copyUnavailable(
-        name,
-        copyOffer(connection, info),
-        engineMachine(connection),
-      )}
+      duplicateReason={copyUnavailable(name, copyOffer(connection), engineMachine(connection))}
     />
   );
 

@@ -91,7 +91,7 @@ function bridgeOf(state: ClawtrateState, invoke: ClawtrateBridge["invoke"]): Cla
   const refuse = () => Promise.reject(new Error("not in this test"));
   return {
     desktopUpdates: noDesktopUpdates,
-    info: { kind: "desktop", version: "test", devGateway: null },
+    info: { kind: "desktop", version: "test" },
     getState: () => state,
     subscribe: () => () => {},
     send: refuse,

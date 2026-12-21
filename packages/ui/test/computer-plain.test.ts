@@ -172,7 +172,7 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
     };
     const state = { ...initialState, computer };
     const bridge = {
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       getState: () => state,
       subscribe: () => () => {},
       send: async () => {},

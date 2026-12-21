@@ -576,9 +576,7 @@ export const STATE_SCENES: StateScene[] = [
       await page.keyboard.press("Enter");
     },
   },
-  { name: "setup-connecting", query: "scene=connect-unreachable" },
   { name: "setup-loading-bots", query: "scene=discovering" },
-  { name: "pairing-ended", query: "scene=pairing-ended" },
   { name: "disconnected", query: `scene=disconnected&${OTTO_DISK}` },
   {
     name: "settings",

@@ -35,7 +35,7 @@ describe("F-508: the web host refuses all three", () => {
         },
         withdraw: () => {},
       } as unknown as WebHostOptions["runtime"]["client"],
-      info: { kind: "web", version: "test", devGateway: null },
+      info: { kind: "web", version: "test" },
       // Even a policy that takes codes is refused here.
       policy: {
         setup: {

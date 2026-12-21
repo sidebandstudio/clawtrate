@@ -348,7 +348,7 @@ const paired: ConnectionState = {
 
 it("F-748: only an older release of a connected engine needs an update", () => {
   const app = { ...base, runningVersion: "0.2.10" };
-  const host = { kind: "desktop", version: "0.2.10", devGateway: null } as const;
+  const host = { kind: "desktop", version: "0.2.10" } as const;
   expect(engineBehind(paired, app, host)).toEqual({
     computer: "Devbox",
     version: "0.2.9",
@@ -387,7 +387,6 @@ it("F-748: an owner sees the update for a service on this Mac, but not the bundl
     const engine = engineBehind(connection, base, {
       kind: "desktop",
       version: "1.0.0",
-      devGateway: null,
     });
     // The engine answered the check: Update engine is offered only then.
     const engineUpdate = { phase: "available", current: "0.2.9", newest: "1.0.0" } as const;
@@ -409,7 +408,7 @@ it("F-748: an owner sees the update for a service on this Mac, but not the bundl
 });
 
 it("F-748: the web host supplies its version when there is no desktop updater", async () => {
-  const host = { kind: "web", version: "1.0.0", devGateway: null } as const;
+  const host = { kind: "web", version: "1.0.0" } as const;
   const snapshot = await noDesktopUpdates.get();
   expect(engineBehind(paired, snapshot, host)?.app).toBe("1.0.0");
   expect(engineBehind({ ...paired, bundledEngine: true }, snapshot, host)).toBeNull();

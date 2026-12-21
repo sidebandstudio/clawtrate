@@ -49,7 +49,7 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
         : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
   // The phone has no read-only host of its own: the connection says it all.
-  const canChange = canChangeBots(state.connection, false);
+  const canChange = canChangeBots(state.connection);
   const undo = () => {
     setPressed({ id, refused: null });
     const stamp = gatewayStamp(state.connection);

@@ -309,10 +309,9 @@ describe("the same on a gateway", () => {
     expect(html).toContain('id="work-tabpanel-computer"');
   });
 
-  it("keeps the rail's gateway menu, the offer and Request access", () => {
+  it("keeps the rail's gateway menu and Request access", () => {
     expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
     expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
-    expect(draw(false)).toContain("full control");
     expect(draw(false, { write: false })).toContain("Request access");
   });
 });
