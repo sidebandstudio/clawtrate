@@ -2650,7 +2650,7 @@ export function ShelfRow({
   taskKey,
   stopping,
   asking,
-  steers = true,
+  steers,
   act,
   onTakenBack,
   onNotice,
@@ -2662,7 +2662,7 @@ export function ShelfRow({
   stopping: boolean;
   asking: boolean;
   /** False when the engine says the running turn takes no message: it refuses Tell it now then. */
-  steers?: boolean;
+  steers: boolean;
   /**
    * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send
    * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.

@@ -354,3 +354,26 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
   await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
   await leftAsTheyWere(page, null);
 });
+
+test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits as Sends when it's done with Cancel and no Tell it now, as in the composer", async ({
+  page,
+}) => {
+  await newBot(page, URL, "Yarrow");
+  await send(page, "Hello");
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await send(page, "Ask for approval");
+  await expect(page.getByTestId("approval-card")).toContainText("Turn on the hose?");
+
+  const hello = transcript(page).getByTestId("message").filter({ hasText: HELLO });
+  await hello.locator(".msg > .bubble").hover();
+  await hello
+    .getByTestId("message-actions")
+    .getByRole("button", { name: "Reply in a thread" })
+    .click();
+  const thread = page.getByRole("dialog", { name: "Thread" });
+  await thread.getByTestId("thread-input").fill(CORRECTION);
+  await thread.getByTestId("thread-input").press("Enter");
+  const row = thread.getByTestId("shelf-row").filter({ hasText: CORRECTION });
+  await expect(row.locator("b")).toHaveText("Sends when it's done");
+  await expect(row.getByRole("button")).toHaveText(["Cancel"]);
+});
