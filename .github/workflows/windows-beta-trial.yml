@@ -213,8 +213,9 @@ jobs:
           PREDECESSOR: ${{ needs.inputs.outputs.predecessor-sha256 }}
         run: |
           dir=$(dirname "$(find "$RUNNER_TEMP/download" -type f -name builds.json)")
-          test "$(sha256sum "$dir/candidate.exe" | cut -d' ' -f1)" = "$CANDIDATE"
-          test "$(sha256sum "$dir/predecessor.exe" | cut -d' ' -f1)" = "$PREDECESSOR"
+          # From stdin: Git Bash prefixes the hash of a path with backslashes, such as RUNNER_TEMP's.
+          test "$(sha256sum < "$dir/candidate.exe" | cut -d' ' -f1)" = "$CANDIDATE"
+          test "$(sha256sum < "$dir/predecessor.exe" | cut -d' ' -f1)" = "$PREDECESSOR"
           echo "INPUTS=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
       - name: Run the case
         env:
