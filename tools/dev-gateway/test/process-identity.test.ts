@@ -394,6 +394,10 @@ it("on macOS and Linux, start times compare as before", () => {
   expect(processVerdict(4343, LIVE, ps).state).toBe("dead");
 });
 
+// A start may replace its own folder. These two starts belong to another
+// process, even when the worker happens to have a fixture's PID.
+const OTHER_PID = process.pid + 1;
+
 it("on Windows, a folder whose live process has a questionable record is kept until the kernel says it is gone", () => {
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-process-identity-"));
   try {
@@ -402,7 +406,7 @@ it("on Windows, a folder whose live process has a questionable record is kept un
     const origin = {
       instance: null,
       checkout: dir,
-      startPid: 4343,
+      startPid: OTHER_PID,
       startIdentity: "2026-11-16T21:27:01Z",
     };
     prepareFreshState(state, first, origin, live);
@@ -431,7 +435,7 @@ it("on Windows, a decision keeps a folder whose recorded process lives, even wit
   try {
     const state = join(dir, "state");
     const first = newRunId();
-    const origin = { instance: null, checkout: dir, startPid: 4343, startIdentity: LIVE };
+    const origin = { instance: null, checkout: dir, startPid: OTHER_PID, startIdentity: LIVE };
     prepareFreshState(state, first, origin, live);
     windowsIn("C:\\Windows");
     kernel(null);
