@@ -192,18 +192,18 @@ export function isDrawnPicture(mimeType: string, bytes: Uint8Array | null): bool
 }
 
 /**
- * A picture this app sent, from the copy it sent, held to the same rules as
+ * A picture from the engine's bytes or this app's sent copy, held to the same rules as
  * one the gateway gives: one of the types drawn, at most `MAX_PICTURE_BYTES`,
  * starting as its type does. Nothing is fetched. A larger one is no picture
  * here, as the gateway's read-back says of one: on the engine, a picture over
  * `MAX_PICTURE_BYTES` is read a piece at a time instead (`PicturePiece`).
  */
 export function ownPictureRead(
-  file: { mimeType: string; content: string },
+  file: { mimeType: string; content: string | Uint8Array },
   start: (bytes: Uint8Array) => FileTransferStart,
 ): SentPictureRead {
   const mimeType = file.mimeType.toLowerCase();
-  const bytes = fromBase64(file.content);
+  const bytes = typeof file.content === "string" ? fromBase64(file.content) : file.content;
   if (!bytes || !isDrawnPicture(mimeType, bytes)) return { status: "not-a-picture" };
   if (bytes.length > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
   try {
