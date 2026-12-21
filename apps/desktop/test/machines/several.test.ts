@@ -900,7 +900,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
     // Its engine never answers: no event comes before the saved view is read.
     const computers = await withOtherComputer({
       local,
-      store: { load: async () => kept, save: async () => {} },
+      store: { load: async () => kept, save: async () => true },
       open: () =>
         ({
           readyState: 0,
@@ -964,7 +964,7 @@ async function failWrites(path: string) {
  * A store whose save, once `hold(after)` is called, waits for `release()` before it writes: the
  * next one, or the one after `after` more. Its writes so far are counted in `writes`.
  */
-function held<K>(disk: { load(): Promise<K | null>; save(kept: K | null): Promise<void> }) {
+function held<K, R>(disk: { load(): Promise<K | null>; save(kept: K | null): Promise<R> }) {
   const saving = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
   let holding = false;
