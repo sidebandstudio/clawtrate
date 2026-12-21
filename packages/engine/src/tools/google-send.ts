@@ -9,7 +9,6 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
-import { readBotBytes } from "../bots/index.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
 import {
   GoogleRefused,
@@ -22,7 +21,7 @@ import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
 import type { MailSend, MailState } from "../wire/frames.ts";
 import { typeOf } from "./send-file.ts";
-import { defineTool, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
+import { botFile, defineTool, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
 
 /** An email carries at most this many files. */
 export const MAX_ATTACHMENTS = 5;
@@ -74,8 +73,10 @@ function compose(context: ToolContext, from: string, input: Input) {
   for (const path of input.attachments ?? []) {
     let bytes: Uint8Array;
     try {
-      bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_ATTACHMENT_BYTES);
-    } catch {
+      bytes = botFile(context, path, MAX_ATTACHMENT_BYTES);
+    } catch (error) {
+      // A bot working on another machine means a file there, never one of the same name here.
+      if (error instanceof ToolRefusal) throw error;
       return refuse(
         `Attach only files in your own folder, such as out/report.pdf: ${path} can't be read.`,
       );

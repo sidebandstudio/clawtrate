@@ -23,6 +23,8 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
+import { CALL_TURN_HEADER } from "../src/tools/server.ts";
+import { FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import type { AgentRequest, MailSend } from "../src/wire/frames.ts";
 import { googleServer } from "./google-server.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -188,7 +190,31 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
       const text = (result.content as { text: string }[])[0]?.text ?? "";
       return { text, error: result.isError === true };
     };
-    return { taskId, call, leave: () => mcp.close() };
+    /** The same call from a session on another machine, in this turn, as its home passes it on. */
+    const callElsewhere = async (args: Frame) => {
+      const turnId = String(record.snapshot(taskId).turns.at(-1)!.id);
+      const granted = endpoint.grant("ada", taskId, { elsewhere: true, receipts: true })!;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${granted.toolServer.bearerToken}`,
+          [CALL_TURN_HEADER]: turnId,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "send_gmail", arguments: { account: DESK, ...args } },
+        }),
+      });
+      const { result } = (await response.json()) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+      return { text: result.content[0]?.text, error: result.isError === true };
+    };
+    return { taskId, call, callElsewhere, leave: () => mcp.close() };
   };
 
   /** The next email card the task opens. */
@@ -727,6 +753,24 @@ it("#4108: an email Gmail confirmed ends as sent, and the bot is told so, when r
   expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
   expect(s.fake.sent).toHaveLength(1);
   expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
+it("#4108: a bot working on another machine attaches no file of the same name from its folder here", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  writeFileSync(join(s.root, "ada", "plan.txt"), "Not the one it means.");
+  const { taskId, callElsewhere } = await s.working();
+  expect(
+    await callElsewhere({
+      to: ["ferry@example.com"],
+      subject: "Hi",
+      body: "Hello.",
+      attachments: ["plan.txt"],
+    }),
+  ).toEqual({ text: FILES_ELSEWHERE, error: true });
+  // Refused before any card.
+  expect(s.record.snapshot(taskId).requests).toEqual([]);
+  expect(s.fake.sent).toEqual([]);
 });
 
 it("#4108: the card shows the subject and each file's name as the email carries them", async () => {
