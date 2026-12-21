@@ -49,8 +49,9 @@
   - button "Wren. Show details.": Wren
   - button "Show work panel"
   - heading "Wren" [level=1]
-  - heading "Wren hasn't been asked to set itself up yet." [level=2]
-  - button "Ask Wren to set up"
+  - heading "Your first request to Wren wasn't sent." [level=2]
+  - paragraph: Tell me what you'll do first and what you need from me to start. Keep it short.
+  - button "Ask Wren"
   - alert: This change was made for another gateway, so nothing was sent.
   - button "Attach files"
   - textbox "Message Wren"

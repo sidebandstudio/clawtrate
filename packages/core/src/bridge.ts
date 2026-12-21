@@ -983,6 +983,11 @@ export type BridgeCommand =
       permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
+      /**
+       * On the engine, the Create's own id, the same for every try of it (#3734): a try after a
+       * lost answer is answered with the bot the first one made, never a second bot.
+       */
+      commandId?: string;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -3791,6 +3796,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
       };
     case "sendSetupMessage":
       return {

@@ -27,6 +27,7 @@ import {
   ScriptedAgent,
   SIGN_IN_BROWSER,
   type AgentAdapter,
+  type AgentModel,
   type ScriptStep,
 } from "../packages/agents/src/index.ts";
 import {
@@ -63,7 +64,14 @@ export type TurnGiven = { agent: string; text: string; context: string | undefin
 /** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
 export type Play = (text: string) => ScriptStep[] | undefined;
 
-export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
+/**
+ * `models`: what each agent's look lists, for a check that chooses a model; none lists any
+ * otherwise, and each agent runs on its default.
+ */
+export async function startAccountsEngine(
+  signedIn: Record<Agent, boolean>,
+  { models = {} }: { models?: Partial<Record<Agent, readonly AgentModel[]>> } = {},
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
   const home = join(dir, "engine");
   const path = join(dir, "path");
@@ -91,6 +99,7 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
     look: async (input) => ({
       found: true,
       signedIn: input.home !== undefined || signed[kind as Agent] === true,
+      ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
     }),
     async signInLaunch(input) {
       asked.push({ agent: kind, home: input.home, away: input.away === true });
@@ -201,6 +210,10 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
 
+    const address = { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId };
+    /** The owner's host, once `openAsOwner` started it. */
+    let ownerHost: EngineHostRuntime | null = null;
+
     /** Serves the built renderer to `page` from a host on `runtime`, and opens it. */
     const serve = async (page: Page, runtime: Parameters<typeof startWebHost>[0]["runtime"]) => {
       // A page the app opens goes nowhere: what it would have opened is kept.
@@ -257,15 +270,34 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
           kind: "web",
           displayName: "Clawtrate Web",
           version: "0.2.0",
-          engine: {
-            port: engine.port,
-            ownerSecret: SECRET,
-            engineId: engine.engineId,
-            dropped: () => {},
-          },
+          engine: { ...address, dropped: () => {} },
         })) as EngineHostRuntime;
+        ownerHost = runtime;
         stops.unshift(() => runtime.stop());
         return serve(page, runtime);
+      },
+
+      /** Where this engine listens, for the owner's host of another check engine to attach to. */
+      address,
+      /**
+       * Drops the owner's host's connection and dials again: this engine, the same one, or the
+       * one at `to`, another engine.
+       */
+      async reconnect(to: typeof address = address) {
+        if (!ownerHost) throw new Error("no owner's host to reconnect");
+        ownerHost.detach();
+        await ownerHost.reattach(to);
+      },
+      /**
+       * Drops the owner's host's connection to this engine and dials it again, as a client that
+       * reconnects by itself does (the app's own engine's): the same engine on the same target,
+       * newly connected.
+       */
+      redial() {
+        if (!ownerHost) throw new Error("no owner's host to redial");
+        const client = ownerHost.client as EngineClient;
+        client.pause();
+        client.retry();
       },
 
       /**

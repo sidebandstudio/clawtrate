@@ -48,15 +48,11 @@
 - region "Conversation":
   - button "Wren. Show details.": Wren
   - button "Show work panel"
-  - region "Transcript":
-    - heading "Wren" [level=1]
-    - group "You":
-      - paragraph: Set yourself up for the job you were made for.
-    - group "Wren, thinking.": Thinking
-    - status
+  - heading "Wren" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Wren anything. Bigger work can go in its own task.
   - button "Attach files"
   - textbox "Message Wren"
-  - button "Stop Wren"
-  - button "Tell it now" [disabled]
-  - status: Wren is working
+  - button "Send" [disabled]
+  - status
 - status

@@ -85,6 +85,12 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import {
+  placeOnce,
+  requestNotSentWords,
+  sendRequestWords,
+  type UnsentDraft,
+} from "./bots/first-request.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
@@ -2051,6 +2057,7 @@ export function Conversation({
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
+  unsentDraft = null,
   confirmations = NO_CONFIRMATIONS,
   machine = null,
   revealing = false,
@@ -2080,7 +2087,11 @@ export function Conversation({
     ask: () => void;
     refused?: string | undefined;
     job?: string;
+    /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
+    request?: string;
   } | null;
+  /** Words typed in New bot's request that no press sent: put in the message field once, unsent. */
+  unsentDraft?: UnsentDraft | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -2133,6 +2144,17 @@ export function Conversation({
     // Once per readiness: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupReady]);
+  // Words New bot's press didn't send wait in the message field for a press of their own (#3734),
+  // put there once: never again when the conversation is drawn again.
+  const unsentReady = !!unsentDraft && transcript?.status === "ready";
+  useEffect(() => {
+    const add = addDraft.current;
+    if (!unsentReady || !unsentDraft || !add) return;
+    const text = placeOnce(unsentDraft);
+    if (text) add(text, []);
+    // Once per readiness: a carrier is placed only once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unsentReady]);
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
@@ -2760,8 +2782,10 @@ export function Conversation({
       <EmptyState
         under
         bot={bot}
-        title={notAskedWords(bot.name)}
-        body={null}
+        title={
+          setupAsk.request === undefined ? notAskedWords(bot.name) : requestNotSentWords(bot.name)
+        }
+        body={setupAsk.request ?? null}
         job={connection.engine ? setupAsk.job : undefined}
         note={connection.engine ? setupAsk.refused : undefined}
       >
@@ -2772,7 +2796,7 @@ export function Conversation({
           disabled={!interactive}
           onClick={setupAsk.ask}
         >
-          {askWords(bot.name)}
+          {setupAsk.request === undefined ? askWords(bot.name) : sendRequestWords(bot.name)}
         </button>
       </EmptyState>
     );

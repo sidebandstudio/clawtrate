@@ -27,6 +27,11 @@
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
       - listitem:
         - radio "Your Claude plan, Through Claude Code on this Mac": Your Claude plan Through Claude Code on this Mac.
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Juniper to do now
+  - paragraph: Optional. Leave it empty and nothing is sent.
   - group "Add starter bots too":
     - heading "Add starter bots too" [level=3]
     - list:
