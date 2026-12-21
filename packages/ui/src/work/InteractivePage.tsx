@@ -26,7 +26,6 @@ import {
   editRunOf,
   failVersion,
   firstVersion,
-  markEditsShown,
   PAGE_EDIT_WORDS,
   pageFiles,
   removeEdit,
@@ -413,8 +412,7 @@ function PageSheet({
   );
   // Marking edits: only on a page a bot published here, in a conversation that can send them.
   const request = useContext(PageRequestContext);
-  const editable =
-    markEditsShown() && request !== null && version !== null && first !== null && !tools.onStop;
+  const editable = request !== null && version !== null && first !== null && !tools.onStop;
   const [marking, setMarking] = useState(false);
   const [hover, setHover] = useState<Box | null>(null);
   const [draft, setDraft] = useState<{ part: PagePart; box: Box } | null>(null);

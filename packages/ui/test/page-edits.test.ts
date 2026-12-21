@@ -59,10 +59,6 @@ describe("page edits", () => {
     expect(edits.partLabel("x".repeat(200)).endsWith("…")).toBe(true);
   });
 
-  it("#3866 Mark an edit is shown, now that the edits can be applied", () => {
-    expect(edits.markEditsShown()).toBe(true);
-  });
-
   it("#3866 sends one message of the person's own words: the page, then each part and its edit", () => {
     expect(
       edits.editRequest("Garden club budget", [

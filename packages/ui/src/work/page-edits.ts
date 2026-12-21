@@ -8,19 +8,6 @@
 import type { ChatFile, TranscriptItem } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
-/**
- * Whether "Mark an edit" is shown on a page. Off until the edits can be applied: nobody marks an
- * edit they can't send. The fixture mode and the end-to-end build turn it on for their checks
- * (`markEditsForChecks`).
- */
-export const MARK_EDITS = true;
-let forChecks = false;
-/** Shows "Mark an edit" in a build made for checks, never in one a person runs. */
-export function markEditsForChecks(): void {
-  forChecks = true;
-}
-export const markEditsShown = () => MARK_EDITS || forChecks;
-
 /** What the person pointed at: the page's own element, its kind and its words, cut short. */
 export type PagePart = { id: number; kind: "heading" | "figure" | "row" | "part"; label: string };
 export type PageEdit = { part: PagePart; text: string };
