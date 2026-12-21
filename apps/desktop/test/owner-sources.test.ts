@@ -251,9 +251,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>settledRequests":
-    "at most `MAX_NOTICES_SHOWN` request ids, one per notification kept and not made yet whose request no longer waits; each goes once nothing kept is about it",
-  "apps/desktop/src/main/notifications.ts:startNotifications>left":
-    "at most `MAX_NOTICES_SHOWN` of an earlier launch's notifications, read once at launch; each goes once its request no longer waits, all when the host stops",
+    "one request id per notification not made yet whose request no longer waits, or that was closed past `MAX_REQUESTS_KEPT`; each goes once that notification is made, fails or is closed",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",

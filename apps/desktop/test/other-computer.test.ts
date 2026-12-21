@@ -1000,7 +1000,7 @@ describe("bots on another computer", () => {
   });
 });
 
-it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT handles", async () => {
+it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT open", async () => {
   const count = 100;
   const local = await thisMac();
   const remote = await otherComputer(
@@ -1109,10 +1109,10 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
       ),
     );
   }
-  // Each was answered while its computer was forgotten, so nothing here could match it: none was
-  // closed, and past the limit the oldest were let go. A stop closes what is kept, the limit's worth.
-  expect(handles.filter((entry) => entry.closes > 0)).toEqual([]);
+  // Each was answered while its computer was forgotten, so nothing here could match it. Past the
+  // limit the oldest were closed, and a stop closes what is kept: never more than the limit open.
+  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(count - MAX_REQUESTS_KEPT);
   notifications.stop();
-  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(MAX_REQUESTS_KEPT);
+  expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   expect(statuses).toHaveLength(count);
 }, 240_000);
