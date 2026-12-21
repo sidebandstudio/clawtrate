@@ -231,9 +231,11 @@ describe("usage limits on the engine", () => {
     const onOld = stamp(me.client);
     await old.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     await expect(me.apply({ type: "readUsageLimits", stamp: onOld })).rejects.toThrow(
       CHANGED_WHILE_CHOOSING,
     );
