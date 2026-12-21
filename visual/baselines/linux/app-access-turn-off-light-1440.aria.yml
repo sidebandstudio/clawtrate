@@ -51,7 +51,6 @@
       - paragraph: Otto loses access to reading the calendar on desk@example.com. Other bots keep theirs.
       - button "Cancel"
       - button "Turn off"
-    - button "Remove Otto's access"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
   - status
 - status

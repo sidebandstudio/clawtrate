@@ -46,7 +46,6 @@
     - switch "Read calendar"
     - text: Send email Not offered here. Off Google's draft permission can mention sending.
     - button "Why?"
-    - button "Remove Otto's access"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
   - status
 - status

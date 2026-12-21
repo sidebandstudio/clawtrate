@@ -7,9 +7,7 @@ import {
   accountLine,
   allowedFor,
   botLine,
-  holdsAny,
   outcomeWord,
-  removeWords,
   renewFor,
   startOfDay,
   todays,
@@ -55,10 +53,8 @@ describe("App access words", () => {
     expect(botLine(otto({ allowed: [] }), "otto")).toBe("1 to turn on again");
     expect(botLine(otto({ renew: ["read", "calendar-read"] }), "otto")).toBe("2 to turn on again");
     expect(botLine(otto({ renew: [] }), "otto")).toBe("1 allowed · Sending off");
-    // A bot that holds only an Ask has nothing allowed, and Remove still has a grant to take.
+    // A bot that holds only an Ask has nothing allowed.
     expect(botLine(desk, "wren")).toBe("All access off");
-    expect(holdsAny(desk, "wren")).toBe(true);
-    expect(holdsAny(desk, "june")).toBe(false);
     expect(botLine({ ...desk, confirmed: false }, "pip")).toBe("No access until confirmed");
     expect(botLine({ ...desk, state: "disconnected" }, "pip")).toBe("Account disconnected");
   });
@@ -67,10 +63,6 @@ describe("App access words", () => {
     expect(turnOffWords("Pip", "calendar-read", "desk@example.com")).toEqual({
       title: "Turn off Read calendar for Pip?",
       body: "Pip loses access to reading the calendar on desk@example.com. Other bots keep theirs.",
-    });
-    expect(removeWords("Pip", ["read", "calendar-read"], "desk@example.com")).toEqual({
-      title: "Remove Pip's access to desk@example.com?",
-      body: "Pip loses Read Gmail and Read calendar. Other bots keep theirs.",
     });
     expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
       "Update the engine to choose which bots can use this account.",

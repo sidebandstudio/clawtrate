@@ -355,7 +355,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
-  const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
+  // The Google accounts belong to one connection: any change that takes the client out of
+  // `connected` (a drop and its redial, a reattach, another engine) takes them too, so none is
+  // drawn, or guards a write, before the next connection's own first shell says them.
+  const update = (change: (state: ClawtrateState) => ClawtrateState) =>
+    store.update((state) => {
+      const next = change(state);
+      if (
+        state.connection.status !== "connected" ||
+        next.connection.status === "connected" ||
+        next.connections === undefined
+      )
+        return next;
+      const { connections: _leftConnection, ...rest } = next;
+      return rest;
+    });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
     update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
   const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
@@ -511,18 +525,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         requests.resend(send, frame);
         updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
-        // connection is answered: nothing reads it as in sync in between. The Google accounts
-        // start empty on every connection, a reconnect or another engine: nothing from the last
-        // one is drawn, or guards a write, before this one's first shell says them.
+        // connection is answered: nothing reads it as in sync in between.
         update((state) => {
           const transcripts = { ...state.transcripts };
           for (const taskId of follows.keys()) {
             const held = transcripts[taskId];
             if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
           }
-          const { connections: _lastConnection, ...rest } = state;
           return {
-            ...rest,
+            ...state,
             connection: welcomed(state.connection, frame, clock.now(), fileLimits),
             transcripts,
           };
@@ -662,13 +673,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (address === null) return;
     if (how === "silent" && wasWelcomed) requests.silenced();
     else requests.dropped();
-    // The Google accounts go with their connection: none is drawn while it redials, nor guards a
-    // write, until the next one's own first shell says them.
-    if (store.get().connections !== undefined)
-      update((state) => {
-        const { connections: _droppedConnection, ...rest } = state;
-        return rest;
-      });
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     // The engine's own update restarts it: tried again on an even, short wait until its welcome or
     // the restart's wait ends. The count starts again there, so the backoff after starts afresh.

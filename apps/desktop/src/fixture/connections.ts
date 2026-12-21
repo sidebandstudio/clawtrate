@@ -102,12 +102,7 @@ export function connectionsCommand(
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
 ): Promise<unknown> | undefined {
-  if (
-    command.type !== "setGoogleAccess" &&
-    command.type !== "removeGoogleAccess" &&
-    command.type !== "readGoogleActivity"
-  )
-    return undefined;
+  if (command.type !== "setGoogleAccess" && command.type !== "readGoogleActivity") return undefined;
   const state = get();
   const held = state.connections;
   const account = held?.accounts.find((each) => each.id === command.connectionId);
@@ -124,10 +119,6 @@ export function connectionsCommand(
     });
   const { botId } = command;
   const others = account.bots.filter((each) => each.botId !== botId);
-  if (command.type === "removeGoogleAccess") {
-    change({ ...account, bots: others });
-    return Promise.resolve();
-  }
   // As the engine keeps them: an Off drops the grant, an Allow is current.
   const { abilities, mode } = command;
   const was = account.bots.find((each) => each.botId === botId);

@@ -217,76 +217,6 @@ describe("the owner's choices on an account", () => {
     expect(allowed()).toEqual([{ botId: bea, ability: "read" }]);
   });
 
-  it("#3881 review: Remove takes every grant the bot holds in one command, also from an engine without it", async () => {
-    const remote = await googleServer();
-    onTestFinished(remote.close);
-    const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
-    const me = await peer(e.address);
-    const ada = await bot(me, "Ada");
-    const bea = await bot(me, "Bea");
-    await until(me.client, () => [ada, bea].every((id) => me.client.bot(id)?.status === "ready"));
-    remote.fake.address = "desk@example.com";
-    await signInGoogle(
-      me.client,
-      { kind: "connection.connect", groups: ["mail", "calendar"] },
-      { remote: false },
-      new AbortController().signal,
-      remote.browser,
-    );
-    const desk = await until(me.client, (state) => state.connections?.accounts[0]);
-    const { gatewayId, target, hello } = me.client.state.connection;
-    const stamp = { gatewayId, target, hello };
-    const reviewed = () => me.client.state.connections!.reviewed;
-    const entry = (botId: string) =>
-      me.client.state.connections!.accounts[0]!.bots.find((each) => each.botId === botId);
-    const grant = async (botId: string, capability: string, mode: "allow" | "ask") =>
-      me.client.command("grant.set", {
-        connectionId: desk.id,
-        botId,
-        capability,
-        mode,
-        reviewed: reviewed(),
-      });
-    const give = async () => {
-      await grant(ada, "read", "allow");
-      await grant(ada, "draft", "ask");
-      await grant(ada, "send", "ask");
-      await until(me.client, () => entry(ada)?.allowed.length === 1);
-    };
-    await give();
-    await grant(bea, "read", "allow");
-    await until(me.client, () => entry(bea)?.allowed.length === 1);
-
-    // The engine takes every grant of Ada's, its Asks and the send one the screen never shows.
-    const remove = () =>
-      me.apply({
-        type: "removeGoogleAccess",
-        connectionId: desk.id,
-        botId: ada,
-        reviewed: reviewed(),
-        stamp,
-      });
-    expect(await remove()).toBeUndefined();
-    await until(me.client, () => entry(ada) === undefined);
-    // No entry: the engine's shell holds no grant of Ada's at all.
-    expect(entry(bea)).toEqual({ botId: bea, allowed: ["read"], renew: [], stored: true });
-
-    const sent = () =>
-      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.t === "command");
-    // An account no longer listed is refused before anything is sent: no engine is blamed.
-    const at = sent().length;
-    await expect(
-      me.apply({
-        type: "removeGoogleAccess",
-        connectionId: "account-gone",
-        botId: ada,
-        reviewed: reviewed(),
-        stamp,
-      }),
-    ).rejects.toThrow("Nothing changed. That account isn't shown here anymore.");
-    expect(sent().slice(at)).toEqual([]);
-  });
-
   it("#3881 review: a new connection starts with no accounts, and sends nothing for one before its first shell", async () => {
     const remote = await googleServer();
     onTestFinished(remote.close);
@@ -317,9 +247,11 @@ describe("the owner's choices on an account", () => {
     const at = sent().length;
     await expect(
       me.apply({
-        type: "removeGoogleAccess",
+        type: "setGoogleAccess",
         connectionId: desk.id,
         botId: ada,
+        abilities: ["read"],
+        mode: "off",
         reviewed,
         stamp: { gatewayId, target, hello },
       }),
@@ -391,7 +323,7 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
     return { viewer, payload, reconnect, stamp };
   }
 
-  for (const kind of ["grant.set", "grant.remove"] as const)
+  for (const kind of ["grant.set"] as const)
     it(`a ${kind} in flight when the socket is cut is never sent again on the next one`, async () => {
       const first = Promise.withResolvers<Record<string, unknown>>();
       let seen = false;
@@ -404,10 +336,12 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
         },
       });
       const press = payload();
-      const pending =
-        kind === "grant.set"
-          ? viewer.apply({ type: "setGoogleAccess", ...press, mode: "allow", abilities: ["read"] })
-          : viewer.apply({ type: "removeGoogleAccess", ...press });
+      const pending = viewer.apply({
+        type: "setGoogleAccess",
+        ...press,
+        mode: "allow",
+        abilities: ["read"],
+      });
       void pending.catch(() => {});
       await first.promise;
       await reconnect();
@@ -462,6 +396,37 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
     ).toEqual(["read"]);
   });
 
+  for (const replacement of [
+    "to the same engine",
+    "to another engine at the same address",
+  ] as const)
+    it(`a deliberate reattach ${replacement} keeps no account from the last connection while its welcome is held`, async () => {
+      const { viewer, payload, stamp } = await desk();
+      const original = payload();
+      const address = viewer.sockets[0]!.requested;
+      if (replacement === "to another engine at the same address") viewer.routeTo(await engine([]));
+      viewer.hold.when = (frame) => frame.t === "welcome" || frame.t === "shell";
+      await viewer.client.connect({ url: address });
+      await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+      expect(viewer.client.state.connection.status).toBe("connecting");
+      expect(viewer.client.state.connections).toBeUndefined();
+      await expect(
+        viewer.apply({
+          type: "setGoogleAccess",
+          ...original,
+          stamp: stamp(),
+          mode: "off",
+          abilities: ["read"],
+        }),
+      ).rejects.toThrow();
+      expect(
+        viewer.sockets
+          .slice(1)
+          .flatMap((each) => each.sent)
+          .filter((frame) => String(frame.kind).startsWith("grant.")),
+      ).toEqual([]);
+    });
+
   for (const replacement of ["without a connections field", "on a different engine"] as const)
     it(`a write pressed before the next connection's first shell, ${replacement}, sends nothing`, async () => {
       const { viewer, payload, reconnect, stamp } = await desk();
@@ -474,7 +439,6 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
           typeof reason === "string"
             ? expect(promise).rejects.toThrow(reason)
             : expect(promise).rejects.toBeInstanceOf(reason);
-        await refused(viewer.apply({ type: "removeGoogleAccess", ...common }));
         await refused(
           viewer.apply({ type: "setGoogleAccess", ...common, mode: "allow", abilities: ["read"] }),
         );

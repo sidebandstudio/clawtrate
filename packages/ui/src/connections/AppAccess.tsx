@@ -1,7 +1,7 @@
 // Settings › App access, the engine's owner alone: for each Google account, every bot and what it
 // may do there, read Gmail, save drafts and read the calendar, each Off or Allow and all off at
-// first. An account whose identity isn't confirmed offers nothing. Turning access off, for one
-// ability or all of a bot's, asks first, naming who loses access, from the state as it is now.
+// first. An account whose identity isn't confirmed offers nothing. Turning an ability off asks
+// first, naming who loses access, from the state as it is now.
 // Today's tab lists the account's attempts, allowed and refused, without anything a bot read or
 // wrote.
 
@@ -24,11 +24,9 @@ import {
   ACCESS_WORDS,
   accountLine,
   allowedFor,
-  holdsAny,
   renewFor,
   botLine,
   outcomeWord,
-  removeWords,
   startOfDay,
   todays,
   todayTab,
@@ -44,9 +42,7 @@ const ICONS: Record<GoogleAbility, ReactNode> = {
 };
 
 /** A question open, with the account and bot it was asked about: it acts on those alone. */
-type Asking =
-  | { kind: "off"; ability: GoogleAbility; accountId: string; botId: string }
-  | { kind: "remove"; accountId: string; botId: string };
+type Asking = { kind: "off"; ability: GoogleAbility; accountId: string; botId: string };
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 type Activity =
@@ -106,29 +102,30 @@ export function useAppAccessSection({
   const askRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const botPicker = useRef<HTMLSelectElement>(null);
-  // A control here with the keyboard can go with what it belongs to: the account (a new
-  // connection's accounts start empty until its first shell), the bot row, or a switch. The
-  // keyboard is then nowhere, and it goes to the section's heading. A move elsewhere, made while the
-  // control is still there, lets it go.
+  // One guard for the keyboard here: after any render, if it was inside App access and is now
+  // nowhere, or on a control here that can no longer hold it (gone, disabled or hidden), it goes to
+  // the section's heading, whatever took it. Only a move to another element lets it go.
   const keyboardHere = useRef(false);
   const holdKeyboard = {
     onFocus: () => {
       keyboardHere.current = true;
     },
-    onBlur: (event: {
-      target: EventTarget;
-      relatedTarget: EventTarget | null;
-      currentTarget: HTMLElement;
-    }) => {
-      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
-        return;
-      if (event.target instanceof Node && event.target.isConnected) keyboardHere.current = false;
+    onBlur: (event: { relatedTarget: EventTarget | null; currentTarget: HTMLElement }) => {
+      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget))
+        keyboardHere.current = false;
     },
   };
   useLayoutEffect(() => {
     if (!keyboardHere.current || !shown) return;
     const now = document.activeElement;
-    if (now !== null && now !== document.body) return;
+    const lost =
+      now === null ||
+      now === document.body ||
+      (now instanceof HTMLElement &&
+        (!now.isConnected ||
+          now.matches(":disabled") ||
+          (typeof now.checkVisibility === "function" && !now.checkVisibility())));
+    if (!lost) return;
     keyboardHere.current = false;
     document.getElementById("b-section-title")?.focus();
   });
@@ -136,8 +133,6 @@ export function useAppAccessSection({
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = account && bot ? renewFor(account, bot.id) : [];
-  // Whether Remove has anything to take: any grant the bot holds here, an Ask or a stale Allow too.
-  const holds = account && bot ? holdsAny(account, bot.id) : false;
   const canGrant = !!account && account.state === "connected" && account.confirmed;
 
   // A question stays only while it is still true: an ability turned off elsewhere, or an account
@@ -148,7 +143,7 @@ export function useAppAccessSection({
     !!account &&
     account.id === asking.accountId &&
     bot?.id === asking.botId &&
-    (asking.kind === "remove" ? allowed.length > 0 : allowed.includes(asking.ability));
+    allowed.includes(asking.ability);
   useEffect(() => {
     if (asking && !stillAsking) setAsking(null);
   }, [asking, stillAsking]);
@@ -208,27 +203,25 @@ export function useAppAccessSection({
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
-  // Where a write leaves the person, the moment it is confirmed and again however it ends: an
-  // ability's switch, or the bot picker after Remove; the section's heading when that is gone.
-  const land = (to: "switch" | "picker") => {
-    const target = to === "picker" ? botPicker.current : opener.current;
-    (target?.isConnected ? target : document.getElementById("b-section-title"))?.focus();
+  // Where a write leaves the person, the moment it is confirmed and again however it ends: the
+  // ability's switch, or the section's heading when that can't hold the keyboard.
+  const land = () => {
+    const target = opener.current;
+    (target?.isConnected && !target.matches(":disabled")
+      ? target
+      : document.getElementById("b-section-title")
+    )?.focus();
   };
   // One action at a time: while one is under way the section's others wait, holding the keyboard
   // but ignoring presses. Confirming closes its question at once, so nothing is cancelled while
   // it goes, and what it answers goes on its own account's card.
-  const run = async (
-    work: () => Promise<unknown>,
-    said: string,
-    of: Scope,
-    to: "switch" | "picker" = "switch",
-  ) => {
+  const run = async (work: () => Promise<unknown>, said: string, of: Scope) => {
     setBusy(true);
     setAsking(null);
     // A new write for the account is sent: what it answered before goes.
     setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
     const left = leaves.current.get(of.accountId) ?? 0;
-    requestAnimationFrame(() => land(to));
+    requestAnimationFrame(land);
     try {
       await work();
       announce(said);
@@ -238,15 +231,11 @@ export function useAppAccessSection({
         setAnswers((held) => ({ ...held, [of.accountId]: { botId: of.botId, text } }));
     } finally {
       setBusy(false);
-      requestAnimationFrame(() => land(to));
+      requestAnimationFrame(land);
     }
   };
   const held = account ? answers[account.id] : undefined;
   const answer = held && (held.botId === undefined || held.botId === bot?.id) ? held.text : null;
-  // Remove: the engine takes every grant the bot holds on the account, whatever this window
-  // lists. Only an engine that says whether each grant still works is offered it.
-  const removeAccess = (connectionId: string, removed: Bot) =>
-    bridge.invoke({ type: "removeGoogleAccess", connectionId, botId: removed.id, reviewed, stamp });
   const setAccess = (
     abilities: GoogleAbility[],
     mode: "off" | "allow",
@@ -436,22 +425,6 @@ export function useAppAccessSection({
           ),
         );
       })();
-    const removeQuestion =
-      asking?.kind === "remove" &&
-      stillAsking &&
-      (() => {
-        // It names only what is allowed now: an Ask or a stale Allow gives no access to lose.
-        const words = removeWords(bot.name, allowed, account.address);
-        const { accountId, botId: asked } = asking;
-        return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
-          run(
-            () => removeAccess(accountId, bot),
-            `${bot.name}'s access removed`,
-            { accountId, botId: asked },
-            "picker",
-          ),
-        );
-      })();
     accessBody = (
       <>
         <h4 className="b-group">{ACCESS_WORDS.allowTo(bot.name)}</h4>
@@ -528,34 +501,6 @@ export function useAppAccessSection({
           </button>
         </div>
         {offQuestion}
-        <div className="aa-bar">
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            disabled={!holds}
-            aria-disabled={busy || undefined}
-            onClick={(event) => {
-              if (busy) return;
-              if (allowed.length > 0)
-                return ask(
-                  { kind: "remove", accountId: account.id, botId: bot.id },
-                  event.currentTarget,
-                );
-              // Nothing allowed now: nobody loses access, so it goes at once without asking.
-              opener.current = event.currentTarget;
-              void run(
-                () => removeAccess(account.id, bot),
-                `${bot.name}'s access removed`,
-                { accountId: account.id, botId: bot.id },
-                "picker",
-              );
-            }}
-          >
-            {ACCESS_WORDS.remove(bot.name)}
-          </button>
-        </div>
-        {removeQuestion}
       </>
     );
   }

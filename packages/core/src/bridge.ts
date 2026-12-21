@@ -1340,14 +1340,6 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
-  /** The owner removes every grant the bot holds on a Google account, whatever its value. */
-  | {
-      type: "removeGoogleAccess";
-      connectionId: string;
-      botId: string;
-      reviewed: number;
-      stamp: HelloStamp;
-    }
   /** An account's attempts since `since`, newest first. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
@@ -1800,7 +1792,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
-  removeGoogleAccess: void;
   readGoogleActivity: GoogleActivity[];
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
@@ -4732,14 +4723,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
-    case "removeGoogleAccess":
-      return {
-        type: command.type,
-        connectionId: id(command.connectionId, "account"),
-        botId: botId(command.botId),
-        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
-        stamp: phoneStampOf(command.stamp),
-      };
     case "readGoogleActivity":
       return {
         type: command.type,

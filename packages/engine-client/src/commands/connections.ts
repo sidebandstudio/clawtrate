@@ -1,5 +1,5 @@
-// The owner's choices on a Google account: a bot's abilities set to Allow or Off, or all its access
-// removed, and the account's recent attempts. Each is held to the connection the window drew them on.
+// The owner's choices on a Google account: a bot's abilities set to Allow or Off, and the account's
+// recent attempts. Each is held to the connection the window drew them on.
 import {
   GOOGLE_ABILITIES,
   randomId,
@@ -80,14 +80,6 @@ export const CONNECTION_COMMANDS = {
       });
       seen = sequence;
     }
-  },
-  // Every grant the bot holds on the account goes, whatever its value: the engine finds them, so
-  // nothing this window lists or leaves out decides what is taken. Only an engine that says whether
-  // each grant still works (`grantsKnown`) is offered it. An account no longer listed is refused
-  // before anything is sent.
-  async removeGoogleAccess({ stamp, connectionId, botId, reviewed }, { client }) {
-    grantsKnownOn(client, stamp, connectionId);
-    await writeGrant(client, "grant.remove", { connectionId, botId, reviewed });
   },
   async readGoogleActivity({ stamp, connectionId, since }, { client, signal }) {
     const found: GoogleActivity[] = [];

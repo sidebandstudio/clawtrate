@@ -1,7 +1,6 @@
 // The words of Settings › App access: each Google account, what each bot may do on it, and today's
 // attempts. Few and plain; a person is named "the owner".
 import type { GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
-import { joinNames } from "../bots/SettingsFoot.tsx";
 
 export const ACCESS_WORDS = {
   section: "App access",
@@ -21,10 +20,8 @@ export const ACCESS_WORDS = {
   whyLine: "Google's draft permission can mention sending.",
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Clawtrate only saves drafts here, and no bot can send.",
-  remove: (bot: string) => `Remove ${bot}'s access`,
   cancel: "Cancel",
   turnOff: "Turn off",
-  removeAccess: "Remove access",
   others: "Other bots keep theirs.",
   disconnected: "Account disconnected",
   disconnectedLine: (address: string) =>
@@ -78,10 +75,6 @@ const accessOf = (account: GoogleAccount, botId: string) =>
 export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.allowed.includes(ability));
 
-/** Whether a bot holds any grant on the account, whatever its value: Remove has some to take. */
-export const holdsAny = (account: GoogleAccount, botId: string): boolean =>
-  accessOf(account, botId)?.stored === true;
-
 /** The abilities a bot was allowed before it last changed, turned off until turned on again. */
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.renew.includes(ability));
@@ -102,15 +95,6 @@ export function turnOffWords(bot: string, ability: GoogleAbility, address: strin
   return {
     title: `Turn off ${ABILITY_WORDS[ability].name} for ${bot}?`,
     body: `${bot} loses access to ${ABILITY_WORDS[ability].doing} on ${address}. ${ACCESS_WORDS.others}`,
-  };
-}
-
-/** The confirmation before all of a bot's abilities on the account are turned off. */
-export function removeWords(bot: string, abilities: readonly GoogleAbility[], address: string) {
-  const names = joinNames(abilities.map((ability) => ABILITY_WORDS[ability].name));
-  return {
-    title: `Remove ${bot}'s access to ${address}?`,
-    body: `${bot} loses ${names}. ${ACCESS_WORDS.others}`,
   };
 }
 
