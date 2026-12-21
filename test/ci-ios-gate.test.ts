@@ -2,8 +2,8 @@
 // pull_request paths. A pull request's job runs the engine checks jobs.ts's PR_CHECKS names, and
 // starts no development gateway. This checks those paths against what that job loads: every file
 // the workflow's steps run, the app the build bundles, the checks in the Simulator folder (Vitest
-// loads them all for any check), and every file those import. The walk stops at packages/: the
-// paths name the engine's packages, and the nightlies check the rest of the shared code on main.
+// loads them all for any check), and every file those import. The exclusions are checked through
+// the engine packages too. The nightlies check the rest of the shared code on main.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
@@ -104,6 +104,9 @@ function reachedByChecks(): Set<string> {
 }
 
 describe("the iOS workflow's gate", () => {
+  const files = reachedByChecks();
+  const inputs = reached([...files, ...tracked("apps/mobile/scripts")], { packages: true });
+
   it("runs on a pull request for its paths, and nightly on main", () => {
     expect(PATHS).toContain(".github/workflows/ios.yml");
     expect(PATHS).toContain("apps/mobile/**");
@@ -138,7 +141,6 @@ describe("the iOS workflow's gate", () => {
   });
 
   it("#3707: Simulator checks and their CI triggers are independent of the development gateway", () => {
-    const files = reachedByChecks();
     expect(files.has("apps/mobile/simulator/engine-fixture.ts")).toBe(true);
     for (const paths of [files, covered])
       expect([...paths].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
@@ -155,10 +157,39 @@ describe("the iOS workflow's gate", () => {
       expect(covered.has(file), file).toBe(true);
   });
 
+  it("#2761: a Mac driver, packaging or released-client edit keeps its own checks without booting a phone", () => {
+    for (const path of [
+      "packages/engine/src/mac/**/*.ts",
+      "packages/engine/scripts/build.ts",
+      "packages/engine/scripts/computer-build.ts",
+      "packages/engine/third-party-notices.txt",
+      "packages/engine/test/older-client.mjs",
+      "packages/engine/test/older-clients-prepare.sh",
+      "packages/engine/test/older-releases.json",
+    ]) {
+      expect(PATHS.indexOf("!" + path), path).toBeGreaterThan(PATHS.indexOf("packages/engine*/**"));
+      const files = tracked(":(glob)" + path);
+      expect(files.length, path).toBeGreaterThan(0);
+      for (const file of files) {
+        expect(inputs.has(file) || covered.has(file), file).toBe(false);
+        const { plan: jobs } = plan({ event: "pull_request", files: [file] });
+        expect(jobs.test, file).toBe(true);
+        if (file.includes("/test/")) expect(jobs.older, file).toBe(true);
+        else if (file.includes("/src/mac/")) expect(jobs.macos, file).toBe(true);
+        else expect(jobs.engine, file).toBe(true);
+      }
+    }
+    for (const file of [
+      "packages/engine/src/start.ts",
+      "packages/engine/src/tools/page-preview.ts",
+      "packages/engine/pages/build.ts",
+      "packages/engine-client/src/index.ts",
+      "apps/mobile/simulator/engine-fixture.ts",
+    ])
+      expect(covered.has(file), file).toBe(true);
+  });
+
   it("#2761: TypeScript test helpers keep their unit checks without starting a Simulator", () => {
-    const imports = reached([...reachedByChecks(), ...tracked("apps/mobile/scripts")], {
-      packages: true,
-    });
     const separate = ["apps/mobile/tsconfig.node.json", "apps/mobile/tsconfig.render.json"];
     for (const file of separate)
       expect(PATHS.indexOf(`!${file}`)).toBeGreaterThan(PATHS.indexOf("apps/mobile/**"));
@@ -169,7 +200,7 @@ describe("the iOS workflow's gate", () => {
     }
     expect(separate).toContain("apps/mobile/test/fixtures/waits.ts");
     expect(separate).toContain("packages/engine-client/test/engine.ts");
-    expect(separate.filter((file) => covered.has(file) || imports.has(file))).toEqual([]);
+    expect(separate.filter((file) => covered.has(file) || inputs.has(file))).toEqual([]);
     for (const file of separate) {
       const { plan: jobs } = plan({ event: "pull_request", files: [file] });
       expect(jobs.lint && jobs.typecheck && jobs.test, file).toBe(true);

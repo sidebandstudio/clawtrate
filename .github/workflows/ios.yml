@@ -2,8 +2,8 @@ name: iOS
 
 # What runs when:
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
-#   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
-#   engine packages the phone runs on, or a file the checks import from elsewhere
+#   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow,
+#   the engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
 # - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
@@ -21,6 +21,15 @@ on:
       - "!apps/mobile/tsconfig.render.json"
       - "packages/engine*/**"
       - "!packages/engine*/test/**/*.ts"
+      # The Simulator starts a scripted engine from source. It uses no Mac driver,
+      # packaged engine or released client.
+      - "!packages/engine/src/mac/**/*.ts"
+      - "!packages/engine/scripts/build.ts"
+      - "!packages/engine/scripts/computer-build.ts"
+      - "!packages/engine/third-party-notices.txt"
+      - "!packages/engine/test/older-client.mjs"
+      - "!packages/engine/test/older-clients-prepare.sh"
+      - "!packages/engine/test/older-releases.json"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
       - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
