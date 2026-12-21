@@ -180,6 +180,49 @@ test("#2761: an unknown typecheck filter cannot pass by running zero projects", 
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
 });
 
+test("#2761: editing an iPhone test project checks both test projects and their coverage", async () => {
+  const { put, run, git } = repository();
+  put(
+    "apps/mobile/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.node.json && tsgo -p tsconfig.render.json" },
+    }),
+  );
+  put("apps/mobile/test/other.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/other.test.ts"]}');
+  git("add", "apps/mobile");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "phone");
+  put("apps/mobile/tsconfig.node.json", '{"include":["test/other.test.ts"]}');
+  const config = await run();
+  expect(config.typecheck).toEqual(["apps/mobile/"]);
+  expect(config.vitest).toEqual(["run", "./test/ci-plan.test.ts"]);
+
+  put("apps/mobile/test/composer.test.ts");
+  await expect(run()).rejects.toThrow("composer.test.ts");
+  put("apps/mobile/tsconfig.render.json", '{"include":["test/composer.test.ts"]}');
+  const edit = await run();
+  expect(edit.typecheck).toEqual(config.typecheck);
+  expect(edit.vitest).toEqual([
+    "run",
+    "./apps/mobile/test/composer.test.ts",
+    "./test/ci-plan.test.ts",
+  ]);
+  put("apps/mobile/tsconfig.json", "{}");
+  expect((await run()).vitest).toEqual(["run"]);
+});
+
+test("#2761: removing an iPhone test project still checks every project and suite", async () => {
+  const { put, git, run } = repository();
+  const path = "apps/mobile/tsconfig.node.json";
+  put(path, "{}");
+  git("add", path);
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "project");
+  git("rm", path);
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest).toEqual(["run"]);
+});
+
 test("#3786: Swift edits run the iPhone checks without starting a TypeScript build", async () => {
   const { put, run } = repository();
   put("apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift");
