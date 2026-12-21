@@ -24,11 +24,11 @@ export const SWITCHES = {
   "older-clients": "older",
   "e2e-engine": "e2e-engine",
   macos: "macos",
-  "macos-package": "macos",
+  "macos-package": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
-  "windows-package": "windows",
+  "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
 
@@ -104,14 +104,12 @@ export const ENGINE_PACKAGE_PATHS = [
   "packages/machines/**",
 ];
 
-// Both desktop builds package the engine and run the updater checks.
-const DESKTOP_PATHS = [
+// Both desktop installers include the engine. The updater tests build their own app.
+export const DESKTOP_PACKAGE_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "vitest.config.ts",
-  "playwright.updates.config.ts",
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
@@ -122,19 +120,26 @@ const DESKTOP_PATHS = [
   "apps/desktop/src/engine/**",
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
-  "apps/desktop/test/update/**",
-  "test/run-temp.ts",
-  "test/temp-dir.ts",
   "tools/brand/src/make-icons.ts",
   "tools/brand/src/png.ts",
   "tools/credits/manual.json",
   "assets/brand/logo.png",
   "assets/brand/generated.json",
-  "e2e/ports.ts",
-  "e2e-updates/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
   ...ENGINE_PACKAGE_PATHS,
+];
+
+const DESKTOP_TEST_PATHS = [
+  "vitest.config.ts",
+  "playwright.updates.config.ts",
+  "apps/desktop/test/update/**",
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
+  "e2e/ports.ts",
+  "e2e-updates/**",
+  "e2e-packaged/desktop-driver.ts",
+  "e2e-packaged/windows.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -150,42 +155,47 @@ export const IPHONE_SWIFT_INPUTS = [
   "apps/mobile/test/fixtures/vertical-bar.swift",
 ];
 
-// The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
-// job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
+// The gate tests walk each job's inputs separately, including shared helpers.
 export const MACOS_PATHS = [
-  ...DESKTOP_PATHS,
-  // The updater uses these two helpers. Only Windows runs the packaged launch suite in CI.
-  "e2e-packaged/desktop-driver.ts",
-  "e2e-packaged/windows.ts",
+  ...DESKTOP_PACKAGE_PATHS,
+  ...DESKTOP_TEST_PATHS,
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
 ];
 
-// The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
-// steps use, the desktop app's main/preload/renderer/setup/engine/packaging layers, the engine packages
-// bundled into the Windows installer, and shared files with Windows-specific branches.
-// test/ci-windows-gate.test.ts checks this list against the job's steps.
-export const WINDOWS_PATHS = [
-  ...DESKTOP_PATHS,
-  "e2e-packaged/**",
+// Windows diagnostics load the launch configuration and its setup. Only
+// the installer job launches the packaged app and runs the launch specs.
+const WINDOWS_SHARED = [
+  ...DESKTOP_PACKAGE_PATHS,
   "playwright.packaged.config.ts",
-  "apps/desktop/test/engine-utility.test.ts",
-  "apps/desktop/test/engine-process.test.ts",
-  "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/scripted-files.ts",
   "e2e/global-setup.ts",
   "e2e/processes.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
-  "e2e-engine/bot-folder.ts",
-  "e2e-engine/handed.ts",
-  "test/windows.test.ts",
-  "test/packaged-overlay-diagnostics.test.ts",
   "packages/ui/src/notify.ts",
   "packages/core/src/host.ts",
   "packages/core/src/notifications.ts",
+];
+export const WINDOWS_PACKAGE_PATHS = [
+  ...WINDOWS_SHARED,
+  "e2e/ports.ts",
+  "e2e-packaged/**",
+  "e2e-engine/bot-folder.ts",
+  "e2e-engine/handed.ts",
+];
+export const WINDOWS_PATHS = [
+  ...WINDOWS_SHARED,
+  ...DESKTOP_TEST_PATHS,
+  "e2e-packaged/global-setup.ts",
+  "e2e-packaged/overlay-diagnostics.ts",
+  "apps/desktop/test/engine-utility.test.ts",
+  "apps/desktop/test/engine-process.test.ts",
+  "apps/desktop/test/windows-secure-storage.test.ts",
+  "test/windows.test.ts",
+  "test/packaged-overlay-diagnostics.test.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -294,7 +304,7 @@ export const NO_TYPECHECK_PATHS = [
   ".npmrc",
 ];
 
-// The Windows job runs these unit tests directly as well as packaging the app.
+// Windows runs these package tests directly. They do not change either installer.
 const WINDOWS_PACKAGE_TESTS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
@@ -391,8 +401,10 @@ const anyOf = (globs: readonly string[]) => {
 };
 
 const inMacos = anyOf(MACOS_PATHS);
+const inMacPackage = anyOf(DESKTOP_PACKAGE_PATHS);
 const isPackageTest = globMatcher(PACKAGE_TEST);
 const inWindows = anyOf(WINDOWS_PATHS);
+const inWindowsPackage = anyOf(WINDOWS_PACKAGE_PATHS);
 const inEngine = anyOf(ENGINE_PATHS);
 const inOlderClients = anyOf(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
@@ -671,8 +683,10 @@ export function plan(run: Run): Decision {
       decided.plan[output] = true;
       decided.why[output] = "every run";
     }
-    decided.plan.macos = code && inputs.macos === true;
-    decided.why.macos = `the run's macos input${code ? "" : ", and not the Keychain check alone"}`;
+    for (const job of ["macos", "macos-package"] as const) {
+      decided.plan[job] = code && inputs.macos === true;
+      decided.why[job] = `the run's macos input${code ? "" : ", and not the Keychain check alone"}`;
+    }
     decided.plan.visual = code && inputs.visual !== false;
     decided.why.visual = `the run's visual input${code ? "" : ", and not the Keychain check alone"}`;
     decided.plan.keychain = inputs.keychain === true;
@@ -705,6 +719,7 @@ export function plan(run: Run): Decision {
   const inputs = code.filter((file) => !isPackageTest(file));
   set("older", inputs.find(inOlderClients));
   set("macos", inputs.find(inMacos));
+  set("macos-package", inputs.find(inMacPackage));
   set("engine", inputs.find(inEngine));
   // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
@@ -715,6 +730,7 @@ export function plan(run: Run): Decision {
     "windows",
     inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
   );
+  set("windows-package", inputs.find(inWindowsPackage));
   set("visual", code.find(needsVisual));
   return decided;
 }
@@ -790,9 +806,10 @@ function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const units = decided.remainingUnits ?? unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
+  const width = Math.max(...OUTPUTS.map((name) => name.length));
   for (const output of OUTPUTS)
     console.log(
-      `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
+      `${output.padEnd(width)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
   if (decided.plan.test) {
     const scope = units.paths.join(", ") || "All tests";

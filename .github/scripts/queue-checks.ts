@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 
 const REPO = "sidebandstudio/clawtrate";
 export const NATIVE_JOBS = {
-  macos: ["macos", "macos-package"],
-  windows: ["windows", "windows-package"],
+  macos: ["macos"],
+  "macos-package": ["macos-package"],
+  windows: ["windows"],
+  "windows-package": ["windows-package"],
   engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
 } as const;
 const shards = (id: string, length: number) => Array.from({ length }, (_, i) => `${id} (${i + 1})`);

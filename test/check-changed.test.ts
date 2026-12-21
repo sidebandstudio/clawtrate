@@ -589,11 +589,16 @@ test("#3992: a PR leaves changes already on main out of the plan and uses its ac
     return readFileSync(output, "utf8");
   };
   const selected = plan(pr);
-  expect(selected).toContain("windows=true\n");
+  expect(selected).toContain("windows-package=true\n");
+  expect(selected).toContain("windows=false\n");
   expect(selected).toContain("visual=false\n");
   expect(selected).toContain("e2e-engine=false\n");
   expect(selected).toContain(`pr-base=${base}\n`);
   const full = (values: string) => {
+    expect(values).toContain("windows=true\n");
+    expect(values).toContain("windows-package=true\n");
+    expect(values).toContain("macos=true\n");
+    expect(values).toContain("macos-package=true\n");
     expect(values).toContain("visual=true\n");
     expect(values).toContain("e2e-engine=true\n");
     expect(values).toContain("engine=true\n");
