@@ -10,7 +10,7 @@ import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixtu
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const BASE = `scene=main&${OTTO_DISK}&search=on&routines=on`;
+const BASE = `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=on`;
 
 const palette = (page: Page) => page.getByTestId("search-palette");
 const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
@@ -296,7 +296,11 @@ test("F-033: a bot or task list that couldn't be read is said with nothing match
     "Couldn't load the gateway's bots. Searched the bots loaded before.",
     "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   ];
-  await search(page, "kayak", `scene=discovery-error&${OTTO_DISK}&search=on&routines=on`);
+  await search(
+    page,
+    "kayak",
+    `gateway=on&scene=discovery-error&${OTTO_DISK}&search=on&routines=on`,
+  );
   await expect(lines()).toHaveText(["No results for “kayak”.", ...STALE]);
   await expect(announcer(page)).toHaveText(["No results for “kayak”.", ...STALE].join(" "));
   await expect(group(page, "bots")).toHaveCount(0);
@@ -877,7 +881,7 @@ test.describe("at drawer width", () => {
 test("F-033: a routine past the ones this device keeps opens its page, read with its bot's routines", async ({
   page,
 }) => {
-  await search(page, "trail", `scene=main&${OTTO_DISK}&search=on&routines=truncated`);
+  await search(page, "trail", `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=truncated`);
   const routine = options(page, "routines").first();
   await expect(routine).toHaveAccessibleName("Routine Trail conditions, Pip, on. Opens routine.");
   await routine.click();
@@ -1052,7 +1056,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
 test("F-033: offline, one line says the gateway's sources were not searched and the device's own still filter", async ({
   page,
 }) => {
-  await search(page, "otto", `scene=offline&${OTTO_DISK}&search=on`);
+  await search(page, "otto", `gateway=on&scene=offline&${OTTO_DISK}&search=on`);
   const offline = "Messages, files and routines weren't searched: 127.0.0.1:18789 isn't connected.";
   await expect(palette(page).getByTestId("search-status")).toHaveText(offline);
   for (const id of ["messages", "files", "routines"]) await expect(group(page, id)).toHaveCount(0);
