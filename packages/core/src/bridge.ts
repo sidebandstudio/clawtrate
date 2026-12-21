@@ -149,8 +149,6 @@ import type {
 } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
-  type InstallAction,
-  type InstalledOpenClaw,
   type SetupCodeAnswer,
   type SetupCodeRead,
   type SetupOffer,
@@ -272,18 +270,10 @@ type MacTarget = { key: string; view: string };
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
-  /** Connect to the local development gateway. The host supplies its token. */
-  | { type: "connectDevGateway" }
   /** Forget the gateway at this address, the one the viewer shows; refused if another is selected. */
   | { type: "disconnect"; gatewayUrl: string }
   /** A name for this gateway on this device; empty removes it. Never sent to the gateway. */
   | { type: "nameGateway"; gatewayUrl: string; name: string }
-  /** Setting up on the host's computer (`setup.ts`): look there, stop, pair with what was found, start over. */
-  | { type: "setupLook" }
-  | { type: "setupCancel" }
-  | { type: "setupConnect" }
-  | { type: "setupStart" }
-  | { type: "setupReset" }
   /** A pasted setup code (setup.md §13): the text goes to the host once, which reads it. */
   | { type: "setupReadCode"; text: string }
   /** Connect with the code the read `readId` found, and no other (`SetupCodeRead`). */
@@ -339,17 +329,6 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
-  /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
-  | { type: "setupInstall"; action?: InstallAction }
-  /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
-  | { type: "setupInstalled" }
-  /**
-   * Remove it, after the page's confirmation and then the host's own native one, which the host
-   * asks before anything starts; `keepData` keeps the profile's folder.
-   */
-  | { type: "setupRemove"; keepData: boolean }
-  /** Close the removal's report or refusal. */
-  | { type: "setupCloseRemoval" }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1504,14 +1483,8 @@ export type BridgeCommand =
  */
 export type BridgeResultByType<C extends BridgeCommand> = {
   connect: void;
-  connectDevGateway: void;
   disconnect: void;
   nameGateway: void;
-  setupLook: void;
-  setupCancel: void;
-  setupConnect: void;
-  setupStart: void;
-  setupReset: void;
   setupReadCode: SetupCodeRead;
   setupConnectCode: SetupCodeAnswer;
   setupCancelCode: SetupCodeAnswer;
@@ -1538,10 +1511,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
-  setupInstall: void;
-  setupInstalled: InstalledOpenClaw | null;
-  setupRemove: void;
-  setupCloseRemoval: void;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -3895,14 +3864,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
-    case "connectDevGateway":
     case "helpRepair":
     case "helpClose":
-    case "setupLook":
-    case "setupCancel":
-    case "setupConnect":
-    case "setupStart":
-    case "setupReset":
     case "setupCancelCode":
       return { type: command.type };
     case "setupConnectCode":
@@ -3981,17 +3944,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineForget":
     case "machineVerify":
       return { type: command.type };
-    case "setupInstall":
-      if (command.action === undefined) return { type: "setupInstall" };
-      if (command.action === "continue" || command.action === "replace")
-        return { type: "setupInstall", action: command.action };
-      throw new Error("Invalid setup install action.");
-    case "setupInstalled":
-    case "setupCloseRemoval":
-      return { type: command.type };
-    case "setupRemove":
-      if (typeof command.keepData !== "boolean") throw new Error("Invalid removal choice.");
-      return { type: "setupRemove", keepData: command.keepData };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (

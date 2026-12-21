@@ -13,9 +13,8 @@ import {
 /** Every kind of command: the type refuses this list when one is missing. */
 // prettier-ignore
 const EVERY: Record<Kind, 0> = {
-  connect: 0, connectDevGateway: 0, disconnect: 0, nameGateway: 0, setupLook: 0, setupCancel: 0,
-  setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
-  setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
+  connect: 0, disconnect: 0, nameGateway: 0,
+  setupReadCode: 0, setupConnectCode: 0, setupCancelCode: 0,
   otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
   useBotHome: 0, retryBotHome: 0,
   otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, machinesFound: 0, machineAdd: 0,

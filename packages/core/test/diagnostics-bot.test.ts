@@ -731,7 +731,7 @@ describe("F-654: the bridge's Get help command", () => {
         () => parseBridgeCommand({ type: "helpCheck", subject }),
         JSON.stringify(subject),
       ).toThrow();
-    for (const type of ["suspend", "retry", "connectDevGateway", "helpRepair", "helpClose"])
+    for (const type of ["suspend", "retry", "helpRepair", "helpClose"])
       expect(parseBridgeCommand({ type }).type).toBe(type);
   });
 });
