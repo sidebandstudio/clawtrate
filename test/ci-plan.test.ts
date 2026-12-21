@@ -630,7 +630,7 @@ describe("what the skipped jobs run", () => {
     }
   });
 
-  it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
+  it("#2761: desktop changes keep every phone test that reads the changed files", () => {
     const files = [
       "packages/ui/src/Composer.tsx",
       "packages/ui/src/styles/app.css",
@@ -642,13 +642,13 @@ describe("what the skipped jobs run", () => {
     ];
     const run = { event: "pull_request" as const, files };
     const units = unitJobs(run);
-    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
-    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    expect(units.shards).toEqual([1, 2, 3, 4]);
+    expect(QUEUE_JOBS.desktop).toEqual(units.shards.map((n) => `test (${n})`));
     // Main can exclude these exact patterns only because the queue includes every match.
     expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
     const host = "apps/desktop/src/host/google.ts";
     expect(unitJobs({ ...run, files: [host] })).toEqual(units);
-    expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
+    expect(unitJobs({ ...run, files: ["packages/ui/src/appearance/scene.ts"] })).toEqual(units);
     expect(unitJobs({ event: "merge_group", files })).toEqual(units);
     expect(plan(run).plan).toMatchObject({ typecheck: true, visual: true, "e2e-engine": true });
     const matches = units.paths.map(globMatcher);
@@ -657,6 +657,8 @@ describe("what the skipped jobs run", () => {
     // Some checks read styles, docs or the source tree from disk without an import.
     for (const file of [
       "apps/mobile/test/design.test.ts",
+      "apps/mobile/test/bot-files.test.ts",
+      "apps/mobile/test/own-pictures.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
@@ -666,7 +668,51 @@ describe("what the skipped jobs run", () => {
     ])
       expect(selected(file), file).toBe(true);
     const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("apps/mobile/test/held-tasks.test.ts");
+    const inputs = reached(omitted, { packages: true });
+    expect(
+      [...inputs].filter((file) => unitJobs({ ...run, files: [host, file] }) === units),
+    ).toEqual([]);
+    // The phone also compares the two apps' words and colours by reading source files.
+    for (const path of inputs) {
+      if (!path.startsWith("apps/mobile/") || !/\.tsx?$/.test(path)) continue;
+      const source = readFileSync(join(ROOT, path), "utf8");
+      if (!/["'](?:node:)?fs(?:\/promises)?["']/.test(source)) continue;
+      const references = source
+        .split("\n")
+        .filter(
+          (line) =>
+            /packages\/ui\/|apps\/desktop\/|\.\.\/desktop\//.test(line) &&
+            !/\bfrom\s+["']/.test(line),
+        );
+      expect(references, path).toEqual([]);
+    }
+    const push = { ...run, event: "push" };
+    const decision = plan(push);
+    useQueueChecks(decision, queueCandidates(push, decision.plan), "verified");
+    expect(decision.remainingUnits).toEqual({
+      shards: [1, 2, 3, 4, 5],
+      paths: [],
+      exclude: units.paths,
+    });
+  });
+
+  it("#2761: shared logic and mixed client edits still check both apps", () => {
+    const run = { event: "pull_request", files: ["packages/ui/src/format.ts"] };
+    const units = unitJobs(run);
+    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    expect(QUEUE_JOBS.client).toEqual(units.shards.map((n) => `test (${n})`));
+    for (const file of [
+      "apps/mobile/src/App.tsx",
+      "packages/engine-client/src/client.ts",
+      ...run.files,
+    ])
+      expect(unitJobs({ ...run, files: ["apps/desktop/src/host/google.ts", file] })).toEqual(units);
+    expect(units.paths.some((path) => path.startsWith("!"))).toBe(false);
+    const matches = units.paths.map(globMatcher);
+    const omitted = tests.filter((file) => !matches.some((match) => match(file)));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
+    expect(omitted).not.toContain("apps/mobile/test/held-tasks.test.ts");
     const inputs = reached(omitted, { packages: true });
     expect(
       [...inputs].filter((file) =>

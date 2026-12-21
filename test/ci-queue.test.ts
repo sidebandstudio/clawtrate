@@ -56,7 +56,7 @@ it("#2761: main repeats small unit selections, single specs and unpaired visual 
   const engine = ["packages/engine/src/index.ts"];
   expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
-    "client",
+    "desktop",
     "e2e-engine",
     "visual",
     "lint",
@@ -152,6 +152,7 @@ it("#2761: main reuses whole-tree lint only when the queue restored the tools an
 
 it("#2761: a partial unit run needs every shard of the expected selection on the same attempt", async () => {
   for (const [key, file, count] of [
+    ["desktop", "apps/desktop/test/helper.ts", 5],
     ["client", "packages/engine-client/test/helper.ts", 4],
     ["phone", "apps/mobile/src/App.tsx", 6],
   ] as const) {
@@ -185,7 +186,7 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
     expect(decided.plan.test).toBe(true);
     expect(decided.why.test).toContain(checked!.url);
     expect(decided.remainingUnits!.shards).toHaveLength(count);
-    if (key === "client") {
+    if (key === "client" || key === "desktop") {
       expect(decided.remainingUnits!.paths).toEqual([]);
       expect(decided.remainingUnits!.exclude).toEqual(units.paths);
     }

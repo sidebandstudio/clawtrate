@@ -14,6 +14,7 @@ export const QUEUE_JOBS = {
   older: ["older-clients"],
   test: shards("test", 8),
   client: shards("test", 5),
+  desktop: shards("test", 4),
   phone: shards("test", 3),
   "e2e-engine": shards("e2e-engine", 6),
   visual: shards("visual-linux", 16),
@@ -109,7 +110,9 @@ export async function passedQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
-    const selection = wanted.find((key) => key === "client" || key === "phone" || key === "test");
+    const selection = wanted.find(
+      (key) => key === "client" || key === "desktop" || key === "phone" || key === "test",
+    );
     const units = selection ? QUEUE_JOBS[selection] : [];
     if (selection && jobs.filter((job) => job.name.startsWith("test (")).length !== units.length)
       return;
