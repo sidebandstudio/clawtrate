@@ -1511,17 +1511,10 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
-    if (
-      command.type === "connect" ||
-      command.type === "connectDevGateway" ||
-      command.type === "disconnect" ||
-      command.type === "suspend" ||
-      command.type === "setupConnect"
-    )
+    if (command.type === "connect" || command.type === "disconnect" || command.type === "suspend")
       target += 1;
     switch (command.type) {
       case "connect":
-      case "connectDevGateway":
         pairingChecks = 0;
         set(withConnection(idle(), { status: "connecting", gatewayUrl: GATEWAY_URL }));
         setTimeout(() => set(pairing()), 400);

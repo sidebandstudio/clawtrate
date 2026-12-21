@@ -291,8 +291,7 @@ export type InstallFailure = {
 };
 
 /** Where setting OpenClaw up stands (§10). */
-export type InstallAction = "continue" | "replace";
-export type InstallRecovery = InstallAction | "inspect" | "staged" | "finish";
+export type InstallRecovery = "continue" | "replace" | "inspect" | "staged" | "finish";
 export type InstallLocation = "profile" | "program" | "record" | "service" | "staging";
 
 export type SetupInstall = {
@@ -313,13 +312,6 @@ export type SetupInstall = {
   nodeChecked: boolean;
   failure: InstallFailure | null;
 };
-
-/**
- * The OpenClaw Clawtrate set up on this computer, by its records (F-514): what Settings offers
- * to remove. `unfinished`: an earlier removal of it stopped part way. `profileLeft`: after that
- * removal, the profile's folder is still there, the one the record names by its identity.
- */
-export type InstalledOpenClaw = { version: string; unfinished: boolean; profileLeft: boolean };
 
 /** One thing a removal deals with, in the order the report lists them. */
 export type RemovalItem =

@@ -363,18 +363,11 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
 
 type TypeBefore =
   | "connect"
-  | "connectDevGateway"
   | "disconnect"
   | "nameGateway"
-  | "setupLook"
-  | "setupCancel"
-  | "setupConnect"
-  | "setupStart"
-  | "setupReset"
   | "setupReadCode"
   | "setupConnectCode"
   | "setupCancelCode"
-  | "setupInstall"
   | "suspend"
   | "retry"
   | "openSession"
