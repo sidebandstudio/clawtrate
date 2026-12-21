@@ -226,7 +226,35 @@ The build job checks out that commit on `windows-2025`. It builds with the Mac b
 
 The next job downloads the installer by its artifact ID onto a runner of its own, checks its size and SHA-256 against the build's, and installs it for the current user. It starts the installed app with a data folder of its own (`e2e-packaged/windows-beta/installed.ts`). The app must say it runs that version on Beta, reading the Windows Beta feed's host alone, with its engine at the same version. Only then does a separate job download the installer by its ID again, check its bytes, and record build provenance for the `.exe` itself with `actions/attest-build-provenance`. That job runs no code from the repository.
 
-Each attempt names its artifacts after itself (`windows-installer-<version>-<attempt>`) and leaves its own result record, the `windows-beta-result-<attempt>` artifact. The record holds the candidate and predecessor versions, the tag and its commit, and the run and attempt. Each job appears with its ID and the attempt that produced its result, so a rerun of the record job alone still names the earlier attempt's build. Each artifact appears with its ID, its digest and the job and attempt that uploaded it, checked against GitHub's own row for that ID. The record also holds what the installed app said, the installer's name, size and SHA-256, the attestation, and the five upgrade outcomes. Its `verdict` is `passed` only when every job succeeded and every outcome passed. Until the upgrade trial runs, the outcomes are `not-run` and the verdict is `incomplete`.
+Each attempt names its artifacts after itself (`windows-installer-<version>-<attempt>`) and leaves its own result record, the `windows-beta-result-<attempt>` artifact. The record holds the candidate and predecessor versions, the tag and its commit, and the run and attempt. Each job appears with its ID and the attempt that produced its result, so a rerun of the record job alone still names the earlier attempt's build. Each artifact appears with its ID, its digest and the job and attempt that uploaded it, checked against GitHub's own row for that ID. The record also holds what the installed app said, the installer's name, size and SHA-256, the attestation, and the five upgrade outcomes. Its outcomes stay `not-run`, so its `verdict` is `incomplete` when every job succeeded and `failed` otherwise. The upgrade trial gives the outcomes, in a record of its own.
+
+### The Windows upgrade trial
+
+`.github/workflows/windows-beta-trial.yml` tries a candidate that a Windows beta run built, installed, checked and attested before any Windows beta goes public. It runs only by hand, on GitHub-hosted runners, and publishes nothing. It takes the build run and attempt, the predecessor's tag, and the staging feeds:
+
+```sh
+node apps/desktop/packaging/windows-trial.ts feeds signed --candidate Clawtrate-0.3.1-win-x64.exe --candidate-version 0.3.1 \
+  --predecessor Clawtrate-0.3.0-win-x64.exe --predecessor-version 0.3.0 --release-date 2026-12-21T00:00:00.000Z
+# The release service signs each of signed/candidate.json, changed-installer.json and older-version.json
+# into <name>.json.sig with windows-feed.ts sign and the release key, away from GitHub.
+gh workflow run windows-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> -f predecessor=v0.3.0 \
+  -f feeds="$(node apps/desktop/packaging/windows-trial.ts bundle signed)"
+```
+
+The trial runs the real public bytes. The app gets no test key, no trial address and no switch. On each disposable runner, the hosts file sends the Windows Beta feed's host name to a local HTTPS server. A throwaway root in the machine's trusted roots signs that server's certificate. The app reads its compiled feed address, trusts the system's store as Windows builds do for a signed feed (`docs/decisions.md`, "What the download checks"), and checks each feed against its release keys. Each staging feed names its installer in a folder of its own under `/windows-trial/` on the feed's host, which the live site never serves.
+
+The first job checks the inputs before any request names them. It takes the candidate from the build run's record, which must be a run of `windows-beta.yml` on `main` whose installed app checked out. It downloads the installer by its artifact ID and checks it against the record's digests and GitHub's. It verifies the installer's provenance with `gh attestation verify`, requiring this workflow on `main` and a GitHub-hosted runner. The predecessor must be a published beta. Its installer comes from its release, or for a private predecessor from its own build run, checked the same way. The staging feeds must be signed by a release key, readable by the app from the feed's address, and must name their staging folders, their versions and those installers' sizes and SHA-512s. A candidate that is not newer than its predecessor is refused.
+
+Five jobs then each run one case on a runner of their own with `e2e-packaged/windows-beta/trial.ts`. The app is started with a data folder of the trial's own and a debugging port, so its engine runs the scripted agent and no agent program runs. Each case makes a bot with its main task and a second task, each with a message answered.
+
+- `idle-upgrade` and `busy-upgrade`: the installed predecessor is offered the candidate, downloads and checks it, and restarts into it from the window's own Restart, the busy one with a run going. The candidate must then run from the same folder, on Beta at its version with its engine at the same version, with the same data folder, bot, tasks and messages. The busy run's final state must be one the engine gives it.
+- `changed-installer-refused`: the candidate's signed feed is served with an installer of the same size and one byte changed. It must be refused for its digest before anything installs.
+- `bad-signature-refused`: the candidate's feed is served with a byte its signature does not cover. It must be refused before any installer is fetched.
+- `older-version-refused`: the installed candidate is offered the predecessor and must offer nothing.
+
+After each refusal, the installed version must be unchanged and the app must start again with its data and answer a message. Each case leaves its own artifact, `windows-trial-<case>-<attempt>`. The last job writes `windows-beta-trial-result-<attempt>`. It names the candidate's build run, record, installer and artifact, the predecessor and its source, the staging feeds' digests, and each case's outcome from its newest attempt with the job and artifact that gave it. Its `verdict` is `passed` only when the builds and feeds checked out and all five cases passed.
+
+The first Windows beta has no public predecessor. Its trial starts from a private build of an earlier published beta, made by `windows-beta.yml` like any other and never attached to a release. Both builds must come from tags that already carry the Windows updater's signed-feed install and its trust in the system's store for signed answers.
 
 ### What's new on the download page
 

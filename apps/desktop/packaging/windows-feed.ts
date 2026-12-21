@@ -8,8 +8,8 @@
 //
 // `write` prints the feed for one x64 installer of a three-number beta, named at that beta's
 // release unless --folder names another place. `sign` prints the signature, one base64 Ed25519
-// signature over the feed's exact bytes. The release service signs with the release key; the
-// upgrade trial signs a staging feed with a key it makes and throws away. `check` refuses, and
+// signature over the feed's exact bytes. The release service signs with the release key, away
+// from GitHub: a beta's feed, and the upgrade trial's staging feeds (windows-trial.ts). `check` refuses, and
 // exits 1, unless one of the release keys (or the --key given) signed the feed, the app would
 // take it, and it names the version and the installer's size and SHA-512 given. Nothing here
 // uploads or publishes anything.
