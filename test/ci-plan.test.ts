@@ -788,7 +788,8 @@ describe("ci.yml", () => {
       with: {
         path,
         key:
-          prefix + "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
+          prefix +
+          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || github.sha }}",
         "restore-keys": prefix,
       },
     });
@@ -800,6 +801,9 @@ describe("ci.yml", () => {
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { "pr-base": "${{ steps.plan.outputs.pr-base }}" },
+    });
     expect(workflow.jobs.changes!.steps[0]).toMatchObject({
       with: {
         "fetch-depth": 2,
@@ -809,7 +813,7 @@ describe("ci.yml", () => {
     });
     expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
       env: {
-        PR_BASE: "${{ github.event.pull_request.base.sha }}",
+        PR_HEAD: "${{ github.event.pull_request.head.sha }}",
         MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
         MERGE_GROUP_HEAD: "${{ github.event.merge_group.head_sha }}",
       },
