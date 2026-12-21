@@ -132,13 +132,16 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
-      # A queued base can be a preceding entry that hasn't reached main yet.
-      # Fall back to the latest main build with the same compiler and dependencies.
+      # Two queue entries can land before the first saves its compiler data.
+      # Prefer the base, then the most recent main build with the same lockfile.
+      # Reruns on main and scheduled or manual runs start cold.
       - uses: actions/cache/restore@v6
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: >-
+          github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')
         with:
           path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || github.sha }}
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || github.sha }}
           restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
       - uses: actions/cache/save@v6
