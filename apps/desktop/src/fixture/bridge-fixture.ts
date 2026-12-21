@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { engineWelcomed, withEngineTier } from "./engine-connection.ts";
 import { otherComputerAnswer } from "./other-computer.ts";
 import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
@@ -212,7 +213,8 @@ export type SceneName = (typeof SCENES)[number] | CardSceneName;
 
 type Step = { after: number; change: (state: ClawtrateState) => ClawtrateState };
 
-const connected: ConnectionState = {
+/** The gateway the scenes with `gateway=on` connect to: a read-only pairing, as OpenClaw grants first. */
+const gatewayConnected: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   gatewayUrl: GATEWAY_URL,
@@ -234,8 +236,18 @@ const connected: ConnectionState = {
   },
 };
 
-function loaded(now: number): ClawtrateState {
+/** This Mac's own engine, letting its owner in: the connection the shipped app has. */
+const engineConnected = engineWelcomed(
+  { ...initialState.connection, deviceId: DEVICE_ID },
+  GATEWAY_ID,
+  0,
+);
+
+const linked = (gateway: boolean) => (gateway ? gatewayConnected : engineConnected);
+
+function loaded(now: number, gateway: boolean): ClawtrateState {
   const bots = fixtureBots();
+  const connected = linked(gateway);
   return {
     connection: { ...connected, connectedAt: now - 1000 },
     discovery: {
@@ -421,8 +433,14 @@ function failTranscript(state: ClawtrateState, key: string, keepItems: boolean):
 }
 
 /** The scene's first state, and the changes that follow it. */
-function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: Step[] } {
-  const base = loaded(now);
+function scene(
+  name: SceneName,
+  now: number,
+  gateway: boolean,
+): { initial: ClawtrateState; steps: Step[] } {
+  const base = loaded(now, gateway);
+  if (!gateway && (name === "rail-read" || name === "read-wait" || name === "message-actions-read"))
+    base.connection = withEngineTier(base.connection, "read");
   if (isCardScene(name)) return { initial: cardScene(name, now).change(base), steps: [] };
   if (isRailScene(name)) return { initial: railScene(name, base, now), steps: [] };
   switch (name) {
@@ -538,14 +556,14 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return {
         initial: {
           ...initialState,
-          connection: connected,
+          connection: linked(gateway),
           discovery: { ...base.discovery, status: "loading" },
         },
         steps: [],
       };
     case "empty":
       return {
-        initial: { ...initialState, connection: connected, discovery: base.discovery },
+        initial: { ...initialState, connection: linked(gateway), discovery: base.discovery },
         steps: [],
       };
     // The bot list at scale: the scene's bots and more, to 16 and to 100 (`crowdBots`).
@@ -560,16 +578,19 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "zero-tasks":
       return { initial: { ...base, tasksByBot: { ...base.tasksByBot, marlow: [] } }, steps: [] };
     case "first-bot":
-    case "first-bot-zero":
+    case "first-bot-zero": {
+      // A gateway's own bot `main` is out of view at first; an engine has no bot of its own.
+      const own = name === "first-bot" && gateway;
       return {
         initial: {
           ...base,
-          bots: name === "first-bot" ? base.bots.filter((bot) => bot.id === "main") : [],
-          tasksByBot: name === "first-bot" ? { main: [] } : {},
+          bots: own ? base.bots.filter((bot) => bot.id === "main") : [],
+          tasksByBot: own ? { main: [] } : {},
           transcripts: {},
         },
         steps: [],
       };
+    }
     case "disconnected":
       return { initial: withConnection(base, { status: "disconnected" }), steps: [] };
     case "offline-unreachable":
@@ -696,6 +717,11 @@ export function createFixtureBridge(
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
     /**
+     * `gateway=on`: an OpenClaw gateway's read-only pairing instead of this Mac's own engine, for
+     * the scenes of what only a gateway connection shows. Gone with the gateway's screens (#3889).
+     */
+    gateway?: boolean;
+    /**
      * Briefs (`?briefs=on`, `briefs.ts`): an engine that keeps them, Marlow's brief routine, the
      * briefs its runs published in Marlow's main chat, and the question one of them answers.
      */
@@ -800,7 +826,16 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  const { initial, steps } = scene(name, now);
+  // Only OpenClaw upgrades a pairing, separates answering from writing, or has the
+  // Computer Use plugin. The engine keeps a retry's files itself.
+  const gateway =
+    options.gateway === true ||
+    name.startsWith("access-") ||
+    name === "approval-readonly" ||
+    name === "question-readonly" ||
+    name.startsWith("not-run-computer-use") ||
+    name === "not-run-files-gone";
+  const { initial, steps } = scene(name, now, gateway);
   // The Work pane's Files scenes add the disk task's file runs, and answer the file commands.
   const fileParams = options.files ?? { state: null, checkout: false, failFirstOpen: false };
   const fileAnswer = fileAnswers(now, fileParams);
@@ -983,15 +1018,17 @@ export function createFixtureBridge(
     const write = !computerParams.readOnly;
     state = {
       ...state,
-      connection: {
-        ...state.connection,
-        scopes: write
-          ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
-          : ["operator.read"],
-        canWrite: write,
-        canAnswer: write,
-        canApprove: write,
-      },
+      connection: state.connection.engine
+        ? state.connection
+        : {
+            ...state.connection,
+            scopes: write
+              ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
+              : ["operator.read"],
+            canWrite: write,
+            canAnswer: write,
+            canApprove: write,
+          },
       transcripts: withComputerRuns(state.transcripts, now, computerParams),
     };
   }
@@ -1663,7 +1700,7 @@ export function createFixtureBridge(
           else {
             // Paired afresh: a new pairing, so a new target.
             target += 1;
-            const loadedNow = loaded(Date.now());
+            const loadedNow = loaded(Date.now(), gateway);
             const next = search.ids
               ? { ...loadedNow, transcripts: withMessageIds(loadedNow.transcripts) }
               : loadedNow;
@@ -2126,17 +2163,19 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.engine
-      ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
-      : options.other || options.wifi
-        ? { ...FIXTURE_INFO, kind: "desktop" }
-        : options.phone
-          ? {
-              ...FIXTURE_INFO,
-              kind: "desktop",
-              setup: { look: true, pair: true, platform: "darwin", phone: true },
-            }
-          : FIXTURE_INFO,
+    info: {
+      ...FIXTURE_INFO,
+      ...(!gateway && { engine: true }),
+      ...((options.engine || options.other || options.wifi || options.phone) && {
+        kind: "desktop",
+      }),
+      ...(options.phone &&
+        !options.engine &&
+        !options.other &&
+        !options.wifi && {
+          setup: { look: true, pair: true, platform: "darwin", phone: true },
+        }),
+    },
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

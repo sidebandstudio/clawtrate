@@ -4,6 +4,7 @@
 //
 // The address picks what to show:
 //   ?scene=main            one of SCENES in bridge-fixture.ts, or of CARD_SCENES in cards.ts
+//   &gateway=on            an OpenClaw gateway's read-only pairing instead of this Mac's engine
 //   &bot=otto&task=<key>   the bot and task to open (stored as the app stores them)
 //   &panel=open            the Work pane
 //   &theme=dark            the app's own theme override
@@ -197,6 +198,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   phone: params.get("phone"),
   other: params.get("other"),
   engine: params.get("engine") === "on",
+  gateway: params.get("gateway") === "on",
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),

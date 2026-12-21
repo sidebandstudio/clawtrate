@@ -16,7 +16,6 @@ import {
   ActiveRunError,
   applySidebarChange,
   emptyActivity,
-  INTERACTIVE_SCOPES,
   isOtherToolSession,
   parseSidebar,
   type ArchivedTask,
@@ -26,6 +25,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { crowdBots } from "./data.ts";
+import { interactive } from "./engine-connection.ts";
 
 export const RAIL_SCENES = [
   "rail-write",
@@ -41,18 +41,6 @@ export function isRailScene(name: string | null): name is RailScene {
 }
 
 const MINUTE = 60_000;
-
-const interactive = (state: ClawtrateState): ClawtrateState => ({
-  ...state,
-  connection: {
-    ...state.connection,
-    scopes: [...INTERACTIVE_SCOPES],
-    requestedScopes: [...INTERACTIVE_SCOPES],
-    canWrite: true,
-    canAnswer: true,
-    canApprove: true,
-  },
-});
 
 /** The arrangement the synced scenes' gateway keeps. Invented. */
 export const SYNCED_PREFS: SidebarPrefs = {

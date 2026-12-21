@@ -12,7 +12,6 @@ import {
   applyQuestionResolved,
   askUserQuestionId,
   emptyActivity,
-  INTERACTIVE_SCOPES,
   mapHistory,
   RawTable,
   retainActivity,
@@ -24,6 +23,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
+import { interactive } from "./engine-connection.ts";
 
 export const ACTION_SCENES = [
   "actions-short",
@@ -1616,18 +1616,6 @@ const withOpenTask = (
 ): ClawtrateState => ({
   ...state,
   transcripts: { ...state.transcripts, [OPEN_TASK]: change(state.transcripts[OPEN_TASK]!) },
-});
-
-const interactive = (state: ClawtrateState): ClawtrateState => ({
-  ...state,
-  connection: {
-    ...state.connection,
-    scopes: [...INTERACTIVE_SCOPES],
-    requestedScopes: [...INTERACTIVE_SCOPES],
-    canWrite: true,
-    canAnswer: true,
-    canApprove: true,
-  },
 });
 
 export function isActionScene(value: string | null): value is ActionScene {

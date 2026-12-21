@@ -30,6 +30,7 @@ import {
   withNestedCalls,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
+import { withEngineTier } from "./engine-connection.ts";
 
 export const BOT_NAME_SCENES = [
   "bot-name",
@@ -317,16 +318,20 @@ export function botNameScene(
   const at = restored ? start - 60 * SECOND : start + 33 * SECOND;
   return {
     ...base,
-    connection: admin
-      ? {
-          ...base.connection,
-          scopes: [...ADMIN_SCOPES],
-          canWrite: true,
-          canAnswer: true,
-          canApprove: true,
-          canAdmin: true,
-        }
-      : base.connection,
+    connection: base.connection.engine
+      ? admin
+        ? base.connection
+        : withEngineTier(base.connection, "operate")
+      : admin
+        ? {
+            ...base.connection,
+            scopes: [...ADMIN_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+          }
+        : base.connection,
     bots: [
       ...base.bots,
       {
