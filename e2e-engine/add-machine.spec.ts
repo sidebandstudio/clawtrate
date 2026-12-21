@@ -4,7 +4,8 @@
 // machines runtime over a box made up here (machine-box.ts), and the web host serving the built
 // renderer. Its machine and setup-code commands are answered as the desktop host answers them.
 import { expect, test, type Page } from "@playwright/test";
-import type { BridgeSession } from "../packages/core/src/index.ts";
+import type { BridgeCommand, BridgeSession } from "../packages/core/src/index.ts";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,7 +17,11 @@ import {
 } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { sealedMachineStore, withMachines } from "../apps/desktop/src/host/machines.ts";
-import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
+import {
+  sealedComputerStore,
+  withOtherComputer,
+  type ComputerStore,
+} from "../apps/desktop/src/host/other-computer.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import {
   answerMachineCommand,
@@ -32,9 +37,16 @@ import { settingsPage } from "./settings-page.ts";
 
 /**
  * The desktop app's host on this computer's engine, with the machines runtime over a made-up box,
- * serving the renderer to `page`. Each part's stop goes into `stops`. The box, with the runtime.
+ * serving the renderer to `page`. Each part's stop goes into `stops`. `store` keeps the computers
+ * added with a setup code; `heard` hears each command a window sends. The box, with the runtime.
  */
-async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)[]) {
+async function openHost(
+  page: Page,
+  dir: string,
+  stops: (() => Promise<unknown>)[],
+  store: ComputerStore = sealedComputerStore(join(dir, "other"), null),
+  heard: (command: BridgeCommand) => void = () => {},
+) {
   const local = (await startHostRuntime({
     kind: "web",
     displayName: "Clawtrate Web",
@@ -48,7 +60,7 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
   const machines = await withMachines({
     computers: await withOtherComputer({
       local,
-      store: sealedComputerStore(join(dir, "other"), null),
+      store,
       open,
       deviceName: "Clawtrate e2e",
     }),
@@ -67,8 +79,9 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
       const session = machines.session(policy);
       return {
         ...session,
-        apply: (command) =>
-          isOtherComputerCommand(command)
+        apply: (command) => {
+          heard(command);
+          return isOtherComputerCommand(command)
             ? answerOtherComputerCommand(command, machines, () => true)
             : isMachineCommand(command)
               ? answerMachineCommand(
@@ -77,7 +90,8 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
                   () => true,
                   async () => {},
                 )
-              : session.apply(command),
+              : session.apply(command);
+        },
         openTasks: () => session.openTasks(),
         computerViewer: () => session.computerViewer(),
         dispose: () => session.dispose(),
@@ -284,6 +298,112 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
       { id: machines.devicesOn()!.self!, connected: true },
     ]);
   } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#3973: simultaneous Remove from This Mac in two windows persists both removals", async ({
+  page,
+  context,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  const gate = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  const bothSent = Promise.withResolvers<void>();
+  let hold = false;
+  let forgets = 0;
+  // Sealed by a stand-in, and the first save after `hold` waits on `gate` before it writes.
+  const disk = sealedComputerStore(join(dir, "other"), {
+    available: async () => true,
+    async encrypt(text) {
+      if (hold) {
+        hold = false;
+        saving.resolve();
+        await gate.promise;
+      }
+      return Buffer.from(text).map((byte) => byte ^ 0x5a);
+    },
+    decrypt: async (bytes) =>
+      Buffer.from(bytes)
+        .map((byte) => byte ^ 0x5a)
+        .toString(),
+  });
+  try {
+    const { machines } = await openHost(page, dir, stops, disk, (command) => {
+      if (command.type === "otherComputerForget" && ++forgets === 2) bothSent.resolve();
+    });
+    const where = page.getByTestId("where-bots-live");
+    await expect(where).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(where).toHaveCount(0);
+    for (const name of ["studio", "office"]) {
+      const secret = randomBytes(32).toString("base64url");
+      const engine = await startEngine({
+        home: join(dir, name),
+        ownerSecret: secret,
+        agents: lookingAgents(),
+        env: {},
+        computer: { host: name, os: "test", arch: "arm64" },
+      });
+      stops.push(() => engine.close());
+      const owner = createEngineClient({
+        credential: secret,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      stops.unshift(async () => owner.stop());
+      await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+      await expect.poll(() => owner.state.connection.status).toBe("connected");
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      expect(await machines.connect(engineLink(`127.0.0.1:${engine.port}`, code))).toEqual({
+        kind: "connected",
+      });
+      await expect
+        .poll(() =>
+          machines.client.state.botHomes?.some((home) => home.name === name && home.connected),
+        )
+        .toBe(true);
+    }
+    await machines.use("this");
+    const second = await context.newPage();
+    await second.goto(page.url());
+    /** Computers › `name`'s page, and its Remove sheet open, in `window`: its Remove button. */
+    const chooseRemove = async (window: Page, name: string) => {
+      const firstRun = window.getByTestId("where-bots-live");
+      if (await firstRun.isVisible()) await window.keyboard.press("Escape");
+      await window.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(window);
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+      await settings
+        .locator('[data-machine="code"]')
+        .filter({ hasText: name })
+        .locator(".mh-open")
+        .click();
+      await settings.getByRole("button", { name: new RegExp(`^Remove ${name} from`) }).click();
+      return window
+        .getByTestId("machine-remove")
+        .getByRole("button", { name: "Remove", exact: true });
+    };
+    const one = await chooseRemove(page, "studio");
+    const two = await chooseRemove(second, "office");
+    hold = true;
+    await one.click();
+    await saving.promise;
+    await two.click();
+    await bothSent.promise;
+    gate.resolve();
+    await expect
+      .poll(() => machines.client.state.botHomes?.filter((home) => home.kind === "code") ?? [])
+      .toEqual([]);
+    // The second Remove read what the first wrote: neither comes back.
+    const kept = await disk.load();
+    expect(kept === null ? 0 : 1 + (kept.others?.length ?? 0)).toBe(0);
+  } finally {
+    gate.resolve();
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }

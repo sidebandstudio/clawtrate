@@ -106,7 +106,11 @@ async function open(page: Page, theme: Theme, machines: string[]) {
     };
     fixture.send = async (command) => {
       // Recovery presses are only recorded: the test sets what the host would say after.
-      if (command.type === "machineConnectAgain" || command.type === "retryBotHome") {
+      if (
+        command.type === "machineConnectAgain" ||
+        command.type === "retryBotHome" ||
+        command.type === "machineVerify"
+      ) {
         host.machineCalls.push(command);
         return;
       }
@@ -422,3 +426,195 @@ for (const theme of ["dark", "light"] as const) {
     });
   });
 }
+
+// Recovery shows only what is a computer's own, and Remove says what ran: at phone width, dark.
+test.describe("Settings › Computers, each computer's own recovery, dark, at phone", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "phone")!,
+      "dark",
+    ),
+  );
+
+  test("#3973: a revoked code entry keeps Paste a setup code during an SSH check", async ({
+    page,
+  }) => {
+    await open(page, "dark", ["mini"]);
+    await endStudio(page);
+    await page.evaluate(() => {
+      const host = (window as unknown as Fixture).clawtrateFixture;
+      const check = { state: "waiting" as const, name: "mini", key: 54 };
+      host.setState((state) => {
+        const machine = state.connection.machine!;
+        return {
+          ...state,
+          connection: {
+            ...state.connection,
+            machine: {
+              ...machine,
+              check,
+              list: machine.list!.map((entry) => ({ ...entry, check })),
+            },
+          },
+        };
+      });
+    });
+    await page.getByTestId("tailscale-check").getByRole("button", { name: "Later" }).click();
+    const heading = settingsPage(page).getByRole("heading", { name: "Computers" });
+    const settings = (await heading.isVisible()) ? settingsPage(page) : await openComputers(page);
+    await row(settings, "studio").locator(".mh-open").click();
+    const ended = settings.getByTestId("machine-page").getByTestId("other-ended");
+    await expect(ended).toContainText("This Mac is no longer connected to studio");
+    expect(await ended.getByRole("button").allTextContents()).toEqual(["Paste a setup code"]);
+  });
+
+  test("#3973: keyboard Verify on a revoked computer opens its own check", async ({ page }) => {
+    const settings = await open(page, "dark", ["box", "mini"]);
+    await endBox(page, { current: false, checking: true });
+    await page.evaluate(() => {
+      const host = (window as unknown as Fixture).clawtrateFixture;
+      host.setState((state) => {
+        const machine = state.connection.machine!;
+        const list = machine.list!.map((entry) =>
+          entry.target === "box"
+            ? { ...entry, check: { state: "waiting" as const, name: "box", key: 54 } }
+            : { ...entry, current: true },
+        );
+        return {
+          ...state,
+          botHomeId: "home-mini",
+          botHomes: state.botHomes!.map((home) => ({
+            ...home,
+            current: home.id === "home-mini",
+            ...(home.id === "home-mini" && { connected: false }),
+          })),
+          connection: {
+            ...state.connection,
+            status: "reconnecting",
+            otherComputer: { name: "mini", host: "mini", current: true, here: "This Mac" },
+            machine: { ...machine, kept: list[1]!, list },
+          },
+        };
+      });
+    });
+    const prompt = page.getByTestId("tailscale-check");
+    await prompt.getByRole("button", { name: "Later" }).click();
+    const list = (await settings.getByRole("heading", { name: "Computers" }).isVisible())
+      ? settings
+      : await openComputers(page);
+    await row(list, "box").locator(".mh-open").focus();
+    await page.keyboard.press("Enter");
+    const verify = list
+      .getByTestId("machine-page")
+      .getByRole("button", { name: "Verify", exact: true });
+    await expect(verify).toBeVisible();
+    await verify.focus();
+    await page.keyboard.press("Enter");
+    await expect(prompt.getByRole("heading")).toHaveText("Verify access to box");
+    await prompt.getByRole("button", { name: "Verify with Tailscale" }).click();
+    expect(await calls(page)).toContainEqual({ type: "machineVerify", homeId: "home-box" });
+  });
+
+  test("#3973: a stale Remove says the entry is gone without claiming a remote state", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", ["box", "mini"]);
+    await page.evaluate(() => {
+      const host = (window as unknown as Fixture).clawtrateFixture;
+      const invoke = host.invoke;
+      host.invoke = (command) =>
+        command.type === "machineRemove"
+          ? Promise.resolve({ state: "not-found" })
+          : invoke(command);
+    });
+    await row(settings, "box").locator(".mh-open").click();
+    await settings.getByRole("button", { name: /^Remove Clawtrate from box/ }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet.getByRole("alert")).toHaveText("box isn't on this list anymore.");
+    await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  });
+
+  test("#3973: a forget whose save fails keeps the computer and says so", async ({ page }) => {
+    const settings = await open(page, "dark", ["box"]);
+    await page.evaluate(() => {
+      const host = (window as unknown as Fixture).clawtrateFixture;
+      const invoke = host.invoke;
+      host.invoke = (command) =>
+        command.type === "otherComputerForget"
+          ? Promise.resolve({ state: "save-failed" })
+          : invoke(command);
+    });
+    await row(settings, "studio").locator(".mh-open").click();
+    await settings.getByRole("button", { name: /^Remove studio from/ }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Couldn't update the list of computers. studio is still on it.",
+    );
+    await expect(settings.getByTestId("machine-removed")).toHaveCount(0);
+  });
+
+  test("#3973: Add a computer reopens a setup-code pairing that is still in flight", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", ["mini"]);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      const invoke = fixture.invoke;
+      fixture.invoke = (command) => {
+        if (command.type === "otherComputerRead")
+          return Promise.resolve({ kind: "read", host: "studio.example.test", here: false });
+        if (command.type === "otherComputerConnect") {
+          (window as unknown as Fixture).machineCalls.push(command);
+          return new Promise(() => {});
+        }
+        return invoke(command);
+      };
+    });
+    const add = settings.getByRole("button", { name: /^Add a computer/ });
+    await add.click();
+    await page
+      .getByTestId("add-machine")
+      .getByRole("button", { name: /setup code/i })
+      .click();
+    const code = page.getByTestId("other-computer");
+    await code.getByRole("textbox", { name: "Setup code" }).fill("test-setup-code");
+    await code.getByRole("textbox", { name: "Setup code" }).press("Enter");
+    await expect
+      .poll(() => calls(page))
+      .toContainEqual({ type: "otherComputerConnect", text: "test-setup-code" });
+    await code.getByRole("button", { name: "Close" }).click();
+    await page.getByTestId("add-machine").getByRole("button", { name: "Close" }).click();
+    await add.click();
+    await expect(code).toBeVisible();
+    await expect(code.getByRole("textbox", { name: "Setup code" })).toHaveValue("test-setup-code");
+    expect((await calls(page)).filter((call) => call.type === "otherComputerConnect")).toHaveLength(
+      1,
+    );
+  });
+
+  test("#3973: a connected SSH computer past the metadata cap uses plain connection words", async ({
+    page,
+  }) => {
+    const names = Array.from({ length: 66 }, (_, i) => `box-${String(i + 1).padStart(2, "0")}`);
+    const settings = await open(page, "dark", names);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const machine = state.connection.machine!;
+        return {
+          ...state,
+          connection: {
+            ...state.connection,
+            machine: { ...machine, list: machine.list!.slice(-64) },
+          },
+        };
+      });
+    });
+    await row(settings, "box-01").locator(".mh-open").click();
+    await expect(settings.getByTestId("machine-page").getByTestId("machine-state")).toHaveText(
+      "Connected",
+    );
+  });
+});
