@@ -59,18 +59,12 @@ export const CONNECTION_COMMANDS = {
     }
   },
   // Every grant the bot holds on the account goes, whatever its value: the engine finds them, so
-  // nothing this window lists or leaves out decides what is taken. An engine without
-  // `grant.remove` says it doesn't know the command: that is its own answer, and nothing else is
-  // sent in its place. An account no longer listed is refused before anything is sent.
+  // nothing this window lists or leaves out decides what is taken. Only an engine that says whether
+  // each grant still works (`grantsKnown`) is offered it. An account no longer listed is refused
+  // before anything is sent.
   async removeGoogleAccess({ stamp, connectionId, botId, reviewed }, { client }) {
-    ownAccount(client, stamp, connectionId);
-    try {
-      await client.command("grant.remove", { connectionId, botId, reviewed });
-    } catch (error) {
-      if (error instanceof NotAvailable) return { status: "unsupported" as const };
-      throw error;
-    }
-    return { status: "removed" as const };
+    if (!ownAccount(client, stamp, connectionId).grantsKnown) throw new NotAvailable();
+    await client.command("grant.remove", { connectionId, botId, reviewed });
   },
   // A disconnect only takes access away, from every bot at once: it names none.
   async disconnectGoogle({ stamp, connectionId }, { client }) {

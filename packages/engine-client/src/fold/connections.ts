@@ -58,6 +58,9 @@ export function connectionsOf(
       // An engine from before the identity check sends no `confirmed`: its accounts are confirmed.
       confirmed: row.confirmed !== false,
       offered,
+      // An engine that says whether each grant still works sends `confirmed` either way: decided
+      // from what it sends, never by trying a command.
+      grantsKnown: row.confirmed !== undefined,
       bots: access,
     };
   });

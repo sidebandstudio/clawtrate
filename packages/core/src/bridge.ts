@@ -1802,8 +1802,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
-  /** `unsupported`: the engine takes no Remove of its own, and nothing was sent in its place. */
-  removeGoogleAccess: { status: "removed" | "unsupported" };
+  removeGoogleAccess: void;
   disconnectGoogle: void;
   readGoogleActivity: GoogleActivity[];
   readUsageLimits: ProviderLimits;

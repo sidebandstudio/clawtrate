@@ -7,6 +7,7 @@
 //   disconnected  as on, with desk disconnected
 //   failing       as granted, and every change is refused
 //   stale         as on, with Otto's Read calendar allowed before Otto last changed
+//   older         as on, from an engine that doesn't say whether each grant still works
 
 import type {
   BridgeCommand,
@@ -17,7 +18,7 @@ import type {
   GoogleActivity,
 } from "@clawtrate/core";
 
-const SCENES = ["on", "granted", "disconnected", "failing", "stale"] as const;
+const SCENES = ["on", "granted", "disconnected", "failing", "stale", "older"] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
 export const isConnectionsScene = (value: string | null): value is ConnectionsScene =>
@@ -29,6 +30,7 @@ const DESK: GoogleAccount = {
   state: "connected",
   confirmed: true,
   offered: ["read", "draft", "calendar-read"],
+  grantsKnown: true,
   bots: [],
 };
 const CLUB: GoogleAccount = {
@@ -37,6 +39,7 @@ const CLUB: GoogleAccount = {
   state: "connected",
   confirmed: false,
   offered: ["read", "draft", "calendar-read"],
+  grantsKnown: true,
   bots: [],
 };
 
@@ -58,7 +61,11 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
               bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
             }
           : DESK;
-  const connections: ConnectionsState = { reviewed: 1, accounts: [desk, CLUB] };
+  const accounts =
+    scene === "older"
+      ? [desk, CLUB].map((each) => ({ ...each, confirmed: true, grantsKnown: false }))
+      : [desk, CLUB];
+  const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,
     connection: { ...state.connection, engine: true, computer: "Devbox" },
@@ -129,7 +136,7 @@ export function connectionsCommand(
   const others = account.bots.filter((each) => each.botId !== botId);
   if (command.type === "removeGoogleAccess") {
     change({ ...account, bots: others });
-    return Promise.resolve({ status: "removed" });
+    return Promise.resolve();
   }
   // As the engine keeps them: an Off drops the grant, an Allow is current.
   const { abilities, mode } = command;

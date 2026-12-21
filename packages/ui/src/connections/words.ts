@@ -36,8 +36,7 @@ export const ACCESS_WORDS = {
     `No bot gets access to ${address} until Google confirms whose account it is.`,
   signInAgain: "This account needs to sign in again",
   signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
-  removeNeedsUpdate: (bot: string) =>
-    `Update the engine to remove all of ${bot}'s access at once. You can still turn each one off.`,
+  chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
   noAttempts: "No attempts today",
   noAttemptsLine: "When a bot tries to use this account, it shows here, allowed or refused.",

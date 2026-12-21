@@ -18,7 +18,6 @@ import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/se
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../packages/agents/src/index.ts";
 import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
-import { COMMAND_SCOPES } from "../packages/engine/src/wire/scopes.ts";
 import type { ConnectionAccess } from "../packages/engine/src/wire/frames.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -526,29 +525,9 @@ test("#3881 review: Disconnect takes every bot's access on the account at once, 
   test.setTimeout(180_000);
   const desk = await crowdedDesk(page);
   try {
-    const { access, names, made, listed, set, pick } = desk;
+    const { access, made, set } = desk;
     const ask = access.getByTestId("access-confirm");
     for (const id of made) await set(id, "read", "allow");
-
-    // An engine without grant.remove: nothing is sent in its place, and the line says what to do.
-    const shown = made.find((id) => listed.includes(id))!;
-    const name = names[made.indexOf(shown)]!;
-    const scopes = COMMAND_SCOPES as Record<string, string>;
-    const scope = scopes["grant.remove"]!;
-    delete scopes["grant.remove"];
-    try {
-      await pick(shown);
-      const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
-      await expect(gmail).toHaveAttribute("aria-checked", "true");
-      await access.getByRole("button", { name: `Remove ${name}'s access` }).click();
-      await ask.getByRole("button", { name: "Remove access" }).click();
-      await expect(access.getByRole("alert")).toHaveText(
-        `Update the engine to remove all of ${name}'s access at once. You can still turn each one off.`,
-      );
-      await expect(gmail).toHaveAttribute("aria-checked", "true");
-    } finally {
-      scopes["grant.remove"] = scope;
-    }
 
     await access.getByRole("button", { name: "Disconnect account" }).click();
     await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
@@ -735,10 +714,60 @@ for (const status of [200, 500]) {
   });
 }
 
+/**
+ * The page's socket to its host, able to hold what reaches the page: the state's updates, or the
+ * answers to its commands, as a window that hasn't heard yet. `release` lets all of it through.
+ */
+async function heldBridge(page: Page) {
+  await page.addInitScript(() => {
+    const held = { patches: false, results: false, waiting: [] as (() => void)[] };
+    Object.assign(window, { held });
+    window.WebSocket = class extends WebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        if (!new URL(url).pathname.endsWith("/bridge")) return;
+        this.addEventListener(
+          "message",
+          (event) => {
+            const { type } = JSON.parse(String(event.data)) as { type: string };
+            const patch = type === "state" || type === "patch";
+            if (!(patch ? held.patches : type === "result" && held.results)) return;
+            event.stopImmediatePropagation();
+            const { data, origin, lastEventId } = event;
+            held.waiting.push(() =>
+              this.dispatchEvent(new MessageEvent("message", { data, origin, lastEventId })),
+            );
+          },
+          true,
+        );
+      }
+    };
+  });
+  type Held = { held: { patches: boolean; results: boolean; waiting: (() => void)[] } };
+  return {
+    patches: () =>
+      page.evaluate(() => {
+        (window as unknown as Held).held.patches = true;
+      }),
+    results: () =>
+      page.evaluate(() => {
+        (window as unknown as Held).held.results = true;
+      }),
+    waiting: () => page.evaluate(() => (window as unknown as Held).held.waiting.length),
+    release: () =>
+      page.evaluate(() => {
+        const { held } = window as unknown as Held;
+        held.patches = held.results = false;
+        for (const send of held.waiting.splice(0)) send();
+      }),
+  };
+}
+
 for (const action of ["Off", "Remove"]) {
-  test(`#3881 review: after ${action}, focus stays with the bot, never the page`, async ({
+  test(`#3881 review: after ${action}, focus goes ${action === "Off" ? "back to its switch" : "to the bot picker"}, also when the updated record comes after the answer`, async ({
     page,
   }) => {
+    const wire = await heldBridge(page);
     const desk = await crowdedDesk(page, 1);
     try {
       const { access, made, set } = desk;
@@ -748,19 +777,72 @@ for (const action of ["Off", "Remove"]) {
       if (action === "Off") await gmail.click();
       else await access.getByRole("button", { name: "Remove Ledger 1's access" }).click();
       const ask = access.getByTestId("access-confirm");
+      // The answer reaches the page before the record it changed.
+      await wire.patches();
       await ask
         .getByRole("button", { name: action === "Off" ? "Turn off" : "Remove access" })
         .click();
       await expect(ask).toHaveCount(0);
+      const target =
+        action === "Off" ? gmail : access.getByRole("combobox", { name: "Bot", exact: true });
+      await expect(target).toBeFocused();
+      await expect.poll(wire.waiting).toBeGreaterThan(0);
+      await wire.release();
       await expect(gmail).toHaveAttribute("aria-checked", "false");
-      await expect
-        .poll(() =>
-          page.evaluate(() =>
-            Boolean(document.activeElement?.closest("[data-testid='app-access']")),
-          ),
-        )
-        .toBe(true);
+      if (action === "Remove")
+        await expect(
+          access.getByRole("button", { name: "Remove Ledger 1's access" }),
+        ).toBeDisabled();
+      await expect(target).toBeFocused();
     } finally {
+      await wire.release().catch(() => {});
+      await desk.remove();
+    }
+  });
+}
+
+for (const action of ["Off", "Remove"]) {
+  test(`#3881 review: a refused ${action} shows only under its own bot, also when it answers once another is shown`, async ({
+    page,
+  }) => {
+    const wire = await heldBridge(page);
+    const desk = await crowdedDesk(page, 2);
+    try {
+      const { access, made, set, pick, owner } = desk;
+      await set(made[0]!, "read", "allow");
+      await set(made[1]!, "read", "allow");
+      await pick(made[0]!);
+      const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      // The account changes elsewhere, unseen here: what this window sends is refused.
+      await wire.patches();
+      await owner.command("grant.set", {
+        connectionId: desk.desk,
+        botId: made[1]!,
+        capability: "draft",
+        mode: "allow",
+        reviewed: owner.state.connections!.reviewed,
+      });
+      if (action === "Off") await gmail.click();
+      else await access.getByRole("button", { name: "Remove Ledger 1's access" }).click();
+      const ask = access.getByTestId("access-confirm");
+      await wire.results();
+      await ask
+        .getByRole("button", { name: action === "Off" ? "Turn off" : "Remove access" })
+        .click();
+      await expect.poll(wire.waiting).toBeGreaterThan(0);
+      // Ledger 2 shown when the refusal comes: it isn't Ledger 2's.
+      await pick(made[1]!);
+      await expect(access.getByRole("heading", { name: "Allow Ledger 2 to" })).toBeVisible();
+      await wire.release();
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      await expect(access.getByRole("alert")).toHaveCount(0);
+      // Back on Ledger 1, it is there.
+      await pick(made[0]!);
+      await expect(access.getByRole("alert")).toHaveText("The bot or account has changed.");
+      expect(desk.errors).toEqual([]);
+    } finally {
+      await wire.release().catch(() => {});
       await desk.remove();
     }
   });

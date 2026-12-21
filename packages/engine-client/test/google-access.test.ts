@@ -8,7 +8,6 @@ import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable } from "../src/index.ts";
-import { COMMAND_SCOPES } from "../../engine/src/wire/scopes.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { bot, engine, peer, until } from "./engine.ts";
 
@@ -70,6 +69,7 @@ describe("the owner's Google accounts in the state", () => {
           state: "connected",
           confirmed: true,
           offered: ["read", "calendar-read"],
+          grantsKnown: true,
           // One entry for each listed bot with any grant, Ask and a scope not held counted.
           bots: [
             { botId: "a", allowed: ["calendar-read"], renew: [], stored: true },
@@ -82,6 +82,7 @@ describe("the owner's Google accounts in the state", () => {
           state: "connected",
           confirmed: false,
           offered: ["read", "calendar-read"],
+          grantsKnown: true,
           bots: [],
         },
       ],
@@ -97,11 +98,12 @@ describe("the owner's Google accounts in the state", () => {
     expect(gone.accounts[0]!.offered).toEqual([]);
   });
 
-  it("#3881 review: an account from an engine that sends no confirmed is confirmed, as that engine means it", () => {
+  it("#3881 review: an account from an engine that sends no confirmed is confirmed, as that engine means it, and its grants aren't known", () => {
     const shell = shellWith([fromBefore(account({ id: "desk" }))]);
     expect(connectionsOf(as(["owner"]), shell, [])!.accounts[0]).toMatchObject({
       id: "desk",
       confirmed: true,
+      grantsKnown: false,
     });
   });
 
@@ -285,31 +287,13 @@ describe("the owner's choices on an account", () => {
         reviewed: reviewed(),
         stamp,
       });
-    expect(await remove()).toEqual({ status: "removed" });
+    expect(await remove()).toBeUndefined();
     await until(me.client, () => entry(ada) === undefined);
     // No entry: the engine's shell holds no grant of Ada's at all.
     expect(entry(bea)).toEqual({ botId: bea, allowed: ["read"], renew: [], stored: true });
 
-    // An engine without grant.remove answers "unknown command": the window is told, and nothing
-    // else is sent in its place, so Ada keeps what she has until each is turned off.
-    await give();
-    const scopes = COMMAND_SCOPES as Record<string, string>;
-    const scope = scopes["grant.remove"]!;
-    delete scopes["grant.remove"];
-    onTestFinished(() => {
-      scopes["grant.remove"] = scope;
-    });
     const sent = () =>
       me.sockets.flatMap((each) => each.sent).filter((frame) => frame.t === "command");
-    const before = sent().length;
-    expect(await remove()).toEqual({ status: "unsupported" });
-    expect(
-      sent()
-        .slice(before)
-        .map((frame) => frame.kind),
-    ).toEqual(["grant.remove"]);
-    expect(entry(ada)).toEqual({ botId: ada, allowed: ["read"], renew: [], stored: true });
-    scopes["grant.remove"] = scope;
     // An account no longer listed is refused before anything is sent: no engine is blamed.
     const at = sent().length;
     await expect(

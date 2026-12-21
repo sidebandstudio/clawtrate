@@ -49,6 +49,8 @@ type Asking =
   | { kind: "off"; ability: GoogleAbility; accountId: string; botId: string }
   | { kind: "remove"; accountId: string; botId: string }
   | { kind: "disconnect"; accountId: string };
+/** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
+type Scope = { accountId: string; botId?: string };
 type Activity =
   | { status: "reading" }
   | { status: "failed" }
@@ -89,14 +91,16 @@ export function useAppAccessSection({
   const [tab, setTab] = useState<"access" | "today">("access");
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
-  // What went wrong, and on which account: it shows only while that account is shown.
-  const [failed, setFailed] = useState<{ of: string; text: string } | null>(null);
+  // What went wrong, and where: on an account, or on one bot there. It shows only while that
+  // account, and that bot, are shown.
+  const [failed, setFailed] = useState<{ of: Scope; text: string } | null>(null);
   const [why, setWhy] = useState(false);
   const [activity, setActivity] = useState<{ of: string; read: Activity } | null>(null);
   const [reads, setReads] = useState(0);
   const askRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const botPicker = useRef<HTMLSelectElement>(null);
+  const accountPicker = useRef<HTMLSelectElement>(null);
 
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
@@ -165,9 +169,16 @@ export function useAppAccessSection({
     setAsking(next);
   };
   // One action at a time: while one is under way the section's others wait, and what it answers
-  // is that account's alone. Done, focus stays where the person was: the control that asked, or
-  // the bot's own row when that control is gone.
-  const run = async (work: () => Promise<unknown>, said: string, of: string) => {
+  // is where it was asked alone: Off and Remove on their account and bot, Disconnect on its
+  // account. Done, focus goes where the action leaves the person: after Remove the bot picker,
+  // whatever arrives after the answer; after any other, the control that asked, or the bot picker
+  // when that control is gone.
+  const run = async (
+    work: () => Promise<unknown>,
+    said: string,
+    of: Scope,
+    then: "opener" | "picker" = "opener",
+  ) => {
     setBusy(true);
     setFailed(null);
     try {
@@ -175,8 +186,11 @@ export function useAppAccessSection({
       announce(said);
       setAsking(null);
       requestAnimationFrame(() => {
-        const from = opener.current;
-        (from?.isConnected && !from.matches(":disabled") ? from : botPicker.current)?.focus();
+        const from = then === "opener" ? opener.current : null;
+        (from?.isConnected && !from.matches(":disabled")
+          ? from
+          : (botPicker.current ?? accountPicker.current)
+        )?.focus();
       });
     } catch (failure) {
       setFailed({ of, text: failure instanceof Error ? failure.message : String(failure) });
@@ -184,21 +198,16 @@ export function useAppAccessSection({
       setBusy(false);
     }
   };
-  const error = failed !== null && failed.of === account?.id ? failed.text : null;
+  const error =
+    failed !== null &&
+    failed.of.accountId === account?.id &&
+    (failed.of.botId === undefined || failed.of.botId === bot?.id)
+      ? failed.text
+      : null;
   // Remove: the engine takes every grant the bot holds on the account, whatever this window
-  // lists. An engine from before can't, and nothing is sent in its place: the switches still turn
-  // each off.
-  const removeAccess = async (connectionId: string, removed: Bot) => {
-    const answer = await bridge.invoke({
-      type: "removeGoogleAccess",
-      connectionId,
-      botId: removed.id,
-      reviewed,
-      stamp,
-    });
-    if (answer.status === "unsupported")
-      throw new Error(ACCESS_WORDS.removeNeedsUpdate(removed.name));
-  };
+  // lists. Only an engine that says whether each grant still works is offered it.
+  const removeAccess = (connectionId: string, removed: Bot) =>
+    bridge.invoke({ type: "removeGoogleAccess", connectionId, botId: removed.id, reviewed, stamp });
   const setAccess = (
     abilities: GoogleAbility[],
     mode: "off" | "allow",
@@ -226,13 +235,13 @@ export function useAppAccessSection({
           <small data-testid="access-account-state">{accountLine(account)}</small>
         </span>
         <select
+          ref={accountPicker}
           className="input aa-choose"
           aria-label={ACCESS_WORDS.account}
           value={account.id}
           onChange={(event) => {
             setAccountId(event.target.value);
             setAsking(null);
-            setFailed(null);
           }}
         >
           {accounts.map((each) => (
@@ -242,7 +251,8 @@ export function useAppAccessSection({
           ))}
         </select>
       </div>
-      {bot && (
+      {/* Each bot's access only from an engine that says whether each grant still works. */}
+      {bot && account.grantsKnown && (
         <div className="b-row">
           <Avatar bot={bot} className="aa-avatar" />
           <span className="b-row-main">
@@ -257,7 +267,6 @@ export function useAppAccessSection({
             onChange={(event) => {
               setBotId(event.target.value);
               setAsking(null);
-              setFailed(null);
             }}
           >
             {bots.map((each) => (
@@ -347,7 +356,7 @@ export function useAppAccessSection({
         run(
           () => bridge.invoke({ type: "disconnectGoogle", connectionId: accountId, stamp }),
           `${account.address} disconnected`,
-          accountId,
+          { accountId },
         ),
       );
     })();
@@ -392,6 +401,17 @@ export function useAppAccessSection({
         {disconnectQuestion}
       </>
     );
+  else if (account && !account.grantsKnown)
+    // An engine from before can't say which grants still work: no switch or count could be true.
+    accessBody = (
+      <>
+        <p className="aa-line" data-testid="access-update">
+          {ACCESS_WORDS.chooseNeedsUpdate}
+        </p>
+        {disconnectLink}
+        {disconnectQuestion}
+      </>
+    );
   else if (account && !bot)
     accessBody = (
       <>
@@ -411,7 +431,7 @@ export function useAppAccessSection({
           run(
             () => setAccess([ability], "off", accountId, asked),
             `${ABILITY_WORDS[asking.ability].name} off for ${bot.name}`,
-            accountId,
+            { accountId, botId: asked },
           ),
         );
       })();
@@ -421,9 +441,14 @@ export function useAppAccessSection({
       (() => {
         // It names only what is allowed now: an Ask or a stale Allow gives no access to lose.
         const words = removeWords(bot.name, allowed, account.address);
-        const { accountId } = asking;
+        const { accountId, botId: asked } = asking;
         return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
-          run(() => removeAccess(accountId, bot), `${bot.name}'s access removed`, accountId),
+          run(
+            () => removeAccess(accountId, bot),
+            `${bot.name}'s access removed`,
+            { accountId, botId: asked },
+            "picker",
+          ),
         );
       })();
     accessBody = (
@@ -467,7 +492,7 @@ export function useAppAccessSection({
                     void run(
                       () => setAccess([ability], "allow"),
                       `${words.name} allowed for ${bot.name}`,
-                      account.id,
+                      { accountId: account.id, botId: bot.id },
                     );
                   }}
                 />
@@ -522,7 +547,8 @@ export function useAppAccessSection({
               void run(
                 () => removeAccess(account.id, bot),
                 `${bot.name}'s access removed`,
-                account.id,
+                { accountId: account.id, botId: bot.id },
+                "picker",
               );
             }}
           >

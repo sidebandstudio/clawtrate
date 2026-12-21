@@ -1824,6 +1824,11 @@ export interface GoogleAccount {
   /** The abilities its sign-in holds Google's permission for. */
   offered: GoogleAbility[];
   /**
+   * The engine says whether each grant on it still works. Only then does Settings show each bot's
+   * switches, counts and Remove; an engine from before says nothing of it.
+   */
+  grantsKnown: boolean;
+  /**
    * One entry for each listed bot with any grant on it, in the bots' order: what the screen and
    * Remove read. Kept by bot, so one bot's grants never push out another's.
    */

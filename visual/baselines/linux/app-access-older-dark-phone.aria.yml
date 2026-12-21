@@ -1,0 +1,17 @@
+- status
+- region "App access":
+  - button "Back to settings"
+  - heading "App access" [level=3]
+  - text: Google Connected
+  - combobox "Account":
+    - option "desk@example.com" [selected]
+    - option "club@example.com"
+  - tablist "App access":
+    - tab "Access" [selected]
+    - tab "Today"
+  - tabpanel "Access":
+    - paragraph: Update the engine to choose which bots can use this account.
+    - button "Disconnect account"
+  - paragraph: Only the owner sees this. It never shows mail, events or drafts.
+  - status
+- status

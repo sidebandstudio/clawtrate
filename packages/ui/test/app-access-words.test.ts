@@ -24,6 +24,7 @@ const desk: GoogleAccount = {
   state: "connected",
   confirmed: true,
   offered: ["read", "draft", "calendar-read"],
+  grantsKnown: true,
   bots: [
     { botId: "pip", allowed: ["calendar-read", "read"], renew: [], stored: true },
     { botId: "otto", allowed: ["draft"], renew: ["read"], stored: true },
@@ -77,8 +78,8 @@ describe("App access words", () => {
       title: "Disconnect desk@example.com?",
       body: "No bot can use desk@example.com until it's signed in again.",
     });
-    expect(ACCESS_WORDS.removeNeedsUpdate("Pip")).toBe(
-      "Update the engine to remove all of Pip's access at once. You can still turn each one off.",
+    expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
+      "Update the engine to choose which bots can use this account.",
     );
   });
 

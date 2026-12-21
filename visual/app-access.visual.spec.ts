@@ -1,8 +1,9 @@
 // Settings › App access on the engine's owner (#3635), in the fixture's stand-in accounts
 // (apps/desktop/src/fixture/connections.ts): an account with its bots, all off; a bot allowed one
 // ability; today's attempts; the ask before an ability is turned off and before the account is
-// disconnected, each naming who loses access; the account disconnected; and an account waiting to
-// be confirmed, which offers nothing. Wide and at phone width, dark and light.
+// disconnected, each naming who loses access; the account disconnected; an account waiting to be
+// confirmed, which offers nothing; and an engine from before, which can't say whether each grant
+// still works. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
 import {
@@ -15,7 +16,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-async function appAccess(page: Page, scene: string, theme: "dark" | "light") {
+async function appAccess(page: Page, scene: string, theme: "dark" | "light", choose = true) {
   await openFixture(
     page,
     `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}`,
@@ -25,7 +26,7 @@ async function appAccess(page: Page, scene: string, theme: "dark" | "light") {
   await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
   const access = page.getByTestId("app-access");
   await expect(access).toBeVisible();
-  await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: "Otto" });
+  if (choose) await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: "Otto" });
   // Today's attempts are read once Today opens: until then its tab is named alone.
   await expect(access.getByRole("tab", { name: /^Today/ })).toBeVisible();
   return access;
@@ -114,6 +115,22 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
         await expect(access.getByRole("switch")).toHaveCount(0);
         await picture(page, name("disconnected"));
+      });
+
+      test("#3881 review: from an engine from before, the account and Disconnect, with no switch, count or Remove", async ({
+        page,
+      }) => {
+        const access = await appAccess(page, "older", theme, false);
+        await expect(access.getByTestId("access-update")).toHaveText(
+          "Update the engine to choose which bots can use this account.",
+        );
+        await expect(access.getByRole("combobox", { name: "Account" })).toBeVisible();
+        await expect(access.getByRole("combobox", { name: "Bot" })).toHaveCount(0);
+        await expect(access.getByTestId("access-bot-line")).toHaveCount(0);
+        await expect(access.getByRole("switch")).toHaveCount(0);
+        await expect(access.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+        await expect(access.getByRole("button", { name: "Disconnect account" })).toBeVisible();
+        await picture(page, name("older"));
       });
     });
   }
