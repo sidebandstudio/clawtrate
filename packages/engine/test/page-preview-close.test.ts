@@ -1,11 +1,15 @@
 import { EventEmitter } from "node:events";
+import type * as fs from "node:fs";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { previewInChrome } from "../src/tools/page-preview.ts";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
-vi.mock("node:fs", () => ({ existsSync: () => true }));
+vi.mock("node:fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof fs>()),
+  existsSync: () => true,
+}));
 
 for (const [platform, end] of [
   ["darwin", "cancel"],

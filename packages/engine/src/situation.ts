@@ -55,7 +55,8 @@ export interface Told {
 }
 
 export interface SituationFacts extends Told {
-  readonly folder: string;
+  /** Not given for a bot that works on another machine: this engine knows neither its folder nor that computer. */
+  readonly folder?: string;
   readonly computer?: Computer;
   readonly timeZone: string;
   readonly startedBy: StartedBy;
@@ -192,7 +193,7 @@ export function buildSituation(facts: SituationFacts): string {
   const name = value(facts.name);
   const lines = [
     `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
-    `Your folder is ${data(facts.folder)}, and every turn starts in it. Your own files, to read ` +
+    `${facts.folder === undefined ? "Every turn starts in your folder" : `Your folder is ${data(facts.folder)}, and every turn starts in it`}. Your own files, to read ` +
       `and change: ${list([...BOT_OWN_FILES, ...BOT_OWN_FOLDERS])}. Clawtrate writes ` +
       `${list(BOT_ENGINE_FILES)}: leave them as they are.`,
   ];
@@ -311,11 +312,15 @@ export function usableTimeZone(zone: string | undefined): string {
 
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
-  /** The session's start text, the bot's own text first, in its parts, and what it tells. */
+  /**
+   * The session's start text, the bot's own text first, in its parts, and what it tells.
+   * `elsewhere`: the bot works on another machine.
+   */
   start(
     task: Task,
     messages: readonly Message[],
     bot: BotSetup,
+    elsewhere?: boolean,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -377,12 +382,12 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   return {
-    start(task, messages, bot) {
+    start(task, messages, bot, elsewhere = false) {
       const facts = told(task);
       const text = buildSituation({
         ...facts,
-        folder: bot.folder,
-        ...(computer === undefined ? {} : { computer }),
+        ...(!elsewhere && { folder: bot.folder }),
+        ...(computer === undefined || elsewhere ? {} : { computer }),
         timeZone: zone,
         startedBy: startedBy(task, messages),
         rules: bot.rules ?? "",

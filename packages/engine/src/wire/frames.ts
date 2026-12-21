@@ -1,8 +1,8 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong
+//                     task.events, task.snapshot, task.live, pong, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -2187,7 +2187,9 @@ export type ClientFrame =
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
-  | { t: "leave" };
+  | { t: "leave" }
+  /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
+  | { t: "work"; body: Payload };
 
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
@@ -2305,7 +2307,9 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
-  | { t: "pong" };
+  | { t: "pong" }
+  /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
+  | { t: "work"; body: Payload };
 
 export class MalformedFrameError extends Error {
   override readonly name = "MalformedFrameError";
@@ -2374,6 +2378,10 @@ export function decodeClientFrame(text: string): ClientFrame {
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
+    case "work":
+      exactKeys(frame, ["t", "body"]);
+      if (!isObject(frame.body)) return bad("A body is an object.");
+      return { t: "work", body: frame.body };
     default:
       return bad("Unknown frame.");
   }

@@ -61,6 +61,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import type { MachineHub, MachineLink } from "./remote.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -73,7 +74,7 @@ export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
 export const MAX_HELLO_BYTES = 4096;
 /** After `hello`, past this `ws` closes the socket (1009) unread; between the two it is refused. */
-const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
+export const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
 /** The owner's secret is at least this long. */
 export const MIN_SECRET_CHARS = 32;
 /** And has at least this many different characters. */
@@ -169,6 +170,8 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
+  /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
+  machines?: MachineHub;
 }
 
 type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
@@ -267,6 +270,8 @@ interface Connection {
    * `KINDS_READ_UNNAMED`: it is sent nothing of another (`kinds-view.ts`).
    */
   kinds: ReadonlySet<string>;
+  /** A machine's session: its link to the turns it runs. */
+  work?: MachineLink | undefined;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -328,7 +333,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, sessionsChanged, push } = options;
+  const { tools, programs, tunnel, lan, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -819,6 +824,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+    // Only a session with `work`, which no other scope comes with, runs turns.
+    if (session !== undefined && given.includes("work")) {
+      connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
+    }
   };
 
   /**
@@ -1054,6 +1063,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         devices.revoke(deviceId, true);
         return;
+      case "work":
+        if (!scopes.includes("work")) return refuse(connection, "credential");
+        return connection.work?.receive(frame.body);
     }
   };
 
@@ -1097,6 +1109,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
       const { deviceId } = connection;

@@ -1,5 +1,6 @@
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
+import { readBotBytes } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload, StoredEvent } from "../types.ts";
 import type { FileStore } from "./files.ts";
@@ -16,6 +17,11 @@ export interface ToolContext {
   readonly record: EngineRecord;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
+  /**
+   * The session runs on a machine bots work on: the bot's folder its program sees is there, so no
+   * file of the folder here is read for it (`botFile`).
+   */
+  readonly elsewhere?: true;
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
   readonly files: Pick<FileStore, "hold" | "release">;
@@ -86,6 +92,23 @@ export class ToolRefusal extends Error {
 export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
 };
+
+/** Why a call from a session on another machine can't take a file of its bot's folder (#2531). */
+export const FILES_ELSEWHERE =
+  "This bot works on another machine, and its files there can't be sent or read from here yet.";
+
+/**
+ * A file of the bot's own folder, at most `max` bytes. Refused for a session on another machine:
+ * a file here of the same name is not the one its program means.
+ */
+export function botFile(
+  context: Pick<ToolContext, "botsRoot" | "botId" | "elsewhere">,
+  path: string,
+  max: number,
+): Uint8Array {
+  if (context.elsewhere) refuse(FILES_ELSEWHERE);
+  return readBotBytes(context.botsRoot, context.botId, path, max);
+}
 
 /**
  * A tool can return its text with a started task or a private PNG preview, and the title of the

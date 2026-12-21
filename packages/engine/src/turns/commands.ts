@@ -381,6 +381,21 @@ function afterTurnEnded(
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
 
+/** Why a message meant for a turn on a machine wasn't run once its bot left that machine. */
+export const LEFT_ITS_MACHINE =
+  "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
+
+/**
+ * Whether the turn ran on a machine, and its bot no longer works there on the same subscription:
+ * what was meant for it goes nowhere else, and on no other sign-in.
+ */
+function leftItsMachine(state: StateView, turnId: string | null): boolean {
+  const turn = turnId === null ? undefined : state.turn(turnId);
+  if (turn?.worksOn === undefined) return false;
+  const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
+  return bot?.worksOn !== turn.worksOn || bot.subscription !== turn.subscriptionId;
+}
+
 const requestOf = (state: StateView, command: Command): AgentRequest | undefined => {
   const turnId = text(command, "turnId");
   const requestId = text(command, "requestId");
@@ -411,15 +426,20 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
 // the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
-// answer is sent as a message).
+// answer is sent as a message). For a turn on a machine they do: one running when the process
+// ended may have reached the program there, which may still have it, so it never goes again.
+const diesOnMachine = (state: StateView, turnId: string) =>
+  state.turn(turnId)?.worksOn === undefined ? {} : { diesWithAgent: true };
 
 /** Gives the answer to the turn that is waiting for it. */
 const respond = (
+  state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
   answer: Answer,
 ): NewEffect => ({
   kind: "request.respond",
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  ...diesOnMachine(state, request.turnId),
 });
 
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
@@ -869,7 +889,13 @@ const PERSON: Record<string, Decider> = {
     const own = ownFiles(carries.files, newId);
     return {
       events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries, ...own } }],
-      effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
+      effects: [
+        {
+          kind: "turn.steer",
+          payload: { taskId, turnId, messageId, text: body },
+          ...diesOnMachine(state, turnId),
+        },
+      ],
     };
   },
 
@@ -1051,6 +1077,7 @@ const PERSON: Record<string, Decider> = {
               text: message.text,
               ...(given && { given }),
             },
+            ...diesOnMachine(state, running.id),
           },
         ],
       };
@@ -1097,7 +1124,7 @@ const PERSON: Record<string, Decider> = {
       const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(request, answer)],
+        effects: [respond(state, request, answer)],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -1120,7 +1147,7 @@ const PERSON: Record<string, Decider> = {
     const running = state.turn(request.turnId)?.status === "running";
     return {
       events: [skipped],
-      effects: running ? [respond(request, { optionId: DECLINE })] : [],
+      effects: running ? [respond(state, request, { optionId: DECLINE })] : [],
     };
   },
 };
@@ -1517,7 +1544,7 @@ const RUNNER: Record<string, Decider> = {
           payload: { turnId: turn.id, requestId, answer },
         },
       ],
-      effects: [respond(ids, standing)],
+      effects: [respond(state, ids, standing)],
     };
   },
 
@@ -1617,26 +1644,8 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
-    // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
-    // message shows as not run rather than staying steered.
-    const unrunnable = whyTaskNotRunnable(state, message);
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
-    const given = state.given(message.id) || command.payload.given === true;
-    const queued = queueTurn(message.taskId, message.id, newId, given);
-    if (unrunnable === undefined) return queued;
-    const turnId = queued.events[0]?.payload.turnId;
-    const ended = {
-      kind: "turn.ended",
-      taskId: message.taskId,
-      payload: {
-        turnId,
-        status: "failed",
-        failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
-        failureMessage: unrunnable,
-        handed: given,
-      },
-    };
-    return { events: [...queued.events, ended], effects: [] };
+    return requeued(state, message, newId, command.payload.given === true);
   },
 
   /** An answer the turn was no longer there to take. */
@@ -1646,7 +1655,10 @@ const RUNNER: Record<string, Decider> = {
     if (request?.status !== "answered" || answer == null) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
     // nothing is sent again.
-    if (request.kind === "question" && whyTaskNotRunnable(state, request) !== undefined) {
+    if (
+      request.kind === "question" &&
+      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
+    ) {
       return NOTHING;
     }
     return afterTurnEnded(state, request, answer, newId);
@@ -1674,10 +1686,16 @@ const RUNNER: Record<string, Decider> = {
    * did its work. Anything else it left running is stopped. The turn's `engine-restarted` is the whole
    * record of it: no line is written in its task.
    */
-  "turns.recover"(state, command) {
+  "turns.recover"(state, command, newId) {
     const events: NewEvent[] = [];
+    const effects: NewEffect[] = [];
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
+      // A disconnected machine left no pending start. Let the runner explain why it can't run now.
+      if (turn.status === "queued" && turn.worksOn !== undefined) {
+        if (!command.payload.remoteTurns) effects.push(startOf(taskId, turnId, turn.messageId));
+        continue;
+      }
       const finished = finishedDelegation(state, turn);
       if (finished) {
         events.push(...finished);
@@ -1689,10 +1707,45 @@ const RUNNER: Record<string, Decider> = {
         continue;
       }
       events.push(...endedByRestart(state, turn, command.at));
+      // A steer to a turn on a machine is cancelled by the restart, never tried again (`effects.ts`).
+      // One not yet handed never reached the program: it gets a turn of its own, as a steer whose
+      // turn ended first does.
+      if (turn.worksOn === undefined) continue;
+      for (const message of state.messages(taskId)) {
+        if (message.status !== "steered" || message.turnId !== turnId) continue;
+        if (state.given(message.id)) continue;
+        const own = requeued(state, message, newId, false);
+        events.push(...own.events);
+        effects.push(...own.effects);
+      }
     }
-    return { events, effects: [] };
+    return { events, effects };
   },
 };
+
+/** A steered message's turn of its own: written ended, with why, for a bot that can't run now. */
+function requeued(state: StateView, message: Message, newId: () => string, givenBefore: boolean) {
+  // The message shows as not run rather than staying steered.
+  const unrunnable =
+    whyTaskNotRunnable(state, message) ??
+    (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
+  const given = state.given(message.id) || givenBefore;
+  const queued = queueTurn(message.taskId, message.id, newId, given);
+  if (unrunnable === undefined) return queued;
+  const turnId = queued.events[0]?.payload.turnId;
+  const ended = {
+    kind: "turn.ended",
+    taskId: message.taskId,
+    payload: {
+      turnId,
+      status: "failed",
+      failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
+      failureMessage: unrunnable,
+      handed: given,
+    },
+  };
+  return { events: [...queued.events, ended], effects: [] };
+}
 
 /** The binding proves the start even if the program or the engine died before the receipt. */
 function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefined {

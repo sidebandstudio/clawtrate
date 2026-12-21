@@ -232,6 +232,7 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     const secret = "owner-secret-e2e-add-machine-code-made-up-47e1";
     const forge = await startEngine({
       home: join(dir, "forge"),
+      remoteTurns: true,
       ownerSecret: secret,
       agents: lookingAgents(),
       env: {},
