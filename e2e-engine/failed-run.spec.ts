@@ -52,6 +52,6 @@ test("#3036: a failed run says Couldn't finish above, in and below its card, cou
   const record = line.locator(".run-record");
   const id = await record.getAttribute("data-run-id");
   expect(id).toBeTruthy();
-  await expect(record).toHaveText(/^gpt-5 ·\s*Copy run id$/);
+  await expect(record).toHaveText(/^gpt-5\s·\s*Copy run id$/);
   await expect(transcript).not.toContainText(id!);
 });
