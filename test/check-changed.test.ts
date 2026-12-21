@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
+import { workingSpecs } from "./ci-gate.ts";
 import { tempDir } from "./temp-dir.ts";
 
 afterEach(() => {
@@ -762,6 +763,26 @@ test("#2761: a misplaced check fails before the test runner can report a pass", 
   const checks = run([], started);
   for (const file of missed) await expect(checks).rejects.toThrow(file);
   expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: browser jobs count new and moved specs before staging", () => {
+  const { cwd, put, git } = repository();
+  put("visual/first.spec.ts");
+  put("visual/old.spec.ts");
+  git("add", "visual");
+  renameSync(join(cwd, "visual/old.spec.ts"), join(cwd, "visual/moved.spec.ts"));
+  put("visual/nested/new test.spec.ts");
+  put("visual/.gitignore", "ignored.spec.ts\n");
+  put("visual/ignored.spec.ts");
+  put("e2e-engine/separate.spec.ts");
+  const expected = [
+    "visual/first.spec.ts",
+    "visual/moved.spec.ts",
+    "visual/nested/new test.spec.ts",
+  ];
+  expect(workingSpecs(cwd, "visual").sort()).toEqual(expected);
+  git("add", "-A");
+  expect(workingSpecs(cwd, "visual").sort()).toEqual(expected);
 });
 
 test("#2761: the Simulator, nested unit tests and browser specs keep their own names", async () => {
