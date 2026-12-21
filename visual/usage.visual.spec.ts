@@ -76,11 +76,6 @@ const SCENES: Scene[] = [
   { name: "usage-page-computing", query: `${PAGE}&usage=computing`, ready: usagePage },
   { name: "usage-page-nocost", query: `${PAGE}&usage=nocost`, ready: usagePage },
   { name: "usage-page-partial", query: `${PAGE}&usage=partial`, ready: usagePage },
-  {
-    name: "usage-page-read-only",
-    query: `scene=access-pinned&${OTTO_DISK}&panel=open&tab=settings&uview=usage&budget=warn`,
-    ready: usagePage,
-  },
   { name: "usage-settings", query: `scene=main&${OTTO_DISK}&access=write`, ready: settingsUsage },
   {
     name: "usage-settings-nolimits",

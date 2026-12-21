@@ -91,7 +91,6 @@ describe("F-627: a job saved over one changed elsewhere, on the desktop", () => 
             engine: true,
           } as never,
           onPersonality,
-          info: { readOnly: false } as never,
           visible: true,
           announce: () => {},
         }),

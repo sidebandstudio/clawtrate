@@ -73,7 +73,7 @@ async function host(
   const runtime: WebHostOptions["runtime"] = {
     client: client as unknown as WebHostOptions["runtime"]["client"],
     session: (policy) => createBridgeSession(client, policy),
-    info: { kind: "web", version: "test", devGateway: null },
+    info: { kind: "web", version: "test" },
     policy,
   };
   const started = startWebHost({

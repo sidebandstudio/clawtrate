@@ -11,7 +11,6 @@ import {
   type BotDeleteRead,
   type ConfirmTarget,
   type ConnectionState,
-  type HostInfo,
 } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
@@ -33,11 +32,10 @@ export type DeleteOffer = "main" | "offline" | "needs-admin" | "ready";
 export function deleteOffer(
   bot: { isDefault: boolean },
   connection: Pick<ConnectionState, "status" | "canAdmin">,
-  info: Pick<HostInfo, "readOnly">,
 ): DeleteOffer {
   if (bot.isDefault) return "main";
   if (connection.status !== "connected") return "offline";
-  if (info.readOnly || !connection.canAdmin) return "needs-admin";
+  if (!connection.canAdmin) return "needs-admin";
   return "ready";
 }
 

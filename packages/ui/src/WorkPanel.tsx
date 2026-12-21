@@ -7,7 +7,6 @@ import {
   type Bot,
   type ComputerState,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -120,7 +119,6 @@ export const WorkPanel = memo(function WorkPanel({
   bots,
   tasks,
   transcripts,
-  info,
   edge = null,
   machine = null,
 }: {
@@ -177,7 +175,6 @@ export const WorkPanel = memo(function WorkPanel({
   /** The bot's tasks, for a run in progress when its account changes. */
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
-  info: HostInfo;
 }) {
   const bridge = useBridge();
   // Row times are relative to when the pane opened.
@@ -204,7 +201,7 @@ export const WorkPanel = memo(function WorkPanel({
   // Nothing the pane said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
-  const mayEditHero = connection.canAdmin && online && !info.readOnly;
+  const mayEditHero = connection.canAdmin && online;
   const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
   // A field already open stays when that read goes stale; its press then sends nothing.
@@ -615,7 +612,6 @@ export const WorkPanel = memo(function WorkPanel({
               tasks={tasks}
               transcripts={transcripts}
               connection={connection}
-              info={info}
               visible={tab === "settings"}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}

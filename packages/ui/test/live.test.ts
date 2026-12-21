@@ -647,10 +647,6 @@ describe("the access tier", () => {
     expect(
       canWrite(connection({ status: "reconnecting", requestedScopes: [...INTERACTIVE_SCOPES] })),
     ).toBe(true);
-    // A host pinned to the read tier never writes.
-    expect(
-      canWrite(connection({ scopes: [...INTERACTIVE_SCOPES], canWrite: true }), { readOnly: true }),
-    ).toBe(false);
   });
 });
 

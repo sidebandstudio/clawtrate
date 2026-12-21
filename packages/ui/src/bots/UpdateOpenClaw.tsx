@@ -24,7 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
+import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { gatewayTitle } from "../format.ts";
 import { ExternalIcon } from "../icons.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -148,7 +148,6 @@ function useUpdatePart(
   filled: boolean,
   title: ReactNode,
 ): ReactNode {
-  const { info } = useBridge();
   const send = useCommand();
   const connection = state.connection;
   const updating = state.openclawUpdating ?? initialOpenClawUpdate;
@@ -158,13 +157,7 @@ function useUpdatePart(
   const connected = connection.status === "connected";
   if (run)
     return (
-      <UpdateLine
-        title={title}
-        run={run}
-        waiting={!connected}
-        blocked={updating.blocked != null}
-        readOnly={info.readOnly === true}
-      />
+      <UpdateLine title={title} run={run} waiting={!connected} blocked={updating.blocked != null} />
     );
   // A press whose answer was lost: no second one until the gateway's record settles it.
   if (updating.looking && updating.error)
@@ -172,7 +165,7 @@ function useUpdatePart(
       <div className="b-update" data-testid="update-looking-settings">
         {title}
         <p role="status">{updating.error}</p>
-        {updating.lookFailed && !info.readOnly && (
+        {updating.lookFailed && (
           <>
             <p className="b-hint">
               Stop waiting offers Update again. Clawtrate can't tell whether that press started an
@@ -205,7 +198,7 @@ function useUpdatePart(
   if (!update) return null;
   // What this device keeps for the gateway isn't read yet: no Update until it is (F-589).
   if (updating.checkingKept) return null;
-  if (updating.blocked && connected && !info.readOnly) {
+  if (updating.blocked && connected) {
     const words = blockedWords(updating.blocked);
     return (
       <div className="b-update" data-testid="update-blocked-settings">
@@ -239,12 +232,6 @@ function useUpdatePart(
             : ""}
           . Updating changes the gateway for every device connected to it.
         </small>
-        {info.readOnly && (
-          <small>
-            This device only reads, so it doesn't offer the update. Clawtrate offers it on a device
-            that can change the gateway.
-          </small>
-        )}
         {updating.error && (
           <p className="b-hint" role="alert" data-testid="update-error">
             {updating.error}
@@ -252,7 +239,7 @@ function useUpdatePart(
         )}
       </div>
       {/* The page's one filled button, unless the app's own Restart or Download is (`filledUpdate`). */}
-      {!info.readOnly && connected && (
+      {connected && (
         <button
           type="button"
           className="button"
@@ -392,7 +379,6 @@ function UpdateLine({
   run,
   waiting,
   blocked = false,
-  readOnly = false,
 }: {
   /** The card's title, above the run's line. */
   title?: ReactNode;
@@ -400,14 +386,12 @@ function UpdateLine({
   waiting: boolean;
   /** The gateway said it can't update itself: no Update is offered after this run. */
   blocked?: boolean;
-  /** This device only reads: it never offers Update. */
-  readOnly?: boolean;
 }) {
   const send = useCommand();
   const line = runLine(run);
   const heading = runHeading(run);
   const words = gatewayWords(run);
-  const next = nextStep(run, blocked, readOnly);
+  const next = nextStep(run, blocked);
   const finished = run.outcome !== "running" && run.outcome !== "late" && run.outcome !== "away";
   return (
     <div className="b-update" data-testid="update-run-settings" data-outcome={run.outcome}>

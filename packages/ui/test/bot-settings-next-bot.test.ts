@@ -122,7 +122,6 @@ const page = (shown: Bot) =>
       tasks: [],
       transcripts: {},
       connection,
-      info,
       visible: true,
       announce: () => {},
     }),

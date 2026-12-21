@@ -82,7 +82,7 @@ vi.stubGlobal("document", {
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
 
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const juniper = { id: "juniper", name: "Juniper", role: "", status: "idle" } as unknown as Bot;
 const otto = { id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot;
 const taskOf = (bot: Bot): Task =>
@@ -231,7 +231,6 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       refreshNote: false,
       interactive: true,
       connection: state.connection,
-      info,
       online: true,
       current: true,
       granted: false,

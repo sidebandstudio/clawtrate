@@ -41,13 +41,10 @@ const MAX_CLOSED = 64;
 export function JobLine({
   bot,
   connection,
-  readOnly,
   firstConversation,
 }: {
   bot: Bot;
   connection: ConnectionState;
-  /** The host shows the gateway without changing it. */
-  readOnly: boolean | undefined;
   /** The first bot, just made: no line says it has no job, but the offer still shows. */
   firstConversation: boolean;
 }) {
@@ -93,7 +90,7 @@ export function JobLine({
             <SetupOffer
               bot={bot}
               state={offer}
-              canAsk={canAsk(connection, readOnly)}
+              canAsk={canAsk(connection)}
               onAsk={() => {
                 const made = setupAskFor(bot.id, current, shown.stamp);
                 if (made) requestSetupAsk({ ...made, offer: { scope, job: current } });
@@ -119,7 +116,7 @@ export function JobLine({
         <p className="name-line-words">{noJobWords(bot.name)}</p>
         <div className="name-line-actions">
           {/* Only where the job's field can open: the same rights the Settings row asks. */}
-          {canChangeJob(connection, readOnly) && (
+          {canChangeJob(connection) && (
             <button
               type="button"
               className="button"

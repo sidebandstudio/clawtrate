@@ -149,7 +149,7 @@ export function MadeLine({
     line,
     pressed?.makeId === line.makeId ? pressed : null,
     state.bots,
-    canChangeBots(connection, bridge.info.readOnly),
+    canChangeBots(connection),
   );
   const { removing, refused } = shows;
   const undo = () => {

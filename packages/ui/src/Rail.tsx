@@ -2741,7 +2741,7 @@ export const Rail = memo(function Rail({
             actions={
               !away
                 ? taskActions
-                : !away.connected || bridge.info.readOnly
+                : !away.connected
                   ? null
                   : {
                       onRename: (task) => request(bot, { task, action: "rename" }),
@@ -2877,7 +2877,7 @@ export const Rail = memo(function Rail({
               }}
             />
           )}
-          {inline && !offline && (away ? !bridge.info.readOnly : interactive) && (
+          {inline && !offline && (!!away || interactive) && (
             <NewTaskButton
               bot={bot}
               machine={home?.name}
