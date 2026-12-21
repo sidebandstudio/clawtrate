@@ -179,7 +179,7 @@ const test = base.extend<{
           });
           // On Windows the title row draws inside .app while the engine starts. The
           // shell that handles the Settings shortcut is ready once the rail appears.
-          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }));
+          await within("sidebar drawn", page.locator(".never-drawn").waitFor({ timeout: 0 }));
           return page;
         } catch (cause) {
           // What the app printed, its data folder and its window say where its start stopped.
