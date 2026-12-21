@@ -424,7 +424,10 @@ export interface HandedFile {
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;
-  /** The previous file handed over from that path, when a reply links a changed version. */
+  /**
+   * The previous file handed over from that path, when a reply links a changed version; for a
+   * page, the page of this task it revises, when the bot named one.
+   */
   updates?: string;
   name: string;
   type: string;

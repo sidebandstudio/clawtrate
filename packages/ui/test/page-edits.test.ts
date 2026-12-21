@@ -1,5 +1,7 @@
-// Edits marked on an interactive page (page-edits.ts): kept per version and counted, each part
-// named by its kind and words, and "Mark an edit" off until a build for checks turns it on.
+// Edits marked on an interactive page (page-edits.ts): kept per version and counted, sent as one
+// message of the person's own words, and what became of it read from the record: the revision
+// that names the version, or the bot's reply ending with none.
+import type { ChatFile, TranscriptItem } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const load = async () => {
@@ -7,6 +9,21 @@ const load = async () => {
   return import("../src/work/page-edits.ts");
 };
 
+const page = (artifactId: string, updates?: string): ChatFile => ({
+  artifactId,
+  name: "Budget.html",
+  mimeType: "application/vnd.clawtrate.page",
+  sizeBytes: 10,
+  ...(updates === undefined ? {} : { updates }),
+});
+const item = (role: TranscriptItem["role"], files?: ChatFile[]): TranscriptItem => ({
+  id: Math.random().toString(36),
+  role,
+  timestamp: null,
+  blocks: [],
+  model: null,
+  ...(files ? { files } : {}),
+});
 const heading = { id: 3, kind: "heading" as const, label: "Garden club budget" };
 const figure = { id: 9, kind: "figure" as const, label: "$190\n  Spent  Tools and soil" };
 
@@ -42,10 +59,75 @@ describe("page edits", () => {
     expect(edits.partLabel("x".repeat(200)).endsWith("…")).toBe(true);
   });
 
-  it("#3866 Mark an edit stays off until a build for checks turns it on", () => {
-    expect(edits.MARK_EDITS).toBe(false);
-    expect(edits.markEditsShown()).toBe(false);
-    edits.markEditsForChecks();
+  it("#3866 Mark an edit is shown, now that the edits can be applied", () => {
     expect(edits.markEditsShown()).toBe(true);
+  });
+
+  it("#3866 sends one message of the person's own words: the page, then each part and its edit", () => {
+    expect(
+      edits.editRequest("Garden club budget", [
+        { part: heading, text: "Call it “Can we buy seedlings?”" },
+        {
+          part: { ...figure, label: edits.partLabel(figure.label) },
+          text: "Count $25 of seedlings.",
+        },
+      ]),
+    ).toBe(
+      [
+        "Revise “Garden club budget” with these 2 edits:",
+        "1. The heading “Garden club budget”: Call it “Can we buy seedlings?”",
+        "2. The figure “$190 Spent Tools and soil”: Count $25 of seedlings.",
+      ].join("\n"),
+    );
+    expect(edits.editRequest("B", [{ part: heading, text: " x " }])).toBe(
+      "Revise “B” with this edit:\n1. The heading “Garden club budget”: x",
+    );
+  });
+
+  it("#3866 follows a page's versions by the page each revises", () => {
+    const files = [page("a"), page("b"), page("a2", "a"), page("a3", "a2"), page("c", "gone")];
+    expect(edits.firstVersion(files, "a3")).toBe("a");
+    expect(edits.firstVersion(files, "b")).toBe("b");
+    // One whose earlier page this conversation hasn't loaded starts its own line.
+    expect(edits.firstVersion(files, "c")).toBe("c");
+    expect(edits.versionsOf(files, "a").map((file) => file.artifactId)).toEqual(["a", "a2", "a3"]);
+  });
+
+  it("#3866 a request is applied by the revision that names its version, and left by a reply with none", () => {
+    const before = [item("assistant", [page("a")])];
+    edits.startEditRun("a", { version: "a", count: 2, after: before.length, ran: false });
+    edits.settleEditRun("a", before, false);
+    expect(edits.editRunOf("a")).not.toBeNull();
+    const asked = [...before, item("user")];
+    edits.settleEditRun("a", asked, true);
+    edits.settleEditRun("a", [...asked, item("assistant", [page("a2", "a")])], false);
+    expect(edits.editRunOf("a")).toBeNull();
+    expect(edits.editOutcomeOf("a")).toEqual({ kind: "applied", count: 2, from: "a" });
+
+    edits.startEditRun("a", { version: "a2", count: 1, after: 3, ran: false });
+    const later = [...asked, item("assistant", [page("a2", "a")]), item("user")];
+    edits.settleEditRun("a", later, true);
+    // A page that revises another version applies nothing.
+    edits.settleEditRun("a", [...later, item("assistant", [page("x", "b")])], false);
+    expect(edits.editOutcomeOf("a")).toEqual({ kind: "no-page", count: 1, from: "a2" });
+  });
+
+  it("#3866 a revision is said to be in place only once it starts, and one that doesn't is never drawn again", () => {
+    expect(edits.versionStarted("a2")).toBe(false);
+    edits.startVersion("a2");
+    expect(edits.versionStarted("a2")).toBe(true);
+    edits.startEditRun("a", { version: "a2", count: 1, after: 0, ran: false });
+    edits.settleEditRun("a", [item("assistant", [page("a3", "a2")])], false);
+    edits.failVersion("a3", "a");
+    expect(edits.versionFailed("a3")).toBe(true);
+    expect(edits.versionStarted("a3")).toBe(false);
+    expect(edits.editOutcomeOf("a")).toEqual({ kind: "not-started", count: 1, from: "a2" });
+  });
+
+  it("#3866 a request that didn't go waits for nothing", () => {
+    edits.startEditRun("a", { version: "a", count: 1, after: 0, ran: false });
+    edits.dropEditRun("a");
+    expect(edits.editRunOf("a")).toBeNull();
+    expect(edits.editOutcomeOf("a")).toBeNull();
   });
 });

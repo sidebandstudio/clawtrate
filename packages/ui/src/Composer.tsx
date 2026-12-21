@@ -126,6 +126,7 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import type { PageRequest } from "./work/InteractivePage.tsx";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -547,6 +548,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  pageRequest,
   limits,
   holding = null,
   canAnswer,
@@ -573,6 +575,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
+  pageRequest?: React.RefObject<PageRequest | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -1077,6 +1081,48 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
   }, [notices, onDismissNotice]);
+
+  // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
+  // notices, as a reply to the message of the version on screen. Whatever is in the field stays
+  // there for the person's next message.
+  useImperativeHandle(
+    pageRequest,
+    () =>
+      async ({ text: words, replyTo }) => {
+        if (!connected || bot.missingFolder || holding !== null || submitting.current) {
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason:
+              "This conversation can't send a message right now. Apply them again in a moment.",
+          });
+          return false;
+        }
+        submitting.current = true;
+        try {
+          for (const listener of [...sentListeners]) listener(taskKey);
+          await bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: words,
+            mode: "auto",
+            attachmentIds: [],
+            ...(replyTo === undefined ? {} : { replyToId: replyTo }),
+          });
+          return true;
+        } catch (error) {
+          // Sent, and no answer came: it is in the conversation, on its way.
+          if (unansweredSend(error)) return true;
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return false;
+        } finally {
+          submitting.current = false;
+        }
+      },
+    [connected, bot.missingFolder, holding, onNotice, bridge, taskKey],
+  );
 
   /**
    * The one send operation: Enter, Send and the menu all come here. The send

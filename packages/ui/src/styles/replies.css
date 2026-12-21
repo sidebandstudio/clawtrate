@@ -584,8 +584,8 @@
 }
 
 /* Marking edits on a page (#3866): an outline around the part under the pointer, a numbered pin
-   by each marked part, the note field by the part just pointed at, and the list under the page.
-   Drawn over the frame, never inside it. */
+   by each marked part, the note field by the part just pointed at, and the list and Apply under
+   the page. Drawn over the frame, never inside it. */
 .interactive-content {
   position: relative;
 }
@@ -722,6 +722,11 @@
 .page-edits-clear {
   justify-self: start;
   color: var(--danger);
+}
+.page-revised-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 @media (prefers-reduced-motion: reduce) {
   .page-pin,

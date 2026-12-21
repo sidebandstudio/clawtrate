@@ -1,7 +1,11 @@
 // Edits a person marks on an interactive page (#3866): each a note on a part of the page they
-// pointed at, listed and counted before anything is sent. The notes are kept per version for this
-// window, as a draft is, so a view that changes keeps them.
+// pointed at, listed and counted before anything is sent, then applied together as one message to
+// the bot, sent as a reply to the version on screen. The notes are kept per version for this
+// window, as a draft is, so a view that changes keeps them; nothing starts until Apply. What became
+// of a request is read from the conversation's record: a page that names the version as the one it
+// revises, or the bot's turn ending with none.
 
+import type { ChatFile, TranscriptItem } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -9,7 +13,7 @@ import { useSyncExternalStore } from "react";
  * edit they can't send. The fixture mode and the end-to-end build turn it on for their checks
  * (`markEditsForChecks`).
  */
-export const MARK_EDITS = false;
+export const MARK_EDITS = true;
 let forChecks = false;
 /** Shows "Mark an edit" in a build made for checks, never in one a person runs. */
 export function markEditsForChecks(): void {
@@ -21,11 +25,11 @@ export const markEditsShown = () => MARK_EDITS || forChecks;
 export type PagePart = { id: number; kind: "heading" | "figure" | "row" | "part"; label: string };
 export type PageEdit = { part: PagePart; text: string };
 
-/** Edits one page holds; past it, Add edit waits until one is removed. */
+/** Edits one page holds; past it, Add edit waits until one is applied or removed. */
 export const MAX_PAGE_EDITS = 12;
 /** Characters of one edit's note. */
 export const MAX_PAGE_EDIT_CHARS = 1000;
-/** Characters of a part's words that the list names it by. */
+/** Characters of a part's words that the list and the request name it by. */
 export const MAX_PART_LABEL_CHARS = 80;
 /** Versions whose edits one window keeps; past it, the one changed longest ago goes. */
 const MAX_EDITED_PAGES = 16;
@@ -40,6 +44,13 @@ export const PAGE_EDIT_WORDS = {
   pending: (count: number) => `Pending edits · ${count}`,
   remove: (n: number) => `Remove edit ${n}`,
   removeAll: "Remove all",
+  apply: (count: number) => `Apply ${count} ${count === 1 ? "edit" : "edits"}`,
+  applying: (count: number) => `Applying ${count} ${count === 1 ? "edit" : "edits"} to this page…`,
+  applied: (count: number) => `${count} ${count === 1 ? "edit" : "edits"} applied.`,
+  noPage: "No revised page came back. Your edits are still here.",
+  notStarted: "The revised page didn't start. This is the last version that worked.",
+  revisedHere: (title: string) => `Revised “${title}” in place.`,
+  show: "Show page",
 } as const;
 
 const KIND_WORDS: Record<PagePart["kind"], string> = {
@@ -61,9 +72,22 @@ export function partLabel(words: string): string {
     : line;
 }
 
-/** How the list names a part: its kind, then its words in quotes. */
+/** How the list and the request name a part: its kind, then its words in quotes. */
 export const partName = (part: PagePart) =>
   part.label ? `${KIND_WORDS[part.kind]} “${part.label}”` : KIND_WORDS[part.kind];
+
+/**
+ * The one message Apply sends: the page by its title, then each edit with the part it was marked
+ * on, in the order they were added. The person's own words only: the version goes with it as the
+ * message it replies to, and the page tool tells the bot how to revise.
+ */
+export function editRequest(title: string, edits: readonly PageEdit[]): string {
+  const count = edits.length === 1 ? "this edit" : `these ${edits.length} edits`;
+  return [
+    `Revise “${title}” with ${count}:`,
+    ...edits.map((edit, n) => `${n + 1}. ${partName(edit.part)}: ${edit.text.trim()}`),
+  ].join("\n");
+}
 
 // The edits waiting on each version, in the order each was last changed.
 const held = new Map<string, readonly PageEdit[]>();
@@ -107,4 +131,131 @@ export const usePageEdits = (version: string) =>
     subscribe,
     () => editsOf(version),
     () => NONE,
+  );
+
+/** The page files of a conversation, in its order. */
+export function pageFiles(items: readonly TranscriptItem[]): ChatFile[] {
+  return items.flatMap((item) =>
+    (item.files ?? []).filter(
+      (file) => file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null,
+    ),
+  );
+}
+
+/**
+ * The page `id` revises at the start of its line: the earliest page in `files` its `updates`
+ * reach. Itself when it revises none, or none this conversation has loaded.
+ */
+export function firstVersion(files: readonly ChatFile[], id: string): string {
+  const byId = new Map(files.map((file) => [file.artifactId!, file]));
+  let at = id;
+  const seen = new Set<string>();
+  for (;;) {
+    seen.add(at);
+    const before = byId.get(at)?.updates;
+    if (!before || !byId.has(before) || seen.has(before)) return at;
+    at = before;
+  }
+}
+
+/** The versions of the page that starts at `first`, oldest first. */
+export function versionsOf(files: readonly ChatFile[], first: string): ChatFile[] {
+  return files.filter((file) => firstVersion(files, file.artifactId!) === first);
+}
+
+/** A request on its way: the version it was for, how many edits, and where the record stood. */
+export type EditRun = {
+  version: string;
+  count: number;
+  /** How many items the conversation had as it was sent. */
+  after: number;
+  /** A reply has been seen working since. */
+  ran: boolean;
+};
+
+const runs = new Map<string, EditRun>();
+/** What became of the last request on each page, by its first version. */
+export type EditOutcome = {
+  kind: "applied" | "no-page" | "not-started";
+  count: number;
+  /** The version the request was for. */
+  from: string;
+};
+const outcomes = new Map<string, EditOutcome>();
+const tell = () => {
+  for (const listener of [...listeners]) listener();
+};
+
+export const editRunOf = (first: string) => runs.get(first) ?? null;
+export const editOutcomeOf = (first: string) => outcomes.get(first) ?? null;
+
+/** A request that didn't go: nothing is waited for. */
+export function dropEditRun(first: string) {
+  if (runs.delete(first)) tell();
+}
+
+export function startEditRun(first: string, run: EditRun) {
+  outcomes.delete(first);
+  runs.set(first, run);
+  while (runs.size > MAX_EDITED_PAGES) runs.delete(runs.keys().next().value!);
+  tell();
+}
+
+/**
+ * Follows a request in the conversation's record: a page made after it that revises its version
+ * applies it; the bot's reply ending without one leaves the version as it was.
+ */
+export function settleEditRun(
+  first: string,
+  items: readonly TranscriptItem[],
+  working: boolean,
+): void {
+  const run = runs.get(first);
+  if (!run) return;
+  const later = pageFiles(items.slice(run.after));
+  if (later.some((file) => file.updates === run.version)) {
+    // The edits stay with the version they were marked on: shown again if the revision fails.
+    runs.delete(first);
+    outcomes.set(first, { kind: "applied", count: run.count, from: run.version });
+  } else if (working) {
+    if (!run.ran) runs.set(first, { ...run, ran: true });
+    return;
+  } else if (run.ran && items.slice(run.after).some((item) => item.role === "assistant")) {
+    runs.delete(first);
+    outcomes.set(first, { kind: "no-page", count: run.count, from: run.version });
+  } else return;
+  tell();
+}
+
+/** Versions that started, and versions that stopped before they started, here, in this window. */
+const started = new Set<string>();
+const failed = new Set<string>();
+const MAX_VERSIONS = 256;
+const add = (set: Set<string>, version: string) => {
+  set.add(version);
+  if (set.size > MAX_VERSIONS) set.delete(set.values().next().value!);
+};
+export const versionStarted = (version: string) => started.has(version);
+export const versionFailed = (version: string) => failed.has(version);
+export function startVersion(version: string) {
+  if (started.has(version)) return;
+  add(started, version);
+  tell();
+}
+/** A revision that stopped before it started: never drawn again in this window. */
+export function failVersion(version: string, first: string) {
+  add(failed, version);
+  const before = outcomes.get(first);
+  outcomes.set(first, { kind: "not-started", count: before?.count ?? 0, from: before?.from ?? "" });
+  tell();
+}
+
+/** A tick that changes with any of the above, for a component that reads them directly. */
+let tick = 0;
+listeners.add(() => void tick++);
+export const useEditsTick = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => tick,
+    () => 0,
   );

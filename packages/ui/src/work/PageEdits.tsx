@@ -1,7 +1,7 @@
 // What marking edits on an interactive page draws over it and under it (#3866): the part under the
 // pointer outlined, a numbered pin on each part an edit was marked on, the note field by the part
-// just pointed at, and below the page the count and the list. The page's frame reports the parts
-// and where they are drawn (packages/engine/pages/display.js); nothing here reaches into it.
+// just pointed at, and below the page the count, the list and Apply. The page's frame reports the
+// parts and where they are drawn (packages/engine/pages/display.js); nothing here reaches into it.
 
 import { useEffect, useRef, useState } from "react";
 import { CloseIcon } from "../icons.tsx";
@@ -149,26 +149,50 @@ function NoteField({
   );
 }
 
-/** Under the page, while there is something to show: what marking does, and the count and list of edits. */
+/**
+ * Under the page, while there is something to show: what marking does or what became of the
+ * edits, the count and list of edits, and Apply. While they are applied the list is held as sent.
+ */
 export function PageEditsBar({
   marking,
   edits,
+  applying,
+  status,
+  canApply,
   onRemove,
   onRemoveAll,
+  onApply,
 }: {
   marking: boolean;
   edits: readonly PageEdit[];
+  applying: boolean;
+  status: string | null;
+  canApply: boolean;
   onRemove: (at: number) => void;
   onRemoveAll: () => void;
+  onApply: () => void;
 }) {
   const count = edits.length;
+  const line = applying ? WORDS.applying(count) : marking ? WORDS.hint : status;
   return (
     <div className="page-edits">
-      {marking && (
+      {(line || (count > 0 && !applying)) && (
         <div className="page-edits-bar">
           <span className="page-edits-status" role="status">
-            {WORDS.hint}
+            {line}
           </span>
+          {count > 0 && !applying && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              disabled={!canApply}
+              onClick={onApply}
+            >
+              {WORDS.apply(count)}
+            </button>
+          )}
         </div>
       )}
       {count > 0 && (
@@ -184,21 +208,25 @@ export function PageEditsBar({
                   <span className="page-edit-part">{partName(edit.part)}</span>
                   <span className="page-edit-note">{edit.text}</span>
                 </span>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={WORDS.remove(at + 1)}
-                  title={WORDS.remove(at + 1)}
-                  onClick={() => onRemove(at)}
-                >
-                  <CloseIcon aria-hidden="true" />
-                </button>
+                {!applying && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={WORDS.remove(at + 1)}
+                    title={WORDS.remove(at + 1)}
+                    onClick={() => onRemove(at)}
+                  >
+                    <CloseIcon aria-hidden="true" />
+                  </button>
+                )}
               </li>
             ))}
           </ol>
-          <button type="button" className="link-button page-edits-clear" onClick={onRemoveAll}>
-            {WORDS.removeAll}
-          </button>
+          {!applying && (
+            <button type="button" className="link-button page-edits-clear" onClick={onRemoveAll}>
+              {WORDS.removeAll}
+            </button>
+          )}
         </section>
       )}
     </div>

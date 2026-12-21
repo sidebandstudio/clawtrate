@@ -1,6 +1,17 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
-import type { ChatFile } from "@clawtrate/core";
+import { activeRun, type ChatFile, type TranscriptItem } from "@clawtrate/core";
+import { useClawtrateState } from "../bridge.tsx";
 import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame } from "./live-frame.ts";
@@ -9,13 +20,35 @@ import { forgetPageValues, keepPageValues, pageResult, pageValues } from "./page
 import {
   addEdit,
   clearEdits,
+  dropEditRun,
+  editOutcomeOf,
+  editRequest,
+  editRunOf,
+  failVersion,
+  firstVersion,
   markEditsShown,
   PAGE_EDIT_WORDS,
+  pageFiles,
   removeEdit,
+  settleEditRun,
+  startEditRun,
+  startVersion,
   usePageEdits,
+  useEditsTick,
+  versionFailed,
+  versionsOf,
+  versionStarted,
   type PagePart,
 } from "./page-edits.ts";
 import { PageEditsBar, PageMarks, type Box } from "./PageEdits.tsx";
+
+/**
+ * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
+ * reply to the message `replyTo` names; true once it has gone. Given by the conversation, whose
+ * composer it is.
+ */
+export type PageRequest = (request: { text: string; replyTo?: string }) => Promise<boolean>;
+export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
 /** What the frame reports while the host marks: the part under the pointer, the one pressed, and where pinned ones are. */
 type MarkReport =
@@ -51,25 +84,35 @@ export const interactivePage = (file: ChatFile) =>
 // The iframe receives a constant, hash-checked shell. Never interpolate page
 // bytes into srcdoc. Source goes through postMessage to its private worker. `result` names the
 // result whose values the page starts with and keeps (page-values.ts); without it, it keeps none.
-// While `marking`, the person's pointer and keys go to marking, not to the page (`onMark`).
+// A version drawn in place of another starts, until it has values of its own, with those of
+// `from`, the result whose frame it replaces. While `marking`, the person's pointer and keys go to
+// marking, not to the page (`onMark`).
 export function PageSurface({
   source,
   title,
   result,
+  from,
   marking = false,
   pins,
   onClose,
   onHeight,
   onMark,
+  onStarted,
+  onFailed,
 }: {
   source: string;
   title: string;
   result?: string;
+  from?: string;
   marking?: boolean;
   pins?: readonly number[];
   onClose: () => void;
   onHeight: (height: number) => void;
   onMark?: (report: MarkReport) => void;
+  /** The page started. */
+  onStarted?: () => void;
+  /** The page stopped before it started. */
+  onFailed?: () => void;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
@@ -77,6 +120,17 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  // Read as this frame is first drawn, while the frame it replaces still holds them: that frame's
+  // values go with it once it is removed (page-values.ts).
+  const [carried] = useState(() =>
+    result === undefined || from === undefined || pageValues(result).length > 0
+      ? []
+      : pageValues(from),
+  );
+  useLayoutEffect(() => {
+    if (result !== undefined && carried.length > 0 && pageValues(result).length === 0)
+      keepPageValues(result, carried);
+  }, [result, carried]);
   // The result's values live as long as this frame: removed, it takes them along, and the page
   // met again starts over (page-values.ts).
   useEffect(
@@ -86,6 +140,8 @@ export function PageSurface({
     [result],
   );
   const mark = useEffectEvent((report: MarkReport) => onMark?.(report));
+  const startedNow = useEffectEvent(() => onStarted?.());
+  const failed = useEffectEvent(() => onFailed?.());
   const marks = useRef({ marking, pins: pins ?? [] });
   marks.current = { marking, pins: pins ?? [] };
   const pinKey = (pins ?? []).join(",");
@@ -128,7 +184,12 @@ export function PageSurface({
             : {
                 source,
                 runtime: runtime!.worker,
-                kept: result === undefined ? [] : pageValues(result),
+                kept:
+                  result === undefined
+                    ? []
+                    : pageValues(result).length > 0
+                      ? pageValues(result)
+                      : carried,
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -146,10 +207,15 @@ export function PageSurface({
         "*",
       );
     }
-    const timeout = setTimeout(() => {
+    // Whether the page itself has started: an error before then is one it never started with.
+    let up = false;
+    const fail = (words: string) => {
+      clearTimeout(timeout);
       onHeight(96);
-      setError("The page didn’t start.");
-    }, 10000);
+      setError(words);
+      if (!up) failed();
+    };
+    const timeout = setTimeout(() => fail("The page didn’t start."), 10000);
     function receive(event: MessageEvent) {
       const data = event.data;
       if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
@@ -166,6 +232,10 @@ export function PageSurface({
       if ("kept" in data) {
         if (result !== undefined) keepPageValues(result, data.kept);
         return;
+      }
+      if (data.started && !up) {
+        up = true;
+        startedNow();
       }
       if ("hover" in data) {
         mark({ hover: isBox(data.hover) ? data.hover : null });
@@ -185,11 +255,8 @@ export function PageSurface({
         mark({ pinned });
         return;
       }
-      if (data.error) {
-        clearTimeout(timeout);
-        onHeight(96);
-        setError("This page stopped working.");
-      } else if (Number.isFinite(data.height)) {
+      if (data.error) fail("This page stopped working.");
+      else if (Number.isFinite(data.height)) {
         clearTimeout(timeout);
         onHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
       }
@@ -245,11 +312,73 @@ interface PageTools {
   note?: string | null;
 }
 
-export function InteractivePage({
+const NO_ITEMS: readonly TranscriptItem[] = [];
+const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
+
+/**
+ * A page a bot published, live in the conversation. A page that revises one shown earlier is
+ * drawn there, in place of it (`PageSheet`), and here only says so once it has started.
+ */
+export function InteractivePage(props: { taskKey: string; file: ChatFile } & PageTools) {
+  const { taskKey, file } = props;
+  const transcript = useClawtrateState().transcripts[taskKey];
+  useEditsTick();
+  const items = transcript?.items ?? NO_ITEMS;
+  const files = useMemo(() => pageFiles(items), [items]);
+  const id = file.artifactId;
+  const first = id === null ? null : firstVersion(files, id);
+  if (id !== null && first !== id)
+    return versionStarted(id) ? <RevisedHere first={first!} title={titleOf(file)} /> : null;
+  const versions = id === null ? [] : versionsOf(files, id);
+  const current = versions.filter((each) => !versionFailed(each.artifactId!)).at(-1) ?? file;
+  return (
+    <PageSheet
+      {...props}
+      file={current}
+      first={id}
+      items={items}
+      working={
+        transcript ? activeRun(transcript) !== undefined || transcript.outbox.length > 0 : false
+      }
+    />
+  );
+}
+
+/** Where a revision's own message says the page it revised was revised in place. */
+function RevisedHere({ first, title }: { first: string; title: string }) {
+  return (
+    <p className="page-revised-note">
+      {PAGE_EDIT_WORDS.revisedHere(title)}{" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() =>
+          document
+            .querySelector(`[data-page="${CSS.escape(first)}"]`)
+            ?.scrollIntoView({ block: "start", behavior: "smooth" })
+        }
+      >
+        {PAGE_EDIT_WORDS.show}
+      </button>
+    </p>
+  );
+}
+
+function PageSheet({
   taskKey,
   file,
+  first,
+  items,
+  working,
   ...tools
-}: { taskKey: string; file: ChatFile } & PageTools) {
+}: {
+  taskKey: string;
+  /** The version drawn: the latest that didn't fail, of the page that begins with `first`. */
+  file: ChatFile;
+  first: string | null;
+  items: readonly TranscriptItem[];
+  working: boolean;
+} & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
   const [read, retry] = useHandedText(taskKey, file, visible || expanded);
@@ -259,26 +388,71 @@ export function InteractivePage({
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
-  const title = file.name.replace(/\.html?$/i, "");
-  const result = file.artifactId === null ? undefined : pageResult(taskKey, file.artifactId);
-  const live = useLiveFrame((visible || expanded) && read.status === "shown", expanded, true);
+  // The version drawn is the one asked for once its text is read. Until then the one drawn before
+  // stays, so a revision replaces the page only once it can be drawn, and starts with the values
+  // of the frame it replaces (`before`).
+  const [drawn, setDrawn] = useState<{ file: ChatFile; text: string; before?: string } | null>(() =>
+    read.status === "shown" ? { file, text: read.text } : null,
+  );
+  if (
+    read.status === "shown" &&
+    (drawn?.file.artifactId !== file.artifactId || drawn.text !== read.text)
+  ) {
+    const before =
+      drawn && drawn.file.artifactId !== file.artifactId ? drawn.file.artifactId : drawn?.before;
+    setDrawn({ file, text: read.text, ...(before ? { before } : {}) });
+  }
+  const title = titleOf(drawn?.file ?? file);
+  const version = (drawn?.file ?? file).artifactId;
+  const result = version === null ? undefined : pageResult(taskKey, version);
+  const from = drawn?.before === undefined ? undefined : pageResult(taskKey, drawn.before);
+  const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);
   const [host] = useState(() =>
     typeof document === "undefined" ? null : document.createElement("div"),
   );
-  // Marking edits: only on a page a bot published here.
-  const version = file.artifactId;
-  const editable = markEditsShown() && version !== null && !tools.onStop;
+  // Marking edits: only on a page a bot published here, in a conversation that can send them.
+  const request = useContext(PageRequestContext);
+  const editable =
+    markEditsShown() && request !== null && version !== null && first !== null && !tools.onStop;
   const [marking, setMarking] = useState(false);
   const [hover, setHover] = useState<Box | null>(null);
   const [draft, setDraft] = useState<{ part: PagePart; box: Box } | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
   const edits = usePageEdits(version ?? "");
+  const run = first === null ? null : editRunOf(first);
+  const outcome = first === null ? null : editOutcomeOf(first);
+  useEffect(() => {
+    if (first !== null) settleEditRun(first, items, working);
+  }, [first, items, working]);
   const markOff = () => {
     setMarking(false);
     setHover(null);
     setDraft(null);
   };
+  const apply = async () => {
+    const send = request?.current;
+    const shown = drawn?.file;
+    if (!send || !shown || version === null || first === null || run || edits.length === 0) return;
+    markOff();
+    startEditRun(first, { version, count: edits.length, after: items.length, ran: false });
+    const sent = await send({
+      text: editRequest(title, edits),
+      ...(shown.messageId ? { replyTo: shown.messageId } : {}),
+    });
+    if (!sent) dropEditRun(first);
+  };
+  // A revision that came while the page was out of sight is drawn once it is seen: until then
+  // the edits are still on their way to the screen.
+  const status = !outcome
+    ? null
+    : outcome.kind === "applied"
+      ? version === outcome.from
+        ? PAGE_EDIT_WORDS.applying(outcome.count)
+        : PAGE_EDIT_WORDS.applied(outcome.count)
+      : outcome.kind === "no-page"
+        ? PAGE_EDIT_WORDS.noPage
+        : PAGE_EDIT_WORDS.notStarted;
   // The conversation must keep its keyboard shortcuts when this is inline.
   // Move the existing frame to the top layer only on Expand, as for reply visuals.
   useLayoutEffect(() => {
@@ -295,7 +469,7 @@ export function InteractivePage({
     if (expanded) modal.scrollTop = 0;
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
-  if (expanded && read.status !== "shown") setExpanded(false);
+  if (expanded && drawn === null) setExpanded(false);
   const pins = edits.flatMap((edit, at) => {
     const box = pinned.get(edit.part.id);
     return box ? [{ n: at + 1, part: edit.part, box }] : [];
@@ -305,6 +479,7 @@ export function InteractivePage({
       ref={watch}
       className="interactive-page"
       data-testid="interactive-page"
+      data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
       <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
@@ -350,13 +525,14 @@ export function InteractivePage({
                   <DownloadIcon aria-hidden="true" />
                 </button>
               )}
-              {editable && live && read.status === "shown" && (
+              {editable && live && drawn !== null && (
                 <button
                   type="button"
                   className="icon-button"
                   aria-pressed={marking}
                   aria-label={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
                   title={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
+                  disabled={run !== null}
                   onClick={() => (marking ? markOff() : setMarking(true))}
                 >
                   <EditIcon aria-hidden="true" />
@@ -380,7 +556,7 @@ export function InteractivePage({
                 ref={expand}
                 type="button"
                 className="icon-button"
-                disabled={read.status !== "shown"}
+                disabled={drawn === null}
                 aria-label={expanded ? "Close expanded page" : "Expand page"}
                 title={expanded ? "Close" : "Expand"}
                 onClick={() => setExpanded(!expanded)}
@@ -388,15 +564,16 @@ export function InteractivePage({
                 {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
               </button>
             </div>
-            {read.status === "shown" || read.status === "waiting" || read.status === "loading" ? (
+            {drawn !== null || read.status === "waiting" || read.status === "loading" ? (
               <div className="interactive-content" style={{ height }}>
-                {live && read.status === "shown" ? (
+                {live && drawn !== null ? (
                   <>
                     <PageSurface
-                      key={revision}
+                      key={`${version}:${revision}`}
                       title={title}
-                      source={read.text}
+                      source={drawn.text}
                       {...(result === undefined ? {} : { result })}
+                      {...(from === undefined ? {} : { from })}
                       marking={marking}
                       pins={edits.map((edit) => edit.part.id)}
                       onClose={() => (marking ? markOff() : setExpanded(false))}
@@ -408,6 +585,13 @@ export function InteractivePage({
                           setHover(null);
                           setDraft({ part: report.pointed, box: report.pointed.box });
                         }
+                      }}
+                      onStarted={() => {
+                        if (version !== null) startVersion(version);
+                      }}
+                      onFailed={() => {
+                        if (version !== null && first !== null && version !== first)
+                          failVersion(version, first);
                       }}
                     />
                     {editable && (marking || pins.length > 0 || draft) && (
@@ -425,7 +609,7 @@ export function InteractivePage({
                   </>
                 ) : (
                   <span className="interactive-wait">
-                    {read.status === "shown" ? "Expand to use this page." : "Loading page…"}
+                    {drawn !== null ? "Expand to use this page." : "Loading page…"}
                   </span>
                 )}
               </div>
@@ -434,14 +618,18 @@ export function InteractivePage({
             )}
             {editable &&
               live &&
-              read.status === "shown" &&
+              drawn !== null &&
               version !== null &&
-              (marking || edits.length > 0) && (
+              (marking || edits.length > 0 || run !== null || status !== null) && (
                 <PageEditsBar
                   marking={marking}
                   edits={edits}
+                  applying={run !== null}
+                  status={status}
+                  canApply={request?.current != null}
                   onRemove={(at) => removeEdit(version, at)}
                   onRemoveAll={() => clearEdits(version)}
+                  onApply={() => void apply()}
                 />
               )}
           </>,

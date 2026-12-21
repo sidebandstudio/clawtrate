@@ -67,7 +67,7 @@ import {
   type ContextPart,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
-import { withQuotes } from "./quotes.ts";
+import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -1881,7 +1881,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message.fromBot === null
           ? undefined
           : record.view((state) => state.bot(message.fromBot as string));
-      const body = guardMark(withQuotes(message.text, message.quotes));
+      const body = guardMark(
+        record.view((state) =>
+          withRepliedPage(state, message, withQuotes(message.text, message.quotes)),
+        ),
+      );
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
@@ -2043,7 +2047,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(record, held, message?.links ?? []);
-            const words = guardMark(withQuotes(text, message?.quotes));
+            const quoted = withQuotes(text, message?.quotes);
+            const words = guardMark(
+              message === undefined
+                ? quoted
+                : record.view((state) => withRepliedPage(state, message, quoted)),
+            );
             const input = {
               // A steer said on a call carries the same note its turn would.
               text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,

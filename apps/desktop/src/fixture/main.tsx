@@ -42,6 +42,7 @@ import {
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -316,6 +317,9 @@ markEditsForChecks();
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
+  clawtrateBudgetEdits: (answer: BudgetAnswer) =>
+    bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,

@@ -89,6 +89,11 @@ const design =
 const limits =
   " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). How a page runs: its scripts work on a private copy of the document with local state, and the person sees that copy drawn. CSS works in full, with animation, grid and :hover. Inline SVG, canvas 2D, text, range, checkbox, radio and select inputs, timers and requestAnimationFrame work. So do click, input, change, keyboard, pointer, mouse, wheel and scroll events, including mouseenter and mouseleave, though a wheel cannot stop the conversation scrolling. IntersectionObserver, ResizeObserver, element.animate, document.activeElement, and Image with a data: address for a canvas work too. For dragging use pointer events with setPointerCapture, not the drag-and-drop API. Keep what the person sets, such as a switch, a choice or an amount they type, in localStorage, and read it back as the page starts (with React, as the first value of useState). A page can start again when it is expanded or put back in the message, and it then starts with what they set. Keep only those values there, at most 32 KiB, and work out totals and labels from them. sessionStorage lasts only until the page restarts. Nothing loads from outside: no web fonts, no scripts or stylesheets by address, and images only as data: URLs. Links, embedded frames, video, audio and form submission do nothing. Inline handlers such as onclick run when they are in the page's HTML, not in markup a script adds; there use addEventListener. alert, confirm and prompt open no dialog. Let the page take its natural height.";
 
+// How a bot revises a page it published when the person sends edits to it (#3866). The person's
+// message holds only their edits; it replies to the page, and the engine names the page's id.
+const revising =
+  " A person's edits to a page you published here come as a reply to that page, which names its id. Revise the page: change only what the edits ask and keep the rest as it was. Publish it with render_page, giving revises that page's id, and it is drawn in place of that page. Keep the localStorage keys of the controls that stay: a revision drawn while the page is still open starts with what the person set there, as an expanded page does. A page met again after another conversation, a routine run or a reload starts over, so never count on what was set before.";
+
 export const previewPage = defineTool({
   name: "preview_page",
   description:
@@ -139,6 +144,7 @@ export const renderPage = defineTool({
   name: "render_page",
   description:
     "Publish one interactive page directly in this conversation. Use for a flashcard deck, working product mockup, interactive chart or original visual. Preview and refine the same source with preview_page first, and follow its design notes. The person can interact in place or expand the page. Do not also attach it or repeat its code." +
+    revising +
     limits,
   input: {
     ...source,
@@ -149,12 +155,29 @@ export const renderPage = defineTool({
       .max(90)
       .regex(/^[^/\\:*?"<>|\p{Cc}]+$/u)
       .describe("Short, descriptive page title without an extension."),
+    revises: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Only when this page revises a page you published in this conversation: that page's id, as the reply asking for the edits names it. The person then sees this page in place of that one.",
+      ),
   },
   async run(values, context) {
     const page = await compilePage(values, context);
     if (context.signal.aborted) return refuse("Cancelled.");
     const title = values.title.replace(/\.html?$/i, "").trim();
     if (!title || Buffer.byteLength(title) > 250) return refuse("Choose a short page title.");
-    return deliver(context, title + ".html", Buffer.from(page), "application/vnd.clawtrate.page");
+    return deliver(
+      context,
+      title + ".html",
+      Buffer.from(page),
+      "application/vnd.clawtrate.page",
+      undefined,
+      undefined,
+      undefined,
+      values.revises,
+    );
   },
 });
