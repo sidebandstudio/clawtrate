@@ -365,6 +365,7 @@ jobs:
   # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
   # packages are made on the maintainer's Mac.
   engine-package:
+    name: engine-package (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     strategy:

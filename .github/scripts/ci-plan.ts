@@ -6,14 +6,15 @@
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
-// A job is skipped only when nothing it runs can be affected by the changed files. Where that is
-// not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
+// A job is skipped only when it is unaffected or the queue already ran that native job on the
+// exact commit. A path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
+import { NATIVE_JOBS, nativeQueueRun } from "./queue-checks.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -226,6 +227,7 @@ export const OLDER_CLIENT_PATHS = [
   ".github/workflows/ci.yml",
   ".github/scripts/ci-plan.ts",
   ".github/scripts/changed-files.ts",
+  ".github/scripts/queue-checks.ts",
   ".npmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -407,6 +409,7 @@ const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
 const inNoVisual = anyOf(NO_VISUAL_PATHS);
 const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
 const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
+const knownPath = (file: string) => DOCS.test(file) || KNOWN.includes(file.split("/")[0]!);
 
 const needsVisual = (file: string) =>
   !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
@@ -588,7 +591,7 @@ export function plan(run: Run): Decision {
   const files = run.files;
   if (files === null || files === undefined) return every(true, "the changed files are not known");
   const code = files.filter((file) => !DOCS.test(file));
-  const unknown = code.find((file) => !KNOWN.includes(file.split("/")[0]!));
+  const unknown = code.find((file) => !knownPath(file));
   if (unknown !== undefined) return every(true, `${unknown}, which the plan does not know`);
 
   const decided = every(false, "no change it can be affected by");
@@ -670,8 +673,7 @@ function changed(read: () => string[]): string[] | null {
   }
 }
 
-function print(run: Run, inventory?: ReadonlySet<string>) {
-  const decided = plan(run);
+function print(run: Run, inventory?: ReadonlySet<string>, decided = plan(run)) {
   const { files } = run;
   const exists = inventory && ((path: string) => inventory.has(path));
   const spec = browserSpec(run, exists);
@@ -696,13 +698,34 @@ function print(run: Run, inventory?: ReadonlySet<string>) {
 }
 
 /** Read the spec and record paths from Git, even in the planner's sparse checkout. */
-function committedPlan(run: Run) {
+async function committedPlan(run: Run) {
   const inventory =
     run.files?.some((file) => file.startsWith("visual/baselines/")) ||
     (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
       ? changed(() => browserFiles(process.cwd()))
       : [];
-  return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
+  if (inventory === null) return print({ ...run, files: null });
+  const decided = plan(run);
+  if (run.event === "push" && run.files?.length && run.files.every(knownPath)) {
+    const native = Object.keys(NATIVE_JOBS) as (keyof typeof NATIVE_JOBS)[];
+    const wanted = native.filter((job) => decided.plan[job]);
+    const url = await nativeQueueRun(process.env, wanted);
+    if (url) {
+      for (const job of wanted) {
+        decided.plan[job] = false;
+        decided.why[job] = `passed on this commit in ${url}`;
+      }
+      const summary = process.env.GITHUB_STEP_SUMMARY;
+      if (summary) {
+        const jobs = wanted.flatMap((job) => [...NATIVE_JOBS[job]]);
+        appendFileSync(
+          summary,
+          `These jobs passed on this commit in [the merge queue](${url}).\n\n${jobs.map((name) => "- " + name).join("\n")}\n`,
+        );
+      }
+    }
+  }
+  return print(run, new Set(inventory), decided);
 }
 
 // These workflows decide for themselves. Only the local preview reads their
@@ -737,7 +760,7 @@ function workflowMatch(name: string, files: string[] | null, committed: boolean)
   }
 }
 
-function main(args: string[]): void {
+async function main(args: string[]): Promise<void> {
   const env = process.env;
   if (args[0] === "verdict") {
     const { passed, lines } = verdict(JSON.parse(env.NEEDS ?? "{}") as Needs);
@@ -757,7 +780,7 @@ function main(args: string[]): void {
       return [...files, ...deleted].sort();
     });
     const run = { event: "pull_request", files };
-    if (committed) committedPlan(run);
+    if (committed) await committedPlan(run);
     else print(run);
     console.log("Separate pull request workflows (path filters for main)");
     for (const [name, label] of Object.entries(PR_WORKFLOWS))
@@ -775,7 +798,7 @@ function main(args: string[]): void {
         : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
-  const { decided, units, site, spec, light } = committedPlan({
+  const { decided, units, site, spec, light } = await committedPlan({
     event,
     files,
     inputs: {
@@ -792,4 +815,4 @@ function main(args: string[]): void {
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));

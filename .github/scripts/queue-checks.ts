@@ -1,0 +1,97 @@
+// Native jobs do the same work in the merge queue and on main. Only a first
+// push run can reuse them. A rerun always gives the maintainer a fresh build.
+import { execFileSync } from "node:child_process";
+
+const REPO = "sidebandstudio/clawtrate";
+export const NATIVE_JOBS = {
+  macos: ["macos", "macos-package"],
+  windows: ["windows", "windows-package"],
+  engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
+} as const;
+type Native = keyof typeof NATIVE_JOBS;
+const SHA = /^[0-9a-f]{40}$/;
+
+const checkout = () =>
+  execFileSync("git", ["show", "-s", "--format=%H %P", "HEAD"], { encoding: "utf8" }).trim();
+
+/** A link to the successful queue run, or no evidence. Never use a PR run or a branch tip. */
+export async function nativeQueueRun(
+  env: NodeJS.ProcessEnv,
+  wanted: readonly Native[],
+  request = fetch,
+  revision = checkout,
+): Promise<string | undefined> {
+  const { GITHUB_SHA: head, PUSH_BASE: base } = env;
+  if (
+    !wanted.length ||
+    env.GITHUB_EVENT_NAME !== "push" ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_RUN_ATTEMPT !== "1" ||
+    env.GITHUB_SERVER_URL !== "https://github.com" ||
+    env.GITHUB_REPOSITORY !== REPO ||
+    !head ||
+    !SHA.test(head) ||
+    !base ||
+    !SHA.test(base)
+  )
+    return;
+
+  // Public metadata only. Bound both requests together. A rate limit, missing
+  // page, changed response or any other ambiguity keeps the original plan.
+  const signal = AbortSignal.timeout(5000);
+  const read = async (path: string) => {
+    const response = await request(`https://api.github.com/repos/${REPO}/actions/${path}`, {
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok) throw new Error(`Actions returned ${response.status}`);
+    return response.json();
+  };
+  try {
+    if (revision() !== `${head} ${base}`) return;
+    const runs = await read(`workflows/ci.yml/runs?event=merge_group&head_sha=${head}&per_page=2`);
+    if (
+      runs.total_count !== 1 ||
+      !Array.isArray(runs.workflow_runs) ||
+      runs.workflow_runs.length !== 1
+    )
+      return;
+    const run = runs.workflow_runs[0];
+    if (
+      !Number.isSafeInteger(run.id) ||
+      run.id <= 0 ||
+      run.path !== ".github/workflows/ci.yml" ||
+      run.head_repository?.full_name !== REPO ||
+      run.event !== "merge_group" ||
+      run.head_sha !== head ||
+      typeof run.head_branch !== "string" ||
+      !new RegExp(`^gh-readonly-queue/main/pr-[0-9]+-${base}$`).test(run.head_branch) ||
+      run.status !== "completed" ||
+      run.conclusion !== "success" ||
+      run.run_attempt !== 1
+    )
+      return;
+
+    // A green workflow can have skipped jobs. Check every required leg of the
+    // matrix, the planner and the final check from that same run and attempt.
+    const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
+    if (!Array.isArray(jobs) || jobs.length !== total_count) return;
+    const names = ["changes", "check", ...wanted.flatMap((key) => [...NATIVE_JOBS[key]])];
+    for (const name of names) {
+      const matches = jobs.filter((job) => job.name === name);
+      if (matches.length !== 1) return;
+      const [job] = matches;
+      if (
+        job.run_id !== run.id ||
+        job.run_attempt !== 1 ||
+        job.head_sha !== head ||
+        job.status !== "completed" ||
+        job.conclusion !== "success"
+      )
+        return;
+    }
+    return `https://github.com/${REPO}/actions/runs/${run.id}`;
+  } catch {
+    return;
+  }
+}

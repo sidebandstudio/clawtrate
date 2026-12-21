@@ -50,6 +50,8 @@ The `check` job is the single required status check on `main`. It waits for ever
 
 The [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main) runs `check` again on a temporary commit with the latest `main` and the changes ahead of yours. A branch behind `main` can enter the queue. Updating it just to catch up restarts CI. If an entry leaves the queue, check for conflicts and read the failed job on the queue commit before pushing a fix.
 
+After a merge, the run on `main` links to the queue run that passed the Mac, Windows and Linux packaging checks, including the Windows installer artifact. It reuses those results only for the same commit and parent, after checking each job in the public Actions history. If it cannot verify the results, it runs the jobs again. The unit and browser suites keep their usual coverage on `main`. To repeat the native checks, rerun all jobs on the push.
+
 `pnpm test:desktop-updates` runs the desktop update flow on macOS and Windows. It builds a temporary Electron app with a loopback feed, launches it with a fresh profile, and checks the renderer through the real preload and main process. It runs independently of packaging.
 
 ## Fixture mode and the visual tests
