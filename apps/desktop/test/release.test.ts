@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPackage, type ReleasePackage } from "@clawtrate/machines";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WINDOWS_BETA_FEED_URL } from "../packaging/beta-files.ts";
 import { artifactName, makeFeed } from "../packaging/feed.ts";
 import {
   checkMacSignature,
@@ -303,6 +304,17 @@ describe("the constants the build writes for the update engine", () => {
         now,
       ),
     ).toThrow(/https/);
+  });
+
+  it("#4005: a Windows beta build refuses a Stable feed beside the Windows Beta feed", () => {
+    const beta = { CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: WINDOWS_BETA_FEED_URL };
+    expect(updateDefines(beta, now)).toMatchObject({
+      __CLAWTRATE_UPDATE_FEED__: "null",
+      __CLAWTRATE_NIGHTLY_UPDATE_FEED__: JSON.stringify(WINDOWS_BETA_FEED_URL),
+    });
+    expect(() =>
+      updateDefines({ ...beta, CLAWTRATE_UPDATE_FEED_URL: "https://updates.example/stable" }, now),
+    ).toThrow(/CLAWTRATE_UPDATE_FEED_URL/);
   });
 
   it("takes the feed address and SOURCE_DATE_EPOCH from the build's environment", () => {
