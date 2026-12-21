@@ -69,3 +69,48 @@ for (const end of ["cancel", "browser exit"] as const) {
     expect(kill.mock.calls).toEqual([[-child.pid, "SIGKILL"]]);
   });
 }
+
+it("#3202: a failed preview identifies both browser failures without exposing the page", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  spawn.mockReset();
+  spawn.mockImplementation(() => {
+    const commands = new PassThrough();
+    const replies = new PassThrough();
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null as string | null,
+      stdio: [null, null, null, commands, replies],
+      kill: () => queueMicrotask(() => child.emit("close")),
+    });
+    commands.on("data", (chunk: Buffer) => {
+      const { id } = JSON.parse(chunk.toString().slice(0, -1));
+      if (spawn.mock.calls.length === 1) {
+        child.signalCode = "SIGTRAP";
+        child.emit("exit", null, child.signalCode);
+        child.emit("close");
+      } else if (id === 1) {
+        replies.write(JSON.stringify({ id, result: {} }) + "\0");
+      } else {
+        replies.write(JSON.stringify({ id, error: { message: "private page contents" } }) + "\0");
+      }
+    });
+    return child;
+  });
+  const page = { frame: "", worker: "", page: "", width: 360, offset: 0, dark: true, check: "" };
+  await expect(
+    previewInChrome("() => ({})", page, new AbortController().signal),
+  ).rejects.toMatchObject({
+    name: "ToolRefusal",
+    message: "The temporary browser crashed twice while capturing the page. Nothing was published.",
+    cause: {
+      message:
+        "Target.setDiscoverTargets: browser exited (SIGTRAP). Target.createTarget: command rejected.",
+    },
+  });
+  expect(spawn).toHaveBeenCalledTimes(2);
+});
