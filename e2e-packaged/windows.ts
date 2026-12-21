@@ -201,6 +201,30 @@ export function askToClose(pid: number): string | null {
   }
 }
 
+/** Hold the process open while checking its identity, so Windows cannot reuse its PID. */
+export function closeTestWindow(pid: number, exe: string, userData: string): boolean {
+  try {
+    const sent = powershell(
+      String.raw`
+$ErrorActionPreference = 'Stop'
+$app = Get-Process -Id ${Number(pid)}
+try {
+  $null = $app.Handle
+  $row = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"
+  if ($row.ExecutablePath -ne $env:TEST_EXE -or $row.CommandLine -match '\s--type=' -or
+      !$row.CommandLine.Contains($env:TEST_DATA_ARG) -or $app.HasExited) { return }
+  $app.CloseMainWindow()
+} finally { $app.Dispose() }`,
+      { TEST_EXE: exe, TEST_DATA_ARG: `"--user-data-dir=${userData}"` },
+      5_000,
+      "ignore",
+    );
+    return sent.trim() === "True";
+  } catch {
+    return false;
+  }
+}
+
 /** Ends a process and its children by PID, for cleanup after a failure only. */
 export function forceEnd(pid: number): void {
   try {

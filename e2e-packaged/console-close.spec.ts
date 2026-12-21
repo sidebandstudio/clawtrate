@@ -25,7 +25,7 @@ import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
 import {
-  askToClose,
+  closeTestWindow,
   forceEnd,
   mainWindowTitle,
   windowsProcesses,
@@ -313,7 +313,9 @@ async function finish(launch: Started): Promise<string[]> {
     await Promise.race([exited, sleep(20_000)]);
     if (helper.exitCode === null && helper.signalCode === null) {
       forceEnd(helper.pid!);
-      await exited;
+      await Promise.race([exited, sleep(5_000)]);
+      if (helper.exitCode === null && helper.signalCode === null)
+        return [`the helper did not exit, kept its profile: pid ${helper.pid}`];
     }
   }
   if (helper.exitCode !== 0) problems.push("the helper did not confirm its launcher stopped");
@@ -322,7 +324,7 @@ async function finish(launch: Started): Promise<string[]> {
   for (let i = 0; i < 75 && left.length > 0; i += 1) {
     // Cleanup after a failed test can start before Windows accepts a close request.
     for (const { pid } of left.filter(isMain)) {
-      if (!asked.has(pid) && askToClose(pid) === null) asked.add(pid);
+      if (!asked.has(pid) && closeTestWindow(pid, launch.exe, launch.userData)) asked.add(pid);
     }
     await sleep(200);
     left = appProcesses(launch.userData);
@@ -440,7 +442,9 @@ test("#312: started from a console, the app keeps running with its engine after 
   // And it closes when asked, leaving nothing of it running.
   await browser!.close();
   browser = undefined;
-  expect(askToClose(main.pid), "asking the app to close").toBeNull();
+  expect(closeTestWindow(main.pid, first.exe, first.userData), "asking the app to close").toBe(
+    true,
+  );
   await expect
     .poll(() => appProcesses(first.userData).map(({ pid }) => pid), {
       message: "the app's processes after it was asked to close",
