@@ -129,7 +129,10 @@ async function onEngine(page: Page, listed = false) {
  * on the engine (with `agents`, the rows that let this person set agents up), or on a gateway.
  */
 async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown`);
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown${engine ? "" : "&gateway=on"}`,
+  );
   if (engine)
     await page.evaluate(
       (agents) =>
@@ -331,6 +334,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await openFixture(page, "scene=first-bot&access=admin&accounts=none");
       await onEngine(page);
+      await page.getByRole("button", { name: "Get started" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       const choices = dialog.getByRole("radiogroup", { name: "Subscription" });

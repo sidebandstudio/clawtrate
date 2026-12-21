@@ -11,8 +11,6 @@ async function firstRun(page: Page, query: string) {
     page,
     `scene=first-bot&access=admin&accounts=none&host=windows&engine=on&${query}`,
   );
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await provideAgent(page, "not-signed-in");
 }

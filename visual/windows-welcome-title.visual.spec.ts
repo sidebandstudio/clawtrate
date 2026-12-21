@@ -7,8 +7,6 @@ test.use(contextFor(desktop));
 
 // One machine in the fixture's list. Leave setup on its first step after the selection.
 async function showMachines(page: Page) {
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as {
