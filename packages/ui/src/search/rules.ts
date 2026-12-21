@@ -57,8 +57,6 @@ export const SEARCH_WORDS = {
   opening: "Opening…",
   openLatest: "Open the task at its latest",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
-  /** Search opened again over a result landed on: to the chat and place it was opened from. */
-  back: "Back to where you were",
 } as const;
 
 /**

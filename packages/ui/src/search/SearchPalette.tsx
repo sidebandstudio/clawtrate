@@ -260,7 +260,6 @@ export function SearchPalette({
   kept = null,
   themesFirst = false,
   term = "",
-  backToPlace = null,
   mac,
   onOpen: onOpenTarget,
   onClose,
@@ -268,11 +267,6 @@ export function SearchPalette({
   state: ClawtrateState;
   /** The words typed when a result was last opened: Search opens with them, selected. */
   term?: string;
-  /**
-   * Back to where the reader was before the result now shown: offered first while the field holds
-   * the words that result was opened with. Null when there is no such place.
-   */
-  backToPlace?: (() => void) | null;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
   themesFirst?: boolean;
@@ -1456,24 +1450,9 @@ export function SearchPalette({
         where,
       });
 
-  // Opened again over a result, with the words it was opened with or none: the way back to before
-  // it, first.
-  const backRow = useMemo(
-    (): Row | null =>
-      backToPlace && !choosing && (text === term || query === "")
-        ? {
-            key: "back",
-            kind: "action",
-            name: SEARCH_WORDS.back,
-            first: SEARCH_WORDS.back,
-            open: backToPlace,
-          }
-        : null,
-    [backToPlace, choosing, text, term, query],
-  );
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
-    const options: Row[] = backRow ? [backRow] : [];
+    const options: Row[] = [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
       const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
@@ -1558,22 +1537,18 @@ export function SearchPalette({
       return { group, sections, actions };
     });
     return { groups: out, options };
-  }, [backRow, drawn, shown, opening, goneLine, onOpen, load]);
+  }, [drawn, shown, opening, goneLine, onOpen, load]);
 
   const options = view.options;
-  // The way back, where offered, is first but never chosen for the person: Enter opens the top
-  // result, and ↑ from it reaches the way back.
-  const results = backRow ? options.slice(1) : options;
   const preferred = choosing ? `theme:${current}` : null;
-  const active =
-    options.find((row) => row.key === (activeKey ?? preferred)) ?? results[0] ?? backRow ?? null;
+  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
-  const first = results[0];
+  const first = options[0];
   useEffect(() => {
-    if (activeKey === null && active && active !== backRow) setActiveKey(active.key);
+    if (activeKey === null && active) setActiveKey(active.key);
     else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
-  }, [activeKey, active, first, backRow]);
+  }, [activeKey, active, first]);
   const pick = useCallback((key: string) => {
     chose.current = true;
     setActiveKey(key);
@@ -1795,10 +1770,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== "" || backRow !== null}
+            aria-expanded={choosing || query !== ""}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query || backRow ? activeId : undefined}
+            aria-activedescendant={choosing || query ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -1827,12 +1802,11 @@ export function SearchPalette({
             {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {(choosing || query !== "" || backRow) && (
+        {(choosing || query !== "") && (
           <div className="s-body" ref={listRef}>
             {/* With nothing found the lines come first, above an action that searches further. */}
             {found === 0 && statusLines}
             <div id="s-results" role="listbox" aria-label="Results">
-              {backRow && <Option row={backRow} active={backRow === active} onPick={pick} />}
               {view.groups.map(({ group, sections, actions }) => (
                 <div
                   key={group.id}

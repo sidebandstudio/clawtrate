@@ -1,15 +1,14 @@
-// Search lands on the right line and brings the reader back (#3852), on an engine of this file's
-// own with one bot: a chat with an older and a newer message holding the same word, a long answer
-// after each, and a draft typed before searching. The exact message comes first; the older one is
-// landed on, ringed, with room above and below it; Search opens again with the word typed; and its
-// Back to where you were returns to the chat, its reading place and its draft, character for
-// character. A result opened changes nothing in the draft. With CLAWTRATE_SEARCH_PICTURES set to a
-// folder, the results, the message landed on and the way back are also saved there as pictures: at
-// 1440 wide and at phone width, dark and then light. A message taller than the chat is landed on at
-// its top, its ring going when its chat is left; a message hit on a file delivery lands on the
-// delivery; a hit only in a sent quote rings the whole message; a place just above the end comes
-// back as it was; and a hit in a bot-started task's brief, or in a progress note inside a folded
-// run, opens its chat without landing on it (#4046).
+// Search lands on the right line and keeps the words searched for (#3852), on an engine of this
+// file's own with one bot: a chat with an older and a newer message holding the same word, a long
+// answer after each, and a draft typed before searching. The exact message comes first; the older
+// one is landed on, ringed, with room above and below it; Search opens again with the word typed;
+// and a result opened changes nothing in any chat's draft, character for character. With
+// CLAWTRATE_SEARCH_PICTURES set to a folder, the results and the message landed on are also saved
+// there as pictures: at 1440 wide and at phone width, dark and then light. A message taller than
+// the chat is landed on at its top, its ring going when its chat is left; a message hit on a file
+// delivery lands on the delivery; a hit only in a sent quote rings the whole message; and a hit in
+// a bot-started task's brief, or in a progress note inside a folded run, opens its chat without
+// landing on it (#4046).
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { HEDGE, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
@@ -60,8 +59,6 @@ const unit = (page: Page, text: string) =>
   page.locator(".transcript .msg-unit").filter({ hasText: text });
 /** What a landing marks: the item found and the box ringed in it. */
 const marks = (page: Page) => page.locator(".transcript :is([data-found], [data-found-ring])");
-const backOption = (page: Page) =>
-  palette(page).getByRole("option", { name: "Back to where you were" });
 /** A message's row, by the words it ends with. */
 const row = (page: Page, text: string) =>
   palette(page)
@@ -94,19 +91,11 @@ async function search(page: Page, text: string) {
   await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
 }
 
-/** Search opened again over the result shown: its words kept, its results, and the way back. */
+/** Search opened again over the result shown: its words kept, and its results. */
 async function again(page: Page) {
   await page.keyboard.press("ControlOrMeta+K");
   await expect(field(page)).toBeFocused();
   await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
-}
-
-/** Back to where the reader was, from Search opened again over the result shown. */
-async function backToWhereYouWere(page: Page) {
-  await page.keyboard.press("ControlOrMeta+K");
-  await expect(field(page)).toBeFocused();
-  await backOption(page).click();
-  await expect(palette(page)).toHaveCount(0);
 }
 
 /** Once every motion on the page that ends has ended: a picture shows the still pose. */
@@ -158,13 +147,6 @@ async function landedAtTop(page: Page) {
   await expect(tall).toHaveAttribute("data-found", "ring");
 }
 
-/** Where `locator` is drawn from the top of the transcript. */
-const topIn = (page: Page, locator: ReturnType<Page["locator"]>) =>
-  locator.evaluate((element) => {
-    const scroller = element.closest('[data-testid="transcript"]')!;
-    return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  });
-
 /** The room left above and below the marked message, under the header and over the composer. */
 async function roomAround(page: Page) {
   const marked = page.locator(".transcript .msg-unit[data-found] .bubble").first();
@@ -196,17 +178,10 @@ test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
   await say(page, OTHER_SAID, () => expect(hellos).toHaveCount(1));
 });
 
-test("#3852: an older result is landed on with room around it, ringed, and Back returns to the place and the draft", async ({
+test("#3852: an older result is landed on with room around it, ringed, and the draft stays as typed", async ({
   page,
 }) => {
   await openChat(page, "Main");
-  // Reading the last long answer, part way up it.
-  const reading = transcript(page)
-    .getByText("Line 120 of the long answer, kept whole to the end.")
-    .last();
-  await reading.evaluate((line) => line.scrollIntoView({ block: "center" }));
-  await expect(reading).toBeInViewport();
-  const readAt = await topIn(page, reading);
   await composer(page).fill(DRAFT);
 
   // A message with the word as typed comes before a task with it inside a longer word, and is the
@@ -249,24 +224,16 @@ test("#3852: an older result is landed on with room around it, ringed, and Back 
   await field(page).press("Escape");
   await expect(palette(page)).toHaveCount(0);
   await expect(older).toHaveAttribute("data-found", "ring");
-
-  // Back: the place read before searching, and the draft, character for character.
-  await backToWhereYouWere(page);
-  await expect(marks(page)).toHaveCount(0);
-  await expect(reading).toBeInViewport();
-  await expect.poll(() => topIn(page, reading)).toBeCloseTo(readAt, -1);
-  await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue(DRAFT);
-  await picture(page, "search-back");
 
-  // A result opened again leaves the draft as it was.
+  // A result opened again leaves the draft as it was, character for character.
   await search(page, TERM);
   await palette(page).getByTestId("search-group-messages").getByRole("option").first().click();
   await expect(unit(page, NEWER)).toHaveAttribute("data-found", "ring");
   await expect(composer(page)).toHaveValue(DRAFT);
 });
 
-test("#3852: at phone width, a result in another chat, then back to the draft typed in this one", async ({
+test("#3852: at phone width, a result in another chat leaves both chats' drafts as typed", async ({
   page,
 }) => {
   // A draft in each chat: the main one's, then the one in Notes, where the search starts, at
@@ -295,17 +262,19 @@ test("#3852: at phone width, a result in another chat, then back to the draft ty
   // The main chat's own draft, untouched.
   await expect(composer(page)).toHaveValue(DRAFT);
 
-  // Back: the chat the result was opened from, its draft as typed, its composer focused.
-  await backToWhereYouWere(page);
+  // Notes, opened again from the sidebar, has its own draft as typed.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
   await expect(page.locator(".title-pill-task")).toHaveText("Notes");
-  await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue(NOTES_DRAFT);
 
-  // Search opens with the word kept, and no way back once back; the result opened again changes
-  // nothing in the main chat's draft.
+  // Search opens with the word kept; the result opened again changes nothing in the main chat's
+  // draft.
   await again(page);
   await expect(field(page)).toHaveValue(TERM);
-  await expect(backOption(page)).toHaveCount(0);
   await row(page, OLDER).click();
   await expect(unit(page, OLDER)).toHaveAttribute("data-found", "ring");
   await expect(composer(page)).toHaveValue(DRAFT);
@@ -337,38 +306,6 @@ test("#3876: a tall message is landed on at its top, and its ring goes when its 
   await expect(palette(page)).toHaveCount(0);
   await landedAtTop(page);
 });
-
-/** How far the chat is from its end, in pixels. */
-const fromEnd = (page: Page) =>
-  transcript(page).evaluate((element) =>
-    Math.round(element.scrollHeight - element.scrollTop - element.clientHeight),
-  );
-
-for (const [width, height] of [
-  [1440, 900],
-  [390, 844],
-] as const) {
-  test(`#3852: at ${width}, a place just above the end comes back as it was from a result in another chat`, async ({
-    page,
-  }) => {
-    await openChat(page, "Main");
-    await page.setViewportSize({ width, height });
-    await composer(page).fill(DRAFT);
-    // 70 px above the end: near it, but not following it.
-    await transcript(page).evaluate((element) => {
-      element.scrollTop = element.scrollHeight - element.clientHeight - 70;
-    });
-    await expect.poll(() => fromEnd(page)).toBe(70);
-
-    await search(page, OTHER);
-    await row(page, OTHER_SAID).click();
-    await expect(page.locator(".title-pill-task")).toHaveText("Notes");
-    await backToWhereYouWere(page);
-    await expect(composer(page)).toHaveValue(DRAFT);
-    await expect.poll(() => fromEnd(page)).toBeGreaterThanOrEqual(68);
-    expect(await fromEnd(page)).toBeLessThanOrEqual(72);
-  });
-}
 
 test("#3852: after another search, the ring stays and Search opens with the words last opened", async ({
   page,

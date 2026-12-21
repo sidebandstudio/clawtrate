@@ -179,7 +179,6 @@ import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
-import { onReturn, tookReturn, waitingFor } from "./return-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -772,14 +771,10 @@ const TranscriptView = memo(function TranscriptView({
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}${studio}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
-  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end;
-  // and so does a chat "Back to where you were" returns to from a search result (`returnTo`).
-  const [opensAt] = useState(() => {
-    const back = waitingFor(task.key);
-    if (back) return back.place;
-    return connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null;
-  });
-  useEffect(() => tookReturn(task.key), [task.key]);
+  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
+  const [opensAt] = useState(() =>
+    connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
+  );
   const [atEnd, setAtEnd] = useState(opensAt === null);
   // The first message drawn, or null once all are: the newest first, down to the kept place.
   const [firstDrawn, setFirstDrawn] = useState(() => {
@@ -1083,32 +1078,6 @@ const TranscriptView = memo(function TranscriptView({
         if (key === task.key) jumpToLatest();
       }),
     [task.key, jumpToLatest],
-  );
-
-  // Back from a search result to where the reader was in this chat: that message at the reading
-  // line, as far from it as it was, or the latest message when they were following it.
-  useEffect(
-    () =>
-      onReturn((key, place) => {
-        const element = scroller.current;
-        if (key !== task.key || !element) return false;
-        if (place === null) {
-          jumpToLatest();
-          return true;
-        }
-        const turn = element.querySelector(`[data-item="${CSS.escape(place.item)}"]`);
-        if (turn) {
-          openFoldsAround(turn);
-          prepareHistoryJump(turn);
-          element.scrollTop +=
-            turn.getBoundingClientRect().top - readingLine(element) - place.offset;
-        }
-        pinAt(null);
-        following.current = false;
-        setAtEnd(false);
-        return true;
-      }),
-    [task.key, jumpToLatest, pinAt],
   );
 
   // A question asked from the reading view lands here: the latest message, the question in view.

@@ -4,8 +4,8 @@
 // landing never does: shift a centred item once ringed, keep a ring after its item leaves the
 // record or after its chat is left, mark anything when the item is never drawn, or move focus
 // after the press, while the person types. The fixture's messages are made up
-// (apps/desktop/src/fixture/search.ts); the way back to the draft is checked against a real engine
-// in e2e-engine/search-return.spec.ts.
+// (apps/desktop/src/fixture/search.ts); the draft is checked against a real engine in
+// e2e-engine/search-return.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
@@ -117,6 +117,47 @@ test.describe("1440 dark, a found item that leaves the record", () => {
     }, OLDER);
     await expect(page.getByTestId("transcript").getByText(OLDER)).toHaveCount(0);
     await expect(page.locator(".transcript :is([data-found], [data-found-ring])")).toHaveCount(0);
+  });
+
+  test("#3876: when the conversation is redrawn under a ringed result, the ring goes, and the next search lands and rings it", async ({
+    page,
+  }) => {
+    await results(page, "dark");
+    await messages(page).filter({ hasText: OLDER_ROW }).click();
+    const landed = page.locator(".transcript [data-message][data-found]");
+    await expect(landed.locator("[data-found-ring]")).toHaveCount(1);
+    const id = (await landed.getAttribute("data-message"))!;
+    // The same message drawn again as a new element, as a history read again under a new item id.
+    await page.evaluate((message) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        const items = transcript.items.map((item) =>
+          item.messageId === message ||
+          item.blocks.some((block) => block.kind === "text" && block.messageId === message)
+            ? { ...item, id: `${item.id}@redrawn` }
+            : item,
+        );
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, items } } };
+      });
+    }, id);
+    await expect(page.locator('.transcript [data-item$="@redrawn"]')).toHaveCount(1);
+    await expect(page.locator(".transcript :is([data-found], [data-found-ring])")).toHaveCount(0);
+    // Search opened again lands on it, drawn anew, and rings it.
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(palette(page).getByRole("combobox", { name: "Search" })).toHaveValue(TERM);
+    await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+    await messages(page).filter({ hasText: OLDER_ROW }).click();
+    await expect(palette(page)).toHaveCount(0);
+    await expect(
+      page.locator(`.transcript [data-message="${id}"][data-found] [data-found-ring]`),
+    ).toHaveCount(1);
+    await expect(page.locator('.transcript [data-item$="@redrawn"] [data-found-ring]')).toHaveCount(
+      1,
+    );
   });
 });
 
@@ -350,39 +391,6 @@ test.describe("1440 dark, what landing never does", () => {
     expect((await seen(page)).late).toEqual([]);
   });
 
-  test("#3876: Back to where you were puts focus in the draft within the press", async ({
-    page,
-  }) => {
-    await openFixture(page, `${SCENE}&access=admin`, "dark");
-    await composer(page).fill("A plan draft");
-    await page.keyboard.press("ControlOrMeta+K");
-    await field(page).fill(TERM);
-    await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
-    await land(page);
-    await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
-    await watch(page);
-    await page.keyboard.press("ControlOrMeta+K");
-    await expect(field(page)).toHaveValue(TERM);
-    await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
-    // First, but never chosen for the person: ↑ from the top result reaches it.
-    const back = palette(page).getByRole("option", { name: "Back to where you were" });
-    await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(
-      "Back to where you were",
-    );
-    await expect(back).toHaveAttribute("aria-selected", "false");
-    await field(page).press("ArrowUp");
-    await expect(back).toHaveAttribute("aria-selected", "true");
-    await field(page).press("Enter");
-    await expect(palette(page)).toHaveCount(0);
-    await expect(page.locator(".title-pill-task")).toHaveText("Plan the week");
-    await expect(composer(page)).toBeFocused();
-    await page.keyboard.type(", kept");
-    await settle(page);
-    await expect(composer(page)).toBeFocused();
-    await expect(composer(page)).toHaveValue("A plan draft, kept");
-    expect((await seen(page)).late).toEqual([]);
-  });
-
   test("#3876: leaving for Routines ends the mark, and coming back shows no ring", async ({
     page,
   }) => {
@@ -398,13 +406,8 @@ test.describe("1440 dark, what landing never does", () => {
     await expect(transcript(page)).toBeVisible();
     await settle(page);
     await expect(marks(page)).toHaveCount(0);
-    await expect(page.getByTestId("found-line")).toHaveCount(0);
-    // The way back went with the mark.
+    // Search still opens with the words last opened.
     await page.keyboard.press("ControlOrMeta+K");
     await expect(field(page)).toHaveValue(TERM);
-    await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
-    await expect(palette(page).getByRole("option", { name: "Back to where you were" })).toHaveCount(
-      0,
-    );
   });
 });

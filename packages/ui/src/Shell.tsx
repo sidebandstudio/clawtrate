@@ -138,7 +138,6 @@ import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.t
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
-import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -490,15 +489,10 @@ export function Shell({
   );
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
-  /**
-   * The message last opened from search, ringed in its chat while that chat is shown, and where the
-   * reader was before it (`from`): the chat and the place in it, with the draft kept there as it
-   * was. Leaving its chat ends it.
-   */
+  /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
     key: string;
     messageId: string;
-    from: { botId: string; key: string; place: ReturnPlace } | null;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
   } | null>(null);
@@ -1432,20 +1426,7 @@ export function Shell({
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
-        // Where the reader is now, read before the chat changes: the way back from the result. From
-        // a result still shown, the way back stays the one from before it.
-        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
-        const from =
-          landed !== null && landed.key === taskKey
-            ? landed.from
-            : bot && taskKey && view === "detail" && !settingsShown && !routinesOpen
-              ? {
-                  botId: bot.id,
-                  key: taskKey,
-                  place: scroller ? placeIn(scroller) : null,
-                }
-              : null;
-        setLanded({ key: target.key, messageId: target.messageId, from, shown: false });
+        setLanded({ key: target.key, messageId: target.messageId, shown: false });
         setReveal({ key: target.key, messageId: target.messageId, said: target.said });
         // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
@@ -1486,11 +1467,7 @@ export function Shell({
       drawerOpen,
       setPanel,
       state.routines,
-      bot,
-      taskKey,
-      view,
-      routinesOpen,
-      landed,
+      bot?.id,
       setWorkTab,
     ],
   );
@@ -1583,31 +1560,6 @@ export function Shell({
     if (element) unfound(element);
     foundElementRef.current = null;
   }, [ringed, itemHeld]);
-  /**
-   * Back to the chat and the place the result was opened from, its draft as it was left: Search
-   * closes and that chat's composer takes focus within the press, never later.
-   */
-  const backFromFound = useCallback(() => {
-    const from = landed?.from;
-    if (!from) return;
-    searchOpener.current = null;
-    // Where it is drawn, the chat goes back to the place at once; else it opens there.
-    returnTo(from.key, from.place);
-    flushSync(() => {
-      setPalette(null);
-      setLanded(null);
-      if (from.key !== taskKey) selection.selectTask(from.botId, from.key);
-      openDetail({ composer: true });
-    });
-    // The composer, its caret after the draft: what is typed next goes on from it.
-    const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input") ?? null;
-    if (!canFocus(composer)) return;
-    composer.focus();
-    if (composer instanceof HTMLTextAreaElement)
-      composer.setSelectionRange(composer.value.length, composer.value.length);
-  }, [landed, taskKey, selection, openDetail]);
-  const backToPlace =
-    palette === "search" && landed?.from && landed.key === taskKey ? backFromFound : null;
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2315,7 +2267,6 @@ export function Shell({
           <SearchPalette
             themesFirst={palette === "themes"}
             term={palette === "search" ? searchTerm : ""}
-            backToPlace={backToPlace}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
