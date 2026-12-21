@@ -50,9 +50,20 @@ export type KeptMachineState = {
   removal: MachineResult | null;
 };
 
-/** The machine on the connection the window draws. */
+/** One of the machines kept here, told apart from the others by its id. */
+export type KeptMachineEntry = KeptMachineState & {
+  /** Its bot home's id: the same while it stays kept here. */
+  id: string;
+  /** The name `ssh` reaches it by, which `name` shows in place of once it is renamed. */
+  target: string;
+};
+
+/** The machines on the connection the window draws. */
 export type MachineState = {
+  /** The machine in use, else the first kept. */
   kept: KeptMachineState | null;
+  /** Every machine kept, in the order they were added; absent while none is. */
+  list?: KeptMachineEntry[];
   run: MachineRun | null;
   check?: MachineCheck;
 };
@@ -66,6 +77,8 @@ export type MachineState = {
  */
 export type MachineCheck = { state: "waiting" | "ended"; name: string; key: number };
 
+/** The most machines the window is told of. */
+export const MAX_KEPT_MACHINES = 64;
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
 /** The most JSON characters of a run's results kept in the state. */

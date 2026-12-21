@@ -333,7 +333,12 @@ describe("a machine reached over SSH", () => {
     expect(fake.codes).toHaveLength(2);
     const sealed = readFileSync(path);
     const opened = await fakeBox().decrypt(sealed);
-    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual(["current", "device", "name"]);
+    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual([
+      "current",
+      "device",
+      "id",
+      "name",
+    ]);
     for (const code of fake.codes) {
       for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
         expect(text).not.toContain(code);

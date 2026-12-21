@@ -6,6 +6,7 @@ import type {
   BotHome,
   ConnectionState,
   FoundMachine,
+  KeptMachineEntry,
   MachineResult,
   OtherComputer,
   OtherComputerPhoneCode,
@@ -60,6 +61,8 @@ export type Machine = {
   kind: "here" | "ssh" | "code";
   homeId?: string;
   name: string;
+  /** For one added over SSH, the name `ssh` reaches it by, when it is shown by another. */
+  target?: string;
   /** Where the bots live: the app works with this one's bots now. */
   current: boolean;
   /** How it connects; null for this computer. */
@@ -78,26 +81,28 @@ export function machinesOf(
   homes?: BotHome[],
 ): Machine[] {
   const here = hereOf(connection, platform);
-  const kept = connection.machine?.kept ?? null;
-  const onMachine = kept?.current === true;
-  // While the SSH machine is in use, `otherComputer` is that machine.
+  const kept = keptMachines(connection);
+  const onMachine = kept.some((each) => each.current);
+  // While an SSH machine is in use, `otherComputer` is that machine.
   const other = onMachine ? null : (connection.otherComputer ?? null);
   const live = otherState(connection);
   const list: Machine[] = [
     { kind: "here", name: here, current: !onMachine && !other?.current, how: null, state: null },
   ];
-  if (kept)
+  for (const each of kept)
     list.push({
       kind: "ssh",
-      name: kept.name,
-      current: onMachine,
-      how: tailscaleName(kept.name, found) ? "tailscale" : "ssh",
+      ...(each.id ? { homeId: each.id } : {}),
+      name: each.name,
+      target: each.target,
+      current: each.current,
+      how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
       state:
-        onMachine && live === "connected"
+        each.current && live === "connected"
           ? "connected"
-          : kept.revoked
+          : each.revoked
             ? "ended"
-            : onMachine
+            : each.current
               ? live
               : null,
     });
@@ -110,13 +115,17 @@ export function machinesOf(
       state: other.current ? live : null,
     });
   if (homes?.length && homes.every((home) => home.kind)) {
+    // Each SSH machine by its own id; one kept by an earlier host has none.
+    const mine = (each: Machine, home: BotHome) =>
+      each.kind === home.kind && (each.kind !== "ssh" || !each.homeId || each.homeId === home.id);
     const machines = homes.map((home): Machine => {
       const kind = home.kind!;
-      const existing = list.find((each) => each.kind === kind);
+      const existing = list.find((each) => mine(each, home));
       return {
         homeId: home.id,
         kind,
         name: home.name,
+        ...(existing?.target ? { target: existing.target } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),
         state: home.connected
@@ -126,13 +135,22 @@ export function machinesOf(
             : "offline",
       };
     });
-    // Removal can stop the SSH client before the machine answers.
-    const ssh = list.find((each) => each.kind === "ssh");
-    if (ssh && !machines.some((each) => each.kind === "ssh")) machines.push(ssh);
+    // Removal can stop an SSH machine's client before the machine answers.
+    for (const ssh of list)
+      if (ssh.kind === "ssh" && !homes.some((home) => mine(ssh, home))) machines.push(ssh);
     return machines.sort((a, b) => Number(b.current) - Number(a.current));
   }
   return [...list.filter((each) => each.current), ...list.filter((each) => !each.current)];
 }
+
+/** The machines kept over SSH, each with its id; one an earlier host said has none. */
+const keptMachines = (
+  connection: ConnectionState,
+): (Omit<KeptMachineEntry, "id"> & { id?: string })[] => {
+  const machine = connection.machine;
+  if (machine?.list) return machine.list;
+  return machine?.kept ? [{ ...machine.kept, target: machine.kept.name }] : [];
+};
 
 function Mark({ kind }: { kind: Machine["kind"] }) {
   return (
@@ -279,7 +297,7 @@ function MachinesList({
                 : sentence(W.how[machine.how]);
           return (
             <div
-              key={machine.homeId ?? machine.kind}
+              key={machine.homeId ?? `${machine.kind} ${machine.name}`}
               className="settings-card-row mh-row"
               data-machine={machine.kind}
             >
@@ -459,11 +477,14 @@ export function MachinePhoneRow({
  */
 function MachinePhone({
   name,
+  target,
   owner,
   ask,
   onAsked,
 }: {
   name: string;
+  /** The name `ssh` reaches it by, which Install again sets up. */
+  target: string;
   owner: string;
   /** Settings › Your iPhone's press (`usePressOnAsk`). */
   ask: number;
@@ -484,7 +505,7 @@ function MachinePhone({
   });
   const run = connection.machine?.run;
   // Install again is a setup run: the row waits on it.
-  const settingUp = run?.name === name && run.status === "running";
+  const settingUp = run?.name === target && run.status === "running";
   const busy = asking || settingUp;
   const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
@@ -508,7 +529,7 @@ function MachinePhone({
     if (busy) return;
     if (stop?.button !== "install") return make(stop?.button === "retry");
     setRefused(null);
-    void bridge.send({ type: "machineAdd", name });
+    void bridge.send({ type: "machineAdd", name: target });
   };
   // Your iPhone only makes a code: Try again and Install again wait for a press of their own.
   usePressOnAsk(ask, !busy && stop === null, () => make(false), onAsked);
@@ -688,6 +709,7 @@ export function MachinePage({
             <MachinePhone
               key={phoneRowKey(connection, machine.name)}
               name={machine.name}
+              target={machine.target ?? machine.name}
               owner={phoneSheetKey(connection, machine.name)}
               {...asked}
             />
@@ -800,7 +822,8 @@ export function RemoveSheet({
         .finally(() => setBusy(false));
       return;
     }
-    bridge.invoke({ type: "machineRemove" }).then(
+    const which = machine.homeId ? { homeId: machine.homeId } : {};
+    bridge.invoke({ type: "machineRemove", ...which }).then(
       (result) => {
         setBusy(false);
         if (result.state === "removed")
@@ -813,7 +836,10 @@ export function RemoveSheet({
       },
     );
   };
-  const forget = () => void bridge.send({ type: "machineForget" }).finally(onClose);
+  const forget = () =>
+    void bridge
+      .send({ type: "machineForget", ...(machine.homeId ? { homeId: machine.homeId } : {}) })
+      .finally(onClose);
   return (
     <Dialog
       kind="confirm"
@@ -943,11 +969,11 @@ export function useEngineMachines({
   // A setup closed while it ran: Add a machine opens on it again, still running or stopped.
   const [left, setLeft] = useState<string | null>(null);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
-  const kept = connection.machine?.kept ?? null;
-  const keptName = kept?.name ?? null;
+  const kept = keptMachines(connection);
+  const keptNames = kept.map((each) => each.target).join("\n");
   // How an SSH machine connects comes from where it was found: listed only, nothing dialled.
   useEffect(() => {
-    if (!active || keptName === null) return;
+    if (!active || keptNames === "") return;
     let current = true;
     bridge.invoke({ type: "machinesFound" }).then(
       (machines) => current && setFound(machines),
@@ -956,7 +982,7 @@ export function useEngineMachines({
     return () => {
       current = false;
     };
-  }, [active, bridge, keptName]);
+  }, [active, bridge, keptNames]);
   const platform = bridge.info.setup?.platform;
   const { botHomes } = useClawtrateState();
   const here = botHomes?.find((home) => home.kind === "here")?.name ?? hereOf(connection, platform);
@@ -979,7 +1005,10 @@ export function useEngineMachines({
       : machines.find(
           (each) =>
             each.kind === at.kind &&
-            (at.kind !== "code" || !at.homeId || each.homeId === at.homeId),
+            (!at.homeId ||
+              each.homeId === at.homeId ||
+              // An SSH machine an earlier host kept, with no id of its own.
+              (at.kind !== "code" && each.homeId === undefined)),
         );
   // The ask is for the computer current at the press: away from it, or once another is current, it
   // is dropped, never kept for later.
@@ -1010,7 +1039,11 @@ export function useEngineMachines({
         <RemoveSheet
           machine={shown}
           here={here}
-          removal={shown.kind === "ssh" ? (kept?.removal ?? null) : null}
+          removal={
+            shown.kind === "ssh"
+              ? (kept.find((each) => !each.id || each.id === shown.homeId)?.removal ?? null)
+              : null
+          }
           onRemoved={(line) => {
             setRemoving(false);
             setRemoved(line);

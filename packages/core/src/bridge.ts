@@ -315,10 +315,11 @@ export type BridgeCommand =
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
-  | { type: "machineConnectAgain" }
-  | { type: "machineRemove" }
-  | { type: "machineForget" }
-  | { type: "machineUse"; computer: "this" | "machine" }
+  // `homeId`: the machine's own, among several; without it, the one in use.
+  | { type: "machineConnectAgain"; homeId?: string }
+  | { type: "machineRemove"; homeId?: string }
+  | { type: "machineForget"; homeId?: string }
+  | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
   | { type: "machineVerify" }
   /**
@@ -3916,6 +3917,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "machineUse",
         computer: oneOf(command.computer, ["this", "machine"] as const, "computer"),
+        ...(command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
     case "machinePhoneRemove":
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
@@ -3938,10 +3942,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
       };
-    case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
+      if (command.homeId === undefined) return { type: command.type };
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "machinesFound":
     case "machineVerify":
       return { type: command.type };
     case "sendMessage": {

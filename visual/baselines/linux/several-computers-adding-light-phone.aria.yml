@@ -1,0 +1,38 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "This MacYour bots Bots here work while This Mac is on."
+  - text: Running
+  - button "studio Setup code"
+  - text: Connected
+  - button "Switch to studio": Switch
+  - button "homelab Over SSH"
+  - text: Connected
+  - button "Switch to homelab": Switch
+  - button "Add a computer Over SSH, or with a setup code"
+  - button "Phones and other apps Connect a phone to This Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - dialog "Where your bots live":
+    - button "Back"
+    - heading "Where your bots live" [level=2]
+    - list:
+      - listitem:
+        - paragraph: mac-mini
+        - paragraph: Step 2 of 4
+        - list:
+          - listitem:
+            - paragraph: Connected over SSH
+          - listitem:
+            - paragraph: Installing Clawtrate on mac-mini…
+            - paragraph: In your own folder there. Nothing needs admin rights.
+          - listitem:
+            - paragraph: Keep it running
+            - paragraph: It starts with mac-mini and keeps going.
+          - listitem:
+            - paragraph: Connect This Mac
+    - paragraph: You can leave this page. Setup carries on.
+  - status
+- status

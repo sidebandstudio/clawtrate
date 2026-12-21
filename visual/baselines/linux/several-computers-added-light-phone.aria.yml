@@ -1,0 +1,22 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "This MacYour bots Bots here work while This Mac is on."
+  - text: Running
+  - button "studio Setup code"
+  - text: Connected
+  - button "Switch to studio": Switch
+  - button "homelab Over SSH"
+  - text: Connected
+  - button "Switch to homelab": Switch
+  - button "mac-mini Over SSH"
+  - text: Connected
+  - button "Switch to mac-mini": Switch
+  - button "Add a computer Over SSH, or with a setup code"
+  - button "Phones and other apps Connect a phone to This Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status
