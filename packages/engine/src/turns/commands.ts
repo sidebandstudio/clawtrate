@@ -12,6 +12,7 @@ import {
 import { runsCommand } from "../bots/agent-commands.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { messageQuotes } from "./quotes.ts";
+import { askedOfCall, keptInput } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
@@ -81,6 +82,7 @@ import type {
   Task,
   TaskLink,
   Turn,
+  WorkItem,
 } from "../types.ts";
 import {
   CHOICE_NEEDED_LINE,
@@ -694,6 +696,35 @@ function replyWords(state: StateView, turn: Turn): string {
     .filter((text) => text !== "")
     .join("\n\n");
   return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
+}
+
+/**
+ * What a `message_bot` call asked, on its live event: the request as the call kept it, read by the
+ * one rule a reread uses too (`askedOfCall`), so the two say the same in every state.
+ */
+export function askedOf(
+  state: StateView,
+  turn: Pick<Turn, "taskId">,
+  item: {
+    status: unknown;
+    engineTool: unknown;
+    startedTaskId: unknown;
+    input: () => unknown;
+  },
+): Pick<WorkItem, "asked" | "askedBot"> {
+  const handoff =
+    typeof item.startedTaskId === "string" ? state.handoffOf(item.startedTaskId) : undefined;
+  return askedOfCall({
+    status: item.status,
+    engineTool: item.engineTool,
+    handoff:
+      handoff === undefined
+        ? undefined
+        : handoff.tool === "message_bot" && handoff.sourceTaskId === turn.taskId
+          ? "asked"
+          : "other",
+    input: item.input,
+  });
 }
 
 /**
@@ -1474,6 +1505,22 @@ const RUNNER: Record<string, Decider> = {
               : {}),
           }
         : {};
+    // The call's input comes with its first event alone; a later one reads it as kept. Either is
+    // read as the record keeps it, through the one decoder a reread uses: cut, it is none.
+    const asked = askedOf(state, turn, {
+      status,
+      engineTool: "engineTool" in engine ? engine.engineTool : undefined,
+      startedTaskId:
+        typeof startedTaskId === "string"
+          ? startedTaskId
+          : state.itemStartedTask(turn.id, String(itemId)),
+      input: () =>
+        inputCut === true
+          ? null
+          : input !== undefined
+            ? keptInput(JSON.stringify(input))
+            : state.itemInput(turn.id, String(itemId)),
+    });
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -1494,6 +1541,7 @@ const RUNNER: Record<string, Decider> = {
       ...(inputCut === true ? { inputCut } : {}),
       ...carried,
       ...started,
+      ...asked,
       ...engine,
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
