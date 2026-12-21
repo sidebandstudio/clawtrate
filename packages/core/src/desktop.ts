@@ -18,7 +18,7 @@
 
 import { fromBase64, toBase64, utf8Bytes } from "./bytes.ts";
 import { vncResponse } from "./des.ts";
-import type { KeyValueStore, WebSocketLike } from "./host.ts";
+import type { WebSocketLike } from "./host.ts";
 import { asRecord } from "./mapping.ts";
 
 export const DESKTOP_OBSERVE_METHOD = "desktop.observe";
@@ -106,127 +106,6 @@ export type DesktopSignIns = {
   save(signIn: DesktopSignIn): Promise<void>;
   clear(): Promise<void>;
 };
-
-/**
- * Where the computer's sign-in is kept: under the gateway's own identity (`gateway.identity.get`)
- * and this device, in a record of a device token's form, so the host's secure store seals it.
- */
-export const desktopSignInKey = (gatewayId: string, deviceId: string) =>
-  `deviceToken:${encodeURIComponent(`gateway:${gatewayId}`)}:${deviceId}:desktop-sign-in`;
-
-/**
- * The computer's sign-in for the gateway connected now: sealed in the host's secure store, or on
- * a host without one, in this process only. It is bound to the identity of the gateway it was
- * typed for, never to an address, so another gateway at the same address never gets it; while
- * the identity isn't known, a sign-in is used once and kept nowhere.
- */
-export function desktopSignIns(deps: {
-  storage: KeyValueStore;
-  secure(): Promise<boolean>;
-  gatewayId(): string | null;
-  deviceId(): string | null;
-  /** Where a host without secure storage keeps one, in this process only: its owner's. */
-  session: Map<string, DesktopSignIn>;
-  /** The gateway's address now: a sign-in saved for it is found again by it when forgotten. */
-  gatewayUrl(): string | null;
-}): DesktopSignIns & {
-  forget(gateway: { gatewayId: string | null; gatewayUrl: string | null }): Promise<void>;
-  forgetSaved(
-    url: string,
-    gatewayIds: readonly string[],
-    retainedIds: readonly string[] | null,
-  ): Promise<void>;
-} {
-  const session = deps.session;
-  const at = (gatewayId = deps.gatewayId()) => {
-    const deviceId = deps.deviceId();
-    return gatewayId && deviceId ? { key: desktopSignInKey(gatewayId, deviceId), gatewayId } : null;
-  };
-  /** Which gateway's sign-in was saved at an address: forgetting needs no identity learnt now. */
-  const byAddress = (url: string | null) => {
-    const deviceId = deps.deviceId();
-    return url && deviceId
-      ? `deviceToken:${encodeURIComponent(url)}:${deviceId}:desktop-sign-in-gateway`
-      : null;
-  };
-  // One at a time, in the order asked: a forget waits for a save already under way, and a save
-  // that a forget overtook writes nothing.
-  let chain: Promise<unknown> = Promise.resolve();
-  let forgets = 0;
-  const serial = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = chain.then(run, run);
-    chain = next.catch(() => undefined);
-    return next;
-  };
-  const forgetAt = (
-    url: string | null,
-    gatewayIds: readonly (string | null)[],
-    retainedIds: readonly string[] | null = [],
-  ) => {
-    const current = deps.gatewayId();
-    if (retainedIds && (!current || !retainedIds.includes(current))) forgets += 1;
-    return serial(async () => {
-      const index = byAddress(url);
-      // An unverified saved address can still belong to the indexed gateway.
-      const indexed = index ? await deps.storage.get(index).catch(() => null) : null;
-      const erase = retainedIds ? new Set([...gatewayIds, indexed]) : [];
-      for (const gatewayId of erase) {
-        const place = gatewayId && !retainedIds?.includes(gatewayId) ? at(gatewayId) : null;
-        if (!place) continue;
-        session.delete(place.key);
-        await deps.storage.delete(place.key);
-      }
-      if (index && indexed !== null) await deps.storage.delete(index);
-    });
-  };
-  return {
-    load: async () => {
-      const place = at();
-      if (!place) return null;
-      if (!(await deps.secure())) return session.get(place.key) ?? null;
-      const raw = await deps.storage.get(place.key);
-      let record: Record<string, unknown> | null;
-      try {
-        record = raw ? asRecord(JSON.parse(raw)) : null;
-      } catch {
-        record = null;
-      }
-      return record?.gatewayId === place.gatewayId &&
-        typeof record.username === "string" &&
-        typeof record.token === "string"
-        ? { username: record.username, password: record.token }
-        : null;
-    },
-    save: (signIn) => {
-      const place = at();
-      const index = byAddress(deps.gatewayUrl());
-      const asked = forgets;
-      return serial(async () => {
-        if (!place) return;
-        const secure = await deps.secure();
-        // Forgotten since, or another gateway now: nothing is written.
-        if (forgets !== asked || deps.gatewayId() !== place.gatewayId) return;
-        if (!secure) {
-          session.clear();
-          session.set(place.key, signIn);
-          return;
-        }
-        if (index) await deps.storage.set(index, place.gatewayId);
-        await deps.storage.set(
-          place.key,
-          JSON.stringify({
-            token: signIn.password,
-            username: signIn.username,
-            gatewayId: place.gatewayId,
-          }),
-        );
-      });
-    },
-    clear: () => forgetAt(deps.gatewayUrl(), [deps.gatewayId()]),
-    forget: ({ gatewayId, gatewayUrl }) => forgetAt(gatewayUrl, [gatewayId]),
-    forgetSaved: forgetAt,
-  };
-}
 
 /** What a viewer's read gets: the stream's bytes, the view's end, or nothing within the wait. */
 export type DesktopRead = { data: string } | { end: true } | null;

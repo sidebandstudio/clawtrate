@@ -154,7 +154,6 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     sourceUrl: "https://github.com/openclaw/openclaw",
     packages: [
       "packages/core/src/desktop.ts (src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6))",
-      "packages/core/src/computer-node.ts (src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6))",
       "packages/engine/src/tools/computer.ts (extensions/cua-computer/src/actions.ts (v2026.12.2))",
       "packages/engine/src/mac/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
       "packages/engine/src/mac/host.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",

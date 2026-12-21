@@ -486,7 +486,7 @@ export type StartOptions = {
   /**
    * The `computer` tool offered to every bot, and image input for the scripted model, which the
    * gateway requires before it offers that tool; named instances only. A bot drives a paired node
-   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   * that declares `computer.act` and `screen.snapshot`.
    */
   computer?: boolean;
   /**

@@ -3,14 +3,7 @@
 // command anywhere in it or names a credential.
 
 import { describe, expect, it } from "vitest";
-import {
-  browserFailedLine,
-  nothingBody,
-  nothingTitle,
-  prepareFailedLine,
-  reasonDetail,
-  timesLine,
-} from "../src/computer-words.ts";
+import { reasonDetail } from "../src/computer-words.ts";
 
 describe('a gateway\'s reason behind an "i" (#1243)', () => {
   it("keeps the first sentence and drops what follows, a terminal command included", () => {
@@ -151,15 +144,5 @@ describe('a gateway\'s reason behind an "i" (#1243)', () => {
     expect(reasonDetail(null)).toBeNull();
     expect(reasonDetail("")).toBeNull();
     expect(reasonDetail("   ")).toBeNull();
-  });
-
-  it("says each state in the approved words", () => {
-    expect(browserFailedLine("Juniper")).toBe("Juniper couldn't use the browser.");
-    expect(nothingTitle).toBe("Nothing to show yet");
-    expect(nothingBody("Juniper")).toBe(
-      "When Juniper uses the browser or runs a command in this task, it shows here.",
-    );
-    expect(timesLine(4)).toBe("4 times");
-    expect(prepareFailedLine).toBe("Couldn't prepare the gateway's desktop.");
   });
 });

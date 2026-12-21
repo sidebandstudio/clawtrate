@@ -546,8 +546,6 @@ describe("what the skipped jobs run", () => {
       "test/ci-ios-gate.test.ts",
       "test/ios-jobs.test.ts",
       "test/ci-plan.test.ts",
-      "apps/desktop/test/auth-status-callers.test.ts",
-      "apps/desktop/test/device-pair-list-callers.test.ts",
       "apps/desktop/test/no-home-paths.test.ts",
       "tools/credits/test/credits.test.ts",
     ])

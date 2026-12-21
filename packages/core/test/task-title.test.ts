@@ -4,8 +4,6 @@
 
 import { describe, expect, it } from "vitest";
 import { groupTasks, isPlaceholderName, mapSessionRow, taskTitle } from "../src/mapping.ts";
-import { readMessageSearch } from "../src/search.ts";
-import { mapArchivedRow } from "../src/task-actions.ts";
 
 const KEY = "agent:main:dashboard:5b0e4c1a-8d2f-4e3b-9a61-7c2d9e0f1a2b";
 
@@ -90,18 +88,6 @@ describe("the gateway's placeholder name", () => {
     expect(title({ key: KEY })).toBe("New task");
   });
 
-  it("is no title in the archived list or in search's titles either", () => {
-    expect(mapArchivedRow({ ...ROW_1006, archived: true }, "main")?.title).toBe("New task");
-    const search = readMessageSearch({
-      results: [
-        { sessionKey: KEY, messageId: "m1", role: "user", snippet: "spring garden" },
-        { sessionKey: "agent:main:garden", messageId: "m2", role: "user", snippet: "garden" },
-      ],
-      sessions: [ROW_1110, { key: "agent:main:garden", displayName: "calm-crab" }],
-    });
-    expect(search.titles).toEqual({ [KEY]: "New task", "agent:main:garden": "calm-crab" });
-  });
-
   it("leaves every titled task's title as it was; the first message names one with none", () => {
     const grouped = groupTasks(
       [
@@ -137,46 +123,5 @@ describe("the order of a task's names", () => {
     expect(taskTitle(ROW_1110, KEY, { firstMessage: "First" })).toBe("First");
     expect(taskTitle(ROW_1110, KEY, names)).toBe("Generated");
     expect(taskTitle(ROW_1110, KEY)).toBe("New task");
-  });
-});
-
-describe("a small model's name in the order (#750)", () => {
-  // The task list, the archived list and search, each from the same row as 2026.11.10 sends it.
-  const first = (key: string) => (key === KEY ? "What I asked" : null);
-  const searched = (row: Record<string, unknown>) =>
-    readMessageSearch(
-      {
-        results: [{ sessionKey: KEY, messageId: "m1", role: "assistant", snippet: "A plan." }],
-        sessions: [row],
-      },
-      "",
-      first,
-    ).titles[KEY];
-  const titles = (row: Record<string, unknown>) => [
-    mapSessionRow(row, { firstMessage: first(KEY) })?.title,
-    mapArchivedRow({ ...row, archived: true }, "main", first)?.title,
-    searched(row),
-  ];
-
-  it("a typed name over the small model's, and the small model's over the gateway's title and the first message's", () => {
-    const named = { ...ROW_1110, autoLabel: "Garden plan" };
-    expect(titles({ ...named, label: "Typed" })).toEqual(["Typed", "Typed", "Typed"]);
-    // Over the gateway's placeholder, and over the title the first message makes.
-    expect(titles(named)).toEqual(["Garden plan", "Garden plan", "Garden plan"]);
-    // Over a real title the gateway supplied.
-    const titled = { ...named, displayName: "A model's title", derivedTitle: "A model's title" };
-    expect(titles(titled)).toEqual(["Garden plan", "Garden plan", "Garden plan"]);
-    // Until it arrives, the first message's title.
-    expect(titles(ROW_1110)).toEqual(["What I asked", "What I asked", "What I asked"]);
-  });
-
-  it("an archived row that carries only `sessionKey` is read as the task list reads it", () => {
-    const { key: _key, ...row } = ROW_1110;
-    const archived = mapArchivedRow({ ...row, sessionKey: KEY, archived: true }, "main", first);
-    const listed = mapSessionRow({ ...row, sessionKey: KEY }, { firstMessage: first(KEY) });
-    expect(archived?.key).toBe(KEY);
-    expect(archived?.key).toBe(listed?.key);
-    expect(archived?.title).toBe("What I asked");
-    expect(archived?.title).toBe(listed?.title);
   });
 });

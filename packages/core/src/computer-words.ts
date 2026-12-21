@@ -55,14 +55,6 @@ export function viewEndLine(bot: string, end: ViewEnd, error: string | null): st
 
 /** Without the computer plugin, the task's newest finished browser call failed. */
 export const browserFailedLine = (bot: string) => `${bot} couldn't use the browser.`;
-/** Without the computer plugin, the task has no browser or command action yet. */
-export const nothingTitle = "Nothing to show yet";
-export const nothingBody = (bot: string) =>
-  `When ${bot} uses the browser or runs a command in this task, it shows here.`;
-/** Failures that read the same, in a row, shown as one line. */
-export const timesLine = (count: number) => `${count} times`;
-/** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
-export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
 /**
  * A bot's `computer` call was refused because the screen driver can't run (#1780), and how
  * OpenClaw 2026.10.6 says to turn screen control on, as steps on that Mac
@@ -165,23 +157,6 @@ export const unconfiguredShared = (_bot: string) =>
 export const notAllowedTitle = (bot: string) => `${bot} can't use a browser in this task.`;
 export const notAllowedBody =
   "The gateway's tool policy for this task doesn't allow the browser, so there is nothing to watch here.";
-/**
- * Where an exec approval asked to run its command: a node by name, or the host it named. The
- * gateway's machine only when the approval named the gateway; without a host, it isn't known.
- */
-export function approvalTargetLine(host: string | null, nodeId: string | null): string {
-  if (nodeId) return nodeId;
-  switch (host) {
-    case "node":
-      return "a node";
-    case "sandbox":
-      return "a sandbox";
-    case "gateway":
-      return "the gateway's machine";
-    default:
-      return "Machine not reported.";
-  }
-}
 export const askFailedLine = (bot: string) => `Couldn't ask the computer plugin about ${bot}.`;
 export const readOnlyLine = "Watching needs a connection that can send. This device is read-only.";
 export const unusedTitle = "No screen to show";

@@ -476,7 +476,7 @@ export type Task = {
   isMain?: boolean;
   /** Pinned on the gateway (`sessions.patch` `pinned`); pinned tasks come first under their bot. */
   pinned?: boolean;
-  /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
+  /** What the task waits on while `status` is `waiting`, and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
   /**
@@ -1440,7 +1440,7 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * A read of a task's last rows on the gateway `gatewayId`, asked for while the
  * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
  * read failed.
  */
@@ -1614,7 +1614,7 @@ export type ClawtrateState = {
   openclawUpdating?: OpenClawUpdateState;
   /**
    * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
-   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * quiet line and whose history isn't held, by task: each for the row it was
    * read for. Gone with the rest of the state when the host is pointed at another gateway.
    */
   quietTails?: Record<string, QuietTail>;
@@ -1686,7 +1686,7 @@ export type NameRecordChange = {
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
   /**
-   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * How far a rename that writes its file and its settings apart got:
    * `file` until its file is known to name it, `settings` from then on. Absent in a change an
    * earlier build made with one request, whose bot list alone says whether it landed.
    */

@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { groupTasks, mapSessionRow } from "../src/mapping.ts";
 import { isOtherToolSession } from "../src/origins.ts";
-import { listArchived, type TaskActionContext } from "../src/task-actions.ts";
 
 const OWNER = { type: "human", id: "gateway-owner" };
 /** A task made in Clawtrate: `sessions.create` with no key, by an operator. */
@@ -155,19 +154,6 @@ describe("F-563: which sessions another tool opened, from the row alone", () => 
 });
 
 describe("F-563: Show sessions from other tools", () => {
-  it("F-563: the Archived group leaves other tools' sessions out unless they are shown", async () => {
-    const archived = rows().map((row) => ({ ...row, archived: true, archivedAt: row.updatedAt }));
-    const ctx = {
-      request: () => Promise.resolve({ sessions: archived, hasMore: false }),
-    } as unknown as TaskActionContext;
-    const listed = async (showOtherToolSessions: boolean) =>
-      (await listArchived(ctx, "pip", { showOtherToolSessions })).tasks.map((task) => task.key);
-    expect(await listed(false)).not.toContain(API);
-    expect(await listed(false)).not.toContain(SCHEDULED);
-    expect(await listed(false)).toContain(CLAWTRATE);
-    expect(await listed(true)).toEqual(expect.arrayContaining([API, SCHEDULED, CLAWTRATE]));
-  });
-
   it("F-563: the bridge takes the setting only as true or false", () => {
     expect(parseBridgeCommand({ type: "setShowOtherToolSessions", on: true })).toEqual({
       type: "setShowOtherToolSessions",

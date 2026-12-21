@@ -579,8 +579,6 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
     // The import checks in ci-plan.test.ts also cover the files they load.
     "!test/visual-light.test.ts",
     "!test/visual-pictures.test.ts",
-    "apps/desktop/test/auth-status-callers.test.ts",
-    "apps/desktop/test/device-pair-list-callers.test.ts",
     "packages/ui/test/appearance-paint.test.ts",
     "packages/ui/test/turn-error-row.test.ts",
     "tools/credits/test/credits.test.ts",

@@ -493,7 +493,7 @@ export type LockEvidence = {
   lostAt: number | null;
   /**
    * Where the read that gave this evidence stands among the engine's reads and sends, in the order
-   * they began (`AccountsEngine.nextSeq`); null until a read. Reads are ordered by it, never by the
+   * they began; null until a read. Reads are ordered by it, never by the
    * clock, which can give two of them the same millisecond.
    */
   readSeq: number | null;

@@ -4,14 +4,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  applyApprovalRequested,
-  applyApprovalResolved,
-  parsePluginApproval,
-  resolutionFromSnapshot,
-} from "../src/approvals.ts";
-import {
   advanceBotMessageState,
-  interSessionMessages,
   selectMessageCards,
   type CardInput,
   type CardOptions,
@@ -337,115 +330,6 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
     ]) {
       expect(card({ details: { sessionKey: "agent:atlas:main" }, content }).state).toBe("unknown");
     }
-  });
-
-  it("Waiting for approval, then Not sent when the approval is denied (F-312, F-436)", () => {
-    let activity = startSend();
-    activity = applyApprovalRequested(
-      activity,
-      parsePluginApproval({
-        id: "pl-1",
-        request: {
-          title: "Message Atlas",
-          description: "Pixel wants to message Atlas",
-          severity: "info",
-          toolCallId: "c1",
-          sessionKey: KEY,
-          runId: "run-s",
-        },
-        createdAtMs: 1,
-        expiresAtMs: 9_000_000_000_000,
-      })!,
-    );
-    expect(select(activity).botMessages[0]).toMatchObject({
-      state: "waiting-for-approval",
-      approvalId: "pl-1",
-    });
-    activity = applyApprovalResolved(
-      activity,
-      resolutionFromSnapshot({
-        id: "pl-1",
-        urlPath: "/a",
-        createdAtMs: 1,
-        expiresAtMs: 9_000_000_000_000,
-        resolvedAtMs: 2,
-        status: "denied",
-        decision: "deny",
-        reason: "user",
-        presentation: {
-          kind: "plugin",
-          title: "Message another bot",
-          description: "d",
-          severity: "warning",
-          allowedDecisions: ["allow-once", "deny"],
-        },
-      })!,
-    );
-    activity = tool(activity, {
-      phase: "result",
-      name: "sessions_send",
-      toolCallId: "c1",
-      isError: true,
-      result: { content: [{ type: "text", text: "Denied" }], details: { status: "blocked" } },
-    });
-    expect(select(activity).botMessages[0]!.state).toBe("not-sent");
-  });
-
-  it("never attaches a late reply: it stays an incoming message (F-120)", () => {
-    const activity = sendResult(startSend(), {
-      runId: "run-r",
-      status: "accepted",
-      sessionKey: "agent:atlas:main",
-    });
-    const incoming = interSessionMessages([
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Red, green, blue." }],
-        provenance: {
-          kind: "inter_session",
-          sourceSessionKey: "agent:atlas:main",
-          sourceTool: "sessions_send",
-        },
-        senderLabel: "Forwarded from atlas",
-        senderSession: { sessionKey: "agent:atlas:main", agentId: "atlas" },
-        timestamp: 9,
-        __openclaw: { id: "a7", seq: 7 },
-      },
-      { role: "assistant", content: "ordinary", __openclaw: { id: "a8", seq: 8 } },
-    ]);
-    expect(incoming).toEqual([
-      {
-        itemId: "a7:0",
-        text: "Red, green, blue.",
-        sourceSessionKey: "agent:atlas:main",
-        sourceTool: "sessions_send",
-        senderLabel: "Forwarded from atlas",
-        senderAgentId: "atlas",
-        timestamp: 9,
-      },
-    ]);
-    const cards = select(activity, { interSession: incoming, linkedRuns: linked("completed") });
-    expect(cards.botMessages[0]).toMatchObject({ state: "no-reply-yet", reply: null });
-    expect(cards.incoming).toEqual(incoming);
-  });
-
-  it("names the run an incoming message started, whether or not its row names that run (F-120)", () => {
-    const row = (meta: Record<string, unknown>) => ({
-      role: "assistant",
-      content: "Could you look over the plan?",
-      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
-      __openclaw: { id: "m1", seq: 1, idempotencyKey: "run-2:user", ...meta },
-    });
-    // OpenClaw 2026.10.6 names no run on the row; 2026.11.10 names the one it started.
-    expect(interSessionMessages([row({})])[0]).toMatchObject({ itemId: "m1:0", runId: "run-2" });
-    expect(interSessionMessages([row({ runId: "run-2" })])[0]).toMatchObject({
-      itemId: "m1:0",
-      runId: "run-2",
-    });
-    // A row of another run is no run's start.
-    expect(interSessionMessages([row({ runId: "run-3" })])[0]).not.toHaveProperty("runId");
-    // Nor is a key that names no run.
-    expect(interSessionMessages([row({ idempotencyKey: ":user" })])[0]).not.toHaveProperty("runId");
   });
 
   it("moves only forward: a late send result never turns Working or Replied back (F-435)", () => {
