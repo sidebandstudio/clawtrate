@@ -18,6 +18,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
 import { createDevices, deviceCalls } from "../src/devices/devices.ts";
 import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
+import { runServe } from "../src/serve.ts";
 import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
@@ -166,6 +167,7 @@ async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named:
   const clock = manualClock();
   const running = await startEngine({
     home: engineHome,
+    remoteTurns: true,
     ownerSecret: SECRET,
     agents: new Map([
       ["codex", adapter(true)],
@@ -1091,6 +1093,71 @@ describe("after a machine is removed", () => {
     const task = await command(me, "task.create", { botId, title: "Plan" });
     return { botId, taskId: (task.made as string[])[0]! };
   };
+
+  it("#2531: serve takes no work link and explains why waiting and new turns cannot run on another computer", async () => {
+    const personHome = tempDir("serve-", process.platform === "darwin" ? "/tmp" : undefined);
+    const home = join(personHome, "home");
+    const first = await engineAt(home);
+    first.clock.jump(Date.now());
+    const joined = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const { id, token } = joined.frame.machine as { id: string; token: string };
+    const { botId, taskId } = await newBot(first.me, "Pip");
+    await first.running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(id, botId);
+    db.close();
+    const enabled = await engineAt(home);
+    await command(enabled.me, "message.send", { taskId, text: "Before" });
+    await enabled.running.close();
+
+    const stop = new AbortController();
+    const agent = new ScriptedAgent({ turns: [] });
+    const serving = await runServe({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      agents: new Map([["codex", agent]]),
+      env: {},
+      setUp: {
+        home: personHome,
+        start: () => {
+          throw new Error("No program here.");
+        },
+      },
+      stdout: lines().stdout,
+      stop: stop.signal,
+      makeSecret: () => SECRET,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await serving.closed;
+    });
+    const { port } = serving.engine;
+    const { peer, frame } = await hello(port, { credential: token });
+    expect(frame).toMatchObject({ t: "welcome", scopes: ["work"] });
+    peer.send({ t: "work", body: { kind: "agents", agents: { codex: agent.capabilities() } } });
+    // A work link would answer an unknown session's tool call with a 401 before the pong.
+    peer.send({ t: "work", body: { kind: "tool", id: "probe" } });
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toEqual({ t: "pong" });
+
+    const me = await owner(port);
+    await command(me, "message.send", { taskId, text: "After" });
+    const failed = {
+      worksOn: id,
+      status: "failed",
+      failureMessage: "Running a bot on another computer isn't turned on yet.",
+    };
+    await vi.waitFor(async () => {
+      me.send({ t: "follow", stream: "task", taskId });
+      const shown = await until(me, (frame) => frame.t === "task.snapshot");
+      me.send({ t: "unfollow", stream: "task", taskId });
+      expect(shown.turns).toMatchObject([failed, failed]);
+    });
+  });
 
   it("#3610: skills show only the assigned worker to a manager and never admit a work session", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");

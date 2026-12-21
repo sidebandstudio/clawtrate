@@ -1691,6 +1691,11 @@ const RUNNER: Record<string, Decider> = {
     const effects: NewEffect[] = [];
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
+      // A disconnected machine left no pending start. Let the runner explain why it can't run now.
+      if (turn.status === "queued" && turn.worksOn !== undefined) {
+        if (!command.payload.remoteTurns) effects.push(startOf(taskId, turnId, turn.messageId));
+        continue;
+      }
       const finished = finishedDelegation(state, turn);
       if (finished) {
         events.push(...finished);

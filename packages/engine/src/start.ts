@@ -125,6 +125,8 @@ export interface StartEngineOptions {
   allowedOrigins?: readonly string[];
   /** The adapter for each agent kind a bot can run on. */
   agents: ReadonlyMap<string, AgentAdapter>;
+  /** Only tests opt in while remote turns are off. */
+  remoteTurns?: boolean;
   /** The environment an agent's program is started with: nothing else reaches it. */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
@@ -643,18 +645,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
     });
     const { setUp } = options;
-    // Turns on the machines bots work on, over each one's socket.
-    const machines = createMachineHub({
-      // The bots it is told of (situation.ts), so its cards name no bot it can't message.
-      names: (botId) =>
-        held
-          .shell()
-          .bots.filter(
-            (bot) =>
-              bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
-          )
-          .map(({ id, name }) => ({ id, name })),
-    });
+    const machines =
+      options.remoteTurns === true &&
+      createMachineHub({
+        // The bots it is told of (situation.ts), so its cards name no bot it can't message.
+        names: (botId) =>
+          held
+            .shell()
+            .bots.filter(
+              (bot) =>
+                bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
+            )
+            .map(({ id, name }) => ({ id, name })),
+      });
     programs = createAgentWork({
       record,
       agents,
@@ -756,7 +759,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
-      machines,
+      ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
@@ -820,7 +823,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
         },
-        machines,
+        ...(machines && { machines }),
       });
       const turns = runner;
       worker = record.startWorker({

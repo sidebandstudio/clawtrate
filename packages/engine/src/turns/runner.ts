@@ -260,7 +260,7 @@ export interface TurnRunnerOptions {
    * is told once. Without it nothing is linked.
    */
   skills?: BotSkills;
-  /** Runs a turn bound to a machine bots work on there; without it such a turn stays queued. */
+  /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<MachineHub, "adapter" | "linked">;
 }
 
@@ -1677,7 +1677,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn stays queued.
     const machine = queued?.worksOn;
-    if (machine !== undefined && machines?.linked(machine) !== true) return;
+    if (machine !== undefined) {
+      if (!machines) {
+        return finish(
+          turn,
+          "failed",
+          { kind: "other" },
+          "Running a bot on another computer isn't turned on yet.",
+        );
+      }
+      if (!machines.linked(machine)) return;
+    }
     turn.generation =
       attempt?.phase === "queued" ? attempt.generation : (attempt?.generation ?? 0) + 1;
     if (turn.generation > 1) turn.prefix = `${turn.id}~${turn.generation}`;
@@ -2106,7 +2116,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   record.commit({
     id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
     kind: "turns.recover",
-    payload: {},
+    payload: { remoteTurns: machines !== undefined },
     at: clock.now(),
   });
 

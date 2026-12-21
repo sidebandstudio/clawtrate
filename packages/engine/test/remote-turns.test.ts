@@ -161,6 +161,7 @@ async function machineAndHome(
   const start = async () => {
     const running = await startEngine({
       home: engineHome,
+      remoteTurns: true,
       ownerSecret: SECRET,
       agents: new Map([["codex", homeAgent(atHome)]]),
       env: { ONLY_AT_HOME: "home-value" },
