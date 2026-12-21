@@ -54,6 +54,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./packages/engine/test/tool-file-paths.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
     step: "vitest run ./packages/engine/test/windows-attachments.test.ts",
     // The walk stops at packages/, where the engine's and agents' suites are, so the files they
     // import from test/ are named here, with the run's global setup. The engine and agents they run
