@@ -111,7 +111,10 @@ function output(child: ChildProcess, text: string): Promise<string> {
 
 const exited = (child: ChildProcess) =>
   new Promise<number | null>((resolve) =>
-    child.exitCode !== null ? resolve(child.exitCode) : child.once("exit", (code) => resolve(code)),
+    // stop() can finish after the exit event. A signal leaves exitCode null.
+    child.exitCode !== null || child.signalCode !== null
+      ? resolve(child.exitCode)
+      : child.once("exit", resolve),
   );
 
 const runRecord = (runId: string, checkout = CHECKOUT) => ({
@@ -749,7 +752,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
 });
 
 describe("instances side by side", () => {
-  it("stop and reset of one instance leave the other's folder and processes alone", async () => {
+  it("#4057: stop and reset of one instance leave the other's folder and processes alone", async () => {
     const home = tempDir("clawtrate-home-");
     const runRoot = tempDir("clawtrate-run-");
     const alphaGateway = liveProcess();
