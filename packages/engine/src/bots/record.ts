@@ -148,8 +148,11 @@ export interface BotView {
   keptCommands(id: string): { commands: string | null; under: string | null } | undefined;
   /** The message whose line is the bot's own rename `renameId`, and its task. */
   renameLine(renameId: string): { messageId: string; taskId: string } | undefined;
-  /** The message whose line is a bot's own change `changeId` of what a bot runs on. */
-  runsOnLine(changeId: string): string | undefined;
+  /**
+   * The message whose line is a bot's own change `changeId` of what a bot runs on, and the
+   * sequence that change was recorded at.
+   */
+  runsOnLine(changeId: string): { messageId: string; sequence: number } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -309,14 +312,19 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
         : { messageId: String(row.id), taskId: String(row.task_id) };
     },
     runsOnLine(changeId) {
+      // The change's own receipt says when it was recorded: receipts outlive pruned events.
       const row = db
         .prepare(
-          `SELECT id FROM messages WHERE line_json IS NOT NULL
-             AND json_extract(line_json, '$.kind') = 'runs-on-changed'
-             AND json_extract(line_json, '$.changeId') = ?`,
+          `SELECT m.id, r.result_sequence FROM messages m
+             JOIN receipts r ON r.command_id = ?
+           WHERE m.line_json IS NOT NULL
+             AND json_extract(m.line_json, '$.kind') = 'runs-on-changed'
+             AND json_extract(m.line_json, '$.changeId') = ?`,
         )
-        .get(changeId);
-      return row === undefined ? undefined : String(row.id);
+        .get(changeId, changeId);
+      return row === undefined
+        ? undefined
+        : { messageId: String(row.id), sequence: Number(row.result_sequence) };
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
@@ -567,9 +575,12 @@ function startingModel(state: StateView, subscription: string): string | null {
   return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
 }
 
-/** Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone. */
+/**
+ * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
+ * the bot it names was made after it.
+ */
 export const RUNS_ON_NOTHING_TO_UNDO = "There is nothing to undo.";
-/** Why that Undo is refused once the bot runs on something else again. */
+/** Why that Undo is refused once the bot runs on something else again, its effort included. */
 export const RUNS_ON_CHANGED_SINCE =
   "That bot's model changed again after this, so it was left as it is.";
 
@@ -1122,12 +1133,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
-   * one `bot.update` that change was, while the bot still runs on what it set; its line says so.
+   * one `bot.update` that change was, while the bot still runs on all of what it set; its line
+   * says so. A bot made under that id after the change is another bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
       const { botId, changeId } = command.payload;
-      const messageId = typeof changeId === "string" ? state.runsOnLine(changeId) : undefined;
+      const found = typeof changeId === "string" ? state.runsOnLine(changeId) : undefined;
+      const messageId = found?.messageId;
       const message = messageId === undefined ? undefined : state.message(messageId);
       const shown = message?.line;
       if (shown?.kind !== "runs-on-changed" || shown.undone || shown.botId !== botId) {
@@ -1135,11 +1148,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       const row = state.bot(shown.botId);
       if (row === undefined) return { refused: "That bot does not exist." };
+      if (row.botSequence > found!.sequence) return { refused: RUNS_ON_NOTHING_TO_UNDO };
       const { from, to } = shown;
       if (
         row.agent !== to.agent ||
         row.subscription !== to.subscriptionId ||
-        row.model !== to.modelId
+        row.model !== to.modelId ||
+        row.effort !== to.effort
       ) {
         return { refused: RUNS_ON_CHANGED_SINCE };
       }

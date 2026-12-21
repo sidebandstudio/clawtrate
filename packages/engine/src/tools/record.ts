@@ -19,7 +19,6 @@ import {
 } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
 import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { shownList } from "../agents/models.ts";
 import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
@@ -221,21 +220,23 @@ const NONE = { events: [], effects: [] };
 export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
    * A bot's own sign-in of a subscription (`signed-in`) or read of its models (`models`), once the
-   * look after found it signed in: a line in the task, with how many models the record lists for
-   * it now (a named one's own, else its agent's). Nothing else changes.
+   * look after found it signed in: a line in the task, with `models`, the count the tool's own
+   * reply gives. Nothing else changes.
    */
   "subscription.checked"(state, { payload }, newId) {
-    const { taskId, subscriptionId, check } = payload;
+    const { taskId, subscriptionId, check, models } = payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     const found =
       typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
-    if (task === undefined || found === undefined || (check !== "signed-in" && check !== "models"))
+    if (
+      task === undefined ||
+      found === undefined ||
+      (check !== "signed-in" && check !== "models") ||
+      typeof models !== "number" ||
+      !Number.isSafeInteger(models) ||
+      models < 0
+    )
       return { events: [], effects: [] };
-    const listed = (id: string) => {
-      const kept = state.subscriptionState(id);
-      return shownList(kept?.models, kept?.modelsAt).models.length;
-    };
-    const models = listed(found.id) || listed(found.agent);
     const line = {
       kind: "subscription-checked",
       check,

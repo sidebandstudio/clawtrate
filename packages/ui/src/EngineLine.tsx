@@ -27,14 +27,20 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   );
 }
 
-/** `messageId`: the message the line is in, which a press on a proposal's card names. */
+/**
+ * `bot` is the task's bot's name, and `botId` its id, which a bot's move needs to say whom it
+ * moved: without it, that line draws nothing. `messageId`: the message the line is in, which a
+ * press on a proposal's card names.
+ */
 export function EngineLine({
   line,
   bot,
+  botId,
   messageId,
 }: {
   line: Line;
   bot: string;
+  botId?: string;
   messageId?: string | undefined;
 }) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
@@ -42,7 +48,8 @@ export function EngineLine({
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
-  if (line.kind === "runs-on-changed") return <RunsOnLine line={line} bot={bot} />;
+  if (line.kind === "runs-on-changed")
+    return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-checked") return <SubscriptionLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {

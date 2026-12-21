@@ -143,12 +143,6 @@ describe("the engine's own tool rows", () => {
       "Listing the subscriptions",
       "Listed the subscriptions",
     ],
-    [
-      "add_subscription",
-      "sign in a subscription",
-      "Signing in a subscription",
-      "Signed in a subscription",
-    ],
     ["set_bot_model", "change a bot's model", "Changing a bot's model", "Changed a bot's model"],
     [
       "refresh_models",

@@ -19,7 +19,8 @@ export function RunsOnLine({
   bot,
 }: {
   line: Extract<EngineLine, { kind: "runs-on-changed" }>;
-  bot: string;
+  /** The task's bot. */
+  bot: { id: string; name: string };
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();

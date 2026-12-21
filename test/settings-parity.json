@@ -5,8 +5,7 @@
     "findAccounts": "list_subscriptions",
     "refreshAccounts": "refresh_models",
     "refreshModels": "refresh_models",
-    "setBotModel": "set_bot_model",
-    "signInAgent": "add_subscription"
+    "setBotModel": "set_bot_model"
   },
   "notYet": [
     "addBotSkill",
@@ -64,6 +63,7 @@
     "setNewBotsStart",
     "setTurnLimit",
     "sharingOff",
+    "signInAgent",
     "stopAgentSignIn",
     "updateEngine",
     "useBotHome",
@@ -85,6 +85,7 @@
     "readBotJob",
     "readBotSkill",
     "readMemory",
+    "readTurnContext",
     "readWorkCounts",
     "stopAskingAgent"
   ],

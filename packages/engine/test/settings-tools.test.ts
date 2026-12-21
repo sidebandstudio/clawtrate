@@ -1,25 +1,17 @@
 // The Clawtrate tools of Settings › Subscriptions and a bot's model, run as the tool endpoint runs
-// them, on a record of their own and the engine's agents' programs over stand-ins: two scripted
-// agents whose looks answer what the check says, and a sign-in whose program is a stand-in the
-// check ends. Nothing is signed in, looked at or started for real.
+// them, on a record of their own and the engine's agents' programs over stand-ins: scripted agents
+// whose looks answer what the check says. Nothing is signed in, looked at or started for real.
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  CLAUDE_SIGN_IN,
-  CODEX_SIGN_IN,
-  programOnPath,
-  ScriptedAgent,
-  type AgentAdapter,
-  type AgentModel,
-} from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ScriptedAgent, type AgentAdapter, type AgentModel } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createAgentWork, type SetUpEnd } from "../src/agents/setup.ts";
+import { createAgentWork } from "../src/agents/setup.ts";
+import { botEffectHandlers } from "../src/index.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import {
-  addSubscription,
   listSubscriptions,
   refreshModels,
   setBotModel,
@@ -29,11 +21,10 @@ import {
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { RUNS_ON_CHANGED_SINCE, RUNS_ON_NOTHING_TO_UNDO } from "../src/bots/record.ts";
 import { subscriptionDeciders } from "../src/subscriptions/record.ts";
-import { NOT_OFFERED_LINE } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
-type Agent = "claude" | "codex";
+type Agent = "claude" | "codex" | "kiro";
 
 const model = (id: string, name: string, more: Partial<AgentModel> = {}): AgentModel => ({
   id,
@@ -47,9 +38,12 @@ const model = (id: string, name: string, more: Partial<AgentModel> = {}): AgentM
 
 /**
  * A record with Ada and Bo on Claude Code and a named Codex subscription, Work; the agents'
- * programs over stand-ins; and a call of a tool as Ada in a task of hers.
+ * programs over stand-ins (Kiro's too with `kiro`); and a call of a tool as Ada in a task of hers.
  */
-async function settings(signedIn: Record<Agent, boolean> = { claude: true, codex: true }) {
+async function settings(
+  signedIn: Partial<Record<Agent, boolean>> = { claude: true, codex: true },
+  { kiro = false }: { kiro?: boolean } = {},
+) {
   const cwd = tempDir("engine-home-");
   const path0 = recordPath();
   const record = testRecord(path0, { deciders: subscriptionDeciders({ engineHome: cwd }) });
@@ -62,7 +56,7 @@ async function settings(signedIn: Record<Agent, boolean> = { claude: true, codex
   );
   db.close();
   const path = tempDir("path-");
-  for (const program of ["claude", "codex"]) {
+  for (const program of ["claude", "codex", "kiro"]) {
     writeFileSync(join(path, program), "#!/bin/sh\nexit 3\n");
     chmodSync(join(path, program), 0o755);
   }
@@ -71,53 +65,33 @@ async function settings(signedIn: Record<Agent, boolean> = { claude: true, codex
   const models: Record<Agent, AgentModel[]> = {
     claude: [model("opus", "Opus", { isDefault: true }), model("sonnet", "Sonnet")],
     codex: [model("gpt-a", "GPT A", { isDefault: true }), model("gpt-b", "GPT B")],
+    kiro: [model("k-1", "K One", { efforts: [] })],
   };
-  /** The sign-ins started, in order, each with the end the check gives it. */
-  const signIns: { agent: string; end: (signedIn: boolean) => void }[] = [];
+  /** What a named subscription's look lists; its agent's models while undefined. */
+  const named: { models: AgentModel[] | undefined } = { models: undefined };
+  /** The agents whose looks fail, as a program that can't be looked at does. */
+  const failing = new Set<Agent>();
   const adapterFor = (kind: Agent): AgentAdapter => {
     const scripted = new ScriptedAgent({ turns: [] });
     return {
       kind: "scripted",
       capabilities: () => scripted.capabilities(),
       openSession: (input) => scripted.openSession(input),
-      look: async () => ({ found: true, signedIn: signed[kind], models: models[kind] }),
-      async signInLaunch(input) {
-        const command = await programOnPath(kind, input.env);
-        if (command === undefined) return undefined;
-        const args = kind === "claude" ? CLAUDE_SIGN_IN : CODEX_SIGN_IN;
-        return { command, args, cwd: input.cwd, env: { ...input.env } };
+      look: async (input) => {
+        if (failing.has(kind)) throw new Error("The stand-in couldn't be looked at.");
+        const listed = input.home === undefined ? models[kind] : (named.models ?? models[kind]);
+        return { found: true, signedIn: signed[kind] === true, models: listed };
       },
     };
   };
   const clock = manualClock();
+  const kinds: Agent[] = kiro ? ["claude", "codex", "kiro"] : ["claude", "codex"];
   const programs = createAgentWork({
     record,
-    agents: new Map<string, AgentAdapter>([
-      ["claude", adapterFor("claude")],
-      ["codex", adapterFor("codex")],
-    ]),
+    agents: new Map<string, AgentAdapter>(kinds.map((kind) => [kind, adapterFor(kind)])),
     env,
     cwd,
     clock,
-    setUp: {
-      // The sign-in's program: it "opens its page", and ends as the check says.
-      start: (launch) => {
-        let ended!: (end: SetUpEnd) => void;
-        const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
-        const agent = launch.command.endsWith("claude") ? "claude" : "codex";
-        signIns.push({
-          agent,
-          end: (signedIn) => {
-            signed[agent] = signedIn;
-            ended({ code: signedIn ? 0 : 1, signal: null, started: true });
-          },
-        });
-        return { exited, end: async () => ended({ code: null, signal: "SIGTERM", started: true }) };
-      },
-      platform: "darwin",
-      home: realpathSync(tempDir("person-")),
-      canRun: () => true,
-    },
   });
   onTestFinished(() => programs.close());
   let n = 0;
@@ -159,8 +133,8 @@ async function settings(signedIn: Record<Agent, boolean> = { claude: true, codex
       .messages.flatMap((message) => (message.line == null ? [] : [message.line]));
   const bot = (id: string) => record.view((state) => state.bot(id))!;
   return {
-    ...{ record, programs, signed, models, signIns, commit, committed, context, run, lines, bot },
-    ...{ work, taskId },
+    ...{ record, programs, signed, models, named, failing, commit, committed, context, run },
+    ...{ lines, bot, work, taskId },
   };
 }
 
@@ -180,59 +154,14 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.lines()).toEqual([]);
   });
 
-  it("#4093: add_subscription opens the agent's own sign-in, waits for it, reads it back and writes its line", async () => {
-    const s = await settings({ claude: true, codex: false });
-    const answer = s.run(addSubscription, { agent: "codex" });
-    await vi.waitFor(() => expect(s.signIns).toHaveLength(1));
-    expect(s.signIns[0]?.agent).toBe("codex");
-    // It waits while the person signs in on the page.
-    expect(s.lines()).toEqual([]);
-    s.signIns[0]!.end(true);
-    expect(await answer).toBe(
-      "Codex is signed in. Models: default (Codex picks), gpt-a (GPT A), gpt-b (GPT B).",
-    );
-    expect(s.committed.map((each) => each.kind)).toEqual(["subscription.checked"]);
-    expect(s.lines()).toEqual([
-      {
-        kind: "subscription-checked",
-        check: "signed-in",
-        agent: "codex",
-        subscription: null,
-        models: 2,
-      },
-    ]);
-  });
-
-  it("#4093: add_subscription says a sign-in that didn't finish changed nothing, and one already signed in", async () => {
-    const s = await settings({ claude: true, codex: false });
-    const answer = s.run(addSubscription, { agent: "codex" });
-    await vi.waitFor(() => expect(s.signIns).toHaveLength(1));
-    s.signIns[0]!.end(false);
-    expect(await answer).toBe(
-      "The sign-in didn't finish: Codex is not signed in. Nothing changed.",
-    );
-    expect(await s.run(addSubscription, { agent: "claude" })).toBe(
-      "It was signed in already: nothing changed. Claude Code is signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet).",
-    );
-    expect(s.signIns).toHaveLength(1);
-    expect(s.lines()).toEqual([]);
-  });
-
-  it("#4093: add_subscription refuses an agent it can't sign in, in fixed sentences", async () => {
+  it("#4093: the tools refuse without the agents' programs, and none takes a key", async () => {
     const s = await settings();
-    expect(await s.run(addSubscription, { agent: "copilot" })).toEqual({
-      refused: NOT_OFFERED_LINE,
-    });
-    expect(await s.run(addSubscription, { agent: "opencode" })).toEqual({
-      refused: SUBSCRIPTION_REFUSALS.agentOwnSignIn,
-    });
     const none = s.context(undefined, false);
     for (const tool of SETTINGS_TOOLS) {
-      expect(
-        await s.run(tool, { agent: "codex", subscription: "codex", model: "default" }, none),
-      ).toEqual({ refused: SUBSCRIPTION_REFUSALS.noPrograms });
+      expect(await s.run(tool, { subscription: "codex", model: "default" }, none)).toEqual({
+        refused: SUBSCRIPTION_REFUSALS.noPrograms,
+      });
     }
-    expect(s.signIns).toEqual([]);
     expect(s.committed).toEqual([]);
     // No tool takes a key, a password or free text beyond a bot's name.
     for (const tool of SETTINGS_TOOLS) {
@@ -358,6 +287,62 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.bot("ada")).toMatchObject({ model: "sonnet", effort: "low" });
   });
 
+  it("#4093: Undo is refused once only the bot's effort changed after the move", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    await s.run(setBotModel, { subscription: "claude", model: "sonnet" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    expect(line.to).toMatchObject({ modelId: "sonnet", effort: "medium" });
+    // The person changes the effort alone: agent, subscription and model are still the line's.
+    expect(s.commit("bot.update", { botId: "ada", effort: "high" }).receipt.status).toBe(
+      "accepted",
+    );
+    expect(
+      s.commit("bot.runs-on.undo", { botId: "ada", changeId: line.changeId }).receipt,
+    ).toMatchObject({ status: "refused", error: RUNS_ON_CHANGED_SINCE });
+    expect(s.bot("ada")).toMatchObject({ subscription: "claude", model: "sonnet", effort: "high" });
+    expect(s.lines()[0]).toMatchObject({ undone: false });
+  });
+
+  it("#4093: Undo never reaches a bot made again under the id of the one it moved", async () => {
+    const s = await settings();
+    const worker = s.record.startWorker({
+      handlers: botEffectHandlers(s.record, tempDir("settings-bots-")),
+    });
+    const made = async (kind: string, payload: Record<string, unknown>) => {
+      expect(s.commit(kind, payload).receipt.error, kind).toBeNull();
+      await worker.drain();
+    };
+    await made("bot.create", { name: "Pip", job: "Keeps the notes.", agent: "codex" });
+    await s.run(listSubscriptions, {});
+    // Ada moves Pip; the line is in Ada's task.
+    expect(await s.run(setBotModel, { bot: "Pip", subscription: "claude", model: "sonnet" })).toBe(
+      "Pip now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
+    );
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    expect(line.botId).toBe("pip");
+    // Pip is removed and deleted for good, and a new Pip is made under the same id.
+    await made("bot.remove", { botId: "pip" });
+    await made("bot.purge", { botId: "pip" });
+    expect(s.record.view((state) => state.bot("pip"))).toBeUndefined();
+    await made("bot.create", { name: "Pip", job: "Keeps other notes.", agent: "claude" });
+    // The new Pip runs on all of what the line set: only its being made later tells it apart.
+    await made("bot.update", { botId: "pip", model: "sonnet", effort: "medium" });
+    expect(s.bot("pip")).toMatchObject({
+      agent: line.to.agent,
+      subscription: line.to.subscriptionId,
+      model: line.to.modelId,
+      effort: line.to.effort,
+    });
+    expect(
+      s.commit("bot.runs-on.undo", { botId: "pip", changeId: line.changeId }).receipt,
+    ).toMatchObject({ status: "refused", error: RUNS_ON_NOTHING_TO_UNDO });
+    expect(s.bot("pip")).toMatchObject({ agent: "claude", model: "sonnet", effort: "medium" });
+    expect(s.lines()[0]).toMatchObject({ undone: false });
+  });
+
   it("#4093: set_bot_model takes only the engine's own choices, and refuses the rest in fixed sentences", async () => {
     const s = await settings();
     await s.run(listSubscriptions, {});
@@ -389,7 +374,25 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
       "Ada now runs on Codex, Codex's own choice of model. Codex is not signed in, so Ada can't " +
-        "answer until it is: add_subscription signs it in.",
+        "answer until the person signs it in from Settings › Subscriptions.",
+    );
+  });
+
+  it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
+    const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
+    const listed = await s.run(listSubscriptions, {});
+    // Kiro needs a model chosen: its list offers no default, and default is refused.
+    expect(listed).toContain("- Kiro, id kiro: signed in. Models: k-1 (K One). Bots on it: none.");
+    expect(listed).toContain("Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet).");
+    expect(await s.run(setBotModel, { subscription: "kiro", model: "default" })).toEqual({
+      refused: SUBSCRIPTION_REFUSALS.noModel,
+    });
+    expect(s.committed).toEqual([]);
+    expect(s.bot("ada")).toMatchObject({ agent: "claude", subscription: "claude", model: null });
+    expect(s.lines()).toEqual([]);
+    // A model from its list moves the bot, and it can answer on it.
+    expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toBe(
+      "Ada now runs on Kiro, k-1 (K One). Kiro is signed in.",
     );
   });
 
@@ -404,7 +407,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.committed).toEqual([
       {
         kind: "subscription.checked",
-        payload: { taskId: s.taskId, subscriptionId: "claude", check: "models" },
+        payload: { taskId: s.taskId, subscriptionId: "claude", check: "models", models: 2 },
       },
     ]);
     expect(s.lines()).toEqual([
@@ -426,6 +429,42 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.lines()).toHaveLength(1);
   });
 
+  it("#4093: refresh_models fails when its look fails, and leaves no line", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.failing.add("claude");
+    expect(await s.run(refreshModels, { subscription: "claude" })).toEqual({
+      refused: SUBSCRIPTION_REFUSALS.lookFailed,
+    });
+    // A named one, looked at on its own folder, the same.
+    s.failing.add("codex");
+    expect(await s.run(refreshModels, { subscription: s.work })).toEqual({
+      refused: SUBSCRIPTION_REFUSALS.lookFailed,
+    });
+    expect(s.committed).toEqual([]);
+    expect(s.lines()).toEqual([]);
+  });
+
+  it("#4093: refresh_models gives the line the count its reply says, 0 for a named one that lists none", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.named.models = [];
+    expect(await s.run(refreshModels, { subscription: s.work })).toBe(
+      "Codex (Work) is signed in. Models: default (Codex picks) only; it listed no others. " +
+        "New: none. Gone: none.",
+    );
+    expect(s.committed.at(-1)?.payload).toMatchObject({ subscriptionId: s.work, models: 0 });
+    expect(s.lines()).toEqual([
+      {
+        kind: "subscription-checked",
+        check: "models",
+        agent: "codex",
+        subscription: "Work",
+        models: 0,
+      },
+    ]);
+  });
+
   it("#4093: a bot is told it changes these settings itself, and what it leaves to the person", () => {
     const names = TOOLS.map((tool) => tool.name);
     for (const tool of SETTINGS_TOOLS) {
@@ -438,5 +477,6 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     );
     expect(TOOLS_RULES).toContain("typing a password or key (never in the chat)");
     expect(TOOLS_RULES).toContain("tell the person what it found.");
+    expect(TOOLS_RULES).not.toContain("add_subscription");
   });
 });

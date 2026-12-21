@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { engineLineWords, runsOnUndoWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
-  const words = engineLineWords(line, "Ada", working);
+  const words = engineLineWords(line, "Ada", working, "ada");
   return words && `${words.before}${words.path === null ? "" : `[${words.path}]`}${words.after}`;
 };
 
@@ -97,12 +97,12 @@ describe("the words of the engine's lines", () => {
       undone: false,
     } as const;
     expect(said(moved)).toBe("Ada moved itself to Opus on Claude Code (Work).");
-    expect(engineLineWords(moved, "Bo")?.before).toBe(
+    expect(engineLineWords(moved, "Bo", false, "bo")?.before).toBe(
       "Bo moved Ada to Opus on Claude Code (Work).",
     );
     expect(said(moved, true)).toBe("Putting back Codex…");
     expect(said({ ...moved, undone: true })).toBe("Ada moved back to Codex.");
-    expect(engineLineWords({ ...moved, undone: true }, "Bo")?.before).toBe(
+    expect(engineLineWords({ ...moved, undone: true }, "Bo", false, "bo")?.before).toBe(
       "Bo moved Ada back to Codex.",
     );
     expect(runsOnUndoWords(moved)).toBe("Undo: back to Codex");
@@ -121,6 +121,36 @@ describe("the words of the engine's lines", () => {
     expect(
       said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
     ).toBe("Ada read the models for Codex (Work) again: 0 models listed.");
+  });
+
+  it("#4093: a bot's move says who moved whom by the bots' ids, so a rename since changes nothing", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    // Ada moved herself, and has been renamed Nova since: the line still keeps "Ada".
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: { ...side, agent: "claude", subscriptionId: "claude", modelId: "opus", model: "Opus" },
+      undone: false,
+    } as const;
+    const words = (line: EngineLine, bot: string, botId?: string) =>
+      engineLineWords(line, bot, false, botId)?.before;
+    expect(words(moved, "Nova", "ada")).toBe("Nova moved itself to Opus on Claude Code.");
+    expect(words({ ...moved, undone: true }, "Nova", "ada")).toBe("Nova moved back to Codex.");
+    // Another bot that took the old name is another bot.
+    expect(words(moved, "Ada", "ada-2")).toBe("Ada moved Ada to Opus on Claude Code.");
+    expect(words({ ...moved, undone: true }, "Ada", "ada-2")).toBe("Ada moved Ada back to Codex.");
+    // Without the task's bot's id, the line has no words rather than a guess.
+    expect(words(moved, "Nova")).toBeUndefined();
   });
 
   it("gives nothing for a kind it doesn't know", () => {

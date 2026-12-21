@@ -1822,7 +1822,6 @@ if (process.argv[2] === "serve") {
       "forget",
       "replace_memory",
       "list_subscriptions",
-      "add_subscription",
       "set_bot_model",
       "refresh_models",
     ]);

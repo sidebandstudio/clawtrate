@@ -151,7 +151,6 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
-  add_subscription: { agent: "codex" },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

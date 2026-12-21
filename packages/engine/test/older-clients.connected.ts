@@ -1192,7 +1192,12 @@ describe.each(ROWS)(
       };
       asked("Use the bigger model");
       moved("gpt-big");
-      fromTool("subscription.checked", { taskId, subscriptionId: "codex", check: "models" });
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "models",
+        models: 1,
+      });
       expect(held().lines).toHaveLength(2);
 
       const { port } = await serve(record);
@@ -1206,8 +1211,22 @@ describe.each(ROWS)(
       const changed = moved("gpt-small").find((each) => each.kind === "message.sent");
       const line = (changed?.payload as { line?: { changeId?: string } } | undefined)?.line;
       e.ok("bot.runs-on.undo", { botId: "ada", changeId: String(line?.changeId) });
-      fromTool("subscription.checked", { taskId, subscriptionId: "codex", check: "signed-in" });
+      // The Undo's own effect: the line it names is marked undone in the record.
+      const undone = record
+        .snapshot(taskId)
+        .messages.find(
+          (each) => each.line?.kind === "runs-on-changed" && each.line.changeId === line?.changeId,
+        )?.line;
+      expect(undone).toMatchObject({ undone: true });
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "signed-in",
+        models: 0,
+      });
       expect(held().lines).toHaveLength(4);
+      // A message after the Undo and the check: drawn only once the app took both before it.
+      asked("And after that");
       const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
       expect(live.history).toEqual(held().rest);
       const { state } = (await older.ask("state")) as { state: Held };

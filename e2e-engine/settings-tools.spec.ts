@@ -1,9 +1,8 @@
-// A bot changes Clawtrate's own settings with the engine's tools, through the app: it signs in an
-// agent's own subscription on this computer, waits for the person, and carries on once they have;
-// it moves itself to that subscription and a model, with its line and Undo; and it reads that
-// subscription's models again. Each tool's words are what the scripted bot says after its call, as
-// an agent tells the person what the tool found. The engine (accounts-engine.ts) runs scripted
-// agents whose sign-in on this computer is a stand-in that opens nothing.
+// A bot changes Clawtrate's own settings with the engine's tools, through the app: it lists the
+// subscriptions, moves itself to another agent's subscription and a model, with its line and Undo,
+// and reads that subscription's models again. Each tool's words are what the scripted bot says
+// after its call, as an agent tells the person what the tool found. The engine
+// (accounts-engine.ts) runs scripted agents, and nothing is signed in for real.
 
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentModel } from "../packages/agents/src/index.ts";
@@ -26,14 +25,11 @@ const MODELS = {
 const botRow = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
-test("#4093: a bot signs in a subscription, moves itself to it with Undo, and reads its models again", async ({
+test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and reads its models again", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  const engine = await startAccountsEngine(
-    { claude: false, codex: true },
-    { models: MODELS, signsInHere: true },
-  );
+  const engine = await startAccountsEngine({ claude: true, codex: true }, { models: MODELS });
   try {
     // "#call <tool> <json>": the bot calls that engine tool, then says what it answered.
     engine.plays.push((text) => {
@@ -65,27 +61,18 @@ test("#4093: a bot signs in a subscription, moves itself to it with Undo, and re
       await field.press("Enter");
     };
 
-    // The list the bot reads first: Claude Code isn't signed in.
+    // The list the bot reads first: Claude Code is signed in, with its models. A read: no line.
     await send("#call list_subscriptions {}");
-    await expect(said(/Claude Code, id claude: not signed in\./)).toBeVisible();
-
-    // The sign-in starts on this computer and the call waits for the person; no line yet.
-    await send('#call add_subscription {"agent":"claude"}');
-    await expect.poll(() => engine.signIns.map((each) => each.agent)).toEqual(["claude"]);
-    await expect(line).toHaveCount(0);
-    engine.signIns[0]!.end(true);
-    await expect(line.getByRole("status")).toHaveText(
-      "Ostrel added Claude Code: signed in, 2 models listed.",
-    );
     await expect(
       said(
-        "Claude Code is signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet).",
+        /Claude Code, id claude: signed in\. Models: default \(Claude Code picks\), opus \(Opus\), sonnet \(Sonnet\)\./,
       ),
     ).toBeVisible();
+    await expect(line).toHaveCount(0);
 
     // It moves itself there, with one write the engine records and a line with Undo.
     await send('#call set_bot_model {"subscription":"claude","model":"sonnet"}');
-    const moved = line.nth(1);
+    const moved = line.first();
     await expect(moved.getByRole("status")).toHaveText(
       "Ostrel moved itself to Sonnet on Claude Code.",
     );
@@ -119,7 +106,7 @@ test("#4093: a bot signs in a subscription, moves itself to it with Undo, and re
       ),
     ).toBeVisible();
     expect(engine.owner.bot(botId)).toMatchObject({ agent: "codex", model: null });
-    await expect(line).toHaveCount(3);
+    await expect(line).toHaveCount(2);
   } finally {
     await engine.remove();
   }

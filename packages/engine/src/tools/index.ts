@@ -53,11 +53,10 @@ export {
 export const SETTINGS_RULES =
   "Clawtrate's own settings are yours to change with the clawtrate tools too: " +
   "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
-  "on it; add_subscription opens an agent's sign-in page on this computer and waits for the " +
-  "person; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
+  "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
   "reads a subscription's models again. When the person wants one of these changed, make the " +
   "change yourself rather than telling them where to click. Leave to them only what needs them: " +
-  "signing in on the page that opens, typing a password or key (never in the chat), approving a " +
+  "signing in to a subscription, typing a password or key (never in the chat), approving a " +
   "prompt on their Mac, and agreeing first to anything that costs money, sends something in " +
   "their name, can't be undone or gives a bot more access. Each of these tools checks its " +
   "change afterwards: tell the person what it found.";

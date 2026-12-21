@@ -67,20 +67,21 @@ function backToWords(side: RunsOnSide): string {
 
 /**
  * A bot's move to another agent, subscription or model, the same on every screen: what the task's
- * bot `bot` did, what Undo is doing, or what it did once the record says so.
+ * bot `bot` did, what Undo is doing, or what it did once the record says so. Whether it moved
+ * itself goes by the bots' ids, so a rename since changes nothing of it.
  */
 export function runsOnLineWords(
   line: Extract<EngineLine, { kind: "runs-on-changed" }>,
-  bot: string,
+  bot: { id: string; name: string },
   working = false,
 ): string {
+  const itself = line.botId === bot.id;
   if (line.undone)
-    return line.bot === bot
-      ? `${bot} moved back to ${backToWords(line.from)}.`
-      : `${bot} moved ${line.bot} back to ${backToWords(line.from)}.`;
+    return itself
+      ? `${bot.name} moved back to ${backToWords(line.from)}.`
+      : `${bot.name} moved ${line.bot} back to ${backToWords(line.from)}.`;
   if (working) return `Putting back ${backToWords(line.from)}…`;
-  const who = line.bot === bot ? "itself" : line.bot;
-  return `${bot} moved ${who} to ${runsOnWords(line.to)}.`;
+  return `${bot.name} moved ${itself ? "itself" : line.bot} to ${runsOnWords(line.to)}.`;
 }
 
 /** A line's Undo, whole: "Undo: back to Codex", or "Undo: back to GPT-5 on Codex". */
@@ -100,14 +101,17 @@ export function subscriptionLineWords(
 }
 
 /**
- * What a line says; `bot` is the task's bot's name. `working` is a line's own action under way
- * (Undo, on a bot's made line or its own rename). A line with an action gets only its words;
- * its buttons and what became of them are the screen's. Null for a kind this build doesn't know.
+ * What a line says; `bot` is the task's bot's name, and `botId` its id, which a bot's move needs
+ * to say whom it moved (without it, that line has no words here). `working` is a line's own action
+ * under way (Undo, on a bot's made line or its own rename). A line with an action gets only its
+ * words; its buttons and what became of them are the screen's. Null for a kind this build doesn't
+ * know.
  */
 export function engineLineWords(
   line: EngineLine,
   bot: string,
   working = false,
+  botId?: string,
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
@@ -154,7 +158,9 @@ export function engineLineWords(
     case "skill-learned":
       return plain(skillLineWords(line, working));
     case "runs-on-changed":
-      return plain(runsOnLineWords(line, bot, working));
+      return botId === undefined
+        ? null
+        : plain(runsOnLineWords(line, { id: botId, name: bot }, working));
     case "subscription-checked":
       return plain(subscriptionLineWords(line, bot));
     default:

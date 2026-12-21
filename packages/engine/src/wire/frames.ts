@@ -608,9 +608,9 @@ export type TaskLine =
     }
   /**
    * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
-   * with `add_subscription`) or read its models again (`models`, with `refresh_models`), and the
-   * look after found it signed in and listing `models` models. `subscription` is a named one's
-   * name, one line; null for the agent's own. Nothing to undo.
+   * which no tool writes yet) or read its models again (`models`, with `refresh_models`), and the
+   * look after found it signed in and listing `models` models, the count the tool's answer gave.
+   * `subscription` is a named one's name, one line; null for the agent's own. Nothing to undo.
    */
   | {
       kind: "subscription-checked";

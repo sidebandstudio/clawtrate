@@ -9,8 +9,6 @@
 // The engine holds its record alone while it runs: `record` reads it once `close` has stopped it.
 // A check can have a turn play a script of its own, by its text (`plays`), such as a call of one
 // of the engine's tools over the tool server it gave the session; every other turn says `REPLY`.
-// A check can also give its agents' looks a list of models (`models`), and have a sign-in on this
-// computer start (`signsInHere`): its stand-in opens nothing and ends as the check says.
 
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -65,19 +63,14 @@ export type SessionGiven = { agent: string; cwd: string; instructions: string };
 export type TurnGiven = { agent: string; text: string; context: string | undefined };
 /** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
 export type Play = (text: string) => ScriptStep[] | undefined;
-/** A sign-in started on this computer, and its end as the check gives it. */
-export type SignInHere = { agent: string; end: (signedIn: boolean) => void };
 
-export interface AccountsOptions {
-  /** The models each agent's look lists, for a check that chooses one; none by default. */
-  readonly models?: Partial<Record<Agent, readonly AgentModel[]>>;
-  /** Whether a sign-in on this computer starts, on its stand-in; by default it can't. */
-  readonly signsInHere?: boolean;
-}
-
+/**
+ * `models`: what each agent's look lists, for a check that chooses a model; none lists any
+ * otherwise, and each agent runs on its default.
+ */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
-  options: AccountsOptions = {},
+  { models = {} }: { models?: Partial<Record<Agent, readonly AgentModel[]>> } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
   const home = join(dir, "engine");
@@ -93,7 +86,6 @@ export async function startAccountsEngine(
   const sessions: SessionGiven[] = [];
   const turns: TurnGiven[] = [];
   const plays: Play[] = [];
-  const signIns: SignInHere[] = [];
   /** What was written to each of Claude Code's sign-ins by code, in order. */
   const written: string[] = [];
   /** Whether Claude Code's sign-in takes the code it is given, or refuses it. */
@@ -107,7 +99,7 @@ export async function startAccountsEngine(
     look: async (input) => ({
       found: true,
       signedIn: input.home !== undefined || signed[kind as Agent] === true,
-      ...(options.models?.[kind as Agent] ? { models: options.models?.[kind as Agent] } : {}),
+      ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
     }),
     async signInLaunch(input) {
       asked.push({ agent: kind, home: input.home, away: input.away === true });
@@ -197,25 +189,9 @@ export async function startAccountsEngine(
       env: { PATH: path },
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
-        // A sign-in by code is started here by its stand-in, and one on this computer only when
-        // the check asks; nothing is installed.
-        start: (launch) => {
-          if (options.signsInHere !== true)
-            throw new Error("nothing is installed or signed in here");
-          let ended!: (end: SetUpEnd) => void;
-          const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
-          const agent = launch.command.endsWith("claude") ? "claude" : "codex";
-          signIns.push({
-            agent,
-            end(done) {
-              signed[agent] = done;
-              ended({ code: done ? 0 : 1, signal: null, started: true });
-            },
-          });
-          return {
-            exited,
-            end: async () => ended({ code: null, signal: "SIGTERM", started: true }),
-          };
+        // Only a sign-in by code is started here, by its stand-in.
+        start: () => {
+          throw new Error("nothing is installed or signed in here");
         },
         startAway,
         platform: "darwin",
@@ -277,8 +253,6 @@ export async function startAccountsEngine(
       turns,
       /** A check's own scripts, tried in order on each turn's text. */
       plays,
-      /** Each sign-in started on this computer, in order. */
-      signIns,
       written,
       paste,
       /** Ends Codex's device-way sign-in as its program says it ended. */
