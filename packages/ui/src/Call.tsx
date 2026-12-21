@@ -21,7 +21,15 @@ import { useBridge } from "./bridge.tsx";
 import { useClippedText } from "./clipped-text.ts";
 import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
-import { CALL_SCREEN_WORDS, CALL_WORDS, callOffer, callTime, type CallOffer } from "./calls.ts";
+import {
+  botAnswering,
+  requestOpen,
+  CALL_SCREEN_WORDS,
+  CALL_WORDS,
+  callOffer,
+  callTime,
+  type CallOffer,
+} from "./calls.ts";
 import { DictationNote } from "./Dictation.tsx";
 import { CaptionsIcon, CloseIcon, HangUpIcon, MicIcon } from "./icons.tsx";
 import { currentRun } from "./live.ts";
@@ -266,7 +274,16 @@ export function CallLayer({
       <CallingCard bot={bot} onHangUp={call.hangUp} />
     ) : (
       <>
-        <CallStrip bot={bot} view={view} call={call} />
+        <CallStrip
+          bot={bot}
+          view={view}
+          call={call}
+          answering={botAnswering(
+            view.phase,
+            transcript?.runs ?? [],
+            transcript ? requestOpen(transcript) : false,
+          )}
+        />
         {call.sheet && (
           <CallSheet
             bot={bot.name}
@@ -345,10 +362,25 @@ function microphoneName(name: string) {
   return name;
 }
 
-function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
+/** `answering`: the bot still answers, by its reading aloud and the task's record (`botAnswering`). */
+function CallStrip({
+  bot,
+  view,
+  call,
+  answering,
+}: {
+  bot: Bot;
+  view: On;
+  call: CallScope;
+  answering: boolean;
+}) {
   const word = stateWord(view, bot.name);
   const micName = useMemo(() => microphoneName(bot.name), [bot.name]);
-  const micLine = view.muted ? CALL_SCREEN_WORDS.mutedLine : CALL_SCREEN_WORDS.hears;
+  const micLine = !view.muted
+    ? CALL_SCREEN_WORDS.hears
+    : answering
+      ? CALL_SCREEN_WORDS.mutedAnswering
+      : CALL_SCREEN_WORDS.mutedLine;
   const [measureName, nameClipped] = useClippedText(bot.name);
   const visibleLine = micLine(micName);
   const [measureLine, lineClipped] = useClippedText(visibleLine);
@@ -438,6 +470,7 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
       </div>
       <p
         className="call-hears"
+        role="status"
         data-testid="call-hears"
         data-muted={view.muted || undefined}
         data-unbroken={!/\s/u.test(micName) || undefined}

@@ -228,6 +228,7 @@ export const DICTATION_WORDS = {
   starting: "Starting…",
   dictating: "Dictating",
   bar: "Dictation",
+  local: "Speech becomes text on this Mac. Nothing is sent until you send it.",
   refused: {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",

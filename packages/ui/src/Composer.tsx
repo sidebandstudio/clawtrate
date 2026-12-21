@@ -54,12 +54,12 @@ import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
   ArrowUpIcon,
+  CallIcon,
   ChevronIcon,
   CloseIcon,
   FileIcon,
   MicIcon,
   PlusIcon,
-  WaveIcon,
 } from "./icons.tsx";
 import { CallNote, useCall } from "./Call.tsx";
 import { CALL_SCREEN_WORDS } from "./calls.ts";
@@ -945,7 +945,8 @@ export function Composer({
     wasListening.current = listening;
   }, [listening, focusRef]);
   // Call, where the host listens and speaks on this device and the engine keeps calls. During one
-  // the microphone is the call's: Dictate waits, and pressing Call again nudges the strip.
+  // the microphone is the call's: Dictate is not offered, and pressing Call again nudges the strip.
+  // During a dictation the bar stands in for the row, Call with it.
   const call = useCall();
   const onCall = call?.on ?? false;
   const reportDictation = call?.setDictating;
@@ -2664,18 +2665,15 @@ export function Composer({
                 onClick={() => act(() => stop(view.stoppable!))}
               />
             )}
-            {dictation && !themeCommand.asking && (
+            {dictation && !themeCommand.asking && !onCall && (
               <button
                 type="button"
                 className="icon-button"
                 data-variant="quiet"
                 aria-label={DICTATION_WORDS.dictate}
-                aria-disabled={onCall || undefined}
-                aria-description={onCall ? CALL_SCREEN_WORDS.dictateBusy : undefined}
-                title={onCall ? CALL_SCREEN_WORDS.dictateBusy : DICTATION_WORDS.dictate}
+                title={DICTATION_WORDS.dictate}
                 data-testid="dictate"
                 onClick={() => {
-                  if (onCall) return;
                   call?.clearLine();
                   startDictation();
                 }}
@@ -2705,7 +2703,7 @@ export function Composer({
                   call.start();
                 }}
               >
-                {onCall ? <span className="call-button-dot" aria-hidden="true" /> : <WaveIcon />}
+                {onCall ? <span className="call-button-dot" aria-hidden="true" /> : <CallIcon />}
                 <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
