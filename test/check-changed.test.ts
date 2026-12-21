@@ -1000,3 +1000,37 @@ test("#2761: --direct keeps discovery for the whole batch if a source lacks a di
   put("pnpm-lock.yaml");
   expect((await run(["--direct"])).vitest).toEqual(["run"]);
 });
+
+test("#2761: a direct pass covers only an identical direct check", async () => {
+  const { put, run } = repository();
+  put("packages/sample/src/sample-data.ts", "export const marker = 2;");
+  const direct = await run(["--direct"]);
+  expect(direct.vitest).toEqual(["run", "./test/data.test.ts"]);
+  expect(await run(["--direct"])).toEqual({});
+  await run(["--plan"]);
+  expect(await run(["--direct"])).toEqual({});
+
+  // Dropping the last direct import must bring full discovery back.
+  put("test/data.test.ts", "export {};");
+  expect((await run(["--direct"])).vitest?.[0]).toBe("related");
+  put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
+  expect(await run(["--direct"])).toEqual(direct);
+  expect((await run()).vitest?.[0]).toBe("related");
+  expect(await run(["--direct"])).toEqual({});
+});
+
+test("#2761: a failed full check revokes a direct pass on the same inputs", async () => {
+  const { put, run } = repository();
+  put("packages/sample/src/sample-data.ts", "export const marker = 2;");
+  for (const args of [[], ["--fresh", "--direct"]]) {
+    const direct = await run(["--direct"]);
+    expect(direct.vitest?.[0]).toBe("run");
+    expect(await run(["--direct"])).toEqual({});
+    await expect(
+      run(args, () => {
+        throw new Error("check failed");
+      }),
+    ).rejects.toThrow("check failed");
+  }
+  expect((await run(["--direct"])).vitest?.[0]).toBe("run");
+});

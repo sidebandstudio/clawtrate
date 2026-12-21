@@ -20,7 +20,7 @@ Run `pnpm check:changed` while you work. It checks the branch against its merge 
 
 For a first pass while editing TypeScript in a workspace's `src/` folder, try `pnpm check:changed --direct`. It runs the tests that import each changed source directly, edited tests and the known file readers. It keeps the same lint, formatting and type checks. If any source lacks a direct test, it keeps the usual test discovery for the whole change. Preview the selection with `--direct --plan`.
 
-Indirect imports can matter. Run `pnpm check:changed` before handing over the work. A direct pass never replaces that result. CI and `--fresh` always use the usual discovery.
+Indirect imports can matter. Run `pnpm check:changed` before handing over the work. Repeating `--direct` with identical inputs reuses its last pass. Editing even one test makes it find the direct imports again. A direct pass never replaces the full related checks. CI and `--fresh` always use the usual discovery.
 
 `pnpm check:changed` asks Playwright to list the edited visual, engine, packaged launch and desktop update specs once per suite. It checks each file for tests and catches duplicate names and focused cases without starting a browser or the app. Engine specs also run their recovery and bot name checks. Packaged launch specs run the sandbox checks. Run the spec itself to verify behavior, for example `pnpm visual visual/messages.visual.spec.ts`.
 
