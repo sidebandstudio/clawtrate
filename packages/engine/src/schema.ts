@@ -1287,7 +1287,8 @@ export function migrateTo(db: DatabaseSync, version: number): void {
  * task, and each bot's routine by the task it was scheduled in, is marked unknown when a task on
  * its way up was started by another bot's `message_bot` call, or a link is missing before a root,
  * as far as the record can follow: each task's own parent and depth, the hand-offs kept, and the
- * call items that started tasks. Otherwise it keeps none, as a task no bot asked. Each source is
+ * call items that started tasks. Otherwise it keeps none, as a task no bot asked; a routine keeps
+ * that as an empty chain, so its runs never look for the task it was scheduled in. Each source is
  * read once, in one query, into a map, so the work grows with the record and never with the
  * deleted tasks times the items. Kept as it is here, apart from the engine's own code.
  */
@@ -1352,10 +1353,14 @@ export function markChains75(db: DatabaseSync): void {
     if (row.by !== null && unknown(id, row.depth)) setTask.run(UNKNOWN, id);
   const setRoutine = db.prepare("UPDATE check_ins SET chain_json = ? WHERE id = ?");
   for (const row of db
-    .prepare("SELECT id, started_by_task, chain_depth FROM check_ins WHERE started_by_task IS NOT NULL")
+    .prepare(
+      "SELECT id, started_by_task, chain_depth FROM check_ins WHERE started_by_task IS NOT NULL",
+    )
     .all())
-    if (unknown(String(row.started_by_task), Number(row.chain_depth) - 1))
-      setRoutine.run(UNKNOWN, String(row.id));
+    setRoutine.run(
+      unknown(String(row.started_by_task), Number(row.chain_depth) - 1) ? UNKNOWN : "[]",
+      String(row.id),
+    );
 }
 
 export const ENGINE_ID = "engine_id";

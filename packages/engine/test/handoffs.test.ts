@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { EngineRecord, HandoffStop } from "../src/index.ts";
-import { fillChains74 } from "../src/schema.ts";
+import { markChains75 } from "../src/schema.ts";
 import { askedFrom } from "../src/tools/asked.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import { ASKED_HERE, startBrief } from "../src/tools/start-brief.ts";
@@ -442,14 +442,17 @@ describe("what a message_bot call asked (#3844)", () => {
     return { ada, bo, own };
   };
   /**
-   * The record as the release before 74 kept it, then opened: each chain worked out once. That
-   * release kept no chains, so this check clears them itself before the schema goes back.
+   * The record as the release before 75 kept it, then opened. That release kept no chains, so
+   * this check clears them itself before the schema goes back; `meanwhile` changes it at 74.
    */
-  const fromBefore74 = (e: ReturnType<typeof handoffs>) =>
+  const fromBefore75 = (e: ReturnType<typeof handoffs>, meanwhile?: (raw: DatabaseSync) => void) =>
     e.restart((raw) => {
       raw.exec("UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;");
-      recordAt(raw, 73);
+      recordAt(raw, 74);
+      meanwhile?.(raw);
     });
+  const NONE = { links: [], unknown: false };
+  const UNKNOWN = { links: [], unknown: true };
   const chainOf = (e: ReturnType<typeof handoffs>, taskId: string) =>
     e.record().view((state) => state.chain(taskId));
   const askedOf = (e: ReturnType<typeof handoffs>, taskId: string) =>
@@ -457,12 +460,12 @@ describe("what a message_bot call asked (#3844)", () => {
       const { asked, unknown } = askedFrom(state, "bo", taskId);
       return { asked: [...asked], unknown };
     });
-  /** A routine Bo schedules from its task `from`, each run in a new task; and one run's task. */
-  const routineOf = (e: ReturnType<typeof handoffs>, from: string) =>
+  /** A routine `botId` schedules from its task `from`, each run in a new task. */
+  const routineOf = (e: ReturnType<typeof handoffs>, from: string, botId = "bo") =>
     String(
       (
         e.commit("checkin.schedule", {
-          botId: "bo",
+          botId,
           taskId: from,
           text: "Check the build",
           target: "new-task",
@@ -475,27 +478,48 @@ describe("what a message_bot call asked (#3844)", () => {
       e.commit("checkin.run", { checkInId }).events.find((event) => event.kind === "task.created")
         ?.taskId,
     );
+  /** A task `botId` starts with `start_task` from its own task `from`, its first turn running. */
+  const ownStart = (
+    e: ReturnType<typeof handoffs>,
+    botId: string,
+    from: string,
+    turnId: string,
+  ) => {
+    const taskId = String(
+      e.commit("task.start", {
+        botId,
+        text: "Look into it",
+        startedBy: { botId, taskId: from, turnId, tool: "start_task" },
+      }).events[0]?.taskId,
+    );
+    const turn = String(e.record().snapshot(taskId).turns[0]?.id);
+    e.commit("turn.begin", { turnId: turn });
+    return { taskId, turnId: turn };
+  };
 
   /**
-   * A record as migration 74 finds it, `orphans` tasks each started from a task deleted since and
-   * found again from the call item that names it, among `items` items; and how many times a
-   * statement read the record while the chains were worked out.
+   * A record as migration 75 finds it, `orphans` tasks each started from a task deleted since,
+   * whose own start is found from the call item that names it, among `items` items; and how many
+   * times a statement read the record while the chains were marked.
    */
   const fillReads = (orphans: number, items: number) => {
     const raw = new DatabaseSync(":memory:");
     raw.exec(`
       CREATE TABLE tasks (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, started_by_task TEXT,
-        started_by_bot TEXT, chain_json TEXT);
-      CREATE TABLE handoffs (task_id TEXT PRIMARY KEY, source_task_id TEXT NOT NULL);
-      CREATE TABLE items (task_id TEXT NOT NULL, started_task_id TEXT);
+        started_by_bot TEXT, chain_depth INTEGER NOT NULL DEFAULT 0, chain_json TEXT);
+      CREATE TABLE handoffs (task_id TEXT PRIMARY KEY, source_task_id TEXT NOT NULL, tool TEXT);
+      CREATE TABLE items (task_id TEXT NOT NULL, started_task_id TEXT, engine_tool TEXT);
       CREATE TABLE check_ins (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, started_by_task TEXT,
-        chain_json TEXT);
+        chain_depth INTEGER NOT NULL DEFAULT 0, chain_json TEXT);
       INSERT INTO tasks (id, bot_id) VALUES ('ask', 'ada');
     `);
     const task = raw.prepare(
-      "INSERT INTO tasks (id, bot_id, started_by_task, started_by_bot) VALUES (?, 'cy', ?, 'bo')",
+      `INSERT INTO tasks (id, bot_id, started_by_task, started_by_bot, chain_depth)
+        VALUES (?, 'bo', ?, 'bo', 2)`,
     );
-    const item = raw.prepare("INSERT INTO items (task_id, started_task_id) VALUES ('ask', ?)");
+    const item = raw.prepare(
+      "INSERT INTO items (task_id, started_task_id, engine_tool) VALUES ('ask', ?, 'message_bot')",
+    );
     for (let at = 0; at < orphans; at++) {
       task.run(`own-${at}`, `gone-${at}`);
       item.run(`gone-${at}`);
@@ -523,7 +547,7 @@ describe("what a message_bot call asked (#3844)", () => {
         };
       },
     });
-    fillChains74(counted);
+    markChains75(counted);
     const chain = raw
       .prepare("SELECT chain_json FROM tasks WHERE id = ?")
       .get(`own-${orphans - 1}`);
@@ -531,19 +555,17 @@ describe("what a message_bot call asked (#3844)", () => {
     return { reads, chain: JSON.parse(String(chain?.chain_json)) as unknown };
   };
 
-  it("#3871 review: migration 74 reads each source once, however many tasks above were deleted", () => {
+  it("#3871 review: migration 75 reads each source once, however many tasks above were deleted", () => {
     const few = fillReads(10, 1_000);
     const many = fillReads(100, 10_000);
     expect(many.reads).toBe(few.reads);
     // The tasks, the hand-offs, the call items and the routines: one query each.
     expect(few.reads).toBe(4);
-    expect(many.chain).toEqual([
-      { taskId: "gone-99", botId: "bo" },
-      { taskId: "ask", botId: "ada" },
-    ]);
+    // The deleted task above was started by Ada's `message_bot` call, as its call item says.
+    expect(many.chain).toEqual([{ unknown: true }]);
   });
 
-  it("#3871 review: a record at schema 73, made by the real migrations, upgrades through 74 and reads its items", () => {
+  it("#3871 review: a record at schema 74, made by the real migrations, upgrades through 75 and reads its items", () => {
     const e = handoffs();
     const ada = e.source();
     const bo = e.sent(ada, "bo");
@@ -557,9 +579,7 @@ describe("what a message_bot call asked (#3844)", () => {
       startedTaskId: bo.taskId,
     });
     let before: { version: unknown; columns: string[] } | undefined;
-    e.restart((raw) => {
-      raw.exec("UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;");
-      recordAt(raw, 73);
+    fromBefore75(e, (raw) => {
       before = {
         version: raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
         columns: (raw.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map(
@@ -567,60 +587,84 @@ describe("what a message_bot call asked (#3844)", () => {
         ),
       };
     });
-    // As current main keeps it: 73 is the last migration, and no task keeps a chain.
-    expect(before?.version).toBe("73");
+    // As current main keeps it: 74 is the last migration, and no task keeps a chain.
+    expect(before?.version).toBe("74");
     expect(before?.columns).not.toContain("chain_json");
     expect(e.record().snapshot(ada.taskId).items).toEqual([
       expect.objectContaining({ id: "call-1", asked: "Help" }),
     ]);
-    expect(chainOf(e, bo.taskId)).toEqual({
-      links: [{ taskId: ada.taskId, botId: "ada" }],
-      unknown: false,
-    });
+    expect(chainOf(e, ada.taskId)).toEqual(NONE);
+    expect(chainOf(e, bo.taskId)).toEqual(UNKNOWN);
   });
 
-  it("#3871 review: a record from before 74 keeps its chains once migrated, and a deleted task above leaves them as they were", () => {
+  it("#3871 review: a record from before 75 gets no chain made up: the task another bot asked, and one under it, are unknown, and the asker's own is none", () => {
     const e = handoffs();
     const { ada, bo, own } = askedChain(e);
-    fromBefore74(e);
-    expect(chainOf(e, ada.taskId)).toEqual({ links: [], unknown: false });
-    expect(chainOf(e, bo.taskId)).toEqual({
-      links: [{ taskId: ada.taskId, botId: "ada" }],
-      unknown: false,
-    });
-    const both = {
-      links: [
-        { taskId: bo.taskId, botId: "bo" },
-        { taskId: ada.taskId, botId: "ada" },
-      ],
-      unknown: false,
-    };
-    expect(chainOf(e, own)).toEqual(both);
-    expect(askedOf(e, own)).toEqual({ asked: [ada.taskId], unknown: false });
-    // The task between is deleted: Bo's own task still knows Ada's call above it.
+    fromBefore75(e);
+    expect(chainOf(e, ada.taskId)).toEqual(NONE);
+    expect(chainOf(e, bo.taskId)).toEqual(UNKNOWN);
+    expect(chainOf(e, own)).toEqual(UNKNOWN);
+    expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
+    // The task between is deleted: Bo's own task still can't tell it is free of the ask.
     e.commit("task.delete", { taskId: bo.taskId });
-    expect(chainOf(e, own)).toEqual(both);
     e.restart();
-    expect(askedOf(e, own)).toEqual({ asked: [ada.taskId], unknown: false });
+    expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
   });
 
-  it("#3871 review: a task between deleted before 74 is found again from its asker's side", () => {
+  it("#3871 review: a task under one another bot asked, that asked task deleted before 75, is unknown", () => {
     const e = handoffs();
-    const { ada, bo, own } = askedChain(e);
+    const { bo, own } = askedChain(e);
     e.commit("task.delete", { taskId: bo.taskId });
-    fromBefore74(e);
-    // Bo's task is gone, but Ada's call to it is kept: the chain is whole.
-    expect(chainOf(e, own)).toEqual({
-      links: [
-        { taskId: bo.taskId, botId: "bo" },
-        { taskId: ada.taskId, botId: "ada" },
-      ],
-      unknown: false,
-    });
-    expect(askedOf(e, own)).toEqual({ asked: [ada.taskId], unknown: false });
+    fromBefore75(e);
+    // Bo's task is gone, but Ada's call to it is kept: it was asked, so what is above is unknown.
+    expect(chainOf(e, own)).toEqual(UNKNOWN);
+    expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
   });
 
-  it("#3871 review: with the asker gone too before 74, what was above can't be known, and both tools refuse", async () => {
+  it("#3871 review: a link missing before a root, before 75, is unknown", () => {
+    const e = handoffs();
+    // Bo's own chat, a task Bo started from it, and one Bo started from that.
+    const root = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    e.commit("message.send", { taskId: root, text: "Hello" });
+    const rootTurn = String(e.record().snapshot(root).turns[0]?.id);
+    e.commit("turn.begin", { turnId: rootTurn });
+    const between = ownStart(e, "bo", root, rootTurn);
+    const own = ownStart(e, "bo", between.taskId, between.turnId);
+    e.commit("task.delete", { taskId: between.taskId });
+    // As a record kept by a release from before hand-offs: nothing says how the task between began.
+    fromBefore75(e, (raw) => {
+      raw.prepare("DELETE FROM handoffs WHERE task_id = ?").run(between.taskId);
+      raw.prepare("DELETE FROM items WHERE started_task_id = ?").run(between.taskId);
+    });
+    expect(chainOf(e, own.taskId)).toEqual(UNKNOWN);
+  });
+
+  it("#3871 review: a same-bot task and a routine whose root was deleted before 75 are none, and the owner's brief starts there", async () => {
+    const e = handoffs();
+    const ada = e.source();
+    const child = ownStart(e, "ada", ada.taskId, ada.turnId);
+    const routine = routineOf(e, ada.taskId, "ada");
+    e.commit("task.delete", { taskId: ada.taskId });
+    fromBefore75(e);
+    expect(chainOf(e, child.taskId)).toEqual(NONE);
+    expect(chainOf(e, runOf(e, routine))).toEqual(NONE);
+    let refused = "";
+    try {
+      await startBrief.run({}, {
+        taskId: child.taskId,
+        botId: "ada",
+        turnId: child.turnId,
+        record: e.record(),
+        commit: (kind: string, payload: Record<string, unknown>) =>
+          e.record().commit({ id: randomUUID(), kind, payload, at: 9001 }),
+      } as unknown as ToolContext);
+    } catch (error) {
+      refused = String(error);
+    }
+    expect(refused).toBe("");
+  });
+
+  it("#3871 review: with the asker gone too before 75, the chain is unknown, and both tools refuse", async () => {
     const e = handoffs();
     const { ada, bo, own } = askedChain(e);
     // A task of Cy's that Bo started from its own task: Bo can read it while its chain is whole.
@@ -638,8 +682,8 @@ describe("what a message_bot call asked (#3844)", () => {
     expect(() => readTask.run({ task_id: started }, reading())).not.toThrow();
     e.commit("task.delete", { taskId: bo.taskId });
     e.commit("task.delete", { taskId: ada.taskId });
-    fromBefore74(e);
-    expect(chainOf(e, own)).toEqual({ links: [{ taskId: bo.taskId, botId: "bo" }], unknown: true });
+    fromBefore75(e);
+    expect(chainOf(e, own)).toEqual(UNKNOWN);
     expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
     const context = reading();
     await expect(async () => startBrief.run({}, context)).rejects.toThrow(ASKED_HERE);
@@ -665,13 +709,13 @@ describe("what a message_bot call asked (#3844)", () => {
     expect(askedOf(e, run)).toEqual({ asked: [ada.taskId], unknown: false });
   });
 
-  it("#3871 review: a routine from before 74 gets its chain once migrated, and its runs keep it", () => {
+  it("#3871 review: a routine from before 75, scheduled in a task another bot asked, is unknown, and its runs keep that", () => {
     const e = handoffs();
-    const { ada, bo } = askedChain(e);
+    const { bo } = askedChain(e);
     const routine = routineOf(e, bo.taskId);
-    fromBefore74(e);
+    fromBefore75(e);
     e.commit("task.delete", { taskId: bo.taskId });
-    expect(askedOf(e, runOf(e, routine))).toEqual({ asked: [ada.taskId], unknown: false });
+    expect(askedOf(e, runOf(e, routine))).toEqual({ asked: [], unknown: true });
   });
 
   it("#3871 review: the owner's own routine, its task deleted, still runs as no bot asked it", () => {
