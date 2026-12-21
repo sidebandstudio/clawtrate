@@ -34,7 +34,9 @@ Edits to the desktop app, shared UI or engine client use five unit jobs for sour
 
 Browser and packaging checks follow their own rules. The browser suites run for engine client source changes. They skip changes confined to its TypeScript tests and helpers.
 
-A pull request or merge group that changes a single browser spec runs that spec in one browser job. A visual spec runs both themes. The unit job keeps the repository checks, including the privacy and recovery checks. Deleting or renaming a spec keeps its full suite. Use the path from `pnpm ci:plan` to repeat the run, for example `pnpm visual visual/memory.visual.spec.ts` or `pnpm e2e:engine e2e-engine/tasks.spec.ts`.
+Changes confined to browser specs, their TypeScript helpers and text records use one unit job. It keeps the repository, privacy and recovery checks. Shared helpers and records still run their full browser suite. Deleting or renaming a spec keeps its full suite and all eight unit jobs.
+
+A pull request or merge group that changes a single browser spec runs that spec in one browser job. A visual spec runs both themes. Use the path from `pnpm ci:plan` to repeat the run, for example `pnpm visual visual/memory.visual.spec.ts` or `pnpm e2e:engine e2e-engine/tasks.spec.ts`.
 
 To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. The jobs divide files by recorded run time before Playwright loads them.
 
