@@ -56,7 +56,8 @@ it("#2761: main repeats small unit selections, single specs and unpaired visual 
   const engine = ["packages/engine/src/index.ts"];
   expect(candidates(engine)).toEqual(engineJobs);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual(["client", "e2e-engine", "visual"]);
-  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual([]);
+  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone"]);
+  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual([]);
   expect(candidates(["visual/one.visual.spec.ts"])).toEqual([]);
   expect(candidates(["site/index.html"])).toEqual(["test"]);
   expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([]);
@@ -80,43 +81,57 @@ it("#2761: main repeats small unit selections, single specs and unpaired visual 
     expect(candidates(engine, event)).toEqual([]);
 });
 
-it("#2761: main runs every unit test outside the five verified client shards", async () => {
-  const files = ["packages/engine-client/test/helper.ts"];
-  const input = { files, event: "push" };
-  const decided = plan(input);
-  const selected = queueCandidates(input, decided.plan);
-  expect(selected).toEqual(["client"]);
-  expect(decided.remainingUnits).toBeUndefined();
-  const client = jobs
-    .filter((job) => ["changes", "check", ...QUEUE_JOBS.client].includes(job.name))
-    .map((job) => ({
-      ...job,
-      steps: job.steps.map((step) => ({ ...step, name: step.name.replace("/8", "/5") })),
-    }));
-  const proof = (batch: typeof jobs) =>
-    passedQueueRun(
-      push,
-      selected,
-      actions(runs, { jobs: batch, total_count: batch.length }),
-      checkout,
-    );
-  const url = await proof(client);
-  expect(url).toBeDefined();
-  useQueueChecks(decided, selected, url!);
-  expect(decided.plan.test).toBe(true);
-  expect(decided.why.test).toContain(url!);
-  expect(decided.remainingUnits).toEqual({
-    shards: [1, 2, 3, 4],
-    paths: [],
-    exclude: unitJobs({ event: "merge_group", files }).paths,
-  });
-  expect(await proof(jobs)).toBeUndefined();
-  expect(await proof(client.slice(0, -1))).toBeUndefined();
-  for (const job of client.slice(2)) {
-    const replace = (step: Partial<(typeof job.steps)[number]>) =>
-      client.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
-    expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
-    expect(await proof(replace({ name: job.steps[0]!.name.replace("/5", "/8") }))).toBeUndefined();
+it("#2761: a partial unit run needs every shard of the expected selection on the same attempt", async () => {
+  for (const [key, file, count] of [
+    ["client", "packages/engine-client/test/helper.ts", 4],
+    ["phone", "apps/mobile/src/App.tsx", 6],
+  ] as const) {
+    const files = [file];
+    const input = { files, event: "push" };
+    const decided = plan(input);
+    const selected = queueCandidates(input, decided.plan);
+    expect(selected).toEqual([key]);
+    expect(decided.remainingUnits).toBeUndefined();
+    const units = unitJobs({ event: "merge_group", files });
+    const batch = jobs
+      .filter((job) => ["changes", "check", ...QUEUE_JOBS[key]].includes(job.name))
+      .map((job) => ({
+        ...job,
+        steps: job.steps.map((step) => ({
+          ...step,
+          name: step.name.replace("/8", "/" + units.shards.length),
+        })),
+      }));
+    const proof = (records: typeof jobs) =>
+      passedQueueRun(
+        push,
+        selected,
+        actions(runs, { jobs: records, total_count: records.length }),
+        checkout,
+      );
+    const url = await proof(batch);
+    expect(url).toBeDefined();
+    useQueueChecks(decided, selected, url!);
+    expect(decided.plan.test).toBe(true);
+    expect(decided.why.test).toContain(url!);
+    expect(decided.remainingUnits!.shards).toHaveLength(count);
+    if (key === "client") {
+      expect(decided.remainingUnits!.paths).toEqual([]);
+      expect(decided.remainingUnits!.exclude).toEqual(units.paths);
+    }
+    expect(await proof(jobs)).toBeUndefined();
+    expect(await proof(batch.slice(0, -1))).toBeUndefined();
+    for (const job of batch.slice(2)) {
+      const replace = (step: Partial<(typeof job.steps)[number]>) =>
+        batch.map((j) => (j === job ? { ...j, steps: [{ ...j.steps[0]!, ...step }] } : j));
+      expect(await proof(replace({ conclusion: "skipped" }))).toBeUndefined();
+      expect(
+        await proof(replace({ name: job.steps[0]!.name.replace(/\/\d+$/, "/8") })),
+      ).toBeUndefined();
+      expect(
+        await proof(batch.map((j) => (j === job ? { ...j, run_attempt: 2 } : j))),
+      ).toBeUndefined();
+    }
   }
 });
 
