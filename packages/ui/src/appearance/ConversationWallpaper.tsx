@@ -283,7 +283,7 @@ async function readClip(
   clips: Map<string, Clip>,
   live: () => boolean,
 ): Promise<Clip | undefined> {
-  const file = await storedClip(id);
+  const file = await storedClip(id, live);
   if (!live()) return undefined;
   const clip = clips.get(id) ?? {
     id,

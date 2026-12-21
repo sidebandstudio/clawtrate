@@ -1,5 +1,5 @@
 // A file read in a worker of its own (F-650, F-651, F-652, F-639): a document, a spreadsheet, a
-// presentation, or a diagram written in Markdown, which gives its own deadline. The worker
+// presentation, a diagram written in Markdown, or a large wallpaper clip (#4028). The worker
 // has no access to the page, the bridge or the gateway. However the read ends, the worker is
 // ended and the read settled once: its answer; an error posting to it, delivering its answer or
 // in it; no answer within `MAX_DOCX_READ_MS`; or the reader no longer wanting it (`wanted`,
@@ -8,25 +8,25 @@
 import { MAX_DOCX_READ_MS } from "@clawtrate/core";
 
 /** What the page needs of a worker: so a test can stand one in. */
-export type OfficeWorker<T> = {
+export type OfficeWorker<T, Input = Uint8Array> = {
   onmessage: ((event: MessageEvent<{ ok: boolean; doc?: T }>) => void) | null;
   onmessageerror: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  postMessage(message: Uint8Array): void;
+  postMessage(message: Input): void;
   terminate(): void;
 };
 
 /** How often a read under way checks that the reader still wants it, in milliseconds. */
 export const WANTED_CHECK_MS = 250;
 
-export function readInWorker<T>(
-  data: Uint8Array,
+export function readInWorker<T, Input extends { slice(): Input } = Uint8Array>(
+  data: Input,
   wanted: () => boolean,
-  make: () => OfficeWorker<T>,
+  make: () => OfficeWorker<T, Input>,
   deadlineMs: number = MAX_DOCX_READ_MS,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    let worker: OfficeWorker<T> | null = null;
+    let worker: OfficeWorker<T, Input> | null = null;
     const end = (outcome: { doc: T } | { why: string }) => {
       if (!worker) return;
       const ended = worker;

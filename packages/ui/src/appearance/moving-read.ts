@@ -14,15 +14,24 @@ import {
   fileFrames,
   movingKindOf,
   movingType,
+  PICTURE_MAX_BYTES,
   pictureRefusal,
   posterIndex,
   sampleTimes,
+  VIDEO_MAX_BYTES,
   videoRefusal,
   type MovingKind,
 } from "./moving.ts";
 import type { Theme } from "./themes.ts";
 import { checkPixelsOverTheme, RENDER_ERROR } from "./wallpaper.ts";
-import { getCheck, getClip, putCheck, putClip, putPicture } from "./wallpaper-storage.ts";
+import {
+  getCheck,
+  getClip,
+  putCheck,
+  putClip,
+  putPicture,
+  wallpaperId,
+} from "./wallpaper-storage.ts";
 
 type Paint = Pick<Theme, "light" | "dark" | "look" | "layout">;
 
@@ -229,12 +238,17 @@ export async function saveMoving(read: MovingRead, theme: Paint, beforeWrite?: (
 }
 
 /** Storage is untrusted too: a missing, changed or unreadable clip is never played. */
-export async function storedClip(id: string): Promise<Blob> {
+export async function storedClip(id: string, wanted = () => true): Promise<Blob> {
   const clip = await getClip(id).catch(() => undefined);
-  if (!(clip instanceof Blob)) throw new Error(RENDER_ERROR);
+  if (!wanted() || !(clip instanceof Blob)) throw new Error(RENDER_ERROR);
   const head = new Uint8Array(await clip.slice(0, 16).arrayBuffer());
   const kind = movingKindOf(head);
-  if (!kind || sha256Hex(new Uint8Array(await clip.arrayBuffer())) !== id)
+  if (
+    !kind ||
+    clip.size > (kind === "video" ? VIDEO_MAX_BYTES : PICTURE_MAX_BYTES) ||
+    !wanted() ||
+    (await wallpaperId(clip, wanted)) !== id
+  )
     throw new Error(RENDER_ERROR);
   return new Blob([clip], { type: movingType(kind, head) });
 }
