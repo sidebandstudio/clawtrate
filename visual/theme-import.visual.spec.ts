@@ -632,6 +632,9 @@ for (const rate of [6, 30]) {
       await start(page, "dark");
       const dialog = await importDialog(page);
       await drop(dialog.getByTestId("theme-drop"), [FILES.dark]);
+      // A throttled file read can outlast a heading assertion. Wait for the
+      // chooser to close before checking the new panel and its contents.
+      await dialog.waitFor({ state: "detached" });
       await importing(page, "Harbour Dark · Dark");
       await sideButton(page, "Light").click();
       await expect(panel(page).locator(".tp-made")).toHaveText("Made from the dark version.");
