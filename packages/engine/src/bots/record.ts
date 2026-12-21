@@ -1446,6 +1446,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
        ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
     ).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+    // The files it was given go with it: a bot made later under its id was given none.
+    db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
   },
