@@ -410,7 +410,7 @@ describe("what the skipped jobs run", () => {
 
   it("#2761: edits confined to workspace unit tests run those entries and their readers", () => {
     const files = [
-      "packages/core/test/steer-record.test.ts",
+      "packages/core/test/no-reply.test.ts",
       "apps/mobile/test/composer.test.ts",
       "packages/engine/test/bots/record.test.ts",
       "packages/ui/test/search-palette-engine-mounted.test.ts",

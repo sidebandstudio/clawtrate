@@ -14,9 +14,7 @@ import {
 } from "../src/desktop.ts";
 import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
-import { FAST, openTask, URL_A } from "./client-harness.ts";
-import { deferred, FakeGateway, memoryStorage, testHost } from "./fake-gateway.ts";
-import { ClawtrateClient } from "../src/client.ts";
+import { deferred, memoryStorage } from "./fake-gateway.ts";
 
 const KEY = "agent:pip:trip";
 // Invented, built here so no literal looks like a secret.
@@ -476,49 +474,6 @@ describe("the gateway's own computer", () => {
     });
     await later.forget({ gatewayId: null, gatewayUrl: "wss://gateway.example:443" });
     expect([...storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual([]);
-  });
-
-  it("forgets the computer's sign-in with the gateway", async () => {
-    const { client, storage } = await openTask();
-    await expect.poll(() => client.state.connection.gatewayId).toBe("gateway-test");
-    const key = desktopSignInKey("gateway-test", "device-1");
-    storage.data.set(
-      key,
-      JSON.stringify({
-        token: SIGN_IN.password,
-        username: SIGN_IN.username,
-        gatewayId: "gateway-test",
-      }),
-    );
-    await client.disconnect();
-    expect(storage.data.has(key)).toBe(false);
-    client.stop();
-  });
-
-  it("forgets the computer's sign-in of a gateway after a start that didn't connect", async () => {
-    // A first run: connected, its computer's sign-in kept for it.
-    const first = await openTask();
-    await expect.poll(() => first.client.state.connection.gatewayId).toBe("gateway-test");
-    const deviceId = first.client.state.connection.deviceId!;
-    const store = desktopSignIns({
-      storage: first.storage,
-      secure: async () => true,
-      gatewayId: () => "gateway-test",
-      deviceId: () => deviceId,
-      gatewayUrl: () => URL_A,
-      session: new Map(),
-    });
-    await store.save(SIGN_IN);
-    first.client.stop();
-    // The next start doesn't connect, so the gateway's identity is unknown when it is forgotten.
-    const client = new ClawtrateClient(testHost(new FakeGateway(), first.storage), FAST);
-    await client.start({ resume: "disconnected" });
-    expect(client.state.connection.gatewayId).toBeNull();
-    await client.disconnect();
-    expect([...first.storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual(
-      [],
-    );
-    client.stop();
   });
 
   it("leaves the tab during the stream's upgrade without an error nobody hears", async () => {

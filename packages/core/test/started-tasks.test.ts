@@ -8,7 +8,6 @@ import { interSessionMessages } from "../src/cards.ts";
 import { mapHistory, mapSessionRow, startedTaskSince } from "../src/mapping.ts";
 import { isOtherToolSession } from "../src/origins.ts";
 import { SESSION_ROW } from "../src/state-bounds.ts";
-import { grantingGateway, openTask } from "./client-harness.ts";
 
 const PARENT = "agent:pip:main";
 const CHILD = "agent:pip:dashboard:0fcf7cc4-7434-467a-bae5-d830db7970f5";
@@ -381,22 +380,5 @@ describe("F-565: the brief is the bot's, not a message from the task it came fro
       startedAt: startedTaskSince(sessionInfo()),
     }).map((item) => ({ ...item, id: `${item.id}-elsewhere` }));
     expect(interSessionMessages(history1110, other)).toEqual(all);
-  });
-
-  it("F-565: the task's transcript keeps the brief out of its incoming messages", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({
-      messages: history1110,
-      sessionInfo: spawnRow(),
-      hasMore: false,
-    });
-    const { client, transcript } = await openTask({ gateway, key: CHILD });
-    expect(
-      transcript()
-        .items.filter((item) => item.brief)
-        .map((item) => item.id),
-    ).toEqual(["7d750b3d-f411-4079-9d70-5dc5ede81bdb:0"]);
-    expect(transcript().interSession.map((message) => message.itemId)).toEqual(["forwarded:2"]);
-    client.stop();
   });
 });

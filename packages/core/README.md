@@ -1,6 +1,6 @@
 # @clawtrate/core
 
-The gateway client and the live conversation engine. A host process (Electron main, or the web preview host) owns one `ClawtrateClient`, which holds the gateway connection, the device key and every task's runs. The interface never talks to the gateway: it reads state snapshots and sends commands through a bridge. This guide is for building the interface on top of it. The reasons behind each behaviour are in `docs/decisions.md`.
+The bridge, the state stores and the view models the interface reads. A host process (Electron main, or the web preview host) holds the engine's client (`@clawtrate/engine-client`), which keeps the connection to the engine and every task's record. The interface never talks to the engine: it reads state snapshots and sends commands through a bridge. This guide is for building the interface on top of it. The reasons behind each behaviour are in `docs/decisions.md`.
 
 ## The bridge
 
@@ -11,7 +11,7 @@ The interface holds a `ClawtrateBridge` (`src/bridge.ts`):
 - `invoke(command)`: run it and resolve with its answer, typed by `BridgeResultFor<C>`.
 - `attach(file)`: hand a file's bytes to the host for a later message; resolves with an `AttachmentInfo` (`src/attachments.ts`) whose `id` the message names.
 
-The desktop renderer gets one over IPC (`apps/desktop/src/renderer/bridge-desktop.ts`), and a browser gets one over the web host's socket (`createRemoteBridge` in `src/remote-bridge.ts`, used by `apps/desktop/src/renderer/bridge-web.ts`). Each window or tab is its own viewer (`createBridgeSession`). Hosts validate every command (`parseBridgeCommand`) before it reaches the client. A command that acts on a task is refused unless this viewer has that task open.
+The desktop renderer gets one over IPC (`apps/desktop/src/renderer/bridge-desktop.ts`), and a browser gets one over the web host's socket (`createRemoteBridge` in `src/remote-bridge.ts`, used by `apps/desktop/src/renderer/bridge-web.ts`). Each window or tab is its own viewer (`createEngineSession` in `@clawtrate/engine-client`). Hosts validate every command (`parseBridgeCommand`) before it reaches the client. A command that acts on a task is refused unless this viewer has that task open.
 
 ## What the interface calls
 

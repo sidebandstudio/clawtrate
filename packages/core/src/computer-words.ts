@@ -137,7 +137,7 @@ function firstSentence(text: string): string {
  * code such as `COMPUTER_HOST_BUSY:`. Null when there is none, when that sentence tells the reader
  * to do something or has a command anywhere in it, or when it names a credential with its value
  * (a reason's later sentences, often a terminal command, are never shown). The connection's own
- * credentials are taken out before a reason reaches here (`ClawtrateClient.readMachine`).
+ * credentials are taken out before a reason reaches here.
  */
 export function reasonDetail(reason: string | null | undefined): string | null {
   const line = (reason ?? "").split("\n")[0]!.trim();

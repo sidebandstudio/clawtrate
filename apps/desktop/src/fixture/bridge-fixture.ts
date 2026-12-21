@@ -1582,7 +1582,7 @@ export function createFixtureBridge(
           },
         };
         // The bot's failure it was opened from, read from this fixture's made-up state as the
-        // client reads its own (`ClawtrateClient.botFacts`).
+        // client reads its own.
         const subject =
           state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
         const run = subject?.run

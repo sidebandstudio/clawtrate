@@ -5,20 +5,7 @@
 // The credentials are made-up development strings.
 
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
-import { ADMIN_SCOPES } from "../src/scopes.ts";
-import { FAST, URL_A } from "./client-harness.ts";
-import { ClawtrateClient } from "../src/client.ts";
-import {
-  FakeGateway,
-  GatewayError,
-  guidesOff,
-  guidesOptions,
-  helloOk,
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "./fake-gateway.ts";
+import { FakeGateway, GatewayError, helloOk } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 type Profile = { id: string; provider: string; type: string; label?: string };
@@ -721,51 +708,4 @@ export class AccountsGateway {
     const session = sessionId ? this.sessions.get(sessionId) : [...this.sessions.values()].at(-1);
     session?.release?.();
   }
-}
-
-/** A client on the accounts gateway, holding `scopes`, with the accounts read once. */
-export async function accountsClient(
-  options: {
-    scopes?: readonly string[];
-    gateway?: AccountsGateway;
-    adminHeld?: boolean;
-    setupTokenSignIn?: boolean;
-    /** Read the accounts before returning (the default). */
-    read?: boolean;
-    /** Leave the bots' guides on, as a new device has them (`guidesOff`). */
-    guides?: boolean;
-    /** The first wait before a read is asked again (`FAST`'s unless set). */
-    readAgainMs?: number;
-    /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), shortened. */
-    settingsWaits?: { restartMs: number; pauseMs: number };
-    /** Whether the host asks the account finder at all (`ClientOptions.findAccounts`). */
-    findAccounts?: boolean;
-  } = {},
-) {
-  const fake = options.gateway ?? new AccountsGateway();
-  const scopes = options.scopes ?? ADMIN_SCOPES;
-  const stored = memoryStorage({
-    connection: JSON.stringify({ url: URL_A, token: null }),
-    [tokenKey(URL_A)]: JSON.stringify({
-      token: "device-token",
-      grantedScopes: scopes,
-      heldScopes: scopes.filter((scope) => scope !== "operator.admin"),
-      ...((options.adminHeld ?? scopes.includes("operator.admin")) ? { adminHeld: true } : {}),
-    }),
-  });
-  const storage = options.guides ? stored : guidesOff(stored);
-  const client = new ClawtrateClient(testHost(fake.gateway, storage), {
-    ...FAST,
-    ...(options.readAgainMs === undefined ? {} : { readAgainMs: options.readAgainMs }),
-    ...(options.settingsWaits ? { settingsWaits: options.settingsWaits } : {}),
-    ...(options.findAccounts === undefined ? {} : { findAccounts: options.findAccounts }),
-    ...(options.setupTokenSignIn === undefined
-      ? {}
-      : { setupTokenSignIn: options.setupTokenSignIn }),
-    ...guidesOptions(storage),
-  });
-  await client.start();
-  await until(() => client.state.discovery.status === "ready");
-  if (options.read !== false) await client.refreshAccounts();
-  return { client, fake, storage, accounts: () => client.state.accounts };
 }

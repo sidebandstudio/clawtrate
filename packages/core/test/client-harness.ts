@@ -1,19 +1,8 @@
-// Shared set-up for client tests: a gateway that grants what a paired device
-// asks for, and a client with one task open.
+// Shared set-up for gateway tests: a gateway that grants what a paired device
+// asks for, and the frames and records it sends.
 
-import { ClawtrateClient, type ClientOptions } from "../src/client.ts";
-import type { KeyValueStore } from "../src/host.ts";
 import type { GatewayStamp } from "../src/types.ts";
-import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import {
-  FakeGateway,
-  guidesOptions,
-  helloOk,
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "./fake-gateway.ts";
+import { FakeGateway, helloOk } from "./fake-gateway.ts";
 
 export const URL_A = "ws://127.0.0.1:19001";
 export const URL_B = "ws://127.0.0.1:19002";
@@ -30,13 +19,6 @@ export const stampOn = (
   gatewayId,
   target: typeof from === "number" ? from : from.state.connection.target,
 });
-export const FAST: ClientOptions = {
-  reconnect: { initialMs: 20, maxMs: 40 },
-  readAgainMs: 5,
-  supersededMs: 5,
-};
-/** Tries once and then not again for longer than any test runs. */
-export const ONCE: ClientOptions = { reconnect: { initialMs: 600_000, maxMs: 600_000 } };
 
 type ConnectParams = { scopes: string[]; auth?: { deviceToken?: string } };
 
@@ -61,42 +43,6 @@ export function identifiedGateway(deviceId = "gateway"): FakeGateway {
   const gateway = grantingGateway();
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
   return gateway;
-}
-
-export async function openTask(
-  options: {
-    gateway?: FakeGateway;
-    held?: readonly string[];
-    storage?: KeyValueStore & { data: Map<string, string> };
-    client?: ClientOptions;
-    key?: string;
-  } = {},
-) {
-  const gateway = options.gateway ?? grantingGateway();
-  // A waiting message goes only to the gateway that names itself as the one it was written for.
-  gateway.handlers["gateway.identity.get"] ??= () => ({ deviceId: "gateway-test" });
-  const held = options.held ?? INTERACTIVE_SCOPES;
-  const storage =
-    options.storage ??
-    memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
-        token: "device-token",
-        grantedScopes: held,
-        heldScopes: held,
-      }),
-    });
-  const client = new ClawtrateClient(testHost(gateway, storage), {
-    ...FAST,
-    ...guidesOptions(storage),
-    ...options.client,
-  });
-  await client.start();
-  await until(() => client.state.discovery.status === "ready");
-  const key = options.key ?? KEY;
-  client.openSession(key);
-  await until(() => client.state.transcripts[key]?.status === "ready");
-  return { client, gateway, storage, transcript: () => client.state.transcripts[key]! };
 }
 
 export const agentEvent = (

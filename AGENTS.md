@@ -93,7 +93,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - `docs/` holds the development guides, the engine guide, the UI standard and `docs/decisions.md`. [docs/README.md](docs/README.md) lists every document.
 - `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
-The remaining legacy code from when the app was a client of an OpenClaw gateway (`packages/core/src/client.ts`, the gateway mode of `apps/desktop/src/web-host`, and shared helpers in `tools/dev-gateway` and `e2e/`) is being phased out. Build nothing new on it.
+The remaining legacy code from when the app was a client of an OpenClaw gateway (the gateway mode of `apps/desktop/src/web-host`, and shared helpers in `tools/dev-gateway` and `e2e/`) is being phased out. Build nothing new on it.
 
 Workspace packages are named under the `@clawtrate` scope. A builder may change this layout when it has a reason. Record the reason in `docs/decisions.md`.
 

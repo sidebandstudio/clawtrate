@@ -1,13 +1,9 @@
-// A web host whose client throws while a viewer is released, run as a child
+// A web host whose session throws while a viewer is released, run as a child
 // process so a test can see that the failure does not take the host down.
 // Prints its port once listening.
 
-import {
-  createBridgeSession,
-  createStore,
-  initialState,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -23,15 +19,15 @@ const runtime: WebHostOptions["runtime"] = {
     get state() {
       return store.get();
     },
-    openSession: () => {},
-    closeSession: () => {},
-    withdraw: () => {
-      throw new Error("injected release failure");
-    },
   } as unknown as WebHostOptions["runtime"]["client"],
   info: { kind: "web", version: "test" },
   policy: {},
-  session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
+  session: (policy) => ({
+    ...createEngineSession(runtime.client as unknown as EngineClient, policy),
+    dispose: () => {
+      throw new Error("injected release failure");
+    },
+  }),
 };
 const host = startWebHost({
   runtime,

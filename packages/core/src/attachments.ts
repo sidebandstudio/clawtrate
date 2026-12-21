@@ -23,6 +23,11 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 export const MAX_PENDING_ATTACHMENTS = 64;
 /** Bytes the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+/**
+ * Decoded bytes of files kept for messages in outboxes, across every task, until history
+ * confirms them or the user deletes them.
+ */
+export const MAX_RETAINED_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /** How long an added file waits for a message. */
 export const ATTACHMENT_TTL_MS = 15 * 60_000;
 

@@ -1,8 +1,7 @@
 // An in-memory gateway for protocol-level tests. It speaks the real frame
-// shapes the pinned client expects: `connect.challenge`, then `connect`, then
+// shapes the pinned client expected: `connect.challenge`, then `connect`, then
 // requests. Scenarios override the connect response and method handlers.
 
-import type { ClientOptions } from "../src/client.ts";
 import type { ClawtrateHost, KeyValueStore, WebSocketLike } from "../src/host.ts";
 
 export type Frame = { type: string; id?: string; method?: string; params?: unknown };
@@ -176,22 +175,6 @@ export function memoryStorage(initial: Record<string, string> = {}): KeyValueSto
     delete: async (key) => void data.delete(key),
   };
 }
-
-const noGuides = new WeakSet<object>();
-/**
- * `storage` as a device whose client keeps no guides (`keepGuides: false`, by `guidesOptions`),
- * for checks of other features: an admin connection otherwise reads and writes each bot's
- * `AGENTS.md` by itself (guides.ts), which those checks don't count on. The guides' own checks use
- * storage without it.
- */
-export function guidesOff<T extends KeyValueStore>(storage: T): T {
-  noGuides.add(storage);
-  return storage;
-}
-
-/** The options a client on `storage` is made with: no guides when it is `guidesOff`'s. */
-export const guidesOptions = (storage: object): ClientOptions =>
-  noGuides.has(storage) ? { keepGuides: false } : {};
 
 export function testHost(gateway: FakeGateway, storage = memoryStorage()): ClawtrateHost {
   return {

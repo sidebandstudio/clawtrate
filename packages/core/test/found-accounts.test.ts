@@ -9,10 +9,6 @@ import { describe, expect, it } from "vitest";
 import { AccountsEngine } from "../src/accounts-engine.ts";
 import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
 import { FIND_MS, foundOn, readFound, SETUP_DETECT } from "../src/found-accounts.ts";
-import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { URL_A, URL_B } from "./client-harness.ts";
-import { deferred, GatewayError, tokenKey, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -159,92 +155,6 @@ describe("what the finder found", () => {
     expect(foundOn(found, { ...on, connectedAt: 200 })).toEqual([]);
     expect(foundOn(found, { ...on, gatewayId: "gateway-b" })).toEqual([]);
     expect(foundOn(found, { ...on, gatewayId: null })).toEqual([]);
-  });
-});
-
-/** The accounts gateway, whose hello lists the finder unless told not to. */
-function finderGateway(options: { listed?: boolean; answer?: () => unknown } = {}) {
-  const fake = new AccountsGateway();
-  const g = fake.gateway;
-  const connect = g.connectReply!;
-  g.connectReply = (params, url) => {
-    const reply = connect(params, url);
-    const hello = (reply as { payload?: { features?: { methods: string[] } } }).payload;
-    if ((options.listed ?? true) && hello?.features) hello.features.methods = [SETUP_DETECT];
-    return reply;
-  };
-  g.handlers[SETUP_DETECT] = options.answer ?? (() => detected(CANDIDATES_10_6));
-  return fake;
-}
-
-describe("asking the finder", () => {
-  it("asks once a connection, with admin, when the hello lists it", async () => {
-    const fake = finderGateway();
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.findAccounts();
-    await client.findAccounts();
-    expect(fake.gateway.calls(SETUP_DETECT)).toEqual([{}]);
-    expect(accounts().found?.rows.map((row) => row.kind)).toEqual([
-      "anthropic-api-key",
-      "codex-cli",
-      "provider-auto:ollama",
-    ]);
-    expect(accounts().found?.on.gatewayId).toBe("gateway-a");
-    client.stop();
-  });
-
-  it("never asks below admin", async () => {
-    const fake = finderGateway();
-    const { client, accounts } = await accountsClient({
-      gateway: fake,
-      scopes: INTERACTIVE_SCOPES,
-    });
-    await client.findAccounts();
-    expect(fake.gateway.calls(SETUP_DETECT)).toEqual([]);
-    expect(accounts().found ?? null).toBeNull();
-    client.stop();
-  });
-
-  it("never asks a gateway whose hello doesn't list it", async () => {
-    const fake = finderGateway({ listed: false });
-    const { client, accounts } = await accountsClient({ gateway: fake, scopes: ADMIN_SCOPES });
-    await client.findAccounts();
-    expect(fake.gateway.calls(SETUP_DETECT)).toEqual([]);
-    expect(accounts().found ?? null).toBeNull();
-    client.stop();
-  });
-
-  it("a host that doesn't ask never asks any gateway, a second one included", async () => {
-    const fake = finderGateway();
-    const { client, storage } = await accountsClient({ gateway: fake, findAccounts: false });
-    await client.findAccounts();
-    // Connected by hand to another gateway with admin: still never asked.
-    fake.identity = "gateway-b";
-    storage.data.set(tokenKey(URL_B), storage.data.get(tokenKey(URL_A))!);
-    await client.connect({ url: URL_B });
-    await until(() => client.state.connection.gatewayId === "gateway-b");
-    expect(client.state.connection.canAdmin).toBe(true);
-    await client.findAccounts();
-    expect(fake.gateway.calls(SETUP_DETECT)).toEqual([]);
-    client.stop();
-  });
-
-  it("holds nothing while the finder is slow, and a failed one says nothing", async () => {
-    const held = deferred<unknown>();
-    const fake = finderGateway({ answer: () => held.promise });
-    const { client, accounts } = await accountsClient({ gateway: fake, read: false });
-    const finding = client.findAccounts();
-    await until(() => fake.gateway.calls(SETUP_DETECT).length === 1);
-    // The accounts read finishes while the finder is still out.
-    await client.refreshAccounts();
-    expect(accounts().status).toBe("ready");
-    expect(accounts().found ?? null).toBeNull();
-    held.reject(new GatewayError({ code: "UNAVAILABLE", message: "timed out" }));
-    await finding;
-    expect(accounts().found ?? null).toBeNull();
-    expect(accounts().status).toBe("ready");
-    expect(accounts().error).toBeNull();
-    client.stop();
   });
 });
 

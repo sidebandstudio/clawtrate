@@ -18,7 +18,6 @@ import {
   type Run,
   type Step,
 } from "../src/index.ts";
-import { KEY, openTask } from "./client-harness.ts";
 
 const REFUSED = "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable";
 /** What the tool adapter returns for the thrown refusal: these details, and the same JSON as text. */
@@ -239,41 +238,5 @@ describe("F-690: Get help's check", () => {
     expect(
       parseBridgeCommand({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } }),
     ).toEqual({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } });
-  });
-
-  it("F-690: under a machine's wrapped refusal with one connected machine, Help says couldn't tell", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["node.list"] = () => ({ nodes: [node({ connected: true })] });
-    gateway.handlers["computer.status"] = () => ({ configured: false, available: false });
-    await client.checkHelp({ botId: "otto", desktop: "node" });
-    const check = client.state.help?.checks.find((each) => each.id === "desktop");
-    expect(check?.outcome).toBe("unknown");
-    expect(check?.line).toBe(
-      "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.",
-    );
-    client.stop();
-  });
-
-  it("F-690: the client reads the machines and the gateway's own desktop without preparing it, and nothing for other subjects", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["node.list"] = () => ({ nodes: [node({ connected: false })] });
-    gateway.handlers["computer.status"] = () => ({ configured: false, available: false });
-    const before = gateway.requests.length;
-    await client.checkHelp({ botId: "otto", desktop: true });
-    const sent = gateway.requests.slice(before);
-    expect(sent.find((each) => each.method === "computer.status")?.params).toEqual({
-      probe: false,
-    });
-    const check = client.state.help?.checks.find((each) => each.id === "desktop");
-    expect(check?.outcome).toBe("problem");
-    expect(check?.reason).toMatch(/isn't connected now/);
-    expect(client.state.help?.checks.some((each) => each.id === "account")).toBe(false);
-    client.closeHelp();
-    const later = gateway.requests.length;
-    await client.checkHelp({ botId: "otto", run: { key: KEY, runId: "run-1" } });
-    const methods = gateway.requests.slice(later).map((each) => each.method);
-    expect(methods).not.toContain("node.list");
-    expect(methods).not.toContain("computer.status");
-    client.stop();
   });
 });
