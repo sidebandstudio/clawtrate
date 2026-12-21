@@ -228,10 +228,7 @@ test.describe("behaviour", () => {
   });
 
   test("#3889: search and New bot open nothing over Delete bot", async ({ page }) => {
-    await openFixture(page, PIP, "light");
-    await page.getByRole("button", { name: "Delete bot…" }).click();
-    const dialog = page.getByTestId("delete-bot");
-    await expect(dialog.getByRole("heading", { name: "Delete Pip?" })).toBeVisible();
+    const dialog = await openDelete(page, "access=admin");
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("ControlOrMeta+K");
     await page.keyboard.press("ControlOrMeta+N");
@@ -239,6 +236,11 @@ test.describe("behaviour", () => {
     await expect(page.getByRole("dialog", { name: /search/i })).toHaveCount(0);
     await expect(page.getByTestId("new-bot")).toHaveCount(0);
     await expect(dialog.first()).toBeVisible();
+    // With the dialog closed, the same access opens New bot: the dialog alone kept it away.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+N");
+    await expect(page.getByTestId("new-bot")).toBeVisible();
   });
 
   test("F-050: deleting waits for the gateway, then the bot leaves the sidebar and the app lands on the Main Bot", async ({
