@@ -447,7 +447,21 @@ async function crowdedDesk(page: Page, count = 35) {
       await stop();
       return new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
     };
-    return { errors, desk, names, made, listed, access, set, pick, close, remove, owner, signIn };
+    return {
+      errors,
+      desk,
+      names,
+      made,
+      listed,
+      access,
+      set,
+      pick,
+      close,
+      remove,
+      owner,
+      signIn,
+      remote,
+    };
   } catch (error) {
     await remove();
     throw error;
@@ -589,7 +603,7 @@ test("#3881 review: an open Disconnect question goes, sending nothing, once its 
   }
 });
 
-test("#3881 review: Remove for an account no longer listed says so, never to update a current engine", async ({
+test("#3881 review: Remove for an account no longer listed says nothing changed, never to update a current engine", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -651,9 +665,164 @@ test("#3881 review: Remove for an account no longer listed says so, never to upd
       .getByRole("button", { name: "Remove access" })
       .click();
     const alert = access.getByRole("alert");
-    await expect(alert).toBeVisible();
-    await expect(alert).not.toContainText("Update the engine");
+    await expect(alert).toHaveText("Nothing changed. That account isn't shown here anymore.");
   } finally {
     await desk.remove();
   }
+});
+
+/** The access commands the page sends, in order, as its socket carries them. */
+function accessCommands(page: Page) {
+  const commands: { type: string; connectionId?: string }[] = [];
+  page.on("websocket", (socket) => {
+    if (!new URL(socket.url()).pathname.endsWith("/bridge")) return;
+    socket.on("framesent", ({ payload }) => {
+      const { command } = JSON.parse(String(payload)) as {
+        command?: { type: string; connectionId?: string };
+      };
+      if (
+        command &&
+        ["setGoogleAccess", "removeGoogleAccess", "disconnectGoogle"].includes(command.type)
+      )
+        commands.push(command);
+    });
+  });
+  return commands;
+}
+
+for (const status of [200, 500]) {
+  test(`#3881 review: while a Disconnect is under way (HTTP ${status}) no other is asked, and its answer is its account's alone`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const commands = accessCommands(page);
+    const desk = await crowdedDesk(page, 1);
+    const gate = Promise.withResolvers<void>();
+    try {
+      const { access, owner, signIn, remote } = desk;
+      await signIn(CLUB);
+      const club = owner.state.connections!.accounts.find(({ address }) => address === CLUB)!;
+      const picker = access.getByRole("combobox", { name: "Account" });
+      const ask = access.getByTestId("access-confirm");
+      const disconnect = access.getByRole("button", { name: "Disconnect account" });
+      await expect(picker).toHaveValue(desk.desk);
+      remote.fake.revokeStatus = status;
+      remote.fake.beforeRevoke = () => gate.promise;
+      await disconnect.click();
+      await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+      await expect.poll(() => remote.fake.revocations).toBe(1);
+      // Another account shown meanwhile: nothing else can be asked until this one answers.
+      await picker.selectOption(club.id);
+      await expect(disconnect).toBeDisabled();
+      gate.resolve();
+      await expect
+        .poll(() => owner.state.connections!.accounts.find(({ id }) => id === desk.desk)?.state)
+        .toBe(status === 200 ? "disconnected" : "needs-reconnect");
+      // What it answered stays with its own account: nothing shows on the one shown now.
+      await expect(disconnect).toBeEnabled();
+      await expect(ask).toHaveCount(0);
+      await expect(access.getByRole("alert")).toHaveCount(0);
+      expect(owner.state.connections!.accounts.find(({ id }) => id === club.id)?.state).toBe(
+        "connected",
+      );
+      expect(commands.map(({ type, connectionId }) => [type, connectionId])).toEqual([
+        ["disconnectGoogle", desk.desk],
+      ]);
+    } finally {
+      gate.resolve();
+      await desk.remove();
+    }
+  });
+}
+
+for (const action of ["Off", "Remove"]) {
+  test(`#3881 review: after ${action}, focus stays with the bot, never the page`, async ({
+    page,
+  }) => {
+    const desk = await crowdedDesk(page, 1);
+    try {
+      const { access, made, set } = desk;
+      await set(made[0]!, "read", "allow");
+      const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      if (action === "Off") await gmail.click();
+      else await access.getByRole("button", { name: "Remove Ledger 1's access" }).click();
+      const ask = access.getByTestId("access-confirm");
+      await ask
+        .getByRole("button", { name: action === "Off" ? "Turn off" : "Remove access" })
+        .click();
+      await expect(ask).toHaveCount(0);
+      await expect(gmail).toHaveAttribute("aria-checked", "false");
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Boolean(document.activeElement?.closest("[data-testid='app-access']")),
+          ),
+        )
+        .toBe(true);
+    } finally {
+      await desk.remove();
+    }
+  });
+}
+
+test.describe("#3881 review: Today across a clock change", () => {
+  test.use({ timezoneId: "America/New_York" });
+  /** Attempts made at `times`, the engine's clock held at each, then Today opened at `at`. */
+  const todayAt = async (page: Page, times: string[], at: string) => {
+    const desk = await crowdedDesk(page, 1);
+    const { access, owner, made } = desk;
+    const { made: task } = await owner.command("task.create", { botId: made[0]!, title: "Today" });
+    const log = async () =>
+      (
+        (await owner.read("connection.log", { connectionId: desk.desk })) as {
+          entries: ConnectionAccess[];
+        }
+      ).entries;
+    const now = Date.now;
+    for (const [count, time] of times.entries()) {
+      try {
+        Date.now = () => Date.parse(time);
+        await owner.command("message.send", { taskId: task[0]!, text: "What is on today?" });
+        await expect
+          .poll(async () => (await log()).filter((e) => e.outcome !== "pending").length)
+          .toBe(count + 1);
+      } finally {
+        Date.now = now;
+      }
+    }
+    await page.clock.setFixedTime(new Date(at));
+    await access.getByRole("tab", { name: "Today", exact: true }).click();
+    return { desk, today: access.getByTestId("access-today").getByRole("listitem") };
+  };
+
+  test("the day the clocks go back: an attempt at 12:15 a.m. is today's at 11:30 p.m.", async ({
+    page,
+  }) => {
+    const { desk, today } = await todayAt(
+      page,
+      ["2027-11-07T00:15:00-04:00"],
+      "2027-11-07T23:30:00-05:00",
+    );
+    try {
+      await expect(today).toHaveCount(1);
+    } finally {
+      await desk.remove();
+    }
+  });
+
+  test("the day the clocks go forward: yesterday's last attempt isn't today's", async ({
+    page,
+  }) => {
+    const { desk, today } = await todayAt(
+      page,
+      ["2027-03-13T23:45:00-05:00", "2027-03-14T00:15:00-05:00"],
+      "2027-03-14T23:30:00-04:00",
+    );
+    try {
+      await expect(today).toHaveCount(1);
+    } finally {
+      await desk.remove();
+    }
+  });
 });

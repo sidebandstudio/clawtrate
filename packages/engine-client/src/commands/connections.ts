@@ -16,10 +16,18 @@ import { heldToHello } from "./bots.ts";
 const MAX_PAGES = 10;
 
 /** The account as the owner's state has it now, on the connection the window drew. */
+/**
+ * Said when the account a window drew is no longer in the owner's list, which shows only some:
+ * nothing is sent, and the account may well still be connected.
+ */
+export const ACCOUNT_GONE = "Nothing changed. That account isn't shown here anymore.";
+
 function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: string) {
   heldToHello(client, stamp);
-  const account = client.state.connections?.accounts.find((each) => each.id === connectionId);
-  if (!client.state.connection.scopes.includes("owner") || !account) throw new NotAvailable();
+  const { connections } = client.state;
+  if (!client.state.connection.scopes.includes("owner") || !connections) throw new NotAvailable();
+  const account = connections.accounts.find((each) => each.id === connectionId);
+  if (!account) throw new Error(ACCOUNT_GONE);
   return account;
 }
 

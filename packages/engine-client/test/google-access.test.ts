@@ -320,7 +320,7 @@ describe("the owner's choices on an account", () => {
         reviewed: reviewed(),
         stamp,
       }),
-    ).rejects.toBeInstanceOf(NotAvailable);
+    ).rejects.toThrow("Nothing changed. That account isn't shown here anymore.");
     expect(sent().slice(at)).toEqual([]);
   });
 
