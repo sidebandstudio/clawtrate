@@ -85,7 +85,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { addedOnceFile, keepOpenAtLogin, opensWindow } from "./login-item.ts";
+import { addedOnceFile, afterLoginStart, loginItemKeeper, opensWindow } from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -205,6 +205,8 @@ const pairedDevices = pairedDevicesHost(() =>
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
+/** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
+let openAsked = false;
 /**
  * Set as the app begins to quit, and kept: from then on no link is taken in and no window opens
  * or comes forward.
@@ -1132,10 +1134,18 @@ async function startInterface(): Promise<void> {
   started = true;
   window = firstWindow;
   ready.resolve();
-  // At login with nothing to keep working here, it goes, as the last window's close would.
-  if (atLogin && !staysOnLastClose(process.platform, menuState(), menuItem.active)) {
-    app.quit();
-    return;
+  // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
+  // working here, it goes, as the last window's close would.
+  if (atLogin) {
+    const next = afterLoginStart(
+      openAsked,
+      staysOnLastClose(process.platform, menuState(), menuItem.active),
+    );
+    if (next === "quit") {
+      app.quit();
+      return;
+    }
+    if (next === "window") window = createWindow();
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac) {
@@ -1151,12 +1161,15 @@ async function startInterface(): Promise<void> {
     app.on("browser-window-created", refresh);
     refresh();
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
-    const once = addedOnceFile(join(userDir, "login-item-added"));
-    const loginItems = {
-      status: () => app.getLoginItemSettings().status,
-      register: () => app.setLoginItemSettings({ openAtLogin: true }),
-    };
-    const atLoginKept = () => keepOpenAtLogin(realMac, menuState(), loginItems, once);
+    const keepAtLogin = loginItemKeeper(
+      realMac,
+      {
+        status: () => app.getLoginItemSettings().status,
+        register: () => app.setLoginItemSettings({ openAtLogin: true }),
+      },
+      addedOnceFile(join(userDir, "login-item-added")),
+    );
+    const atLoginKept = () => keepAtLogin(menuState());
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
   }
@@ -1221,7 +1234,11 @@ app.on("window-all-closed", () => {
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
-  if (!started || quitting) return;
+  if (quitting) return;
+  if (!started) {
+    openAsked = true;
+    return;
+  }
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
@@ -1296,7 +1313,11 @@ function bringForward(): void {
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
   links.receive(raw);
-  if (!window && started) window = createWindow();
+  if (!started) {
+    openAsked = true;
+    return;
+  }
+  if (!window) window = createWindow();
   else bringForward();
 }
 
@@ -1317,6 +1338,11 @@ if (background && !computer) {
     if (quitting) return;
     promote();
     openLink(url);
+  });
+  // macOS reopening Clawtrate while it starts, as a Finder or Spotlight open does: a launch at login
+  // opens its window once started. The first launch itself is no reopen.
+  app.on("activate", () => {
+    if (!started && !quitting) openAsked = true;
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
     if (quitting) return;

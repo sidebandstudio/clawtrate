@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   addedOnceFile,
+  afterLoginStart,
   keepOpenAtLogin,
+  loginItemKeeper,
   opensWindow,
   type AddedOnce,
   type LoginItems,
@@ -27,14 +29,20 @@ function engine(bots: string[], otherComputer = false): State {
   } as unknown as State;
 }
 
-/** macOS's login items as a stand-in: what it lists, and each time Clawtrate adds itself. */
-function loginItems(status: ReturnType<LoginItems["status"]> = "not-registered") {
+/**
+ * macOS's login items as a stand-in: what it lists, each time Clawtrate adds itself, and what an
+ * add leaves (`takes`): on, waiting for approval, or nothing, as for an app macOS won't take.
+ */
+function loginItems(
+  status: ReturnType<LoginItems["status"]> = "not-registered",
+  takes: ReturnType<LoginItems["status"]> = "enabled",
+) {
   const items = {
     added: 0,
     status: () => status,
     register: () => {
       items.added += 1;
-      status = "enabled";
+      status = takes;
     },
     remove: () => {
       status = "not-registered";
@@ -43,13 +51,17 @@ function loginItems(status: ReturnType<LoginItems["status"]> = "not-registered")
   return items;
 }
 
-/** The mark Clawtrate keeps once it added itself, in memory. */
-function mark(): AddedOnce & { marked: boolean } {
+/** The mark Clawtrate keeps once it added itself, in memory; `kept` false when it can't be written. */
+function mark(kept = true): AddedOnce & { marked: boolean } {
   const once = {
     marked: false,
     added: () => once.marked,
     mark: () => {
-      once.marked = true;
+      once.marked = kept;
+      return kept;
+    },
+    unmark: () => {
+      once.marked = false;
     },
   };
   return once;
@@ -99,6 +111,41 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     expect(once.marked).toBe(true);
   });
 
+  it("#4123: a mark that can't be kept adds nothing, so a removal can never be undone by a lost mark", () => {
+    const items = loginItems();
+    expect(keepOpenAtLogin(true, engine(["otto"]), items, mark(false))).toBe("failed");
+    expect(items.added).toBe(0);
+  });
+
+  it("#4123: an add macOS doesn't take leaves no mark, and is tried again on the next start, not on the next change", () => {
+    const items = loginItems("not-registered", "not-registered");
+    const once = mark();
+    const keep = loginItemKeeper(true, items, once);
+    keep(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(once.marked).toBe(false);
+    // Every later change of this run leaves it.
+    keep(engine(["otto", "pip"]));
+    expect(items.added).toBe(1);
+    // The next start tries once more.
+    loginItemKeeper(true, items, once)(engine(["otto"]));
+    expect(items.added).toBe(2);
+  });
+
+  it("#4123: an add waiting for the person's approval in System Settings counts as added", () => {
+    const items = loginItems("not-registered", "requires-approval");
+    const once = mark();
+    expect(keepOpenAtLogin(true, engine(["otto"]), items, once)).toBe("added");
+    expect(once.marked).toBe(true);
+  });
+
+  it("#4123: once started at login, the window opens if the person opened Clawtrate meanwhile; else the menu bar, or it goes", () => {
+    expect(afterLoginStart(true, true)).toBe("window");
+    expect(afterLoginStart(true, false)).toBe("window");
+    expect(afterLoginStart(false, true)).toBe("menu bar");
+    expect(afterLoginStart(false, false)).toBe("quit");
+  });
+
   it("#4123: opened by macOS at login, it opens no window; opened by the person, it does", () => {
     expect(opensWindow(true, true)).toBe(false);
     expect(opensWindow(true, false)).toBe(true);
@@ -110,8 +157,10 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     const path = join(tempDir("login-item-"), "login-item-added");
     const once = addedOnceFile(path);
     expect(once.added()).toBe(false);
-    once.mark();
+    expect(once.mark()).toBe(true);
     expect(existsSync(path)).toBe(true);
     expect(addedOnceFile(path).added()).toBe(true);
+    once.unmark();
+    expect(existsSync(path)).toBe(false);
   });
 });
