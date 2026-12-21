@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { teamRequirement } from "../../../packages/engine/src/update.ts";
 import { TEAM_ID_PATTERN } from "../../../packages/engine/src/version.ts";
 import { APP_ID } from "../src/main/identity.ts";
+import type { ComputerProof } from "./computer-proof.ts";
 import type { EngineTarget } from "./engine-pins.ts";
 import { nodeHeaders } from "./haptics.ts";
 
@@ -14,12 +15,27 @@ export const LINK_IDENTIFIER = "dev.clawtrate.engine.computer-link";
 export const LINK_FILE = "ClawtrateLink";
 export const LINK_MODULE = "ClawtrateLink.node";
 const native = join(import.meta.dirname, "mac");
-// Keep both ends dormant. A future signed app must also declare the supported protocol.
+// A regular release keeps both ends dormant and declares no protocol.
 export const LINK_ENABLED: boolean = false;
 
-function compile(file: string, team: string | null, options: string[]) {
+/** Apply the same checked selection to the two peers and the desktop console. */
+export function linkDefinitions(
+  team: string | null,
+  kind: ComputerProof["kind"],
+  proof?: ComputerProof,
+): string[] {
   if (team !== null && !TEAM_ID_PATTERN.test(team))
     throw new Error("The Mac connection needs a valid release team.");
+  if (proof && (!team || proof.team !== team || proof.kind !== kind))
+    throw new Error("The Mac connection needs its selected release team.");
+  return [
+    `-DLINK_ENABLED=${team && (proof || LINK_ENABLED) ? 1 : 0}`,
+    `-DTEAM_REQUIREMENT=${JSON.stringify(teamRequirement(team ?? "UNSIGNED00").slice(1))}`,
+    `-DAPP_ID="${APP_ID}"`,
+  ];
+}
+
+function compile(file: string, options: string[]) {
   // Like the trackpad module, a universal build leaves per-slice folders behind.
   const scratch = mkdtempSync(join(tmpdir(), "link-build-"));
   try {
@@ -32,9 +48,6 @@ function compile(file: string, team: string | null, options: string[]) {
         "-Werror",
         "-O2",
         "-mmacosx-version-min=12.0",
-        `-DLINK_ENABLED=${team && LINK_ENABLED ? 1 : 0}`,
-        `-DTEAM_REQUIREMENT=${JSON.stringify(teamRequirement(team ?? "UNSIGNED00").slice(1))}`,
-        `-DAPP_ID="${APP_ID}"`,
         `-DLINK_ID="${LINK_IDENTIFIER}"`,
         "-framework",
         "Foundation",
@@ -76,10 +89,12 @@ export function buildEngineLink(
   target: EngineTarget,
   team: string | null,
   digest: string,
+  proof?: ComputerProof,
 ) {
   if (!target.startsWith("darwin-") || !/^[0-9a-f]{64}$/.test(digest))
     throw new Error("The Mac connection needs a matching engine build.");
-  compile(file, team, [
+  compile(file, [
+    ...linkDefinitions(team, "engine-darwin", proof),
     "-arch",
     target === "darwin-arm64" ? "arm64" : "x86_64",
     `-DNODE_ID="${NODE_IDENTIFIER}"`,
@@ -94,9 +109,10 @@ export function buildEngineLink(
   ]);
 }
 
-export function buildLinkModule(helpers: string, team: string | null) {
+export function buildLinkModule(helpers: string, team: string | null, proof?: ComputerProof) {
   mkdirSync(helpers, { recursive: true });
-  compile(join(helpers, LINK_MODULE), team, [
+  compile(join(helpers, LINK_MODULE), [
+    ...linkDefinitions(team, "desktop", proof),
     "-arch",
     "arm64",
     "-arch",

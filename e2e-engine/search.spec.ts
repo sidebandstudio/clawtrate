@@ -95,6 +95,5 @@ test("F-033: a message from the engine's search opens in its conversation, scrol
   await expect(page.locator(".title-pill-task")).toHaveText(MESSAGE);
   const unit = page.locator(".transcript .msg-unit").filter({ hasText: MESSAGE });
   await expect(unit).toBeInViewport();
-  await expect(unit.locator(".bubble")).toHaveClass(/search-hit/);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  await expect(unit).toHaveAttribute("data-found", "ring");
 });

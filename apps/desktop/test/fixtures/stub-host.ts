@@ -1,12 +1,8 @@
 // A web host with a stub client, run as a child process so a test can see
 // whether hostile requests crash it. Prints its port once listening.
 
-import {
-  createBridgeSession,
-  createStore,
-  initialState,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -23,13 +19,12 @@ const runtime: WebHostOptions["runtime"] = {
       return store.get();
     },
     // Viewers may open and close tasks; the stub keeps nothing for them.
-    openSession: () => {},
-    closeSession: () => {},
-    withdraw: () => {},
+    follow: () => {},
+    unfollow: () => {},
   } as unknown as WebHostOptions["runtime"]["client"],
   info: { kind: "web", version: "test" },
   policy: {},
-  session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
+  session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
 };
 const host = startWebHost({
   runtime,

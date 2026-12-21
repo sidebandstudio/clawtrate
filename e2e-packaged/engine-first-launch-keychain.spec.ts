@@ -47,8 +47,7 @@ import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
-import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import {
   CHECKOUT,

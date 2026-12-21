@@ -1,10 +1,11 @@
 // The window in the seconds before Clawtrate closes to update: the person's own bots, the ones
-// at work still moving, and the line that says they go on (update-restart.ts decides it).
+// at work still moving, and the line that says they go on or the runs the restart stops
+// (update-restart.ts decides both).
 
 import type { ClawtrateState } from "@clawtrate/core";
 import type { CSSProperties } from "react";
 import { Presence } from "./Avatar.tsx";
-import { keepWorkingLine } from "./update-restart.ts";
+import { keepWorkingLine, restartStopsLine } from "./update-restart.ts";
 import "./styles/restarting.css";
 
 /** The most bots the screen shows: enough to recognise, never a list. */
@@ -15,8 +16,13 @@ export function isWorking(tasks: ClawtrateState["tasksByBot"][string] | undefine
   return tasks?.some((task) => task.status === "running") ?? false;
 }
 
-export function Restarting({ state }: { state: Pick<ClawtrateState, "bots" | "tasksByBot"> }) {
-  const line = keepWorkingLine();
+export function Restarting({
+  state,
+}: {
+  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot" | "botHomes">;
+}) {
+  const line = keepWorkingLine(state);
+  const stops = restartStopsLine(state);
   return (
     <div className="restarting" data-testid="restarting" role="status">
       {state.bots.length > 0 && (
@@ -32,6 +38,7 @@ export function Restarting({ state }: { state: Pick<ClawtrateState, "bots" | "ta
         </div>
       )}
       {line && <p>{line}</p>}
+      {stops && <p>{stops}</p>}
     </div>
   );
 }

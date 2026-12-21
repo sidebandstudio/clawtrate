@@ -23,6 +23,17 @@ const VIEWS: View[] = [
   },
 ];
 
+test("#4067: the first chat reuses the preloaded interface font", async ({ page }) => {
+  const fonts: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("figtree-latin-wght-normal-")) fonts.push(request.url());
+  });
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+  const preload = page.locator('link[rel="preload"][as="font"][crossorigin]');
+  await expect(preload).toHaveCount(1);
+  expect(fonts).toEqual([await preload.evaluate((link: HTMLLinkElement) => link.href)]);
+});
+
 for (const size of SIZES) {
   for (const theme of THEMES) {
     test.describe(`${size.name} ${theme}`, () => {

@@ -1,5 +1,8 @@
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { MAX_OUTBOX_PER_TASK, MAX_TRACKED_TASKS } from "../packages/core/src/client.ts";
+import {
+  MAX_OUTBOX as MAX_OUTBOX_PER_TASK,
+  MAX_TRACKED_TASKS,
+} from "../packages/core/src/state-bounds.ts";
 import { MAX_NAME_CHARS } from "../packages/core/src/state-bounds.ts";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { test } from "@playwright/test";

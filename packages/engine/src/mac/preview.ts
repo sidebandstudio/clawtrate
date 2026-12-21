@@ -8,7 +8,7 @@ export type MacConsole = string | { paired: string };
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
 export function macPipe(
   binary: MacConsole,
-  role: "full" | "mini" | "check",
+  role: "full" | "mini" | "check" | "session",
   userStopped?: () => void,
 ) {
   function begin() {
@@ -29,27 +29,35 @@ export function macPipe(
       child.kill();
       pending?.("failed");
     };
+    // Session loss must end input, including a helper crash or a missed reply.
+    // An intentional close clears active first, so an old helper cannot stop a new turn.
+    const lost = () => {
+      if (active?.stop !== stop) return;
+      stop();
+      if (role === "session") userStopped?.();
+    };
     if (userStopped && role !== "check") {
       child.once("exit", (code) => {
         // preview.m reserves 2 for the system menu. Ignore an old stream we already closed.
+        if (role === "session") return lost();
         if (code !== 2 || active?.stop !== stop) return;
         stop();
         userStopped();
       });
     }
-    child.once("error", stop);
-    child.once("close", stop);
+    child.once("error", lost);
+    child.once("close", lost);
     child.stdin.on("error", (error: NodeJS.ErrnoException) => {
       // A write can hit the closed pipe before Node delivers the stream's exit status.
       // Keep the exit listener active until close or the existing timeout in that case.
-      if (error.code !== "EPIPE" || !userStopped || role === "check") stop();
+      if (error.code !== "EPIPE" || !userStopped || role === "check") lost();
     });
     lines.on("line", (line) => {
       if (!pending || active?.stop !== stop) return;
       const done = pending;
       pending = undefined;
       clearTimeout(timer);
-      timer = setTimeout(stop, 1400);
+      if (role !== "session") timer = setTimeout(stop, 1400);
       done(line);
     });
     return {
@@ -59,7 +67,7 @@ export function macPipe(
         return new Promise((resolve) => {
           pending = resolve;
           clearTimeout(timer);
-          timer = setTimeout(stop, 4500);
+          timer = setTimeout(lost, 4500);
           child.stdin.write(command);
         });
       },

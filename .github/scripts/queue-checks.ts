@@ -4,29 +4,70 @@ import { execFileSync } from "node:child_process";
 
 const REPO = "sidebandstudio/clawtrate";
 export const NATIVE_JOBS = {
-  macos: ["macos", "macos-package"],
-  windows: ["windows", "windows-package"],
+  macos: ["macos"],
+  "macos-package": ["macos-package"],
+  windows: ["windows"],
+  "windows-package": ["windows-package"],
   engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
 } as const;
 const shards = (id: string, length: number) => Array.from({ length }, (_, i) => `${id} (${i + 1})`);
+const visualJobs = shards("visual-linux", 16);
+const UNIT_JOBS = {
+  test: shards("test", 8),
+  client: shards("test", 5),
+  desktop: shards("test", 4),
+  phone: shards("test", 3),
+  repository: shards("test", 1),
+};
+type UnitJob = keyof typeof UNIT_JOBS;
 export const QUEUE_JOBS = {
   ...NATIVE_JOBS,
-  test: shards("test", 8),
+  older: ["older-clients"],
+  ...UNIT_JOBS,
   "e2e-engine": shards("e2e-engine", 6),
+  visual: visualJobs,
+  twinless: visualJobs,
+  lint: ["lint"],
 };
 type QueueJob = keyof typeof QUEUE_JOBS;
 const SHA = /^[0-9a-f]{40}$/;
 
+// GitHub uses the first line of a multi-line command as the step name.
+export const OLDER_STEP =
+  'Run bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
+
+function testStep(name: string, selection: UnitJob | undefined, themes: "all" | "twinless") {
+  if (name === "older-clients") return OLDER_STEP;
+  if (QUEUE_JOBS["e2e-engine"].includes(name)) return "Run pnpm e2e:engine";
+  if (selection) {
+    const units = UNIT_JOBS[selection];
+    const unit = units.indexOf(name);
+    if (unit >= 0)
+      return `Run pnpm test --shard=${unit + 1}/${units.length} (${selection === "test" ? "all" : selection})`;
+  }
+  const visual = QUEUE_JOBS.visual.indexOf(name);
+  if (visual >= 0)
+    return `Run pnpm visual --reporter=list,github (${themes} ${visual + 1}/${QUEUE_JOBS.visual.length})`;
+}
+
 const checkout = () =>
   execFileSync("git", ["show", "-s", "--format=%H %P", "HEAD"], { encoding: "utf8" }).trim();
 
-/** A link to the successful queue run, or no evidence. Never use a PR run or a branch tip. */
+function oneStep(steps: unknown, name: string, conclusion = "success") {
+  if (!Array.isArray(steps)) return false;
+  const found = steps.filter((s) => s.name === name);
+  return (
+    found.length === 1 && found[0].status === "completed" && found[0].conclusion === conclusion
+  );
+}
+
+/** The successful queue run and the jobs it proves. Never use a PR run or a branch tip. */
 export async function passedQueueRun(
   env: NodeJS.ProcessEnv,
   wanted: readonly QueueJob[],
   request = fetch,
   revision = checkout,
-): Promise<string | undefined> {
+): Promise<{ url: string; jobs: QueueJob[] } | undefined> {
   const { GITHUB_SHA: head, PUSH_BASE: base } = env;
   if (
     !wanted.length ||
@@ -82,10 +123,21 @@ export async function passedQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
-    const names = ["changes", "check", ...wanted.flatMap((key) => [...QUEUE_JOBS[key]])];
-    for (const name of names) {
+    const selections = wanted.filter((key): key is UnitJob => Object.hasOwn(UNIT_JOBS, key));
+    if (selections.length > 1) return;
+    const [selection] = selections;
+    if (
+      selection &&
+      jobs.filter((job) => job.name.startsWith("test (")).length !== UNIT_JOBS[selection].length
+    )
+      return;
+    const filtered = wanted.includes("twinless");
+    if (filtered && wanted.includes("visual")) return;
+    const visualCount = jobs.filter((job) => job.name.startsWith("visual-linux (")).length;
+    const confirmed = (name: string) => {
+      if (visualJobs.includes(name) && visualCount !== visualJobs.length) return false;
       const matches = jobs.filter((job) => job.name === name);
-      if (matches.length !== 1) return;
+      if (matches.length !== 1) return false;
       const [job] = matches;
       if (
         job.run_id !== run.id ||
@@ -94,29 +146,33 @@ export async function passedQueueRun(
         job.status !== "completed" ||
         job.conclusion !== "success"
       )
-        return;
+        return false;
+      // Only main can save these tools. Leave lint on main after a cold install.
+      if (name === "lint")
+        return (
+          oneStep(job.steps, "Run actions/cache/restore@v6") &&
+          oneStep(
+            job.steps,
+            "Run pnpm install --filter . --frozen-lockfile --ignore-scripts",
+            "skipped",
+          ) &&
+          oneStep(job.steps, "Run node tools/lint.ts")
+        );
       // The job can pass even if a step was skipped. Verify the command on
-      // every shard, including the total in the unit runner's arguments.
-      const unit = QUEUE_JOBS.test.indexOf(name);
-      const step =
-        unit >= 0
-          ? `Run pnpm test --shard=${unit + 1}/${QUEUE_JOBS.test.length}`
-          : QUEUE_JOBS["e2e-engine"].includes(name)
-            ? "Run pnpm e2e:engine"
-            : undefined;
-      if (step) {
-        const { steps } = job;
-        if (!Array.isArray(steps)) return;
-        const found = steps.filter((s) => s.name === step);
-        if (
-          found.length !== 1 ||
-          found[0].status !== "completed" ||
-          found[0].conclusion !== "success"
-        )
-          return;
-      }
+      // every shard, including which tests it selected.
+      const step = testStep(name, selection, filtered ? "twinless" : "all");
+      return !step || oneStep(job.steps, step);
+    };
+    if (!confirmed("changes") || !confirmed("check")) return;
+    const verified: QueueJob[] = [];
+    for (const key of wanted) {
+      if (QUEUE_JOBS[key].every(confirmed)) verified.push(key);
+      // A warm lint cache or a full pass of both themes can each save a repeat.
+      // Missing either leaves that job on main without losing the other results.
+      else if (key !== "lint" && key !== "visual") return;
     }
-    return `https://github.com/${REPO}/actions/runs/${run.id}`;
+    if (!verified.length) return;
+    return { url: `https://github.com/${REPO}/actions/runs/${run.id}`, jobs: verified };
   } catch {
     return;
   }

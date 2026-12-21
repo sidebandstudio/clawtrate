@@ -4,7 +4,7 @@ import type {
   DesktopUpdateState,
   UpdateInspectionFailure,
 } from "@clawtrate/core";
-import { machineName } from "./format.ts";
+import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
@@ -205,11 +205,47 @@ export function restartWaitingMessages(
   return warnings.join(" ");
 }
 
+/** What says where the bots the app shows run: their homes, and the connection to their engine. */
+type BotsShown = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> &
+  Partial<Pick<ClawtrateState, "botHomes">>;
+
 /**
- * The line that says the bots go on while Clawtrate restarts: they run on the gateway, not in
- * the app. The one place that decides whether it shows, beside Restart and on the restarting
- * screen; a bot that runs through the app itself would pause, and the line would leave.
+ * The bots the app shows that run on this computer's engine, with this computer's name as
+ * Settings › Computers gives it; null when none do. That engine runs inside the app, so
+ * restarting to update stops it. With more than one home, it is the one kept as here. With one,
+ * it is the engine the app itself started; bots on a gateway or another computer go on.
  */
-export function keepWorkingLine(): string | null {
-  return "Your bots keep working while Clawtrate updates.";
+function botsHere(state: BotsShown) {
+  if (state.botHomes) {
+    const home = state.botHomes.find((each) => each.kind === "here");
+    return home?.bots.length ? home : null;
+  }
+  const { connection } = state;
+  if (!connection.engine || !connection.bundledEngine || !state.bots.length) return null;
+  return { name: hereOf(connection), bots: state.bots, tasksByBot: state.tasksByBot };
+}
+
+/**
+ * The line that says the bots go on while Clawtrate restarts. The one place that decides whether
+ * it shows, beside Restart and on the restarting screen: only while no bot the app shows runs on
+ * this computer's engine, which the restart stops.
+ */
+export function keepWorkingLine(state: BotsShown): string | null {
+  return botsHere(state) ? null : "Your bots keep working while Clawtrate updates.";
+}
+
+/**
+ * Beside it, the warning: the runs going on this computer's engine, which end when Clawtrate
+ * restarts. Null while none is going.
+ */
+export function restartStopsLine(state: BotsShown): string | null {
+  const here = botsHere(state);
+  if (!here) return null;
+  const runs = here.bots
+    .flatMap((bot) => here.tasksByBot[bot.id] ?? [])
+    .filter((task) => task.status === "running").length;
+  if (!runs) return null;
+  return runs === 1
+    ? `1 run on ${here.name} stops when Clawtrate restarts.`
+    : `${runs} runs on ${here.name} stop when Clawtrate restarts.`;
 }

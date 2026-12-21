@@ -1,7 +1,6 @@
 // A bot's message that repeats a token this device holds, in the fixture mode (#1955): the token
 // shows as ••• whole and where the gateway shortened it, and Copy text takes the same. The scene
-// runs core's own `withoutHeld` over a made-up token; the client's use of it is in
-// packages/core/test/held-text.test.ts.
+// runs core's own `withoutHeld` over a made-up token.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 

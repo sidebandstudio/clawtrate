@@ -14,8 +14,7 @@ import {
   type Run,
   type TaskActivity,
 } from "../src/runs.ts";
-import { agentEvent, grantingGateway, KEY, openTask } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
+import { agentEvent, KEY } from "./client-harness.ts";
 
 let raw: RawTable;
 const ctx = (): EngineContext => ({ sessionKey: KEY, now: 5_000, raw });
@@ -88,38 +87,6 @@ describe("a fresh opening during a reasoning segment (C6)", () => {
       ["reasoning:run-1:s:0", "done"],
       ["reasoning:run-1:s:1", "running"],
     ]);
-  });
-
-  it("through the client: a fresh opening then the next frame shows one segment and its raw frame", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({
-      messages: [
-        { role: "user", content: "Think", __openclaw: { id: "u1", seq: 1 } },
-        thinkingRow("abc", 2),
-      ],
-      inFlightRun: { runId: "run-1" },
-    });
-    const { client, transcript } = await openTask({ gateway });
-    expect(transcript().runs[0]!.steps.map((step) => [step.id, step.status])).toEqual([
-      ["reasoning:run-1:s:0", "running"],
-    ]);
-    gateway.emit("agent", agentEvent("run-1", 5, "thinking", { text: "abcd", delta: "d" }));
-    await until(() => transcript().runs[0]!.steps[0]!.output?.text === "abcd");
-    expect(transcript().runs[0]!.steps).toHaveLength(1);
-    expect(client.stepRaw(KEY, "reasoning:run-1:s:0")!.call).toMatchObject({
-      data: { text: "abcd" },
-    });
-    // A resync while it streams keeps it one open segment.
-    gateway.emit("session.message", { sessionKey: KEY });
-    await until(() => gateway.calls("chat.history").length === 2);
-    await until(() => transcript().status === "ready");
-    gateway.emit("agent", agentEvent("run-1", 6, "thinking", { text: "abcde", delta: "e" }));
-    await until(() => transcript().runs[0]!.steps[0]!.output?.text === "abcde");
-    // Stable while the task stays open: the same id across the resync and the next frame.
-    expect(transcript().runs[0]!.steps.map((step) => [step.id, step.status])).toEqual([
-      ["reasoning:run-1:s:0", "running"],
-    ]);
-    client.stop();
   });
 });
 
@@ -196,30 +163,6 @@ describe("the in-flight snapshot joins the persisted rows (D2)", () => {
     expect(shape(merged[0])).toEqual(shape(once[0]));
     const again = mergeHistoryRuns(merged, runsFromHistory(rows, snapshot, ctx()), ctx()).runs;
     expect(again).toEqual(merged);
-  });
-
-  it("through the client: a long task opened mid-run shows its current step", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({ messages: rows, inFlightRun: snapshot });
-    const { client, transcript } = await openTask({ gateway });
-    expect(transcript().runs[0]!.steps.map((step) => step.id)).toEqual([
-      "reasoning:run-1:s:0",
-      "tool:old-1",
-      "reasoning:run-1:t.old-1:0",
-      "tool:old-2",
-      "tool:new",
-    ]);
-    // A later frame for the current step lands on it.
-    gateway.emit("agent", {
-      ...toolEvent(13, "result", "new", {
-        isError: false,
-        result: { content: [{ type: "text", text: "done" }] },
-      }),
-      sessionKey: KEY,
-    });
-    await until(() => transcript().runs[0]!.steps.at(-1)!.status === "done");
-    expect(transcript().runs[0]!.steps).toHaveLength(5);
-    client.stop();
   });
 });
 

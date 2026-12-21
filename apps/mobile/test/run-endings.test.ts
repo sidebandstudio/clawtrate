@@ -2,17 +2,12 @@
 // turn's card, "Couldn't finish", the run line and Stop's note. The rows are the chat's own (`chatRows`,
 // `withOutgoing`) over a real engine in this process (fixtures/engine-chat.ts) whose agent plays the
 // test's script, or over plain runs; the presses are the real chat's, drawn over the engine's
-// client and session. The streaming reply stays on core's in-memory gateway: the engine's scripted
-// agent sends each message whole, so nothing can hold a reply mid-stream yet. Every name and text
-// is invented.
+// client and session. Every name and text is invented.
 
 import {
-  AttachmentStore,
-  createBridgeSession,
   emptyActivity,
   newRun,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type Run,
   type Task,
@@ -21,25 +16,14 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  memoryStorage,
-  until,
-  type FakeGateway,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { createAttached } from "../src/attached.ts";
-import { historyStamps } from "../src/bot-files.ts";
+import { KEY } from "../../../packages/core/test/client-harness.ts";
+import { until } from "../../../packages/core/test/helpers.ts";
+import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { createDrafts } from "../src/drafts.ts";
 import { createSecrets } from "../src/host/secrets.ts";
 import {
   endingRows,
@@ -48,8 +32,7 @@ import {
   type RunLineRow,
 } from "../src/presentation/endings.ts";
 import { withOutgoing } from "../src/presentation/outbox.ts";
-import { createQuestionDrafts } from "../src/question-drafts.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { RuntimeContext } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
@@ -60,6 +43,7 @@ import {
   type EngineChat,
   type ScriptStep,
 } from "./fixtures/engine-chat.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
@@ -123,6 +107,7 @@ vi.mock("expo-clipboard", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
 vi.mock("@legendapp/list/keyboard", async () =>
@@ -204,82 +189,6 @@ const kinds = (t: Transcript) => shown(t).map((row) => row.kind);
 const rowOf = <K extends EndingRow["kind"]>(t: Transcript, kind: K) =>
   shown(t).find((row): row is Extract<EndingRow, { kind: K }> => row.kind === kind);
 
-/** A frame of a run's `agent` stream, and the time the gateway sent it, when it matters. */
-type Frame = [string, Record<string, unknown>, number?];
-const frames = (gateway: FakeGateway, runId: string, list: Frame[], seq = 1) =>
-  list.forEach(([stream, data, ts], i) =>
-    gateway.emit("agent", {
-      ...agentEvent(runId, seq + i, stream, data),
-      ...(ts === undefined ? {} : { ts }),
-    }),
-  );
-const start: Frame[] = [["lifecycle", { phase: "start", startedAt: 1_000 }]];
-/** A command that fails, as the gateway reports a tool's error. */
-const failedCall = (id: string): Frame[] => [
-  ["tool", { toolCallId: id, name: "exec", phase: "start", args: { command: "df -h" } }],
-  ["tool", { toolCallId: id, name: "exec", phase: "result", isError: true, result: "not found" }],
-];
-const said = (text: string): Frame[] => [["assistant", { text, delta: text, itemId: "s:1" }]];
-/** The run fails, settled, at `at`: the gateway's time of its lifecycle error. */
-const failedAt = (at: number, error = REASON): Frame[] => [
-  ["lifecycle", { phase: "error", error, executionSettled: true }, at],
-];
-
-const person = (id: string, seq: number, text: string, key?: string) => ({
-  role: "user",
-  content: text,
-  __openclaw: { id, seq, ...(key ? { idempotencyKey: key } : {}) },
-});
-const reply = (id: string, seq: number, runId: string, content: unknown[], stop = "stop") => ({
-  role: "assistant",
-  content,
-  stopReason: stop,
-  __openclaw: { id, seq, runId },
-});
-const words = (text: string) => ({ type: "text", text });
-
-/** A task whose history holds these rows when it opens. */
-async function opened(history: unknown[] = []) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  const task = await openTask({ gateway });
-  return { ...task, gateway };
-}
-
-/** This device's message, run under its own key, as the gateway names a run of a message. */
-async function sentOwn(client: ClawtrateClient, gateway: FakeGateway, t: () => Transcript) {
-  gateway.handlers["chat.send"] = (params) => ({
-    runId: (params as { idempotencyKey: string }).idempotencyKey,
-    status: "started",
-  });
-  const id = client.sendMessage(KEY, ASK);
-  await until(() => t().outbox[0]?.status === "sent");
-  return id;
-}
-
-/** A message of this device's, whose run did a command that failed, began a reply, and failed. */
-async function failedOwn(reason = REASON, first: Frame[] = [], failoverReason?: string) {
-  const task = await opened();
-  const id = await sentOwn(task.client, task.gateway, task.transcript);
-  frames(task.gateway, id, [
-    ...start,
-    ...first,
-    ...failedCall("c1"),
-    ...said(PARTIAL),
-    ...(failoverReason ? [] : failedAt(13_000, reason)),
-  ]);
-  task.gateway.emit("chat", {
-    runId: id,
-    sessionKey: KEY,
-    seq: 9,
-    state: "error",
-    errorMessage: reason,
-    ...(failoverReason ? { errorDetail: { failoverReason } } : {}),
-  });
-  await until(() => task.transcript().runs[0]?.state === "failed");
-  return { ...task, id };
-}
-
 const blank = (extra: Partial<Transcript> = {}): Transcript => ({
   ...emptyActivity,
   linkedRuns: {},
@@ -352,28 +261,6 @@ describe("#55: how a run ended, in the chat's rows", () => {
     );
   });
 
-  // On the engine the ended run is folded anew at each update, so its rows are made again as
-  // the next reply streams: this holds only of core's own client, on a gateway.
-  it("keeps an ended run's rows while the next run's reply streams, so the chat draws them once", async () => {
-    const { client, gateway, transcript } = await failedOwn();
-    try {
-      const first = transcript().runs[0]!;
-      const before = endingRows(first, transcript(), "Otto", true);
-      frames(gateway, "run-next", [...start, ...said("A new")]);
-      await until(() => transcript().runs.some((run) => run.text === "A new"));
-      frames(
-        gateway,
-        "run-next",
-        [["assistant", { text: "A new answer", delta: " answer", itemId: "s:1" }]],
-        3,
-      );
-      await until(() => transcript().runs.some((run) => run.text === "A new answer"));
-      expect(endingRows(first, transcript(), "Otto", true)).toBe(before);
-    } finally {
-      client.stop();
-    }
-  });
-
   it("F-103: a Stop the gateway refused is a notice until it is dismissed", () => {
     const refused = ended("running", { stopError: "The gateway is busy." });
     const t = blank({ runs: [refused] });
@@ -407,56 +294,6 @@ const createNodeMock = (element: ReactElement) =>
           ? { focusId: 2 }
           : null;
 
-/** The real chat over the client, its state as `shape` gives it. */
-async function draw(
-  client: ClawtrateClient,
-  shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
-  liveTask = false,
-  task: Task = TASK,
-): Promise<Drawn> {
-  const store = new AttachmentStore({ newId: () => "held-file" });
-  const session = createBridgeSession(client, { attachments: store });
-  const commands: BridgeCommand[] = [];
-  const secrets = createSecrets();
-  secrets.learn("connection", JSON.stringify({ token: SECRET }));
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => {
-      commands.push(command);
-      return session.apply(command);
-    },
-    redact: secrets.redact,
-    redactExcerpt: secrets.excerpt,
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
-    drafts: createDrafts(memoryStorage(), client.store),
-    questions: createQuestionDrafts(client.store),
-    attached: createAttached(store, { read: async () => "", remove: () => {} } as never),
-  } as unknown as Runtime;
-  function Live() {
-    const live = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, {
-      state: shape(live),
-      bot: BOT,
-      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || task,
-      now: 0,
-      onBack: () => {},
-      onRead: () => {},
-    });
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-      ),
-      { createNodeMock },
-    );
-  });
-  return { renderer, commands };
-}
-
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
 }
@@ -471,91 +308,6 @@ const one = (drawn: Drawn, id: string) => {
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const of = (drawn: Drawn, kind: BridgeCommand["type"]) =>
   drawn.commands.filter((command) => command.type === kind);
-
-describe("the iPhone streaming reply", () => {
-  it.each(["final", "aborted", "error"] as const)(
-    "F-095 F-433: the same marked bubble grows until the gateway sends %s",
-    async (ending) => {
-      const old = "Yesterday's disk report.";
-      const prompt = person("u-3", 3, ASK, "run-1");
-      const history = [person("u-1", 1, ASK), reply("a-2", 2, "old", [words(old)]), prompt];
-      const { client, gateway, transcript } = await opened(history);
-      const drawn = await draw(client);
-      const bubbles = () => all(drawn, "turn-bot");
-      const marker = () => all(drawn, "streaming-reply");
-      const emit = (seq: number, state: string, text?: string, sessionKey = KEY) =>
-        act(async () =>
-          gateway.emit("chat", {
-            runId: "run-1",
-            sessionKey,
-            seq,
-            state,
-            ...(text ? { message: { role: "assistant", content: [words(text)] } } : {}),
-          }),
-        );
-      try {
-        await act(async () => frames(gateway, "run-1", start));
-        await emit(1, "delta", PARTIAL, "agent:otto:another-task");
-        expect(bubbles().map(textOf)).toEqual([old]);
-        expect(marker()).toHaveLength(0);
-        const first = "The first disk";
-        await emit(2, "delta", first);
-        expect(bubbles().map(textOf)).toEqual([old, first]);
-        const bubble = bubbles()[1]!;
-        expect(marker()).toHaveLength(1);
-        expect(bubble.findByProps({ testID: "streaming-reply" }).props.accessibilityState).toEqual({
-          busy: true,
-        });
-        const caret = bubble.findByProps({ testID: "streaming-caret" }).props.style;
-        expect(Object.assign({}, ...caret)).toMatchObject({
-          width: 2,
-          backgroundColor: themeFor("light").c["accent-line"],
-        });
-        expect(textOf(one(drawn, "running-text"))).toBe("Writing");
-        await emit(3, "delta", PARTIAL);
-        expect(bubbles()[1]).toBe(bubble);
-        expect(textOf(bubble)).toBe(PARTIAL);
-        expect(marker()).toHaveLength(1);
-        if (ending === "aborted") {
-          await press(one(drawn, "stop"));
-          expect(marker()).toHaveLength(1);
-        }
-        const text = ending === "final" ? PARTIAL + " has 12 GB." : PARTIAL;
-        // Once the run ends, the reply is history's: the client reads it 150 ms after the end, and
-        // on a busy machine that read can come before the checks below (#3309). So history holds
-        // the reply's row from the end on; one without it would take the bubble away.
-        gateway.handlers["chat.history"] = () => ({
-          messages: [
-            ...history,
-            reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
-          ],
-        });
-        await emit(4, ending, ending === "final" ? text : undefined);
-        expect(bubbles().map(textOf)).toEqual([old, text]);
-        expect(marker()).toHaveLength(0);
-        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
-        expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Couldn't finish"] : [],
-        );
-        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
-        await act(async () => {
-          gateway.emit("session.message", { sessionKey: KEY });
-          await until(() => transcript().items.some((item) => item.id.startsWith("a-4:")));
-        });
-        expect(bubbles().map(textOf)).toEqual([old, text]);
-        expect(marker()).toHaveLength(0);
-        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
-        expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Couldn't finish"] : [],
-        );
-        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
-      } finally {
-        await act(async () => drawn.renderer.unmount());
-        client.stop();
-      }
-    },
-  );
-});
 
 describe("the iPhone run line", () => {
   const RUN = "run-plain";
@@ -800,6 +552,26 @@ async function drawEngine(
 }
 
 describe("how a run ended on the engine, in the chat's rows (#55)", () => {
+  it("#4033: a failed run keeps its rows while the next reply streams", async () => {
+    const { chat, t, send } = await onEngine([
+      failing(),
+      [{ type: "say", pieces: ["A new", " answer", "."] }],
+    ]);
+    await send();
+    await until(() => t().runs[0]?.state === "failed");
+    chat.held.hold();
+    const sent = send("Try something else");
+    const rows = () =>
+      endingRows(t().runs[0]!, t(), "Otto", true, chat.me.client.state.bots, "Mac");
+    await chat.held.releaseUntil(() => t().live?.text === "A new");
+    const first = rows();
+    expect(first.map((row) => row.kind)).toEqual(["turn-error", "run-line"]);
+    await chat.held.releaseUntil(() => t().live?.text === "A new answer");
+    expect(rows()).toBe(first);
+    await chat.held.release();
+    await sent;
+  });
+
   it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Couldn't finish, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
     const { t } = await failedOnEngine();
     expect(kinds(t()).filter((kind) => kind !== "stamp")).toEqual([
@@ -923,7 +695,7 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     const buttons = one(drawn, "turn-error").findAll(
       (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
     );
-    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Get help", "Details"]);
     await press(one(drawn, "turn-error-raw-toggle"));
     expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
   });
@@ -1045,5 +817,76 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([id, id]);
+  });
+});
+
+describe("#1649: Get help on a failed run, on iPhone", () => {
+  /** The sheet shows the engine's answer: it no longer says Checking…. */
+  const checked = (drawn: Drawn) =>
+    all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0;
+
+  it("#1649: a failed run's Get help opens a sheet of the engine's checks in the Mac's words, and Check again checks the same run", async () => {
+    const made = await failedOnEngine();
+    const drawn = await drawEngine(made);
+    const run = made.t().runs[0]!;
+    expect(all(drawn, "help-sheet")).toHaveLength(0);
+    await press(one(drawn, "turn-error-help"));
+    expect(of(drawn, "helpCheck")).toEqual([
+      {
+        type: "helpCheck",
+        subject: { botId: made.chat.botId, run: { key: made.chat.key, runId: run.id } },
+      },
+    ]);
+    await act(() => until(() => checked(drawn)));
+    const sheet = one(drawn, "help-sheet");
+    expect(textOf(one(drawn, "help-title"))).toBe("Get help");
+    expect(textOf(sheet)).toContain(HELP_WORDS.engineLead);
+    // Each check is its line, its reason and where it came from, read by VoiceOver as one.
+    const checks = made.chat.me.client.state.help!.checks;
+    expect(checks.map((each) => each.id)).toEqual([
+      "engine",
+      "program",
+      "subscription",
+      "folder",
+      "attempt",
+    ]);
+    for (const check of checks) {
+      const row = one(drawn, `help-${check.id}`);
+      expect(textOf(row)).toBe(`${check.line}${check.reason}From: ${check.source}`);
+      expect(modifierOf(row.props, "accessibilityLabel")).toBe(
+        `${OUTCOME_WORDS[check.outcome]}: ${check.line} ${check.reason} From: ${check.source}`,
+      );
+    }
+    expect(textOf(one(drawn, "help-engine"))).toContain(
+      "Clawtrate is connected to your bots' engine.",
+    );
+    expect(textOf(one(drawn, "help-attempt"))).toContain("didn't say why.");
+    expect(one(drawn, "help-attempt").find((node) => node.props.systemName).props.systemName).toBe(
+      "exclamationmark.triangle.fill",
+    );
+
+    await press(one(drawn, "help-check"));
+    expect(of(drawn, "helpCheck").at(-1)).toEqual({ type: "helpCheck" });
+    await act(() => until(() => checked(drawn)));
+    expect(made.chat.me.client.state.help!.subject).toEqual({
+      botId: made.chat.botId,
+      run: { key: made.chat.key, runId: run.id },
+    });
+
+    await press(one(drawn, "help-close"));
+    expect(of(drawn, "helpClose")).toHaveLength(1);
+    expect(all(drawn, "help-sheet")).toHaveLength(0);
+    expect(made.chat.me.client.state.help).toBeNull();
+  });
+
+  it("#1649: while the engine checks, the sheet says Checking… and Check again waits", async () => {
+    const made = await failedOnEngine();
+    const drawn = await drawEngine(made);
+    made.chat.held.hold();
+    await press(one(drawn, "turn-error-help"));
+    expect(textOf(one(drawn, "help-status"))).toBe("Checking…");
+    expect(one(drawn, "help-check").props.accessibilityState).toMatchObject({ disabled: true });
+    await act(() => made.chat.held.release());
+    await act(() => until(() => checked(drawn)));
   });
 });

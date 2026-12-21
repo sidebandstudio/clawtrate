@@ -1,8 +1,7 @@
 // The five call commands at the bridge (#3340): each taken only in its own shape, and a gateway,
 // which keeps no calls, answers each "not available" without asking its client anything.
 import { describe, expect, it } from "vitest";
-import { createBridgeSession, parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
-import type { ClawtrateClient } from "../src/client.ts";
+import { parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
 
 const key = "agent:otto:disk-space";
 
@@ -68,26 +67,5 @@ describe("#3340: the call commands as the bridge takes them", () => {
     ]) {
       expect(() => parseBridgeCommand(raw)).toThrow();
     }
-  });
-
-  it("#3340: are not available on a gateway, which is asked nothing", async () => {
-    const asked: string[] = [];
-    const client = new Proxy({} as ClawtrateClient, {
-      get: (_, name) => {
-        asked.push(String(name));
-        return () => {};
-      },
-    });
-    const session = createBridgeSession(client);
-    for (const command of [
-      { type: "startCall", key },
-      { type: "endCall", key, callId: "c1" },
-      { type: "sendSpoken", key, callId: "c1", text: "Hello" },
-      { type: "heard", key, callId: "c1", messageId: "m1", upTo: 1 },
-      { type: "callFeedback", key, callId: "c1", feedback: "good" },
-    ] as const) {
-      await expect(session.apply(command)).rejects.toMatchObject({ name: "NotAvailable" });
-    }
-    expect(asked.filter((name) => /call|spoken|heard/i.test(name))).toEqual([]);
   });
 });
