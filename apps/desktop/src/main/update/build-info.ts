@@ -1,7 +1,9 @@
 // Feed addresses, the release date and the commit are compiled into the main bundle.
 import { DesktopUpdateService, type UpdateServiceOptions } from "./service.ts";
 
+import { UPDATE_KEYS } from "@clawtrate/engine/update-keys";
 import { macInstaller } from "../mac-install.ts";
+import { windowsInstaller } from "../windows-install.ts";
 import type { UpdateInstaller } from "./install.ts";
 import type { UpdateInstallRefusal } from "@clawtrate/core";
 
@@ -15,12 +17,11 @@ function buildInstaller(platform: string, arch: string, packaged: boolean): Upda
       return macInstaller(arch);
     unavailable = "build-not-signed";
   } else if (platform === "win32" && arch === "x64") {
-    unavailable =
-      packaged &&
-      typeof __CLAWTRATE_SIGNED_WINDOWS__ !== "undefined" &&
-      __CLAWTRATE_SIGNED_WINDOWS__
-        ? "windows-install-pending-trial"
-        : "build-not-signed";
+    if (!packaged) unavailable = "build-not-signed";
+    else if (typeof __CLAWTRATE_SIGNED_WINDOWS__ !== "undefined" && __CLAWTRATE_SIGNED_WINDOWS__)
+      unavailable = "windows-install-pending-trial";
+    // The unsigned beta: it installs only what a signed Windows feed names (startDesktopUpdates).
+    else return windowsInstaller();
   }
   return { unavailable, inspect: async () => unavailable, launch: async () => unavailable };
 }
@@ -52,7 +53,8 @@ export function startDesktopUpdates(
     "feeds" | "releaseDate" | "commit" | "loopbackHttpForTests" | "installer"
   >,
 ) {
-  const { version, packaged, platform, arch, downloadDir, store, changed } = options;
+  const { version, packaged, platform, arch, downloadDir, store, changed, quitAfterLaunch } =
+    options;
   return DesktopUpdateService.start({
     version,
     packaged,
@@ -61,7 +63,10 @@ export function startDesktopUpdates(
     downloadDir,
     store,
     changed,
+    ...(quitAfterLaunch && { quitAfterLaunch }),
     installer: buildInstaller(platform, arch, packaged),
+    // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
+    ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),
     feeds: { stable: BUILD_FEED_ADDRESS, nightly: BUILD_NIGHTLY_FEED_ADDRESS },
     releaseDate: BUILD_RELEASE_DATE,
     commit: BUILD_COMMIT,

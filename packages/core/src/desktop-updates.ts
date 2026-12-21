@@ -15,6 +15,7 @@ export type DesktopUpdateFailure =
   | "redirect-refused"
   | "too-large"
   | "malformed-feed"
+  | "feed-signature-refused"
   | "wrong-track"
   | "size-mismatch"
   | "artifact-changed"

@@ -44,6 +44,8 @@ export interface UpdateServiceOptions {
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
+  /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
+  signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
@@ -470,6 +472,7 @@ export class DesktopUpdateService {
       downloadDir: join(this.options.downloadDir, offerId),
       platform: this.options.platform,
       arch: this.options.arch,
+      ...(this.options.signedFeedKeys && { signedFeedKeys: this.options.signedFeedKeys }),
       ...(this.options.loopbackHttpForTests && {
         loopbackHttpForTests: this.options.loopbackHttpForTests,
       }),

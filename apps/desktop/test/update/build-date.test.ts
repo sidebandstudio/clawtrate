@@ -59,7 +59,6 @@ describe("the build's release date", () => {
 it.each([
   ["darwin", false, "build-not-signed"],
   ["darwin", true, "no-verified-download"],
-  ["win32", false, "build-not-signed"],
   ["linux", false, "no-installer-path"],
 ] as const)(
   "the production %s host with Mac signing %s reports %s",
@@ -159,3 +158,45 @@ it.each([undefined, "AB".repeat(32)])(
     }
   },
 );
+
+it("#4005: a packaged unsigned Windows x64 build installs, checking its feed with the release keys", async () => {
+  vi.stubGlobal("__CLAWTRATE_NIGHTLY_UPDATE_FEED__", "https://windows.invalid/feed.json");
+  const { UPDATE_KEYS } = await import("../../../../packages/engine/src/update-keys.ts");
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const { UpdateEngine } = await import("../../src/main/update/engine.ts");
+  const keys: unknown[] = [];
+  vi.spyOn(UpdateEngine.prototype, "check").mockImplementation(async function (
+    this: InstanceType<typeof UpdateEngine>,
+  ) {
+    keys.push(
+      (this as unknown as { options: { signedFeedKeys?: unknown } }).options.signedFeedKeys,
+    );
+    return { kind: "up-to-date", latest: "1.0.0" };
+  });
+  const dir = tempDir();
+  try {
+    for (const packaged of [true, false]) {
+      const service = await startDesktopUpdates({
+        version: "1.0.0",
+        packaged,
+        platform: "win32",
+        arch: "x64",
+        downloadDir: join(dir.path, `updates-${packaged}`),
+        store: { get: async () => null, set: async () => {} },
+        changed() {},
+      });
+      expect(service.get().install).toEqual({
+        kind: "unavailable-in-this-build",
+        reason: packaged ? "no-verified-download" : "build-not-signed",
+      });
+      await service.check("nightly", service.get().revision);
+      service.shutdown();
+    }
+    // The packaged build checks the feed's signature with the release keys; a development
+    // build checks for nothing.
+    expect(keys).toEqual([UPDATE_KEYS]);
+  } finally {
+    dir.remove();
+    vi.restoreAllMocks();
+  }
+});

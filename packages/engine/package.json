@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./computer": "./src/computer.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",
+    "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./version": "./src/version.ts",

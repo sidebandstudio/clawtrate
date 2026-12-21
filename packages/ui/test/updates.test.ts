@@ -139,6 +139,7 @@ const failures = {
   "redirect-refused": null,
   "too-large": null,
   "malformed-feed": null,
+  "feed-signature-refused": null,
   "wrong-track": null,
   "size-mismatch": null,
   "hash-mismatch": null,
