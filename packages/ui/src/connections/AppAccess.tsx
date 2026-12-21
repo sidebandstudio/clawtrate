@@ -12,7 +12,7 @@ import type {
   GoogleActivity,
   HelloStamp,
 } from "@clawtrate/core";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { clockTime } from "../format.ts";
@@ -102,38 +102,6 @@ export function useAppAccessSection({
   const askRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const botPicker = useRef<HTMLSelectElement>(null);
-  // The keyboard here is App access's to move only when the person acts in it (`land`), or when
-  // the element that last held it here is gone, disabled or hidden and the keyboard is nowhere:
-  // then it goes to the section's heading. An element that can still hold it is left alone, as
-  // after a click on plain text or the window going to the background; a press or a focus
-  // outside App access lets it go.
-  const lastHeld = useRef<HTMLElement | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const away = (event: Event) => {
-      if (!(event.target instanceof Node) || !root.current?.contains(event.target))
-        lastHeld.current = null;
-    };
-    document.addEventListener("pointerdown", away, true);
-    document.addEventListener("focusin", away, true);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      document.removeEventListener("focusin", away, true);
-    };
-  }, []);
-  useLayoutEffect(() => {
-    const was = lastHeld.current;
-    if (!was || !shown) return;
-    const now = document.activeElement;
-    if (now !== null && now !== document.body && now !== was) return;
-    const usable =
-      was.isConnected &&
-      !was.matches(":disabled") &&
-      (typeof was.checkVisibility !== "function" || was.checkVisibility());
-    if (usable) return;
-    lastHeld.current = null;
-    document.getElementById("b-section-title")?.focus();
-  });
 
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
@@ -208,16 +176,12 @@ export function useAppAccessSection({
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
-  // Where a write leaves the person, at the moment they confirm it, and never later: the ability's
-  // switch, or the section's heading when that can't hold the keyboard. However the write ends,
-  // nothing moves the keyboard after; the switch stays mounted, and the guard above covers it
-  // going.
+  // App access moves the keyboard only inside the person's own press: confirming or cancelling an
+  // Off takes it to the ability's switch, when that can hold it. Nothing moves it later, however
+  // the write ends, nor when what held it goes.
   const land = () => {
     const target = opener.current;
-    (target?.isConnected && !target.matches(":disabled")
-      ? target
-      : document.getElementById("b-section-title")
-    )?.focus();
+    if (target?.isConnected && !target.matches(":disabled")) target.focus();
   };
   // One action at a time: while one is under way the section's others wait, holding the keyboard
   // but ignoring presses. Confirming closes its question at once, so nothing is cancelled while
@@ -337,13 +301,12 @@ export function useAppAccessSection({
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             const next = tab === "access" ? "today" : "access";
-            // Read now: the event's target is gone by the time the frame comes.
-            const list = event.currentTarget.parentElement;
+            // The other tab stays mounted: the keyboard goes to it in this press, never later.
+            event.currentTarget.parentElement
+              ?.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')
+              ?.focus();
             setTab(next);
             if (next === "today") setReads((n) => n + 1);
-            requestAnimationFrame(() =>
-              list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
-            );
           }}
         >
           {each === "access" ? ACCESS_WORDS.access : todayTab(today?.length ?? null)}
@@ -558,14 +521,7 @@ export function useAppAccessSection({
     title: ACCESS_WORDS.section,
     back,
     body: (
-      <div
-        ref={root}
-        className="settings-cards app-access"
-        data-testid="app-access"
-        onFocus={(event) => {
-          lastHeld.current = event.target instanceof HTMLElement ? event.target : null;
-        }}
-      >
+      <div className="settings-cards app-access" data-testid="app-access">
         {head}
         {tabs}
         <div

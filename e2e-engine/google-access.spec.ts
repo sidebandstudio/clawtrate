@@ -747,8 +747,43 @@ const writing = (access: ReturnType<Page["getByTestId"]>) => ({
 type Desk = Awaited<ReturnType<typeof crowdedDesk>>;
 type Wire = Awaited<ReturnType<typeof heldBridge>>;
 
-/** App access's heading, where the keyboard goes when what held it can't anymore. */
-const heading = (page: Page) => page.locator("#b-section-title");
+/** Where the page's keyboard focus is: its element's tag and id. */
+const focused = (page: Page) =>
+  page.evaluate(() => ({
+    tag: document.activeElement?.tagName,
+    id: document.activeElement?.id ?? "",
+  }));
+
+/** Two frames painted: what a render would do to the keyboard has happened. */
+const settlePaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+/** Where the keyboard is: in App access, on the section's heading, or elsewhere. */
+const keyboardAt = (page: Page) =>
+  page.evaluate(() => {
+    const active = document.activeElement;
+    if (active?.id === "b-section-title") return "heading";
+    return active?.closest('[data-testid="app-access"]') ? "app access" : "elsewhere";
+  });
+
+/** Every element the keyboard moves to from now on; `moves()` reads them. */
+async function focusMoves(page: Page) {
+  const seen = await page.evaluateHandle(() => {
+    const moves: string[] = [];
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        const target = event.target as HTMLElement;
+        moves.push(target.dataset.testid || target.id || target.tagName);
+      },
+      true,
+    );
+    return moves;
+  });
+  return { moves: () => seen.jsonValue() };
+}
 
 /**
  * Ledger 1 allowed to read Gmail, then the account changed elsewhere while the page's view is
@@ -824,7 +859,7 @@ test("#3881 review: opening and cancelling an Off keeps its earlier refusal, and
 });
 
 for (const ending of ["success", "a refusal", "the engine shutting down"] as const)
-  test(`#3881 review: an Off confirmed with Enter puts focus on its switch at once, and it stays there on ${ending}`, async ({
+  test(`#3881 review: an Off confirmed with Enter puts focus on its switch at once, and nothing moves it on ${ending}`, async ({
     page,
   }) => {
     const wire = await heldBridge(page);
@@ -855,12 +890,16 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
       await ask.getByRole("button", { name: "Turn off" }).press("Enter");
       await expect(ask).toHaveCount(0);
       await expect(gmail).toBeFocused();
+      const trace = await focusMoves(page);
       if (proxy) {
         await expect.poll(() => proxy.swallowed.length).toBe(1);
         await desk.halt();
-        // The connection goes with the engine, and the account with it: the heading has the keyboard.
+        // The connection goes with the engine, and the account with it: App access moves the
+        // keyboard nowhere.
         await expect(gmail).toHaveCount(0);
-        await expect(heading(page)).toBeFocused();
+        await settlePaint(page);
+        expect(await trace.moves()).toEqual([]);
+        expect(await keyboardAt(page)).toBe("elsewhere");
         return;
       }
       await expect.poll(wire.waiting).toBeGreaterThan(0);
@@ -868,6 +907,7 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
       if (ending === "success") await expect(gmail).toHaveAttribute("aria-checked", "false");
       else await expect(answer).toHaveText("The bot or account has changed.");
       await expect(gmail).toBeFocused();
+      expect(await trace.moves()).toEqual([]);
     } finally {
       await wire.release().catch(() => {});
       await desk.remove();
@@ -875,7 +915,7 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
     }
   });
 
-test("#3881 review: with the switch gone after Off, as on a reconnect, focus is on the App access heading", async ({
+test("#3881 review: with the switch gone after Off, as on a reconnect, App access moves the keyboard nowhere", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
@@ -888,6 +928,7 @@ test("#3881 review: with the switch gone after Off, as on a reconnect, focus is 
     await ask.getByRole("button", { name: "Turn off" }).click();
     await expect(gmail).toHaveAttribute("aria-checked", "false");
     await expect(gmail).toBeFocused();
+    const trace = await focusMoves(page);
     // A reconnect: the account, and its switches, go until this connection's first shell.
     await desk.runtime.reattach({
       port: proxy.port,
@@ -896,10 +937,13 @@ test("#3881 review: with the switch gone after Off, as on a reconnect, focus is 
     });
     await expect.poll(proxy.held).toBeGreaterThan(0);
     await expect(gmail).toHaveCount(0);
-    await expect(heading(page)).toBeFocused();
+    await settlePaint(page);
+    expect(await keyboardAt(page)).toBe("elsewhere");
     proxy.release();
     await expect(gmail).toBeVisible();
-    await expect(heading(page)).toBeFocused();
+    await settlePaint(page);
+    expect(await keyboardAt(page)).toBe("elsewhere");
+    expect(await trace.moves()).toEqual([]);
   } finally {
     await desk.remove();
     await proxy.close();
@@ -1002,7 +1046,7 @@ test("#3881 review: reattaching with the welcome held draws no account in either
   }
 });
 
-test("#3881 review: a refused Off whose ability then goes from the account moves the keyboard to the App access heading", async ({
+test("#3881 review: a refused Off whose ability then goes from the account moves the keyboard nowhere", async ({
   page,
 }) => {
   const wire = await heldBridge(page);
@@ -1026,28 +1070,19 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
     await ask.getByRole("button", { name: "Turn off" }).press("Enter");
     await expect(answer).toHaveText("The bot or account has changed.");
     await expect(gmail).toBeFocused();
-    // The page hears it: the switch can no longer be used, and the keyboard goes to the heading.
+    const trace = await focusMoves(page);
+    // The page hears it: the switch can no longer be used, and App access moves the keyboard to
+    // nothing else.
     await wire.release();
     await expect(gmail).toBeDisabled();
-    await expect(heading(page)).toBeFocused();
+    await settlePaint(page);
+    expect(await trace.moves()).toEqual([]);
+    expect(await keyboardAt(page)).not.toBe("heading");
   } finally {
     await wire.release().catch(() => {});
     await desk.remove();
   }
 });
-
-/** Where the page's keyboard focus is: its element's tag and id. */
-const focused = (page: Page) =>
-  page.evaluate(() => ({
-    tag: document.activeElement?.tagName,
-    id: document.activeElement?.id ?? "",
-  }));
-
-/** Two frames painted: what a render would do to the keyboard has happened. */
-const settlePaint = (page: Page) =>
-  page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
 
 test("#3881 review: a click outside App access is left where it put the keyboard through a later account update", async ({
   page,
@@ -1107,7 +1142,7 @@ test("#3881 review: tabbing out of App access, and a dialog opened over it, keep
   }
 });
 
-test("#3881 review: with the keyboard dropped as the window goes to the background, App access gives it the heading only once its switch can't hold it", async ({
+test("#3881 review: with the keyboard dropped as the window goes to the background, App access moves it nowhere, also once its switch can't hold it", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
@@ -1119,10 +1154,11 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
       window.dispatchEvent(new FocusEvent("blur"));
     });
     expect(await focused(page)).toMatchObject({ tag: "BODY" });
+    const trace = await focusMoves(page);
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await settlePaint(page);
-    // The switch can still hold it: App access leaves it for the browser to give back.
+    // App access leaves it for the browser to give back.
     expect(await focused(page)).toMatchObject({ tag: "BODY" });
     // Reading Gmail is taken away elsewhere: the switch it last held can't take it anymore.
     const signedIn = await signInGoogle(
@@ -1134,7 +1170,9 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
     );
     expect(signedIn.kind).toBe("connected");
     await expect(gmail).toBeDisabled();
-    await expect(heading(page)).toBeFocused();
+    await settlePaint(page);
+    expect(await focused(page)).toMatchObject({ tag: "BODY" });
+    expect(await trace.moves()).toEqual([]);
   } finally {
     await desk.remove();
   }
@@ -1163,6 +1201,87 @@ test("#3881 review: an Off's answer doesn't move the keyboard once the person is
     await expect(thinking).toBeFocused();
   } finally {
     await wire.release().catch(() => {});
+    await desk.remove();
+  }
+});
+
+/**
+ * The page's animation frames held from now on: a focus put off to a frame waits until `release`
+ * runs them, so later presses come first.
+ */
+async function holdFrames(page: Page) {
+  await page.evaluate(() => {
+    const original = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => -held.push(callback);
+    Object.assign(window, {
+      releaseFrames: () => {
+        window.requestAnimationFrame = original;
+        for (const callback of held.splice(0)) original(callback);
+      },
+    });
+  });
+  return () =>
+    page.evaluate(() => (window as unknown as { releaseFrames: () => void }).releaseFrames());
+}
+
+/** The element with the keyboard: its label or text, and whether it's in App access. */
+const holder = (page: Page) =>
+  page.evaluate(() => {
+    const active = document.activeElement;
+    return {
+      name: active?.getAttribute("aria-label") ?? active?.textContent ?? null,
+      inside: !!active?.closest('[data-testid="app-access"]'),
+    };
+  });
+
+for (const out of [
+  { to: "Bot", presses: 1 },
+  { to: "outside App access", presses: 3 },
+] as const)
+  test(`#3881 review: an arrow key moves to Today at once, and a Shift+Tab to ${out.to} right after keeps the keyboard there`, async ({
+    page,
+  }) => {
+    const desk = await crowdedDesk(page, 1);
+    const release = await holdFrames(page);
+    try {
+      const today = desk.access.getByRole("tab", { name: /^Today/ });
+      await desk.access.getByRole("tab", { name: "Access", exact: true }).press("ArrowRight");
+      await expect(today).toHaveAttribute("aria-selected", "true");
+      await expect(today).toBeFocused();
+      for (let at = 0; at < out.presses; at++) await page.keyboard.press("Shift+Tab");
+      const there = await holder(page);
+      if (out.to === "Bot")
+        await expect(desk.access.getByRole("combobox", { name: "Bot", exact: true })).toBeFocused();
+      else expect(there.inside).toBe(false);
+      await release();
+      await settlePaint(page);
+      expect(await holder(page)).toEqual(there);
+    } finally {
+      await release().catch(() => {});
+      await desk.remove();
+    }
+  });
+
+test("#3881 review: a focus moved in the same task as the arrow key stays there after the next frame", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const accessTab = desk.access.getByRole("tab", { name: "Access", exact: true });
+    const today = desk.access.getByRole("tab", { name: /^Today/ });
+    await accessTab.focus();
+    const moved = await accessTab.evaluate((tab) => {
+      tab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      const bot = document.querySelector<HTMLElement>('[aria-label="Bot"]')!;
+      bot.focus();
+      return document.activeElement === bot;
+    });
+    expect(moved).toBe(true);
+    await expect(today).toHaveAttribute("aria-selected", "true");
+    await settlePaint(page);
+    await expect(desk.access.getByRole("combobox", { name: "Bot", exact: true })).toBeFocused();
+  } finally {
     await desk.remove();
   }
 });
