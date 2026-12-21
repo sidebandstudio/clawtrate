@@ -4,11 +4,14 @@
 // leaves open. A start with a debugging port is automated, so its engine runs the scripted agent
 // (apps/desktop/src/engine/mode.ts): no agent program runs. Run only on a disposable runner.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { withinLimit } from "../real-update/verdict.ts";
+
+const run = promisify(execFile);
 
 /** Polls `probe` until it gives something other than null, for at most `ms`. */
 export async function until<T>(
@@ -26,20 +29,48 @@ export async function until<T>(
   }
 }
 
-/** Runs a PowerShell script and returns what it printed; a script that throws fails the call. */
-export function powershell(script: string): string {
-  // Windows PowerShell started from a PowerShell 7 step inherits its module path, which hides
-  // its own modules, the certificate drive among them: it finds its own without it.
-  const env = Object.fromEntries(
+// Windows PowerShell started from a PowerShell 7 step inherits its module path, which hides its
+// own modules, the certificate drive among them: it finds its own without it.
+const powershellEnv = () =>
+  Object.fromEntries(
     Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
   );
-  const ran = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { encoding: "utf8", timeout: 120_000, env },
-  );
-  if (ran.status !== 0) throw new Error(`PowerShell failed: ${ran.stderr || ran.stdout}`);
+const powershellArgs = (script: string) => [
+  "-NoProfile",
+  "-NonInteractive",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-Command",
+  script,
+];
+
+/** Runs a PowerShell script and returns what it printed; a script that throws fails the call. */
+export function powershell(script: string): string {
+  const ran = spawnSync("powershell.exe", powershellArgs(script), {
+    encoding: "utf8",
+    timeout: 120_000,
+    env: powershellEnv(),
+  });
+  if (ran.status !== 0)
+    throw new Error(`PowerShell failed: ${ran.stderr || ran.stdout || ran.error || ran.signal}`);
   return ran.stdout.trim();
+}
+
+/** As `powershell`, without blocking this process: for a script that needs this process to answer. */
+export async function powershellAsync(script: string): Promise<string> {
+  try {
+    const { stdout } = await run("powershell.exe", powershellArgs(script), {
+      encoding: "utf8",
+      timeout: 120_000,
+      env: powershellEnv(),
+    });
+    return stdout.trim();
+  } catch (error) {
+    const failed = error as { stderr?: string; stdout?: string };
+    throw new Error(`PowerShell failed: ${failed.stderr || failed.stdout || String(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export interface Installation {
