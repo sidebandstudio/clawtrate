@@ -292,7 +292,9 @@ jobs:
           ARTIFACT_ROWS=$(cat "$RUNNER_TEMP/artifacts.json")
           ARTIFACTS=$(jq -nc --arg name "$ARTIFACT_NAME" --arg id "$ARTIFACT_ID" --arg digest "$ARTIFACT_DIGEST" \
             --arg attempt "$BUILD_ATTEMPT" \
-            '[{name: $name, id: ($id | tonumber), digest: $digest, job: "Build the installer", attempt: ($attempt | tonumber)}]')
+            'if $id == "" then [] else
+              [{name: $name, id: ($id | tonumber), digest: $digest, job: "Build the installer", attempt: ($attempt | tonumber)}]
+             end')
           PRODUCED=$(jq -nc --arg s "$PRODUCED_SELECT" --arg b "$BUILD_ATTEMPT" --arg i "$PRODUCED_INSTALLED" \
             --arg a "$PRODUCED_ATTEST" \
             '{"Check the published beta": $s, "Build the installer": $b, "Check the installed app": $i, "Attest the installer": $a}

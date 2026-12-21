@@ -428,7 +428,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
     const run = Number(env.GITHUB_RUN_ID);
     const artifacts = json("ARTIFACTS") as ArtifactRef[];
     checkArtifacts(artifacts, json("ARTIFACT_ROWS") as Parameters<typeof checkArtifacts>[1], run);
-    const record = resultRecord({
+    const input = {
       repository: env.GITHUB_REPOSITORY ?? REPOSITORY,
       tag: env.TAG ?? "",
       commit: env.COMMIT ?? "",
@@ -455,7 +455,19 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
       attestation: { id: env.ATTESTATION_ID ?? "", url: env.ATTESTATION_URL ?? "" },
       outcomes: (json("OUTCOMES") ??
         Object.fromEntries(OUTCOMES.map((name) => [name, "not-run"]))) as ResultRecord["outcomes"],
-    });
+    };
+    // Failed builds can leave no file, and failed installation checks skip attestation.
+    // Never pass a partial result through the successful build's validation as a candidate.
+    const record = input.jobs.every((job) => job.conclusion === "success")
+      ? resultRecord(input)
+      : {
+          ...input,
+          format: 1,
+          workflow: WORKFLOW,
+          verdict: "failed",
+          installer: artifacts.length ? input.installer : null,
+          attestation: input.attestation.id ? input.attestation : null,
+        };
     writeFileSync(args[0]!, JSON.stringify(record, null, 2) + "\n");
     console.log(`The Windows beta result for ${record.candidate} is ${record.verdict}.`);
     return 0;
