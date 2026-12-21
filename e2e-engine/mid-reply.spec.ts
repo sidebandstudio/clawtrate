@@ -358,7 +358,7 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
 test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits as Sends when it's done with Cancel and no Tell it now, as in the composer", async ({
   page,
 }) => {
-  await newBot(page, URL, "Yarrow");
+  await newBot(page, URL, "Bramblewick");
   await send(page, "Hello");
   await expect(said(page, HELLO)).toHaveCount(1);
   await send(page, "Ask for approval");
