@@ -680,11 +680,13 @@ function replyWords(state: StateView, turn: Turn): string {
 }
 
 /**
- * What a `message_bot` call asked, from the record alone (`asked` and `askedBot` on its item;
- * `ITEMS` reads the same). Once it started a task of this turn's task: the message that task's
- * first turn was given. Before it started one, while it runs or once it was refused, the message
- * and the bot the call named, on a call the engine took as its own. Nothing for any other item, nor
- * for a call that ended some other way. The other bot's answer is read in the exchange itself.
+ * What a `message_bot` call asked, from the record alone (`asked` and `askedBot` on its item):
+ * the one definition `ITEMS` reads too, so the live event and a reread agree in every state. Once
+ * it started a task of this turn's task: the message that task's first turn was given, or, with
+ * that turn gone with its task, the message the call's kept input named. Before it started one,
+ * while it runs or once it was refused, the message and the bot the call named, on a call the
+ * engine took as its own. Nothing for any other item, nor for a call that ended some other way.
+ * The other bot's answer is read in the exchange itself.
  */
 export function askedOf(
   state: StateView,
@@ -696,20 +698,24 @@ export function askedOf(
     input: () => unknown;
   },
 ): Pick<WorkItem, "asked" | "askedBot"> {
+  const kept = () => {
+    const given = item.input();
+    return (typeof given === "object" && given !== null ? given : {}) as Record<string, unknown>;
+  };
   const handoff =
     typeof item.startedTaskId === "string" ? state.handoffOf(item.startedTaskId) : undefined;
   if (handoff !== undefined) {
     if (handoff.tool !== "message_bot" || handoff.sourceTaskId !== turn.taskId) return {};
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     const text = first === undefined ? undefined : state.message(first.messageId)?.text;
-    if (first === undefined || text === undefined) return {};
-    return { asked: text.slice(0, MAX_ASKED_CHARS) };
+    const words = text ?? (item.engineTool === "message_bot" ? kept().message : undefined);
+    return typeof words === "string" && words !== ""
+      ? { asked: words.slice(0, MAX_ASKED_CHARS) }
+      : {};
   }
   if (item.engineTool !== "message_bot" || (item.status !== "running" && item.status !== "failed"))
     return {};
-  const given = item.input();
-  const input = typeof given === "object" && given !== null ? given : {};
-  const { bot, message } = input as Record<string, unknown>;
+  const { bot, message } = kept();
   return typeof bot === "string" && typeof message === "string" && bot !== "" && message !== ""
     ? { asked: message.slice(0, MAX_ASKED_CHARS), askedBot: bot.slice(0, MAX_ASKED_BOT_CHARS) }
     : {};

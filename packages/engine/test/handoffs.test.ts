@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { EngineRecord, HandoffStop } from "../src/index.ts";
-import { markChains75 } from "../src/schema.ts";
 import { askedFrom } from "../src/tools/asked.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import { ASKED_HERE, startBrief } from "../src/tools/start-brief.ts";
@@ -427,6 +426,80 @@ describe("what a message_bot call asked (#3844)", () => {
     }
   });
 
+  it("#3871 review: the live event and a reread say the same of what was asked, in every state", () => {
+    const said = (payload: { asked?: unknown; askedBot?: unknown } | undefined) => ({
+      asked: payload?.asked,
+      askedBot: payload?.askedBot,
+    });
+    const input = { bot: "Bo", message: "Help", wait: true };
+    const cases: [
+      string,
+      (
+        e: ReturnType<typeof handoffs>,
+        ada: { taskId: string; turnId: string },
+      ) => Record<string, unknown> | undefined,
+    ][] = [
+      [
+        "its task there",
+        (e, ada) => {
+          const bo = e.sent(ada, "bo");
+          return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+        },
+      ],
+      [
+        "its task deleted while the call waits",
+        (e, ada) => {
+          call(e, ada.turnId, { status: "running", input });
+          const bo = e.sent(ada, "bo");
+          e.commit("task.delete", { taskId: bo.taskId });
+          return call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+        },
+      ],
+      ["running", (e, ada) => call(e, ada.turnId, { status: "running", input })],
+      [
+        "refused",
+        (e, ada) => {
+          call(e, ada.turnId, { status: "running", input });
+          return call(e, ada.turnId, { status: "failed", detail: "Bo is not ready." });
+        },
+      ],
+      [
+        "a call the engine didn't take",
+        (e, ada) =>
+          e
+            .commit("turn.item", {
+              turnId: ada.turnId,
+              itemId: "call-1",
+              kind: "tool_call",
+              status: "running",
+              title: "message_bot",
+              input,
+            })
+            .events.find((event) => event.kind === "item.changed")?.payload,
+      ],
+    ];
+    const seen: Record<string, unknown> = {};
+    for (const [state, run] of cases) {
+      const e = handoffs();
+      const ada = e.source();
+      const live = said(run(e, ada));
+      for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
+      // A restart ends a call still running, a state of its own; every other is read the same.
+      if (state !== "running") {
+        e.restart();
+        for (const items of reads(e, ada.taskId)) expect(said(items[0]), state).toEqual(live);
+      }
+      seen[state] = live;
+    }
+    expect(seen).toEqual({
+      "its task there": { asked: "Help", askedBot: undefined },
+      "its task deleted while the call waits": { asked: "Help", askedBot: undefined },
+      running: { asked: "Help", askedBot: "Bo" },
+      refused: { asked: "Help", askedBot: "Bo" },
+      "a call the engine didn't take": { asked: undefined, askedBot: undefined },
+    });
+  });
+
   /** Ada's task, the one her call started for Bo, and Bo's own task started from that one. */
   const askedChain = (e: ReturnType<typeof handoffs>) => {
     const ada = e.source();
@@ -497,74 +570,6 @@ describe("what a message_bot call asked (#3844)", () => {
     return { taskId, turnId: turn };
   };
 
-  /**
-   * A record as migration 75 finds it, `orphans` tasks each started from a task deleted since,
-   * whose own start is found from the call item that names it, among `items` items; and how many
-   * times a statement read the record while the chains were marked.
-   */
-  const fillReads = (orphans: number, items: number) => {
-    const raw = new DatabaseSync(":memory:");
-    raw.exec(`
-      CREATE TABLE tasks (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, started_by_task TEXT,
-        started_by_bot TEXT, chain_depth INTEGER NOT NULL DEFAULT 0, chain_json TEXT);
-      CREATE TABLE handoffs (task_id TEXT PRIMARY KEY, source_task_id TEXT NOT NULL, tool TEXT);
-      CREATE TABLE items (task_id TEXT NOT NULL, started_task_id TEXT, engine_tool TEXT);
-      CREATE TABLE check_ins (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, started_by_task TEXT,
-        chain_depth INTEGER NOT NULL DEFAULT 0, chain_json TEXT);
-      INSERT INTO tasks (id, bot_id) VALUES ('ask', 'ada');
-    `);
-    const task = raw.prepare(
-      `INSERT INTO tasks (id, bot_id, started_by_task, started_by_bot, chain_depth)
-        VALUES (?, 'bo', ?, 'bo', 2)`,
-    );
-    const item = raw.prepare(
-      "INSERT INTO items (task_id, started_task_id, engine_tool) VALUES ('ask', ?, 'message_bot')",
-    );
-    for (let at = 0; at < orphans; at++) {
-      task.run(`own-${at}`, `gone-${at}`);
-      item.run(`gone-${at}`);
-    }
-    for (let at = orphans; at < items; at++) item.run(null);
-    let reads = 0;
-    const counted = new Proxy(raw, {
-      get(target, key) {
-        if (key !== "prepare") {
-          const value = Reflect.get(target, key, target) as unknown;
-          return typeof value === "function" ? value.bind(target) : value;
-        }
-        return (sql: string) => {
-          const statement = target.prepare(sql);
-          return new Proxy(statement, {
-            get(each, name) {
-              const value = Reflect.get(each, name, each) as unknown;
-              if (typeof value !== "function") return value;
-              return (...args: unknown[]) => {
-                if (name === "get" || name === "all" || name === "iterate") reads++;
-                return (value as (...given: unknown[]) => unknown).apply(each, args);
-              };
-            },
-          });
-        };
-      },
-    });
-    markChains75(counted);
-    const chain = raw
-      .prepare("SELECT chain_json FROM tasks WHERE id = ?")
-      .get(`own-${orphans - 1}`);
-    raw.close();
-    return { reads, chain: JSON.parse(String(chain?.chain_json)) as unknown };
-  };
-
-  it("#3871 review: migration 75 reads each source once, however many tasks above were deleted", () => {
-    const few = fillReads(10, 1_000);
-    const many = fillReads(100, 10_000);
-    expect(many.reads).toBe(few.reads);
-    // The tasks, the hand-offs, the call items and the routines: one query each.
-    expect(few.reads).toBe(4);
-    // The deleted task above was started by Ada's `message_bot` call, as its call item says.
-    expect(many.chain).toEqual([{ unknown: true }]);
-  });
-
   it("#3871 review: a record at schema 74, made by the real migrations, upgrades through 75 and reads its items", () => {
     const e = handoffs();
     const ada = e.source();
@@ -597,13 +602,16 @@ describe("what a message_bot call asked (#3844)", () => {
     expect(chainOf(e, bo.taskId)).toEqual(UNKNOWN);
   });
 
-  it("#3871 review: a record from before 75 gets no chain made up: the task another bot asked, and one under it, are unknown, and the asker's own is none", () => {
+  it("#3871 review: a record from before 75 is marked by depth alone: a task at the top keeps none, every task below it is unknown", () => {
     const e = handoffs();
     const { ada, bo, own } = askedChain(e);
+    // Ada's own task from her own, below the top though no other bot asked it.
+    const mine = ownStart(e, "ada", ada.taskId, ada.turnId);
     fromBefore75(e);
     expect(chainOf(e, ada.taskId)).toEqual(NONE);
     expect(chainOf(e, bo.taskId)).toEqual(UNKNOWN);
     expect(chainOf(e, own)).toEqual(UNKNOWN);
+    expect(chainOf(e, mine.taskId)).toEqual(UNKNOWN);
     expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
     // The task between is deleted: Bo's own task still can't tell it is free of the ask.
     e.commit("task.delete", { taskId: bo.taskId });
@@ -616,52 +624,66 @@ describe("what a message_bot call asked (#3844)", () => {
     const { bo, own } = askedChain(e);
     e.commit("task.delete", { taskId: bo.taskId });
     fromBefore75(e);
-    // Bo's task is gone, but Ada's call to it is kept: it was asked, so what is above is unknown.
     expect(chainOf(e, own)).toEqual(UNKNOWN);
     expect(askedOf(e, own)).toEqual({ asked: [], unknown: true });
   });
 
-  it("#3871 review: a link missing before a root, before 75, is unknown", () => {
+  it("#3871 review: a record from a release before hand-offs and typed calls: the task under a deleted asked task, and its routine, are unknown", () => {
     const e = handoffs();
-    // Bo's own chat, a task Bo started from it, and one Bo started from that.
-    const root = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
-    e.commit("message.send", { taskId: root, text: "Hello" });
-    const rootTurn = String(e.record().snapshot(root).turns[0]?.id);
-    e.commit("turn.begin", { turnId: rootTurn });
-    const between = ownStart(e, "bo", root, rootTurn);
-    const own = ownStart(e, "bo", between.taskId, between.turnId);
-    e.commit("task.delete", { taskId: between.taskId });
-    // As a record kept by a release from before hand-offs: nothing says how the task between began.
-    fromBefore75(e, (raw) => {
-      raw.prepare("DELETE FROM handoffs WHERE task_id = ?").run(between.taskId);
-      raw.prepare("DELETE FROM items WHERE started_task_id = ?").run(between.taskId);
+    const { ada, bo, own } = askedChain(e);
+    // Ada's call, as such a release kept it: no engine tool named.
+    e.commit("turn.item", {
+      turnId: ada.turnId,
+      itemId: "ask",
+      kind: "tool_call",
+      title: "clawtrate: message_bot",
+      status: "completed",
+      startedTaskId: bo.taskId,
     });
-    expect(chainOf(e, own.taskId)).toEqual(UNKNOWN);
+    const routine = routineOf(e, bo.taskId);
+    e.commit("task.delete", { taskId: bo.taskId });
+    // That release kept no hand-off rows and no call's tool.
+    fromBefore75(e, (raw) => {
+      raw.exec("DELETE FROM handoffs; UPDATE items SET engine_tool = NULL;");
+    });
+    expect(chainOf(e, own)).toEqual(UNKNOWN);
+    const raw = new DatabaseSync(e.path, { readOnly: true });
+    try {
+      expect(raw.prepare("SELECT chain_json FROM check_ins WHERE id = ?").get(routine)).toEqual({
+        chain_json: '[{"unknown":true}]',
+      });
+    } finally {
+      raw.close();
+    }
+    expect(askedOf(e, runOf(e, routine))).toEqual({ asked: [], unknown: true });
   });
 
-  it("#3871 review: a same-bot task and a routine whose root was deleted before 75 are none, and the owner's brief starts there", async () => {
+  it("#3871 review: before 75, a routine scheduled in a task at the top keeps an empty chain, and its runs start as no bot asked", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const routine = routineOf(e, ada.taskId, "ada");
+    fromBefore75(e);
+    expect(chainOf(e, runOf(e, routine))).toEqual(NONE);
+  });
+
+  it("#3871 review: before 75, a same-bot task below the top and a routine whose task is gone are unknown, and the owner's brief can't start there", async () => {
     const e = handoffs();
     const ada = e.source();
     const child = ownStart(e, "ada", ada.taskId, ada.turnId);
     const routine = routineOf(e, ada.taskId, "ada");
     e.commit("task.delete", { taskId: ada.taskId });
     fromBefore75(e);
-    expect(chainOf(e, child.taskId)).toEqual(NONE);
-    expect(chainOf(e, runOf(e, routine))).toEqual(NONE);
-    let refused = "";
-    try {
-      await startBrief.run({}, {
-        taskId: child.taskId,
-        botId: "ada",
-        turnId: child.turnId,
-        record: e.record(),
-        commit: (kind: string, payload: Record<string, unknown>) =>
-          e.record().commit({ id: randomUUID(), kind, payload, at: 9001 }),
-      } as unknown as ToolContext);
-    } catch (error) {
-      refused = String(error);
-    }
-    expect(refused).toBe("");
+    expect(chainOf(e, child.taskId)).toEqual(UNKNOWN);
+    expect(chainOf(e, runOf(e, routine))).toEqual(UNKNOWN);
+    const context = {
+      taskId: child.taskId,
+      botId: "ada",
+      turnId: child.turnId,
+      record: e.record(),
+      commit: (kind: string, payload: Record<string, unknown>) =>
+        e.record().commit({ id: randomUUID(), kind, payload, at: 9001 }),
+    } as unknown as ToolContext;
+    await expect(async () => startBrief.run({}, context)).rejects.toThrow(ASKED_HERE);
   });
 
   it("#3871 review: with the asker gone too before 75, the chain is unknown, and both tools refuse", async () => {

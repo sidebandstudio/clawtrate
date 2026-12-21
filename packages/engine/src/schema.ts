@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 /** Numbered in order; a migration never changes once released. */
-const MIGRATIONS: { version: number; sql: string; fill?: (db: DatabaseSync) => void }[] = [
+const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 1,
     sql: `
@@ -1255,12 +1255,18 @@ const MIGRATIONS: { version: number; sql: string; fill?: (db: DatabaseSync) => v
     // bot, nearest first, as they were when it started: what another bot asked it from stays its
     // own once a task above is deleted. A routine a bot scheduled keeps the task it was scheduled
     // in and the chain above that, for its runs. NULL or empty: started by no task. A record from
-    // before kept no chains, and none is made up for it (`markChains75`).
+    // before kept no chains, and none is made up for it, by depth alone: a task at the top (depth
+    // 0) keeps none, any task below it is unknown. A routine follows the task it was scheduled in:
+    // an empty chain under one at the top, unknown under any other or with that task gone.
     sql: `
       ALTER TABLE tasks ADD COLUMN chain_json TEXT;
       ALTER TABLE check_ins ADD COLUMN chain_json TEXT;
+      UPDATE tasks SET chain_json = '[{"unknown":true}]' WHERE chain_depth > 0;
+      UPDATE check_ins SET chain_json = CASE
+          WHEN (SELECT chain_depth FROM tasks WHERE tasks.id = check_ins.started_by_task) = 0
+          THEN '[]' ELSE '[{"unknown":true}]' END
+        WHERE started_by_task IS NOT NULL;
     `,
-    fill: markChains75,
   },
 ];
 
@@ -1276,91 +1282,9 @@ export function migrateTo(db: DatabaseSync, version: number): void {
     for (const migration of MIGRATIONS) {
       if (migration.version > version) break;
       db.exec(migration.sql);
-      migration.fill?.(db);
       writeMeta(db, "schema_version", migration.version);
     }
   });
-}
-
-/**
- * Migration 75: a record from before kept no chains of starts, and none is made up for it. Each
- * task, and each bot's routine by the task it was scheduled in, is marked unknown when a task on
- * its way up was started by another bot's `message_bot` call, or a link is missing before a root,
- * as far as the record can follow: each task's own parent and depth, the hand-offs kept, and the
- * call items that started tasks. Otherwise it keeps none, as a task no bot asked; a routine keeps
- * that as an empty chain, so its runs never look for the task it was scheduled in. Each source is
- * read once, in one query, into a map, so the work grows with the record and never with the
- * deleted tasks times the items. Kept as it is here, apart from the engine's own code.
- */
-export function markChains75(db: DatabaseSync): void {
-  type Kept = { bot: string; by: string | null; byBot: string | null; depth: number };
-  const tasks = new Map<string, Kept>();
-  for (const row of db
-    .prepare("SELECT id, bot_id, started_by_task, started_by_bot, chain_depth FROM tasks")
-    .iterate())
-    tasks.set(String(row.id), {
-      bot: String(row.bot_id),
-      by: row.started_by_task == null ? null : String(row.started_by_task),
-      byBot: row.started_by_bot == null ? null : String(row.started_by_bot),
-      depth: Number(row.chain_depth),
-    });
-  // How each task was started, from the asking side: its hand-off, else the earliest call item.
-  const starts = new Map<string, { from: string; asked: boolean }>();
-  for (const row of db.prepare("SELECT task_id, source_task_id, tool FROM handoffs").iterate())
-    starts.set(String(row.task_id), {
-      from: String(row.source_task_id),
-      asked: row.tool === "message_bot",
-    });
-  for (const row of db
-    .prepare(
-      `SELECT started_task_id, task_id, engine_tool FROM items
-        WHERE started_task_id IS NOT NULL ORDER BY rowid`,
-    )
-    .iterate()) {
-    const id = String(row.started_task_id);
-    if (!starts.has(id))
-      starts.set(id, { from: String(row.task_id), asked: row.engine_tool === "message_bot" });
-  }
-  /**
-   * Whether the way up from the task `at`, at `depth` when its row is gone, meets a task another
-   * bot's call started, or loses its way before a root: depth 0, or depth 1 with its parent named.
-   */
-  const unknown = (at: string | null, depth: number): boolean => {
-    const seen = new Set<string>();
-    while (at !== null) {
-      if (seen.has(at)) return true;
-      seen.add(at);
-      const row = tasks.get(at);
-      const start = starts.get(at);
-      if (start?.asked || (row !== undefined && row.byBot !== null && row.byBot !== row.bot))
-        return true;
-      if (row !== undefined) {
-        if (row.by === null) return false;
-        depth = row.depth;
-      }
-      if (depth <= 0) return false;
-      const parent = row?.by ?? start?.from ?? null;
-      if (parent === null) return true;
-      if (depth === 1) return false;
-      at = parent;
-      depth -= 1;
-    }
-    return false;
-  };
-  const UNKNOWN = JSON.stringify([{ unknown: true }]);
-  const setTask = db.prepare("UPDATE tasks SET chain_json = ? WHERE id = ?");
-  for (const [id, row] of tasks)
-    if (row.by !== null && unknown(id, row.depth)) setTask.run(UNKNOWN, id);
-  const setRoutine = db.prepare("UPDATE check_ins SET chain_json = ? WHERE id = ?");
-  for (const row of db
-    .prepare(
-      "SELECT id, started_by_task, chain_depth FROM check_ins WHERE started_by_task IS NOT NULL",
-    )
-    .all())
-    setRoutine.run(
-      unknown(String(row.started_by_task), Number(row.chain_depth) - 1) ? UNKNOWN : "[]",
-      String(row.id),
-    );
 }
 
 export const ENGINE_ID = "engine_id";
@@ -1450,7 +1374,6 @@ export function openDatabase(
       for (const migration of MIGRATIONS) {
         if (migration.version <= current) continue;
         db.exec(migration.sql);
-        migration.fill?.(db);
         writeMeta(db, "schema_version", migration.version);
       }
       // Made once, so a client can tell this record from another.

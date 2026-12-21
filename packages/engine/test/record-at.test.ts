@@ -52,6 +52,19 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       stop: null,
       replyBack: 0,
     });
+    // In that order: Bo's first turn ended, and only then did Ada's call complete.
+    const payload = (event: Record<string, unknown>) =>
+      JSON.parse(String(event.payload_json)) as Record<string, unknown>;
+    const ended = rows.events!.find(
+      (event) => event.kind === "turn.ended" && payload(event).turnId === handoff.turn_id,
+    );
+    const completed = rows.events!.find(
+      (event) =>
+        event.kind === "item.changed" &&
+        payload(event).itemId === call?.id &&
+        payload(event).status === "completed",
+    );
+    expect(Number(ended?.sequence)).toBeLessThan(Number(completed?.sequence));
   });
 
   it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
