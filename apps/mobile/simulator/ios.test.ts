@@ -9668,8 +9668,7 @@ describe("the iOS app", () => {
             ...enter(tag, joined),
             scrollTo({ id: "connect-setup-code" }, "DOWN"),
             tap({ id: "connect-setup-code" }),
-          ]);
-          await steps(`engine-join-home-${tag}`, [
+            // Keep the driver through the first Home check, then relaunch to check persistence.
             waitFor({ id: "home" }, 120_000),
             homeRow({ id: `bot-${ada}` }),
           ]);
