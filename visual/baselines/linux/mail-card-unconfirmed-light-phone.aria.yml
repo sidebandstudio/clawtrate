@@ -1,0 +1,16 @@
+- region "Not confirmed":
+  - heading "Not confirmed" [level=2]
+  - status: Gmail didn't say whether it went. Check Sent in Gmail before sending it again.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - term: Bcc
+    - definition: keeper@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The full report is attached. Otto
+    - list "Attached files":
+      - listitem: disk-report.pdf PDF · 18 KB

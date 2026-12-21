@@ -41,6 +41,11 @@ export async function googleServer() {
     /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
     stored: {} as Record<string, string>,
     drafts: [] as string[],
+    /** Each message Gmail's send took, raw, and what it answers: the sent message by default. */
+    sent: [] as string[],
+    sendAnswer: undefined as Record<string, unknown> | undefined,
+    /** Drops the connection once a send is taken, before any answer, as a network failure does. */
+    dropSend: false,
     apiStatus: 200,
     /** Each Calendar or Gmail request, as its method and path. */
     api: [] as string[],
@@ -108,6 +113,13 @@ export async function googleServer() {
       }
       if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
         return find(fake.messages);
+      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/messages/send") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        fake.sent.push((JSON.parse(body) as { raw: string }).raw);
+        if (fake.dropSend) return void req.socket.destroy();
+        return send(200, fake.sendAnswer ?? { id: "sent-" + fake.sent.length, threadId: "thread" });
+      }
       if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
         let body = "";
         for await (const chunk of req) body += chunk;

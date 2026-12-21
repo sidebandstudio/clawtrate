@@ -32,6 +32,8 @@
 //                answered with the save's outcome and the routine as the app read it first
 //   pause <id>   the app's switch turning a routine off, as its list sends it; answered with the
 //                outcome and the routine as the app read it first
+//   cards <words>  each request card the task shows: its words and what it offers, and whether the
+//                words given appear anywhere the app holds
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -275,6 +277,23 @@ for await (const line of createInterface({ input: process.stdin })) {
         stamp: gatewayStamp(client.state.connection),
       });
       out({ paused, read: routine, thrown });
+    } else if (what === "cards") {
+      const words = line.slice("cards ".length);
+      const transcript = client.state.transcripts[taskId];
+      out({
+        cards: [
+          ...(transcript?.questions ?? []).map((card) => ({
+            words: card.questions[0]?.question ?? null,
+            offers: card.questions[0]?.options.map((option) => option.label) ?? [],
+          })),
+          ...(transcript?.approvals ?? []).map((card) => ({
+            words: card.plugin?.title ?? null,
+            offers: card.allowedDecisions,
+          })),
+        ],
+        held: JSON.stringify(client.state).includes(words),
+        thrown,
+      });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

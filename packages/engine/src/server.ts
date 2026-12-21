@@ -32,6 +32,7 @@ import {
   settleIdOf,
 } from "./wire/frames.ts";
 import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
+import { connectedAccounts, mailNotYours } from "./connections/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -263,6 +264,12 @@ interface Connection {
    * (`older-view.ts`). Fixed as `retries` is.
    */
   quotes: boolean;
+  /**
+   * It said it understands an email a bot asks to send (`connection.understands` with `mail`),
+   * before anything of a task was sent to it; otherwise such a request is sent without the email,
+   * with only Don't send (`older-view.ts`). Fixed as `retries` is.
+   */
+  mail: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -517,6 +524,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
+      // An email a bot asks to send is answered only by the person who connected its account.
+      if (kind === "request.answer" || kind === "request.skip") {
+        const { turnId, requestId } = payload;
+        const mail =
+          typeof turnId === "string" && typeof requestId === "string"
+            ? record.view((state) => state.request(turnId, requestId)?.action?.mail)
+            : undefined;
+        if (mail !== undefined && !connectedAccounts(scopes, deviceId))
+          return { t: "result", id, ok: false, reason: mailNotYours(mail.from) };
+      }
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
         // "Always allow" changes what the bot does from now on, as its settings do.
@@ -663,6 +680,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.quotes !== undefined && typeof payload.quotes !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.mail !== undefined && typeof payload.mail !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -683,6 +703,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.quotes !== undefined) {
       connection.quotes = payload.quotes;
     }
+    if (!connection.delivered && payload.mail !== undefined) {
+      connection.mail = payload.mail;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -700,6 +723,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         retries: connection.retries,
         ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
+        ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -1091,6 +1115,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       retries: false,
       recovery: false,
       quotes: false,
+      mail: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1395,7 +1420,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}`;
       let text = texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({ t: "task.events", taskId, events: [viewEvent(event, connection)] });

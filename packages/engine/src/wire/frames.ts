@@ -1147,6 +1147,8 @@ export interface WorkItem {
  */
 export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
+  /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
+  mail?: MailSend;
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
   /** An answer alone does not establish that access was granted. */
@@ -1161,6 +1163,42 @@ export interface RequestAction {
   reason?: string;
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
+}
+
+/**
+ * What became of an email a bot asked to send, as the engine recorded it: `waiting` for the person,
+ * `sending` once approved, then `sent` only when Gmail answered with the sent message, `not-sent`
+ * when Gmail refused it, or `unconfirmed` when Gmail's answer never came or could not be read, which
+ * is never tried again. Before it went: `voided` when the email changed or a newer one replaced it,
+ * `declined` by the person, `refused` when the bot's permission to send no longer holds.
+ */
+export type MailState =
+  | "waiting"
+  | "sending"
+  | "sent"
+  | "not-sent"
+  | "unconfirmed"
+  | "voided"
+  | "declined"
+  | "refused";
+
+/** One email exactly as it would go: an approval sends this one alone, named by its digest. */
+export interface MailSend {
+  /** The connected account it goes from. */
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  /** Its plain text, whole. */
+  body: string;
+  /** The files from the bot's folder that go with it, by name, type and size in bytes. */
+  attachments: { name: string; type: string; size: number }[];
+  /** The SHA-256 of the whole message as it would go, in hex. An approval names it. */
+  digest: string;
+  state: MailState;
+  /** With `sent`: when Gmail said it was sent, by the engine's clock. */
+  sentAt?: number;
 }
 
 export interface AgentRequest {

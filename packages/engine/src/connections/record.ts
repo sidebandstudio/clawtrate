@@ -5,6 +5,7 @@ import type {
   ConnectionCapability,
   ConnectionGrant,
   ConnectionScope,
+  MailState,
   ShellConnection,
 } from "../wire/frames.ts";
 
@@ -49,6 +50,19 @@ export function mailbox(address: unknown): address is string {
     domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   );
 }
+
+/**
+ * Whether a caller is the person who connected this engine's accounts, the only one who may approve
+ * an email a bot sends from one. Only the owner's own credential connects an account
+ * (`connection.connect` needs `owner`), so it alone is: a paired device never is, whatever its
+ * scopes, and `operate` or `manage` alone permits no approval.
+ */
+export const connectedAccounts = (scopes: readonly string[], deviceId: string | undefined) =>
+  scopes.includes("owner") && deviceId === undefined;
+
+/** Why anyone else's answer to an email from `address` is refused. */
+export const mailNotYours = (address: string) =>
+  `Only the person who connected ${address} can approve this email.`;
 
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {
@@ -188,6 +202,13 @@ export function bindConnectionSubject(db: DatabaseSync, payload: Payload) {
 
 const unavailable = { refused: "group-unavailable", refusedKind: "group-unavailable" } as const;
 
+/** What an email's state may become from each state. Every other change is refused. */
+const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
+  waiting: ["sending", "voided", "declined", "refused"],
+  // Approved: checked once more before it goes, then Gmail's answer.
+  sending: ["sent", "not-sent", "unconfirmed", "voided", "refused"],
+};
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // Keep a refusal receipt even when sign-in stopped before there was an account.
   "connection.unavailable": () => unavailable,
@@ -257,6 +278,48 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
             state: status,
             scopes: status === "disconnected" ? [] : [...scopes],
             connectedAt,
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
+
+  /**
+   * The engine's own record of what became of an email a bot asked to send; never a client's
+   * command. `sent` needs Gmail's receipt, the sent message's id, which the record does not keep.
+   */
+  "mail.state"(state, { payload, at }) {
+    const { turnId, requestId, state: next, receipt } = payload;
+    const request =
+      typeof turnId === "string" && typeof requestId === "string"
+        ? state.request(turnId, requestId)
+        : undefined;
+    const mail = request?.action?.mail;
+    if (
+      !request ||
+      !mail ||
+      !(MAIL_NEXT[mail.state] ?? []).includes(next as MailState) ||
+      (next === "sent") !== (typeof receipt === "string" && receipt !== "")
+    )
+      return { refused: "That email can't change that way." };
+    return {
+      events: [
+        {
+          kind: "request.changed",
+          taskId: request.taskId,
+          payload: {
+            turnId: request.turnId,
+            requestId: request.id,
+            kind: request.kind,
+            prompt: request.prompt,
+            options: request.options,
+            // Still open while nobody answered: the card closes with this, its answer kept.
+            status: request.status === "open" ? "dismissed" : "answered",
+            action: {
+              ...request.action,
+              mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
+            },
           },
         },
       ],

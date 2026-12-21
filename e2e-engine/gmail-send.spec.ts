@@ -1,0 +1,209 @@
+// A bot asks to send an email from a Google account (#4108), through the app on an engine of its
+// own (accounts-engine.ts) with a stand-in Google: its sign-in and its Gmail are the engine's test
+// server (packages/engine/test/google-server.ts), and every address is at example.com. The bot is
+// scripted: "#send" has it call the engine's send_gmail tool. What happened is read from the app,
+// from what the stand-in Gmail took, and from the engine's record once it has stopped.
+
+import { expect, test, type Page } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { googleHost } from "../apps/desktop/src/host/google.ts";
+import { googleServer } from "../packages/engine/test/google-server.ts";
+import { startAccountsEngine } from "./accounts-engine.ts";
+
+type AccountsEngine = Awaited<ReturnType<typeof startAccountsEngine>>;
+
+const DESK = "desk@example.com";
+const SEND = "#send";
+const ASKED = "I asked to send it.";
+const EMAIL = {
+  account: DESK,
+  to: ["ferry@example.com"],
+  bcc: ["keeper@example.com"],
+  subject: "Ferry times",
+  body: "The ferry leaves at six.",
+  attachments: ["notes.txt"],
+};
+
+const botRow = (page: Page, name: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+const transcript = (page: Page) => page.getByTestId("transcript");
+const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
+
+async function say(page: Page, text: string) {
+  const field = page.getByTestId("composer-input");
+  await field.fill(text);
+  await field.press("Enter");
+}
+
+/** An engine with the stand-in Google, its account connected by the owner, and a bot, Wren. */
+async function withAccount() {
+  const google = await googleServer();
+  const engine = await startAccountsEngine(
+    { claude: true, codex: true },
+    { google: { ...google.google, groups: ["mail"] } },
+  );
+  // "#send": the bot asks to send `EMAIL`, then says so.
+  let asks = 0;
+  engine.plays.push((text) =>
+    text === SEND
+      ? [
+          { type: "tool", id: `send-${++asks}`, tool: "send_gmail", input: EMAIL },
+          { type: "say", pieces: [ASKED] },
+        ]
+      : undefined,
+  );
+  google.fake.address = DESK;
+  const account = await googleHost(engine.owner, google.browser).signIn(
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+  );
+  if (account.kind !== "connected") throw new Error(`sign-in ended ${account.kind}`);
+  const { made } = await engine.owner.command("bot.create", {
+    name: "Wren",
+    job: "",
+    agent: "codex",
+  });
+  const botId = made[0]!;
+  await expect.poll(() => engine.owner.bot(botId)?.status).toBe("ready");
+  writeFileSync(join(engine.home, "bots", botId, "notes.txt"), "Six o'clock.");
+  const send = (mode: "ask" | "off") =>
+    engine.owner.command("grant.set", {
+      connectionId: account.connectionId,
+      botId,
+      capability: "send",
+      mode,
+      reviewed: engine.shellSequence(),
+    });
+  return { google, engine, botId, send };
+}
+
+/** The email states the engine recorded, oldest first. */
+const recorded = (engine: AccountsEngine) =>
+  engine
+    .record("SELECT action_json FROM requests WHERE id LIKE 'mail-%' ORDER BY created_at")
+    .map((row) => (JSON.parse(String(row.action_json)) as { mail: { state: string } }).mail.state);
+
+test("#4108: the bot asks, the email shows whole, Send sends it once and Sent follows Gmail's receipt; a paired app has no Send, and Send Off refuses", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, send } = await withAccount();
+  const second = await browser.newPage();
+  try {
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+
+    // A new bot's Send is Off: the bot is refused, with no card, and nothing reaches Gmail.
+    await say(page, SEND);
+    await expect(transcript(page).getByText(ASKED, { exact: true })).toBeVisible();
+    await expect(transcript(page).getByTestId("mail-card")).toHaveCount(0);
+    expect(google.fake.api).toEqual([]);
+
+    await send("ask");
+    await engine.openPaired(second);
+    await botRow(second, "Wren").click();
+    await say(page, SEND);
+
+    // One card with the whole email: account, recipients, Bcc, subject, text and file.
+    const card = transcript(page).getByTestId("mail-card");
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    const letter = card.getByRole("article", { name: "The email" });
+    for (const words of [DESK, "ferry@example.com", "keeper@example.com", EMAIL.body, "notes.txt"])
+      await expect(letter).toContainText(words);
+    await expect(letter.getByRole("heading", { level: 3 })).toHaveText(EMAIL.subject);
+
+    // The paired app shows the same email, says who can approve it, and offers no Send.
+    const away = transcript(second).getByTestId("mail-card");
+    await expect(away.getByRole("heading", { level: 2 })).toHaveText("Waiting for approval");
+    await expect(away).toContainText(
+      `Only the person who connected ${DESK} can approve this email.`,
+    );
+    await expect(away.getByRole("button")).toHaveCount(0);
+    expect(google.fake.sent).toEqual([]);
+
+    // The owner sends it: once, exactly as shown, and both apps read Sent from the record.
+    await card.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    await expect(card).toContainText(`Gmail confirmed it went from ${DESK}.`);
+    await expect(away.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    await expect(transcript(page).getByText(ASKED, { exact: true })).toHaveCount(2);
+    expect(google.fake.sent).toHaveLength(1);
+    const message = raw(google.fake.sent[0]!);
+    expect(message).toContain(
+      `From: ${DESK}\r\nTo: ferry@example.com\r\nBcc: keeper@example.com\r\nSubject: Ferry times\r\n`,
+    );
+    expect(message).toContain('filename="notes.txt"');
+
+    await engine.close();
+    expect(recorded(engine)).toEqual(["sent"]);
+    // Every attempt, the refused one too, and nothing of the email.
+    const log = engine.record(
+      "SELECT capability, outcome, item_count FROM connection_log ORDER BY id",
+    );
+    expect(log).toEqual([
+      { capability: "send", outcome: "blocked", item_count: 0 },
+      { capability: "send", outcome: "ok", item_count: 1 },
+    ]);
+    const kept = JSON.stringify(engine.record("SELECT * FROM connection_log"));
+    for (const words of ["ferry@example.com", "Ferry times", EMAIL.body, "notes.txt"])
+      expect(kept).not.toContain(words);
+  } finally {
+    await second.close();
+    await engine.remove();
+    await google.close();
+  }
+});
+
+test("#4108: an email changed after it was shown is voided and needs a new approval; a send Gmail refuses reads Not sent", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, botId, send } = await withAccount();
+  try {
+    await send("ask");
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    const cards = transcript(page).getByTestId("mail-card");
+
+    // The file changes after the card showed the email: Send sends nothing, and says so.
+    await say(page, SEND);
+    await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    writeFileSync(join(engine.home, "bots", botId, "notes.txt"), "Seven o'clock.");
+    await cards.last().getByRole("button", { name: "Send", exact: true }).click();
+    await expect(cards.first().getByRole("heading", { level: 2 })).toHaveText("Changed, not sent");
+    await expect(cards.first().getByRole("button")).toHaveCount(0);
+    expect(google.fake.sent).toEqual([]);
+
+    // Asked again: a new card, and only its own approval sends it.
+    await say(page, SEND);
+    await expect(cards).toHaveCount(2);
+    await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    await cards.last().getByRole("button", { name: "Send", exact: true }).click();
+    await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Sent");
+    expect(google.fake.sent).toHaveLength(1);
+    expect(raw(google.fake.sent[0]!)).toContain(Buffer.from("Seven o'clock.").toString("base64"));
+
+    // Gmail refuses the next one: the card reads Not sent, from the record, and it is not tried again.
+    google.fake.apiStatus = 400;
+    await say(page, SEND);
+    await expect(cards).toHaveCount(3);
+    await cards.last().getByRole("button", { name: "Send", exact: true }).click();
+    await expect(cards.last().getByRole("heading", { level: 2 })).toHaveText("Not sent");
+    await expect(cards.last()).toContainText(`Nothing went from ${DESK}.`);
+    expect(google.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(2);
+
+    await engine.close();
+    expect(recorded(engine)).toEqual(["voided", "sent", "not-sent"]);
+    expect(engine.record("SELECT outcome, item_count FROM connection_log ORDER BY id")).toEqual([
+      { outcome: "denied", item_count: 0 },
+      { outcome: "ok", item_count: 1 },
+      { outcome: "failed", item_count: 0 },
+    ]);
+  } finally {
+    await engine.remove();
+    await google.close();
+  }
+});

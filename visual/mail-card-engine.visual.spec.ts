@@ -1,0 +1,228 @@
+// An email a bot asks to send, on the engine (#4108): the exact email in one card, and each state
+// the engine records for it, at 1440 and at phone width, dark then light. The transcript is the
+// engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts). Send is
+// offered only to the owner's own app, and its press names the email the card shows; a paired
+// device sees who can approve, with no Send. Every address is a stand-in at example.com.
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
+import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
+import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+
+const AT = NOW.getTime();
+const FROM = "desk@example.com";
+
+const MAIL: MailSend = {
+  from: FROM,
+  to: ["ferry@example.com"],
+  cc: ["dock@example.com"],
+  bcc: ["keeper@example.com"],
+  subject: "Disk report for the week",
+  body: "Hi,\n\nThe disks on the rack are at 71% after Tuesday's cleanup. The full report is attached.\n\nOtto",
+  attachments: [{ name: "disk-report.pdf", type: "application/pdf", size: 18_432 }],
+  digest: "5f".repeat(32),
+  state: "waiting",
+};
+
+/** Otto's record of one turn that asks to send `MAIL`, its card as `status` and `state` say. */
+function record(status: string, state: MailSend["state"], answer: unknown = null): TaskRecord {
+  const running = state === "waiting" || state === "sending";
+  const turn: Turn = {
+    id: "turn-1",
+    taskId: TASK,
+    messageId: "asked",
+    status: running && status !== "closed" ? "running" : "finished",
+    canSteer: false,
+    stopRequested: false,
+    createdAt: AT - 60_000,
+    startedAt: AT - 59_000,
+    endedAt: running && status !== "closed" ? null : AT - 30_000,
+    failureKind: null,
+    failureMessage: null,
+    resetsAt: null,
+    stopReason: null,
+    handed: true,
+  };
+  const asked: Message = {
+    id: "asked",
+    taskId: TASK,
+    role: "person",
+    text: "Send this week's disk report to the ferry office.",
+    status: "whole",
+    turnId: null,
+    fromBot: null,
+    commandId: null,
+    file: null,
+    files: [],
+    links: [],
+    checkInId: null,
+    line: null,
+    reactions: [],
+    createdAt: AT - 60_000,
+    ordinal: 1,
+  };
+  return {
+    sequence: 5,
+    task: null,
+    messages: [asked],
+    turns: [turn],
+    items: [],
+    requests: [
+      {
+        id: "mail-1",
+        taskId: TASK,
+        turnId: turn.id,
+        kind: "approval",
+        prompt: `Send this email from ${FROM}?`,
+        options: [
+          { id: "send", label: "Send" },
+          { id: "decline", label: "Don't send" },
+        ],
+        status,
+        answer,
+        createdAt: AT - 50_000,
+        action: {
+          kind: "access",
+          mail: { ...MAIL, state, ...(state === "sent" && { sentAt: AT - 40_000 }) },
+        },
+        ...(answer === null ? {} : { answeredAt: AT - 45_000 }),
+      },
+    ],
+    earlier: false,
+    live: {},
+  };
+}
+
+/** The task as the engine folds `held`, on a connection with `scopes`. */
+async function show(page: Page, held: TaskRecord, scopes: string[], theme: "dark" | "light") {
+  await openFixture(page, OPEN, theme);
+  await onEngine(page);
+  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
+  await page.evaluate(
+    ({ task, folded, scopes }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        connection: { ...state.connection, scopes },
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded, scopes },
+  );
+  return page.getByTestId("transcript").getByTestId("mail-card");
+}
+
+const OWNER = ["read", "operate", "manage", "owner"];
+const DEVICE = ["read", "operate", "manage"];
+
+const STATES = [
+  {
+    name: "waiting",
+    held: () => record("open", "waiting"),
+    scopes: OWNER,
+    title: "Send this email?",
+    line: `Otto asks to send it from ${FROM}.`,
+  },
+  {
+    name: "waiting-elsewhere",
+    held: () => record("open", "waiting"),
+    scopes: DEVICE,
+    title: "Waiting for approval",
+    line: `Only the person who connected ${FROM} can approve this email.`,
+  },
+  {
+    name: "approved",
+    held: () => record("answered", "sending", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Sending…",
+    line: "Approved. Waiting for Gmail to confirm it.",
+  },
+  {
+    name: "voided",
+    held: () => record("closed", "voided"),
+    scopes: OWNER,
+    title: "Changed, not sent",
+    line: "It changed after it was shown. A new version needs its own approval.",
+  },
+  {
+    name: "sent",
+    held: () => record("answered", "sent", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Sent",
+    line: `Gmail confirmed it went from ${FROM}.`,
+  },
+  {
+    name: "not-sent",
+    held: () => record("answered", "not-sent", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Not sent",
+    line: `Nothing went from ${FROM}.`,
+  },
+  {
+    name: "unconfirmed",
+    held: () => record("answered", "unconfirmed", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Not confirmed",
+    line: "Gmail didn't say whether it went. Check Sent in Gmail before sending it again.",
+  },
+] as const;
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`An email to approve at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const theme of ["dark", "light"] as const) {
+      for (const state of STATES) {
+        test(`#4108: the email card ${state.name}, in ${theme}`, async ({ page }) => {
+          const card = await show(page, state.held(), [...state.scopes], theme);
+          await expect(card.getByRole("heading", { level: 2 })).toHaveText(state.title);
+          await expect(card.locator(".mail-line")).toHaveText(state.line);
+          // The whole email, whatever its state: account, every recipient, subject, text, file.
+          const letter = card.getByRole("article", { name: "The email" });
+          for (const words of [FROM, "ferry@example.com", "dock@example.com", "keeper@example.com"])
+            await expect(letter).toContainText(words);
+          await expect(letter.getByRole("heading", { level: 3 })).toHaveText(MAIL.subject);
+          await expect(letter).toContainText("The full report is attached.");
+          await expect(letter.getByRole("list", { name: "Attached files" })).toContainText(
+            "disk-report.pdf",
+          );
+          const buttons = card.locator(".request-actions button");
+          if (state.name === "waiting") await expect(buttons).toHaveText(["Send", "Don’t send"]);
+          else await expect(buttons).toHaveCount(0);
+          await picture(card, `mail-card-${state.name}-${theme}-${size.name}.png`);
+        });
+      }
+    }
+
+    test("#4108: Send names the email the card shows, and Don't send names none", async ({
+      page,
+    }) => {
+      const card = await show(page, record("open", "waiting"), OWNER, "dark");
+      const sent = () =>
+        page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            (command: BridgeCommand) => command.type === "resolveApproval",
+          );
+        });
+      await card.getByRole("button", { name: "Send", exact: true }).click();
+      await expect
+        .poll(sent)
+        .toEqual([expect.objectContaining({ decision: "allow-once", shownDigest: MAIL.digest })]);
+      await card.getByRole("button", { name: "Don’t send" }).click();
+      await expect
+        .poll(async () => (await sent())[1])
+        .toEqual(expect.objectContaining({ decision: "deny", shownDigest: null }));
+    });
+  });
+}

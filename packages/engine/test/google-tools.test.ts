@@ -287,9 +287,14 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   const s = await setup();
   const desk = await s.connect(DESK);
   expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
-  // Send stays on Ask and still adds no way to send.
+  // With Send on Ask, saving a draft still sends nothing.
   expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
-  expect(Object.keys(s.tools).sort()).toEqual(["read_calendar", "read_gmail", "save_gmail_draft"]);
+  expect(Object.keys(s.tools).sort()).toEqual([
+    "read_calendar",
+    "read_gmail",
+    "save_gmail_draft",
+    "send_gmail",
+  ]);
   const draft = {
     account: DESK,
     to: ["ferry@example.com"],

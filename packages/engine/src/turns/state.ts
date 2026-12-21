@@ -911,6 +911,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.occurredAt,
       event.payload.action === undefined ? null : JSON.stringify(event.payload.action),
     );
+    // What became of an email a bot asked to send: the engine's own record of it (`mail.state`).
+    if (action?.mail !== undefined) {
+      db.prepare("UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ?").run(
+        JSON.stringify(action),
+        ...key,
+      );
+    }
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = value(event, "status");
     if (status === "answered" || status === "dismissed") {

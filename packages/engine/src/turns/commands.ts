@@ -406,10 +406,23 @@ const requestOf = (state: StateView, command: Command): AgentRequest | undefined
     : state.request(turnId, requestId);
 };
 
+/** The option that sends an email a bot asks to send (`send_gmail`); `DECLINE` is its other. */
+export const MAIL_SEND = "send";
+
 function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
+  // An email goes only as approved: Send names the exact email by its digest. Never in words.
+  const mail = request.action?.mail;
+  if (mail !== undefined) {
+    if (command.payload.installClawtrate !== undefined || mail.state !== "waiting")
+      return undefined;
+    if (optionId === DECLINE) return { optionId };
+    return optionId === MAIL_SEND && command.payload.digest === mail.digest
+      ? { optionId }
+      : undefined;
+  }
   // An older app can show the two Allow buttons without disclosing the installation.
   // Require the acknowledgement on this answer, never on the bot's stored permission.
   if (request.action?.installClawtrate) {
@@ -500,6 +513,9 @@ function standingAnswer(
   }
   return { optionId: once.id as string };
 }
+
+/** Why Send is refused for an email other than the one the card holds now. */
+export const MAIL_CHANGED = "This email changed. Review it again before sending.";
 
 /** Why an archived task takes no message and no answer. */
 export const ARCHIVED = "That task is archived. Restore it first.";
@@ -1139,6 +1155,13 @@ const PERSON: Record<string, Decider> = {
         return { refused: "That question is no longer open." };
     }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
+    const mail = request.action?.mail;
+    if (mail !== undefined) {
+      const { optionId, always } = (command.payload.answer ?? {}) as Record<string, unknown>;
+      if (always !== undefined) return { refused: NOT_FOR_GOOD };
+      if (optionId === MAIL_SEND && command.payload.digest !== mail.digest)
+        return { refused: MAIL_CHANGED };
+    }
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     const always = (command.payload.answer as { always?: unknown }).always === true;
@@ -1155,7 +1178,25 @@ const PERSON: Record<string, Decider> = {
     };
     if (state.turn(request.turnId)?.status === "running") {
       // A question's answer is the person's message too; an approval's decision is the card's.
-      const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+      const said: NewEvent[] =
+        request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+      // An email approved is sending from that moment, in the record; one declined is declined.
+      if (mail !== undefined && "optionId" in answer) {
+        const next = answer.optionId === MAIL_SEND ? "sending" : "declined";
+        said.push({
+          kind: "request.changed",
+          taskId: request.taskId,
+          payload: {
+            turnId: request.turnId,
+            requestId: request.id,
+            kind: request.kind,
+            prompt: request.prompt,
+            options: request.options,
+            status: "answered",
+            action: { ...request.action, mail: { ...mail, state: next } },
+          },
+        });
+      }
       return {
         events: [answered, ...forGood.events, ...said],
         effects: [respond(state, request, answer)],

@@ -1,0 +1,16 @@
+- region "Sent":
+  - heading "Sent" [level=2]
+  - status: Gmail confirmed it went from desk@example.com.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - term: Bcc
+    - definition: keeper@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The full report is attached. Otto
+    - list "Attached files":
+      - listitem: disk-report.pdf PDF · 18 KB
