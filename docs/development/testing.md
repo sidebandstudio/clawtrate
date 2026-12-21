@@ -42,7 +42,7 @@ Edits confined to packaged launch or desktop update specs also use one unit job.
 
 A pull request or merge group that changes a single browser spec runs that spec in one browser job. A visual spec runs both themes. Use the path from `pnpm ci:plan` to repeat the run, for example `pnpm visual visual/memory.visual.spec.ts` or `pnpm e2e:engine e2e-engine/tasks.spec.ts`.
 
-To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. The jobs divide files by recorded run time before Playwright loads them.
+To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. Most jobs divide files by recorded run time. For the remaining light scenes on `main`, Playwright divides the matching tests evenly after filtering. To repeat the first of those jobs, run `CLAWTRATE_VISUAL_LIGHT=twins CLAWTRATE_PLAYWRIGHT_SHARD=1/5 pnpm visual`.
 
 The `older-clients` job runs released clients against the current engine in parallel with the unit tests. It runs when the engine, connected tests, their dependencies or CI settings change. The daily run checks every release in the list.
 

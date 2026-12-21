@@ -20,7 +20,7 @@ for (const [suite, total] of [
   test(`#2761: the ${suite} jobs select each tracked spec exactly once`, () => {
     const files = tracked(`${suite}/*.spec.ts`, `${suite}/**/*.spec.ts`);
     const runs = Array.from({ length: total }, (_, i) => {
-      const { testMatch } = shardConfig(suite, `${i + 1}/${total}`, "");
+      const { testMatch } = shardConfig(suite, `${i + 1}/${total}`, "", "");
       const selected = files.filter((file) =>
         testMatch!.some((pattern) => pattern.test(join(ROOT, file))),
       );
@@ -31,6 +31,14 @@ for (const [suite, total] of [
     expect(runs.flat().sort()).toEqual(files.sort());
   });
 }
+
+test("#2761: only the remaining light jobs split the filtered tests", () => {
+  expect(shardConfig("visual", "2/5", "", "twins")).toEqual({ shard: { current: 2, total: 5 } });
+  expect(shardConfig("visual", "2/5", "", "twinless").testMatch).toBeDefined();
+  expect(shardConfig("e2e-engine", "2/5", "", "twins").testMatch).toBeDefined();
+  const spec = tracked("visual/*.spec.ts")[0]!;
+  expect(shardConfig("visual", "1/1", spec, "twins").testMatch).toHaveLength(1);
+});
 
 test("#2761: long files start on separate shards and equal durations ignore directory order", () => {
   const files = ["a", "b", "c", "d"];

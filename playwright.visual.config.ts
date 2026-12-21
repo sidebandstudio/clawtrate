@@ -36,12 +36,14 @@ const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
 if (LIGHT !== undefined && LIGHT !== "twinless" && LIGHT !== "twins")
   throw new Error(`CLAWTRATE_VISUAL_LIGHT is "${LIGHT}": leave it unset, or use twinless or twins`);
 
+const selection = SITE_ONLY ? { testMatch: "**/site-*.visual.spec.ts" } : shardConfig("visual");
+
 type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 
 /** The titles, as Playwright's grep reads them, of the light tests with a dark twin. */
 function lightTwins(): RegExp {
-  // A title includes its file, so a dark twin always belongs to this shard.
-  // Keep its file selection and send only the nested reporter's JSON to stdout.
+  // The queue splits by file, so both titles belong to its shard. Main
+  // splits the filtered tests, so it needs the complete list of titles.
   const listing = execFileSync(
     process.execPath,
     [createRequire(import.meta.url).resolve("@playwright/test/cli"), "test", "--list"].concat([
@@ -54,6 +56,8 @@ function lightTwins(): RegExp {
       env: {
         ...process.env,
         CLAWTRATE_VISUAL_LIGHT: "",
+        CLAWTRATE_PLAYWRIGHT_SHARD:
+          "shard" in selection ? undefined : process.env.CLAWTRATE_PLAYWRIGHT_SHARD,
         PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
         PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
       },
@@ -77,7 +81,7 @@ function lightTwins(): RegExp {
 
 export default defineConfig({
   testDir: "visual",
-  ...(SITE_ONLY ? { testMatch: "**/site-*.visual.spec.ts" } : shardConfig("visual")),
+  ...selection,
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
