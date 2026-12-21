@@ -7,8 +7,13 @@ import {
   type BriefMaterial,
 } from "../briefs/state.ts";
 import { usableTimeZone } from "../situation.ts";
+import { askedFrom } from "./asked.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse, runningTurn } from "./tool.ts";
+
+/** Said to a bot that calls `start_brief` in a task another bot's call started. */
+export const ASKED_HERE =
+  "You can't start the owner's brief in a task another bot started. Answer the message you were sent.";
 
 export const startBrief = defineTool({
   name: "start_brief",
@@ -22,6 +27,11 @@ export const startBrief = defineTool({
   input: {},
   run(_input, context) {
     const { botId, taskId, record } = context;
+    // Never in a task another bot's call started, or any task under one: a brief gathers work from
+    // bots open to this one, its asker's task among them, and only the message it sent travels.
+    // A chain the record can't tell all of is never taken for one no bot asked.
+    const above = record.view((state) => askedFrom(state, botId, taskId));
+    if (above.asked.size > 0 || above.unknown) refuse(ASKED_HERE);
     // Held to the turn this call was made in: a call of a turn that has ended starts nothing.
     const turnId = runningTurn(context);
     if (context.turnId !== undefined && context.turnId !== turnId) refuse(TURN_OVER);

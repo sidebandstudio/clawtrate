@@ -42,6 +42,8 @@ import {
   LINK_TOO_MANY,
   LINK_TWICE,
   LINK_UNLINKED,
+  MAX_ASKED_BOT_CHARS,
+  MAX_ASKED_CHARS,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
   type MessageCall,
@@ -81,6 +83,7 @@ import type {
   Task,
   TaskLink,
   Turn,
+  WorkItem,
 } from "../types.ts";
 import {
   CHOICE_NEEDED_LINE,
@@ -674,6 +677,42 @@ function replyWords(state: StateView, turn: Turn): string {
     .filter((text) => text !== "")
     .join("\n\n");
   return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
+}
+
+/**
+ * What a `message_bot` call asked, from the record alone (`asked` and `askedBot` on its item;
+ * `ITEMS` reads the same). Once it started a task of this turn's task: the message that task's
+ * first turn was given. Before it started one, while it runs or once it was refused, the message
+ * and the bot the call named, on a call the engine took as its own. Nothing for any other item, nor
+ * for a call that ended some other way. The other bot's answer is read in the exchange itself.
+ */
+export function askedOf(
+  state: StateView,
+  turn: Pick<Turn, "taskId">,
+  item: {
+    status: unknown;
+    engineTool: unknown;
+    startedTaskId: unknown;
+    input: () => unknown;
+  },
+): Pick<WorkItem, "asked" | "askedBot"> {
+  const handoff =
+    typeof item.startedTaskId === "string" ? state.handoffOf(item.startedTaskId) : undefined;
+  if (handoff !== undefined) {
+    if (handoff.tool !== "message_bot" || handoff.sourceTaskId !== turn.taskId) return {};
+    const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    const text = first === undefined ? undefined : state.message(first.messageId)?.text;
+    if (first === undefined || text === undefined) return {};
+    return { asked: text.slice(0, MAX_ASKED_CHARS) };
+  }
+  if (item.engineTool !== "message_bot" || (item.status !== "running" && item.status !== "failed"))
+    return {};
+  const given = item.input();
+  const input = typeof given === "object" && given !== null ? given : {};
+  const { bot, message } = input as Record<string, unknown>;
+  return typeof bot === "string" && typeof message === "string" && bot !== "" && message !== ""
+    ? { asked: message.slice(0, MAX_ASKED_CHARS), askedBot: bot.slice(0, MAX_ASKED_BOT_CHARS) }
+    : {};
 }
 
 /**
@@ -1447,6 +1486,13 @@ const RUNNER: Record<string, Decider> = {
               : {}),
           }
         : {};
+    // The call's input comes with its first event alone; a later one reads it as kept.
+    const asked = askedOf(state, turn, {
+      status,
+      engineTool: "engineTool" in engine ? engine.engineTool : undefined,
+      startedTaskId: "startedTaskId" in started ? started.startedTaskId : undefined,
+      input: () => input ?? state.itemInput(turn.id, String(itemId)),
+    });
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -1467,6 +1513,7 @@ const RUNNER: Record<string, Decider> = {
       ...(inputCut === true ? { inputCut } : {}),
       ...carried,
       ...started,
+      ...asked,
       ...engine,
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };

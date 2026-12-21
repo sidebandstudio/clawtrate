@@ -116,6 +116,14 @@ export interface TurnAttempt {
   folder: string | null;
 }
 
+/** A task above another in its chain of starts, with its bot (#3871). */
+export type ChainLink = { taskId: string; botId: string };
+/**
+ * The tasks above one in its chain of starts, nearest first. `unknown`: the record can no longer
+ * tell what is above the last of them, so none above may be taken for one not asked.
+ */
+export type TaskChain = { links: ChainLink[]; unknown: boolean };
+
 export interface StateView
   extends
     BotView,
@@ -129,6 +137,11 @@ export interface StateView
     SettingsView {
   readonly engineId: string;
   task(id: string): Task | undefined;
+  /**
+   * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
+   * row kept them when it started: none for a task nobody's task started (#3871).
+   */
+  chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
@@ -193,6 +206,11 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /**
+   * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
+   * not fit.
+   */
+  itemInput(turnId: string, itemId: string): unknown;
   /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.

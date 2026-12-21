@@ -1,0 +1,937 @@
+{
+  "schema": [
+    {
+      "type": "table",
+      "name": "bot_makes",
+      "tbl_name": "bot_makes",
+      "sql": "CREATE TABLE bot_makes (\n        id TEXT PRIMARY KEY,\n        bot_id TEXT NOT NULL UNIQUE,\n        maker_id TEXT NOT NULL,\n        task_id TEXT NOT NULL,\n        turn_id TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        depth INTEGER NOT NULL\n      , line_json TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "bot_makes_by_maker",
+      "tbl_name": "bot_makes",
+      "sql": "CREATE INDEX bot_makes_by_maker ON bot_makes (maker_id)"
+    },
+    {
+      "type": "index",
+      "name": "bot_makes_by_turn",
+      "tbl_name": "bot_makes",
+      "sql": "CREATE INDEX bot_makes_by_turn ON bot_makes (turn_id)"
+    },
+    {
+      "type": "table",
+      "name": "bots",
+      "tbl_name": "bots",
+      "sql": "CREATE TABLE bots (\n        id TEXT PRIMARY KEY,\n        name TEXT NOT NULL,\n        picture_json TEXT NOT NULL,\n        agent TEXT NOT NULL,\n        model TEXT,\n        effort TEXT,\n        permissions TEXT NOT NULL,\n        created_at INTEGER NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'removed')),\n        failure TEXT,\n        removed_entry TEXT,\n        pending INTEGER NOT NULL DEFAULT 0\n      , source TEXT, name_by TEXT, previous_name TEXT, rename_id TEXT, subscription TEXT, fast INTEGER NOT NULL DEFAULT 0, commands_json TEXT, commands_at INTEGER, commands_under TEXT, commands_rev INTEGER NOT NULL DEFAULT 0, client_changed INTEGER NOT NULL DEFAULT 0, label TEXT, picture_rev INTEGER NOT NULL DEFAULT 0, closed_to_json TEXT, model_subscription TEXT, works_on TEXT, subscription_chosen INTEGER NOT NULL DEFAULT 1, can_use_mac INTEGER NOT NULL DEFAULT 0, uses_profile INTEGER NOT NULL DEFAULT 1, rules_json TEXT, tools_json TEXT, bot_sequence INTEGER NOT NULL DEFAULT 0, grant_since INTEGER NOT NULL DEFAULT 0, allowed_json TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "bots_by_source",
+      "tbl_name": "bots",
+      "sql": "CREATE UNIQUE INDEX bots_by_source ON bots (source) WHERE source IS NOT NULL"
+    },
+    {
+      "type": "table",
+      "name": "brief_handoffs",
+      "tbl_name": "brief_handoffs",
+      "sql": "CREATE TABLE \"brief_handoffs\" (\n        turn_id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL,\n        check_in_id TEXT,\n        time_zone TEXT,\n        sources_json TEXT NOT NULL,\n        read_json TEXT NOT NULL,\n        created_at INTEGER NOT NULL\n      )"
+    },
+    {
+      "type": "index",
+      "name": "brief_handoffs_by_task",
+      "tbl_name": "brief_handoffs",
+      "sql": "CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id)"
+    },
+    {
+      "type": "table",
+      "name": "calls",
+      "tbl_name": "calls",
+      "sql": "CREATE TABLE calls (\n        id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        bot_id TEXT NOT NULL,\n        started_by TEXT,\n        started_at INTEGER NOT NULL,\n        ended_at INTEGER,\n        ended TEXT CHECK (ended IN ('hung-up', 'disconnected')),\n        incomplete INTEGER NOT NULL DEFAULT 0,\n        subject TEXT,\n        speech TEXT NOT NULL,\n        voice TEXT,\n        pace REAL NOT NULL,\n        feedback TEXT CHECK (feedback IN ('good', 'bad'))\n      )"
+    },
+    {
+      "type": "index",
+      "name": "calls_by_task",
+      "tbl_name": "calls",
+      "sql": "CREATE INDEX calls_by_task ON calls (task_id, started_at)"
+    },
+    {
+      "type": "index",
+      "name": "calls_on_by_task",
+      "tbl_name": "calls",
+      "sql": "CREATE UNIQUE INDEX calls_on_by_task ON calls (task_id) WHERE ended IS NULL"
+    },
+    {
+      "type": "table",
+      "name": "check_in_runs",
+      "tbl_name": "check_in_runs",
+      "sql": "CREATE TABLE \"check_in_runs\" (\n        id TEXT PRIMARY KEY,\n        check_in_id TEXT NOT NULL REFERENCES \"check_ins\" (id),\n        slot INTEGER NOT NULL,\n        fired_at INTEGER NOT NULL,\n        task_id TEXT,\n        turn_id TEXT,\n        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',\n          'skipped-too-soon', 'skipped-no-subscription', 'failed')),\n        reason TEXT\n      )"
+    },
+    {
+      "type": "index",
+      "name": "check_in_runs_by_check_in",
+      "tbl_name": "check_in_runs",
+      "sql": "CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id)"
+    },
+    {
+      "type": "table",
+      "name": "check_ins",
+      "tbl_name": "check_ins",
+      "sql": "CREATE TABLE \"check_ins\" (\n        id TEXT PRIMARY KEY,\n        bot_id TEXT NOT NULL,\n        name TEXT NOT NULL,\n        text TEXT NOT NULL,\n        schedule_json TEXT NOT NULL,\n        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),\n        task_id TEXT,\n        enabled INTEGER NOT NULL,\n        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),\n        next_run_at INTEGER,\n        last_run_at INTEGER,\n        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',\n          'skipped-too-soon', 'skipped-no-subscription', 'failed')),\n        last_error TEXT,\n        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),\n        source_id TEXT UNIQUE,\n        created_at INTEGER NOT NULL,\n        started_by_task TEXT,\n        chain_depth INTEGER NOT NULL DEFAULT 0\n      , removed_at INTEGER, change_id TEXT, purpose TEXT, reads_json TEXT, deliver_json TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "check_ins_by_bot",
+      "tbl_name": "check_ins",
+      "sql": "CREATE INDEX check_ins_by_bot ON check_ins (bot_id)"
+    },
+    {
+      "type": "table",
+      "name": "connection_grants",
+      "tbl_name": "connection_grants",
+      "sql": "CREATE TABLE connection_grants (\n        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,\n        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,\n        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),\n        mode TEXT NOT NULL CHECK (mode IN ('allow', 'ask')), since INTEGER NOT NULL DEFAULT 0,\n        CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),\n        PRIMARY KEY (connection_id, bot_id, capability)\n      )"
+    },
+    {
+      "type": "table",
+      "name": "connection_log",
+      "tbl_name": "connection_log",
+      "sql": "CREATE TABLE connection_log (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,\n        bot_id TEXT NOT NULL,\n        bot_sequence INTEGER NOT NULL,\n        agent TEXT NOT NULL,\n        removed_by TEXT,\n        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change', 'bot.remove')),\n        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),\n        occurred_at INTEGER NOT NULL,\n        item_count INTEGER NOT NULL CHECK (item_count >= 0),\n        item_ids_json TEXT NOT NULL\n      )"
+    },
+    {
+      "type": "index",
+      "name": "connection_log_by_account",
+      "tbl_name": "connection_log",
+      "sql": "CREATE INDEX connection_log_by_account ON connection_log (connection_id, id)"
+    },
+    {
+      "type": "index",
+      "name": "connection_log_by_time",
+      "tbl_name": "connection_log",
+      "sql": "CREATE INDEX connection_log_by_time ON connection_log (occurred_at)"
+    },
+    {
+      "type": "table",
+      "name": "connections",
+      "tbl_name": "connections",
+      "sql": "CREATE TABLE connections (\n        connected_by TEXT NOT NULL,\n        reported INTEGER NOT NULL,\n        revision INTEGER NOT NULL,\n        id TEXT PRIMARY KEY,\n        provider TEXT NOT NULL CHECK (provider = 'google'),\n        address TEXT NOT NULL UNIQUE COLLATE NOCASE,\n        state TEXT NOT NULL CHECK (state IN ('connected', 'disconnected', 'needs-reconnect')),\n        scopes_json TEXT NOT NULL,\n        connected_at INTEGER NOT NULL\n      , scope_loss_json TEXT NOT NULL DEFAULT '[]', subject_key TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "connections_by_subject",
+      "tbl_name": "connections",
+      "sql": "CREATE UNIQUE INDEX connections_by_subject ON connections(subject_key)"
+    },
+    {
+      "type": "table",
+      "name": "devices",
+      "tbl_name": "devices",
+      "sql": "CREATE TABLE devices (\n        id TEXT PRIMARY KEY,\n        name TEXT NOT NULL,\n        scopes_json TEXT NOT NULL,\n        token_hash TEXT NOT NULL UNIQUE,\n        host TEXT,\n        created_at INTEGER NOT NULL,\n        last_seen_at INTEGER NOT NULL,\n        claimed INTEGER NOT NULL DEFAULT 0\n      , push_address TEXT, push_choices_json TEXT, push_key_json TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "effects",
+      "tbl_name": "effects",
+      "sql": "CREATE TABLE effects (\n        effect_id TEXT PRIMARY KEY,\n        command_id TEXT NOT NULL REFERENCES receipts (command_id),\n        task_id TEXT,\n        kind TEXT NOT NULL,\n        payload_json TEXT NOT NULL,\n        status TEXT NOT NULL\n          CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled')),\n        attempt_count INTEGER NOT NULL DEFAULT 0,\n        available_at INTEGER NOT NULL,\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        completed_at INTEGER,\n        last_error TEXT,\n        dies_with_agent INTEGER NOT NULL DEFAULT 0\n      )"
+    },
+    {
+      "type": "index",
+      "name": "effects_unsettled",
+      "tbl_name": "effects",
+      "sql": "CREATE INDEX effects_unsettled ON effects (status) WHERE status IN ('pending', 'running')"
+    },
+    {
+      "type": "table",
+      "name": "events",
+      "tbl_name": "events",
+      "sql": "CREATE TABLE events (\n        sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n        event_id TEXT NOT NULL UNIQUE,\n        command_id TEXT NOT NULL REFERENCES receipts (command_id),\n        task_id TEXT,\n        kind TEXT NOT NULL,\n        occurred_at INTEGER NOT NULL,\n        payload_json TEXT NOT NULL\n      )"
+    },
+    {
+      "type": "index",
+      "name": "events_by_command",
+      "tbl_name": "events",
+      "sql": "CREATE INDEX events_by_command ON events (command_id)"
+    },
+    {
+      "type": "index",
+      "name": "events_by_task",
+      "tbl_name": "events",
+      "sql": "CREATE INDEX events_by_task ON events (task_id, sequence)"
+    },
+    {
+      "type": "table",
+      "name": "files",
+      "tbl_name": "files",
+      "sql": "CREATE TABLE \"files\" (\n        id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        message_id TEXT,\n        name TEXT NOT NULL,\n        type TEXT NOT NULL,\n        size INTEGER NOT NULL,\n        hash TEXT NOT NULL,\n        created_at INTEGER NOT NULL\n      )"
+    },
+    {
+      "type": "index",
+      "name": "files_by_hash",
+      "tbl_name": "files",
+      "sql": "CREATE INDEX files_by_hash ON files (hash)"
+    },
+    {
+      "type": "index",
+      "name": "files_by_message",
+      "tbl_name": "files",
+      "sql": "CREATE INDEX files_by_message ON files (message_id)"
+    },
+    {
+      "type": "index",
+      "name": "files_by_task",
+      "tbl_name": "files",
+      "sql": "CREATE INDEX files_by_task ON files (task_id)"
+    },
+    {
+      "type": "index",
+      "name": "grants_by_bot",
+      "tbl_name": "connection_grants",
+      "sql": "CREATE INDEX grants_by_bot ON connection_grants (bot_id, connection_id)"
+    },
+    {
+      "type": "table",
+      "name": "handoffs",
+      "tbl_name": "handoffs",
+      "sql": "CREATE TABLE handoffs (\n        task_id TEXT PRIMARY KEY,\n        source_task_id TEXT NOT NULL,\n        source_turn_id TEXT NOT NULL,\n        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),\n        bot_id TEXT NOT NULL,\n        turn_id TEXT,\n        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',\n          'stopped'))\n      , reply_back INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "index",
+      "name": "handoffs_by_source_turn",
+      "tbl_name": "handoffs",
+      "sql": "CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id)"
+    },
+    {
+      "type": "index",
+      "name": "handoffs_by_turn",
+      "tbl_name": "handoffs",
+      "sql": "CREATE INDEX handoffs_by_turn ON handoffs (turn_id)"
+    },
+    {
+      "type": "table",
+      "name": "imported_files",
+      "tbl_name": "imported_files",
+      "sql": "CREATE TABLE imported_files (\n        bot_id TEXT NOT NULL,\n        name TEXT NOT NULL,\n        hash TEXT NOT NULL,\n        PRIMARY KEY (bot_id, name)\n      )"
+    },
+    {
+      "type": "table",
+      "name": "imports",
+      "tbl_name": "imports",
+      "sql": "CREATE TABLE imports (\n        id TEXT PRIMARY KEY,\n        home TEXT NOT NULL,\n        product TEXT NOT NULL CHECK (product IN ('openclaw', 'hermes')),\n        started_at INTEGER NOT NULL,\n        ended_at INTEGER,\n        status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped')),\n        stop_requested INTEGER NOT NULL DEFAULT 0,\n        failure TEXT,\n        counts_json TEXT NOT NULL DEFAULT '{}'\n      )"
+    },
+    {
+      "type": "table",
+      "name": "items",
+      "tbl_name": "items",
+      "sql": "CREATE TABLE items (\n        turn_id TEXT NOT NULL REFERENCES turns (id),\n        id TEXT NOT NULL,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        kind TEXT NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'interrupted')),\n        title TEXT NOT NULL,\n        detail_json TEXT NOT NULL,\n        ordinal INTEGER NOT NULL, started_task_id TEXT, input_json TEXT, started_at INTEGER, ended_at INTEGER, changes_json TEXT, engine_tool TEXT, engine_title TEXT, engine_existed INTEGER,\n        PRIMARY KEY (turn_id, id)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "items_by_task",
+      "tbl_name": "items",
+      "sql": "CREATE INDEX items_by_task ON items (task_id)"
+    },
+    {
+      "type": "table",
+      "name": "machines_ended",
+      "tbl_name": "machines_ended",
+      "sql": "CREATE TABLE machines_ended (token_hash TEXT PRIMARY KEY, id TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "memory_files",
+      "tbl_name": "memory_files",
+      "sql": "CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "memory_items",
+      "tbl_name": "memory_items",
+      "sql": "CREATE TABLE memory_items (\n        file TEXT NOT NULL,\n        text TEXT NOT NULL,\n        source_json TEXT,\n        updated_at INTEGER NOT NULL,\n        PRIMARY KEY (file, text)\n      )"
+    },
+    {
+      "type": "table",
+      "name": "messages",
+      "tbl_name": "messages",
+      "sql": "CREATE TABLE messages (\n        id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        role TEXT NOT NULL,\n        text TEXT NOT NULL,\n        status TEXT NOT NULL,\n        created_at INTEGER NOT NULL,\n        ordinal INTEGER NOT NULL, turn_id TEXT, check_in_id TEXT, source TEXT, from_bot TEXT, file_json TEXT, files_json TEXT, links_json TEXT, by_client INTEGER NOT NULL DEFAULT 0, handed_at INTEGER, line_json TEXT, reactions_json TEXT, command_id TEXT, reply_json TEXT, calls_before INTEGER, from_task TEXT, answers_json TEXT, quotes_json TEXT, call_id TEXT, heard_up_to INTEGER, brief_json TEXT, progress INTEGER, missed_run_json TEXT,\n        UNIQUE (task_id, ordinal)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "messages_by_source",
+      "tbl_name": "messages",
+      "sql": "CREATE UNIQUE INDEX messages_by_source ON messages (task_id, source) WHERE source IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "messages_handed",
+      "tbl_name": "messages",
+      "sql": "CREATE INDEX messages_handed ON messages (task_id, ordinal)\n        WHERE file_json IS NOT NULL"
+    },
+    {
+      "type": "table",
+      "name": "meta",
+      "tbl_name": "meta",
+      "sql": "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "purged_picture_revs",
+      "tbl_name": "purged_picture_revs",
+      "sql": "CREATE TABLE purged_picture_revs (bot_id TEXT PRIMARY KEY, rev INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "receipts",
+      "tbl_name": "receipts",
+      "sql": "CREATE TABLE receipts (\n        command_id TEXT PRIMARY KEY,\n        kind TEXT NOT NULL,\n        accepted_at INTEGER NOT NULL,\n        result_sequence INTEGER NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('accepted', 'refused')),\n        error TEXT\n      , made_json TEXT NOT NULL DEFAULT '[]', refused_for TEXT, refused_kind TEXT, connection_hash TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "receipts_by_started_message",
+      "tbl_name": "receipts",
+      "sql": "CREATE INDEX receipts_by_started_message ON receipts (json_extract(made_json, '$[1]'))\n        WHERE kind = 'task.start' AND status = 'accepted'"
+    },
+    {
+      "type": "table",
+      "name": "removed_check_in_sources",
+      "tbl_name": "removed_check_in_sources",
+      "sql": "CREATE TABLE removed_check_in_sources (source_id TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "requests",
+      "tbl_name": "requests",
+      "sql": "CREATE TABLE requests (\n        turn_id TEXT NOT NULL REFERENCES turns (id),\n        id TEXT NOT NULL,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        kind TEXT NOT NULL CHECK (kind IN ('question', 'approval')),\n        prompt TEXT NOT NULL,\n        options_json TEXT NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'skipped', 'closed')),\n        answer_json TEXT,\n        created_at INTEGER NOT NULL, action_json TEXT, answered_at INTEGER, closed_by_restart INTEGER,\n        PRIMARY KEY (turn_id, id)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "requests_by_task",
+      "tbl_name": "requests",
+      "sql": "CREATE INDEX requests_by_task ON requests (task_id, status)"
+    },
+    {
+      "type": "table",
+      "name": "retries",
+      "tbl_name": "retries",
+      "sql": "CREATE TABLE retries (\n        turn_id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        subscription_id TEXT NOT NULL,\n        at INTEGER NOT NULL,\n        state TEXT NOT NULL CHECK (state IN ('scheduled', 'queued', 'cancelled')),\n        why TEXT CHECK (why IN ('message', 'stop', 'moved', 'cancelled', 'not-latest',\n          'not-runnable', 'gone', 'folder')),\n        retry_turn_id TEXT\n      , home_identity TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "retries_by_retry_turn",
+      "tbl_name": "retries",
+      "sql": "CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id)"
+    },
+    {
+      "type": "index",
+      "name": "retries_by_task",
+      "tbl_name": "retries",
+      "sql": "CREATE INDEX retries_by_task ON retries (task_id, state)"
+    },
+    {
+      "type": "table",
+      "name": "settings",
+      "tbl_name": "settings",
+      "sql": "CREATE TABLE settings (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        turn_limit_minutes INTEGER NOT NULL\n      )"
+    },
+    {
+      "type": "table",
+      "name": "skill_changes",
+      "tbl_name": "skill_changes",
+      "sql": "CREATE TABLE skill_changes (\n        id TEXT PRIMARY KEY,\n        bot_id TEXT NOT NULL,\n        task_id TEXT NOT NULL,\n        turn_id TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        name TEXT NOT NULL,\n        path TEXT NOT NULL,\n        change TEXT NOT NULL,\n        hash TEXT NOT NULL,\n        before_text TEXT,\n        changed_at INTEGER NOT NULL,\n        undone INTEGER NOT NULL DEFAULT 0\n      )"
+    },
+    {
+      "type": "index",
+      "name": "skill_changes_by_task",
+      "tbl_name": "skill_changes",
+      "sql": "CREATE INDEX skill_changes_by_task ON skill_changes (task_id)"
+    },
+    {
+      "type": "table",
+      "name": "subscription_removals",
+      "tbl_name": "subscription_removals",
+      "sql": "CREATE TABLE subscription_removals (\n        subscription_id TEXT PRIMARY KEY,\n        agent TEXT NOT NULL,\n        name TEXT NOT NULL,\n        home TEXT NOT NULL,\n        outcome TEXT NOT NULL CHECK (outcome IN ('given', 'pending', 'deleted', 'gone', 'kept',\n          'unchecked')),\n        reason TEXT CHECK (reason IN ('holds-files', 'not-the-folder', 'unreachable')),\n        removed_at INTEGER NOT NULL\n      )"
+    },
+    {
+      "type": "table",
+      "name": "subscription_state",
+      "tbl_name": "subscription_state",
+      "sql": "CREATE TABLE subscription_state (\n        subscription_id TEXT PRIMARY KEY,\n        limits_json TEXT,\n        limits_seen_at INTEGER,\n        out_at INTEGER,\n        out_until INTEGER\n      , models_json TEXT, models_at INTEGER, models_seen_json TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "subscriptions",
+      "tbl_name": "subscriptions",
+      "sql": "CREATE TABLE subscriptions (\n        id TEXT PRIMARY KEY,\n        agent TEXT NOT NULL,\n        name TEXT NOT NULL,\n        home TEXT NOT NULL,\n        created_at INTEGER NOT NULL\n      , home_identity TEXT, home_changed INTEGER NOT NULL DEFAULT 0, home_made INTEGER NOT NULL DEFAULT 0, made_identity TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "task_changes",
+      "tbl_name": "task_changes",
+      "sql": "CREATE TABLE task_changes (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        path TEXT NOT NULL,\n        outside INTEGER NOT NULL,\n        change TEXT NOT NULL CHECK (change IN ('made', 'changed', 'removed')),\n        turn_id TEXT NOT NULL,\n        changed_at INTEGER NOT NULL,\n        UNIQUE (task_id, outside, path)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "task_changes_by_task",
+      "tbl_name": "task_changes",
+      "sql": "CREATE INDEX task_changes_by_task ON task_changes (task_id, id)"
+    },
+    {
+      "type": "table",
+      "name": "tasks",
+      "tbl_name": "tasks",
+      "sql": "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY,\n        bot_id TEXT NOT NULL,\n        title TEXT NOT NULL,\n        status TEXT NOT NULL,\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        last_sequence INTEGER NOT NULL\n      , waiting_for TEXT, agent_session_id TEXT, title_source TEXT, pinned INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, archived_at INTEGER, imported INTEGER NOT NULL DEFAULT 0, source TEXT, started_by_bot TEXT, started_by_task TEXT, chain_depth INTEGER NOT NULL DEFAULT 0, main INTEGER NOT NULL DEFAULT 0, agent_subscription TEXT, model TEXT, effort TEXT, fast INTEGER, fast_unavailable INTEGER NOT NULL DEFAULT 0, changed_files INTEGER NOT NULL DEFAULT 0, files_rev INTEGER NOT NULL DEFAULT 0, files_cut INTEGER NOT NULL DEFAULT 0, agent_home TEXT, can_use_mac INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "index",
+      "name": "tasks_by_source",
+      "tbl_name": "tasks",
+      "sql": "CREATE UNIQUE INDEX tasks_by_source ON tasks (source) WHERE source IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "tasks_one_main",
+      "tbl_name": "tasks",
+      "sql": "CREATE UNIQUE INDEX tasks_one_main ON tasks (bot_id) WHERE main = 1"
+    },
+    {
+      "type": "table",
+      "name": "turn_attempts",
+      "tbl_name": "turn_attempts",
+      "sql": "CREATE TABLE turn_attempts (\n        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,\n        generation INTEGER NOT NULL,\n        phase TEXT NOT NULL,\n        recovered_at INTEGER,\n        started_at INTEGER,\n        subscription_id TEXT,\n        model TEXT,\n        folder TEXT,\n        updated_at INTEGER NOT NULL,\n        PRIMARY KEY (turn_id, generation)\n      )"
+    },
+    {
+      "type": "table",
+      "name": "turn_homes",
+      "tbl_name": "turn_homes",
+      "sql": "CREATE TABLE turn_homes (turn_id TEXT PRIMARY KEY, home_identity TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "turns",
+      "tbl_name": "turns",
+      "sql": "CREATE TABLE turns (\n        id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL REFERENCES tasks (id),\n        message_id TEXT NOT NULL,\n        status TEXT NOT NULL\n          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),\n        can_steer INTEGER NOT NULL DEFAULT 0,\n        stop_requested INTEGER NOT NULL DEFAULT 0,\n        created_at INTEGER NOT NULL,\n        started_at INTEGER,\n        ended_at INTEGER,\n        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',\n          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',\n          'choice-needed', 'busy', 'other')),\n        failure_message TEXT,\n        resets_at INTEGER,\n        stop_reason TEXT CHECK (stop_reason IN ('limit')),\n        failure_detail TEXT,\n        subscription_id TEXT,\n        failure_choice TEXT,\n        works_on TEXT,\n        recovery_json TEXT\n      )"
+    },
+    {
+      "type": "index",
+      "name": "turns_by_task",
+      "tbl_name": "turns",
+      "sql": "CREATE INDEX turns_by_task ON turns (task_id, status)"
+    }
+  ],
+  "rows": {
+    "bot_makes": [],
+    "bots": [
+      {
+        "id": "ada",
+        "name": "Ada",
+        "picture_json": "null",
+        "agent": "codex",
+        "model": null,
+        "effort": null,
+        "permissions": "full",
+        "created_at": 0,
+        "status": "ready",
+        "failure": null,
+        "removed_entry": null,
+        "pending": 0,
+        "source": null,
+        "name_by": null,
+        "previous_name": null,
+        "rename_id": null,
+        "subscription": null,
+        "fast": 0,
+        "commands_json": null,
+        "commands_at": null,
+        "commands_under": null,
+        "commands_rev": 0,
+        "client_changed": 0,
+        "label": null,
+        "picture_rev": 0,
+        "closed_to_json": null,
+        "model_subscription": null,
+        "works_on": null,
+        "subscription_chosen": 1,
+        "can_use_mac": 0,
+        "uses_profile": 1,
+        "rules_json": null,
+        "tools_json": null,
+        "bot_sequence": 0,
+        "grant_since": 0,
+        "allowed_json": null
+      },
+      {
+        "id": "bo",
+        "name": "Bo",
+        "picture_json": "null",
+        "agent": "codex",
+        "model": null,
+        "effort": null,
+        "permissions": "full",
+        "created_at": 0,
+        "status": "ready",
+        "failure": null,
+        "removed_entry": null,
+        "pending": 0,
+        "source": null,
+        "name_by": null,
+        "previous_name": null,
+        "rename_id": null,
+        "subscription": null,
+        "fast": 0,
+        "commands_json": null,
+        "commands_at": null,
+        "commands_under": null,
+        "commands_rev": 0,
+        "client_changed": 0,
+        "label": null,
+        "picture_rev": 0,
+        "closed_to_json": null,
+        "model_subscription": null,
+        "works_on": null,
+        "subscription_chosen": 1,
+        "can_use_mac": 0,
+        "uses_profile": 1,
+        "rules_json": null,
+        "tools_json": null,
+        "bot_sequence": 0,
+        "grant_since": 0,
+        "allowed_json": null
+      }
+    ],
+    "brief_handoffs": [],
+    "calls": [],
+    "check_in_runs": [],
+    "check_ins": [],
+    "connection_grants": [],
+    "connection_log": [],
+    "connections": [],
+    "devices": [],
+    "effects": [
+      {
+        "effect_id": "id-7",
+        "command_id": "command-2",
+        "task_id": "id-1",
+        "kind": "turn.start",
+        "payload_json": "{\"turnId\":\"id-4\",\"messageId\":\"id-3\"}",
+        "status": "pending",
+        "attempt_count": 0,
+        "available_at": 1002,
+        "created_at": 1002,
+        "updated_at": 1002,
+        "completed_at": null,
+        "last_error": null,
+        "dies_with_agent": 1
+      },
+      {
+        "effect_id": "id-8",
+        "command_id": "command-2",
+        "task_id": null,
+        "kind": "task.name",
+        "payload_json": "{\"taskId\":\"id-1\"}",
+        "status": "pending",
+        "attempt_count": 0,
+        "available_at": 1002,
+        "created_at": 1002,
+        "updated_at": 1002,
+        "completed_at": null,
+        "last_error": null,
+        "dies_with_agent": 1
+      },
+      {
+        "effect_id": "id-17",
+        "command_id": "command-4",
+        "task_id": "id-10",
+        "kind": "turn.start",
+        "payload_json": "{\"turnId\":\"id-12\",\"messageId\":\"id-11\"}",
+        "status": "pending",
+        "attempt_count": 0,
+        "available_at": 1004,
+        "created_at": 1004,
+        "updated_at": 1004,
+        "completed_at": null,
+        "last_error": null,
+        "dies_with_agent": 1
+      }
+    ],
+    "events": [
+      {
+        "sequence": 1,
+        "event_id": "id-2",
+        "command_id": "command-1",
+        "task_id": "id-1",
+        "kind": "task.created",
+        "occurred_at": 1001,
+        "payload_json": "{\"botId\":\"ada\",\"title\":\"\"}"
+      },
+      {
+        "sequence": 2,
+        "event_id": "id-5",
+        "command_id": "command-2",
+        "task_id": "id-1",
+        "kind": "message.sent",
+        "occurred_at": 1002,
+        "payload_json": "{\"messageId\":\"id-3\",\"role\":\"person\",\"text\":\"Hello\",\"ordinal\":1,\"startsTurn\":\"id-4\",\"byClient\":true}"
+      },
+      {
+        "sequence": 3,
+        "event_id": "id-6",
+        "command_id": "command-2",
+        "task_id": "id-1",
+        "kind": "task.titled",
+        "occurred_at": 1002,
+        "payload_json": "{\"title\":\"Hello\",\"source\":\"first-message\"}"
+      },
+      {
+        "sequence": 4,
+        "event_id": "id-9",
+        "command_id": "command-3",
+        "task_id": "id-1",
+        "kind": "turn.began",
+        "occurred_at": 1003,
+        "payload_json": "{\"turnId\":\"id-4\",\"canSteer\":false,\"fastUnavailable\":false,\"handed\":false}"
+      },
+      {
+        "sequence": 5,
+        "event_id": "id-13",
+        "command_id": "command-4",
+        "task_id": "id-10",
+        "kind": "task.created",
+        "occurred_at": 1004,
+        "payload_json": "{\"botId\":\"bo\",\"title\":\"\"}"
+      },
+      {
+        "sequence": 6,
+        "event_id": "id-14",
+        "command_id": "command-4",
+        "task_id": "id-10",
+        "kind": "task.origin",
+        "occurred_at": 1004,
+        "payload_json": "{\"botId\":\"ada\",\"taskId\":\"id-1\",\"depth\":1,\"turnId\":\"id-4\",\"tool\":\"message_bot\",\"to\":\"bo\",\"firstTurnId\":\"id-12\"}"
+      },
+      {
+        "sequence": 7,
+        "event_id": "id-15",
+        "command_id": "command-4",
+        "task_id": "id-10",
+        "kind": "message.sent",
+        "occurred_at": 1004,
+        "payload_json": "{\"messageId\":\"id-11\",\"role\":\"person\",\"text\":\"Help\",\"ordinal\":1,\"startsTurn\":\"id-12\",\"fromBot\":\"ada\"}"
+      },
+      {
+        "sequence": 8,
+        "event_id": "id-16",
+        "command_id": "command-4",
+        "task_id": "id-10",
+        "kind": "task.titled",
+        "occurred_at": 1004,
+        "payload_json": "{\"title\":\"Help\",\"source\":\"first-message\"}"
+      },
+      {
+        "sequence": 9,
+        "event_id": "id-18",
+        "command_id": "command-5",
+        "task_id": "id-1",
+        "kind": "item.changed",
+        "occurred_at": 1005,
+        "payload_json": "{\"turnId\":\"id-4\",\"itemId\":\"call-1\",\"kind\":\"tool_call\",\"status\":\"completed\",\"title\":\"message_bot\",\"detail\":null,\"input\":{\"bot\":\"Bo\",\"message\":\"Help\",\"wait\":true},\"startedTaskId\":\"id-10\",\"startedTurnId\":\"id-12\",\"messagedBotId\":\"bo\",\"targetState\":\"open\",\"engineTool\":\"message_bot\"}"
+      }
+    ],
+    "files": [],
+    "handoffs": [
+      {
+        "task_id": "id-10",
+        "source_task_id": "id-1",
+        "source_turn_id": "id-4",
+        "tool": "message_bot",
+        "bot_id": "bo",
+        "turn_id": "id-12",
+        "stop": null,
+        "reply_back": 0
+      }
+    ],
+    "imported_files": [],
+    "imports": [],
+    "items": [
+      {
+        "turn_id": "id-4",
+        "id": "call-1",
+        "task_id": "id-1",
+        "kind": "tool_call",
+        "status": "completed",
+        "title": "message_bot",
+        "detail_json": "null",
+        "ordinal": 1,
+        "started_task_id": "id-10",
+        "input_json": "{\"bot\":\"Bo\",\"message\":\"Help\",\"wait\":true}",
+        "started_at": null,
+        "ended_at": 1005,
+        "changes_json": null,
+        "engine_tool": "message_bot",
+        "engine_title": null,
+        "engine_existed": null
+      }
+    ],
+    "machines_ended": [],
+    "memory_files": [],
+    "memory_items": [],
+    "messages": [
+      {
+        "id": "id-3",
+        "task_id": "id-1",
+        "role": "person",
+        "text": "Hello",
+        "status": "sent",
+        "created_at": 1002,
+        "ordinal": 1,
+        "turn_id": null,
+        "check_in_id": null,
+        "source": null,
+        "from_bot": null,
+        "file_json": null,
+        "files_json": null,
+        "links_json": null,
+        "by_client": 1,
+        "handed_at": null,
+        "line_json": null,
+        "reactions_json": null,
+        "command_id": "command-2",
+        "reply_json": null,
+        "calls_before": null,
+        "from_task": null,
+        "answers_json": null,
+        "quotes_json": null,
+        "call_id": null,
+        "heard_up_to": null,
+        "brief_json": null,
+        "progress": null,
+        "missed_run_json": null
+      },
+      {
+        "id": "id-11",
+        "task_id": "id-10",
+        "role": "person",
+        "text": "Help",
+        "status": "sent",
+        "created_at": 1004,
+        "ordinal": 1,
+        "turn_id": null,
+        "check_in_id": null,
+        "source": null,
+        "from_bot": "ada",
+        "file_json": null,
+        "files_json": null,
+        "links_json": null,
+        "by_client": 0,
+        "handed_at": null,
+        "line_json": null,
+        "reactions_json": null,
+        "command_id": null,
+        "reply_json": null,
+        "calls_before": null,
+        "from_task": null,
+        "answers_json": null,
+        "quotes_json": null,
+        "call_id": null,
+        "heard_up_to": null,
+        "brief_json": null,
+        "progress": null,
+        "missed_run_json": null
+      }
+    ],
+    "meta": [
+      {
+        "key": "schema_version",
+        "value": "73"
+      }
+    ],
+    "purged_picture_revs": [],
+    "receipts": [
+      {
+        "command_id": "command-1",
+        "kind": "task.create",
+        "accepted_at": 1001,
+        "result_sequence": 1,
+        "status": "accepted",
+        "error": null,
+        "made_json": "[\"id-1\"]",
+        "refused_for": null,
+        "refused_kind": null,
+        "connection_hash": null
+      },
+      {
+        "command_id": "command-2",
+        "kind": "message.send",
+        "accepted_at": 1002,
+        "result_sequence": 3,
+        "status": "accepted",
+        "error": null,
+        "made_json": "[\"id-3\",\"id-4\"]",
+        "refused_for": null,
+        "refused_kind": null,
+        "connection_hash": null
+      },
+      {
+        "command_id": "command-3",
+        "kind": "turn.begin",
+        "accepted_at": 1003,
+        "result_sequence": 4,
+        "status": "accepted",
+        "error": null,
+        "made_json": "[]",
+        "refused_for": null,
+        "refused_kind": null,
+        "connection_hash": null
+      },
+      {
+        "command_id": "command-4",
+        "kind": "task.start",
+        "accepted_at": 1004,
+        "result_sequence": 8,
+        "status": "accepted",
+        "error": null,
+        "made_json": "[\"id-10\",\"id-11\",\"id-12\"]",
+        "refused_for": null,
+        "refused_kind": null,
+        "connection_hash": null
+      },
+      {
+        "command_id": "command-5",
+        "kind": "turn.item",
+        "accepted_at": 1005,
+        "result_sequence": 9,
+        "status": "accepted",
+        "error": null,
+        "made_json": "[]",
+        "refused_for": null,
+        "refused_kind": null,
+        "connection_hash": null
+      }
+    ],
+    "removed_check_in_sources": [],
+    "requests": [],
+    "retries": [],
+    "settings": [],
+    "skill_changes": [],
+    "subscription_removals": [],
+    "subscription_state": [],
+    "subscriptions": [],
+    "task_changes": [],
+    "tasks": [
+      {
+        "id": "id-1",
+        "bot_id": "ada",
+        "title": "Hello",
+        "status": "running",
+        "created_at": 1001,
+        "updated_at": 1005,
+        "last_sequence": 9,
+        "waiting_for": null,
+        "agent_session_id": null,
+        "title_source": "first-message",
+        "pinned": 0,
+        "unread": 0,
+        "archived_at": null,
+        "imported": 0,
+        "source": null,
+        "started_by_bot": null,
+        "started_by_task": null,
+        "chain_depth": 0,
+        "main": 0,
+        "agent_subscription": null,
+        "model": null,
+        "effort": null,
+        "fast": null,
+        "fast_unavailable": 0,
+        "changed_files": 0,
+        "files_rev": 0,
+        "files_cut": 0,
+        "agent_home": null,
+        "can_use_mac": 0
+      },
+      {
+        "id": "id-10",
+        "bot_id": "bo",
+        "title": "Help",
+        "status": "queued",
+        "created_at": 1004,
+        "updated_at": 1004,
+        "last_sequence": 8,
+        "waiting_for": null,
+        "agent_session_id": null,
+        "title_source": "first-message",
+        "pinned": 0,
+        "unread": 0,
+        "archived_at": null,
+        "imported": 0,
+        "source": null,
+        "started_by_bot": "ada",
+        "started_by_task": "id-1",
+        "chain_depth": 1,
+        "main": 0,
+        "agent_subscription": null,
+        "model": null,
+        "effort": null,
+        "fast": null,
+        "fast_unavailable": 0,
+        "changed_files": 0,
+        "files_rev": 0,
+        "files_cut": 0,
+        "agent_home": null,
+        "can_use_mac": 0
+      }
+    ],
+    "turn_attempts": [
+      {
+        "turn_id": "id-4",
+        "generation": 1,
+        "phase": "accepted",
+        "recovered_at": null,
+        "started_at": 1003,
+        "subscription_id": null,
+        "model": null,
+        "folder": null,
+        "updated_at": 1005
+      }
+    ],
+    "turn_homes": [],
+    "turns": [
+      {
+        "id": "id-4",
+        "task_id": "id-1",
+        "message_id": "id-3",
+        "status": "running",
+        "can_steer": 0,
+        "stop_requested": 0,
+        "created_at": 1002,
+        "started_at": 1003,
+        "ended_at": null,
+        "failure_kind": null,
+        "failure_message": null,
+        "resets_at": null,
+        "stop_reason": null,
+        "failure_detail": null,
+        "subscription_id": null,
+        "failure_choice": null,
+        "works_on": null,
+        "recovery_json": null
+      },
+      {
+        "id": "id-12",
+        "task_id": "id-10",
+        "message_id": "id-11",
+        "status": "queued",
+        "can_steer": 0,
+        "stop_requested": 0,
+        "created_at": 1004,
+        "started_at": null,
+        "ended_at": null,
+        "failure_kind": null,
+        "failure_message": null,
+        "resets_at": null,
+        "stop_reason": null,
+        "failure_detail": null,
+        "subscription_id": null,
+        "failure_choice": null,
+        "works_on": null,
+        "recovery_json": null
+      }
+    ]
+  }
+}
