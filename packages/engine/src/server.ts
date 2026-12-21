@@ -501,6 +501,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
     if (kind === "import.undo.task" && !scopes.includes("operate"))
       return { t: "result", id, ok: false, reason: "not allowed" };
+    // A folder of the person's choosing lets a program run on it, as a confirm does: the owner's
+    // alone. With none given, the engine makes the subscription's own, which `manage` may ask for.
+    if (kind === "subscription.add" && payload.home != null && !scopes.includes("owner"))
+      return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
