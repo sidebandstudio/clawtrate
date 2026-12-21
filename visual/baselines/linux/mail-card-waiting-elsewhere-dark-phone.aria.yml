@@ -1,6 +1,6 @@
 - region "Waiting for approval":
   - heading "Waiting for approval" [level=2]
-  - paragraph: Only the person who connected desk@example.com can approve this email.
+  - paragraph: Only Clawtrate on Studio, where desk@example.com was connected, can send this email.
   - article "The email":
     - term: From
     - definition: desk@example.com
@@ -14,3 +14,4 @@
     - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The full report is attached. Otto
     - list "Attached files":
       - listitem: disk-report.pdf PDF · 18 KB
+  - button "Don’t send"
