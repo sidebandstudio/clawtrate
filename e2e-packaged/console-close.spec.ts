@@ -24,7 +24,7 @@ import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
-import { askToClose, windowsProcesses, type WindowsProcess } from "./windows.ts";
+import { askToClose, mainWindowTitle, windowsProcesses, type WindowsProcess } from "./windows.ts";
 
 test.skip(process.platform !== "win32", "the console a launch attaches to is Windows' own");
 test.describe.configure({ mode: "serial", retries: 0 });
@@ -300,8 +300,12 @@ async function lookAt(launch: Launch): Promise<number[]> {
 async function finish(launch: Started): Promise<string[]> {
   const problems: string[] = [];
   let left = appProcesses(launch.userData);
-  for (const each of left.filter(isMain)) askToClose(each.pid);
+  const asked = new Set<number>();
   for (let i = 0; i < 75 && left.length > 0; i += 1) {
+    // Cleanup after a failed test can start before Windows accepts a close request.
+    for (const { pid } of left.filter(isMain)) {
+      if (!asked.has(pid) && askToClose(pid) === null) asked.add(pid);
+    }
     await sleep(200);
     left = appProcesses(launch.userData);
   }
@@ -315,6 +319,8 @@ async function finish(launch: Started): Promise<string[]> {
     await Promise.race([new Promise((resolve) => helper.once("exit", resolve)), sleep(20_000)]);
     if (helper.exitCode === null) helper.kill();
   }
+  // Keep the launch and its profile for afterAll to try again if the app is still running.
+  if (left.length > 0) return problems;
   rmSync(launch.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   launches.splice(launches.indexOf(launch), 1);
   return problems;
@@ -444,6 +450,8 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
     await debuggingPort(launch.userData);
     const mains = appProcesses(launch.userData).filter(isMain);
     expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+    // The debugging port can open before Windows will let us close the window.
+    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
     const list = await lookAt(launch);
     expect(
       list.includes(mains[0]!.pid),
