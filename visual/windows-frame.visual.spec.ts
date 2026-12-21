@@ -27,6 +27,13 @@ const onWindows = (query: string, zoom = 1) => `${query}&host=windows&zoom=${zoo
 const zoomed = (size: Size, zoom: number) =>
   contextFor({ ...size, width: size.width / zoom, height: size.height / zoom });
 
+// The frame comes from the host. Keyboard shortcuts also read the browser's platform.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "Win32" });
+  });
+});
+
 const bar = (page: Page) => page.getByTestId("titlebar");
 /** The brand, which opens the window's menu on Windows: "Clawtrate", or "Clawtrate Beta". */
 const menuBrand = (page: Page) => bar(page).getByRole("button", { name: /^Clawtrate\b/ });
