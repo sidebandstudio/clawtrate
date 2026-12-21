@@ -12,7 +12,7 @@ import { themeColors } from "./theme-overrides.ts";
 import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./theme-file.ts";
 import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
-import { getPicture, pictureId, putPicture } from "./wallpaper-storage.ts";
+import { getPicture, putPicture, wallpaperId } from "./wallpaper-storage.ts";
 import { framingOf, type Framing } from "./layout.ts";
 
 export const BUNDLE_LIMIT = 1_200_000;
@@ -190,7 +190,7 @@ export async function saveWallpaper(url: string, theme: Paint, beforeWrite?: () 
 /** Storage is untrusted too. Never pass a missing, changed or unreadable asset to an image. */
 async function storedPicture(id: string) {
   const url = await getPicture(id).catch(() => undefined);
-  if (typeof url !== "string" || url.length > WALLPAPER_LIMIT || pictureId(url) !== id)
+  if (typeof url !== "string" || url.length > WALLPAPER_LIMIT || (await wallpaperId(url)) !== id)
     throw new Error(RENDER_ERROR);
   return url;
 }
