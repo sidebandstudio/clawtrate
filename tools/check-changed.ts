@@ -85,10 +85,7 @@ const FILE_TESTS = new Map([
   ["packages/engine/test/held-start-child.ts", ["packages/engine/test/held-start.test.ts"]],
   ["packages/engine/test/resume-child.ts", ["packages/engine/test/restart-resume.test.ts"]],
   ["packages/engine/test/start-child.ts", ["packages/engine/test/start.test.ts"]],
-  [
-    "tools/dev-gateway/test/lock-worker.ts",
-    ["tools/dev-gateway/test/instances.test.ts", "tools/dev-gateway/test/lifecycle.test.ts"],
-  ],
+  ["test/gate-worker.ts", ["test/processes.test.ts"]],
   ["e2e-packaged/first-run/check.ts", ["test/first-run.test.ts"]],
   ["e2e-packaged/engine-real-update/check.ts", ["test/engine-real-update.test.ts"]],
   ["e2e-packaged/real-update/summary.ts", ["test/real-update-verdict.test.ts"]],
@@ -129,9 +126,8 @@ function sharedReaders(file: string): string[] {
     return ["apps/mobile/test/document-previews.test.ts"];
   // The recovery check reads each spec and setup file for its instance names.
   if (/^e2e-engine\/.+\.spec\.ts$/.test(file))
-    return ["tools/dev-gateway/test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
-  if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
-    return ["tools/dev-gateway/test/e2e-record.test.ts"];
+    return ["test/e2e-record.test.ts", "test/shared-engine-bots.test.ts"];
+  if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file)) return ["test/e2e-record.test.ts"];
   if (file.startsWith("e2e-packaged/"))
     return ["test/sandboxed-launches.test.ts", "test/no-machine-openclaw.test.ts"];
   if (file.startsWith("e2e-updates/")) return ["test/no-machine-openclaw.test.ts"];

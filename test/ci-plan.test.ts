@@ -505,11 +505,7 @@ describe("what the skipped jobs run", () => {
   });
 
   it("#2761: browser tests and records keep the repository, privacy and recovery checks", () => {
-    const paths = [
-      "test/**/*.test.ts",
-      "apps/desktop/test/no-home-paths.test.ts",
-      "tools/dev-gateway/test/e2e-record.test.ts",
-    ];
+    const paths = ["test/**/*.test.ts", "apps/desktop/test/no-home-paths.test.ts"];
     const visual = "visual/credits.visual.spec.ts";
     const engine = "e2e-engine/tasks.spec.ts";
     const record = "visual/baselines/linux/credits-open-dark-1440.aria.yml";
@@ -622,7 +618,6 @@ describe("what the skipped jobs run", () => {
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
       "packages/engine/test/google-tools.test.ts",
-      "tools/dev-gateway/test/e2e-record.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])

@@ -274,7 +274,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
 // The gateway's own computer: its row in each state, and its picture grown to the window, with
 // Watching and Take control. Dark, at desktop and phone width; the picture is the scripted
-// desktop's (tools/dev-gateway/src/scripted-desktop.ts), still.
+// desktop's (apps/desktop/src/fixture/scripted-desktop.ts), still.
 const DESKTOP = `${COMPUTER}&computer=nopluginempty`;
 const DESKTOP_WORDS = [
   ["off", "Not set up"],
