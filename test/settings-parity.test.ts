@@ -16,7 +16,20 @@ const LIST = "test/settings-parity.json";
 
 // The two screens. Every file their code reaches through relative imports is theirs, in whatever
 // folder it is, and is read for the commands it sends.
-const ROOTS = ["Settings.tsx", "bots/BotSettings.tsx"];
+const SCREENS = ["Settings.tsx", "bots/BotSettings.tsx"];
+// The dialogs a button on them opens through the shell, which draws them: the screens' own code
+// never imports these. Delete, Duplicate and Export are a bot's settings'; Bring your bots over is
+// a computer's page's; the agents' page is Subscriptions' and Computers'; the theme panel is
+// Appearance's. A button that opens another one adds it here.
+const DIALOGS = [
+  "bots/DeleteBot.tsx",
+  "bots/DuplicateBot.tsx",
+  "bots/ExportBot.tsx",
+  "import/BringBotsOver.tsx",
+  "setup/FirstRun.tsx",
+  "appearance/ThemePanel.tsx",
+];
+const ROOTS = [...SCREENS, ...DIALOGS];
 // Other screens' own files, which the two reach only through shared parts (a link in a message, a
 // task's Details, the task list): their commands are those screens', and nothing past them is
 // followed. A file left off here is read, so a wrong guess shows up as an action to sort.
@@ -24,7 +37,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 61;
+const NOT_YET = 62;
 
 interface Parity {
   readonly tools: Readonly<Record<string, string>>;
@@ -63,20 +76,52 @@ function calledName(call: ts.CallExpression): string | undefined {
   return undefined;
 }
 
+/** Whether `parent` gives `node` on as its own value: in parentheses, or a side it chooses. */
+function passesOn(parent: ts.Node, node: ts.Node): parent is ts.Expression {
+  if (ts.isConditionalExpression(parent)) return parent.condition !== node;
+  if (ts.isBinaryExpression(parent)) {
+    const { kind } = parent.operatorToken;
+    return (
+      kind === ts.SyntaxKind.BarBarToken ||
+      kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+      kind === ts.SyntaxKind.QuestionQuestionToken
+    );
+  }
+  return (
+    ts.isParenthesizedExpression(parent) ||
+    ts.isAsExpression(parent) ||
+    ts.isSatisfiesExpression(parent)
+  );
+}
+
 /**
- * Whether an object literal is a bridge command: handed straight to `send` or `invoke`, as every
- * screen sends one, or typed as a `BridgeCommand`.
+ * Whether an object literal is a bridge command: handed to `send` or `invoke`, as every screen
+ * sends one, in parentheses or as one side of a condition too, or typed as a `BridgeCommand`.
  */
 function isSent(node: ts.ObjectLiteralExpression, source: ts.SourceFile): boolean {
-  const parent = node.parent;
-  if (ts.isCallExpression(parent) && parent.arguments.includes(node)) {
+  const isCommand = (type: ts.TypeNode | undefined) =>
+    type !== undefined && /\bBridgeCommand\b/.test(type.getText(source));
+  let value: ts.Expression = node;
+  while (passesOn(value.parent, value)) {
+    value = value.parent;
+    if ((ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) && isCommand(value.type))
+      return true;
+  }
+  const { parent } = value;
+  if (ts.isCallExpression(parent) && parent.arguments.includes(value)) {
     const name = calledName(parent);
     return name === "send" || name === "invoke";
   }
-  let typed: ts.TypeNode | undefined;
-  if (ts.isVariableDeclaration(parent)) typed = parent.type;
-  else if (ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) typed = parent.type;
-  return typed !== undefined && /\bBridgeCommand\b/.test(typed.getText(source));
+  return ts.isVariableDeclaration(parent) && isCommand(parent.type);
+}
+
+/** The name of a property written plainly, in quotes or in brackets; undefined for a computed one. */
+function keyOf(property: ts.ObjectLiteralElementLike): string | undefined {
+  const { name } = property;
+  if (name === undefined) return undefined;
+  if (ts.isComputedPropertyName(name))
+    return ts.isStringLiteralLike(name.expression) ? name.expression.text : undefined;
+  return name.text;
 }
 
 interface Scan {
@@ -118,8 +163,7 @@ function scan(ui: string, roots: readonly string[], stops: readonly string[], ki
     const visit = (node: ts.Node): void => {
       if (ts.isObjectLiteralExpression(node)) {
         for (const property of node.properties) {
-          if (property.name === undefined || !ts.isIdentifier(property.name)) continue;
-          if (property.name.text !== "type") continue;
+          if (keyOf(property) !== "type") continue;
           const value = ts.isPropertyAssignment(property) ? property.initializer : undefined;
           const literal =
             value !== undefined && ts.isStringLiteralLike(value) ? value.text : undefined;
@@ -163,6 +207,10 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     expect(actions.get("setBotModel")).toBeDefined();
     expect(actions.get("signInAgent")).toBeDefined();
     expect(actions.get("machineAdd")).toBeDefined();
+    // And the dialogs their buttons open through the shell.
+    expect(actions.get("deleteBot")).toBeDefined();
+    expect(actions.get("duplicateBot")).toBeDefined();
+    expect(actions.get("readBotExport")).toBeDefined();
     expect(actions.size).toBeGreaterThan(100);
   });
 
@@ -219,6 +267,36 @@ describe("#4093: the parity scan fails rather than misses", () => {
       ].join("\n"),
     });
     expect(scan(ui, ["Settings.tsx"], [], kinds).unread).toEqual(["parts/press.ts:3"]);
+  });
+
+  it("#4093: a quoted key, and an object in parentheses or on a side of a condition, are read too", () => {
+    const sent = (line: string) =>
+      scan(
+        screensOf({ "Settings.tsx": `export const f = (b: any, kind: string) => ${line};\n` }),
+        ["Settings.tsx"],
+        [],
+        kinds,
+      );
+    for (const line of [
+      'b.send({ "type": kind })',
+      'b.send({ ["type"]: kind })',
+      "b.send(({ type: kind }))",
+      'b.send(b.on ? { type: "newThing" } : { type: kind })',
+      'b.send(b.on ? { "type": kind } : ({ type: "newThing" }))',
+      "b.invoke(b.on && { type: kind })",
+    ]) {
+      expect(sent(line).unread, line).toEqual(["Settings.tsx:1"]);
+    }
+    for (const line of [
+      'b.send({ "type": "newThing" })',
+      'b.send(b.on ? { type: "newThing" } : { "type": "setBotModel" })',
+    ]) {
+      expect(sent(line).unread, line).toEqual([]);
+      expect(sent(line).actions.has("newThing"), line).toBe(true);
+    }
+    // A condition's own test, and an object that is no command, are not sent.
+    expect(sent("b.send(b.is({ type: kind }) ? null : null)").unread).toEqual([]);
+    expect(sent("b.show({ type: kind })").unread).toEqual([]);
   });
 
   it("#4093: a new command sent by a helper in any folder the screens reach is found", () => {

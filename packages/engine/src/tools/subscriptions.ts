@@ -33,6 +33,11 @@ export const SUBSCRIPTION_REFUSALS = {
   lookFailed: "Clawtrate couldn't look at that subscription's program just now. Nothing changed.",
 } as const;
 
+/** Why a bot that asks first isn't moved to an agent the engine can't hold to it. */
+export const asksFirstRefusal = (bot: string) =>
+  `${bot} asks before changes, and that agent can't be held to it. ` +
+  `Only the person can make this move, in ${bot}'s settings. Nothing was changed.`;
+
 const need = (context: ToolContext): ToolPrograms =>
   context.programs ?? refuse(SUBSCRIPTION_REFUSALS.noPrograms);
 
@@ -176,8 +181,9 @@ export const setBotModel = defineTool({
     "what it runs on, and nothing else. Both are fixed choices from list_subscriptions: the " +
     "subscription's id (an agent's own is that agent's id, such as claude or codex) and one of " +
     `its model ids, or ${OWN_CHOICE} for the agent's own choice where list_subscriptions offers ` +
-    "it. Its effort stays when the new " +
-    "model takes it. The task shows a line saying what changed, and the person can undo it. " +
+    "it. Its effort stays when the new model takes it. A bot that asks before changes isn't moved " +
+    "to an agent that can't be held to it: only the person can do that. The task shows a line " +
+    "saying what changed, and the person can undo it. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -204,6 +210,10 @@ export const setBotModel = defineTool({
     if (row.status !== "ready") return refuse(SUBSCRIPTION_REFUSALS.notReady);
     if (to === undefined || !isOffered(to.agent))
       return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
+    // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
+    const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
+    if (row.permissions === "ask" && !holds) return refuse(asksFirstRefusal(row.name));
     // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
     if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent))
       return refuse(SUBSCRIPTION_REFUSALS.noModel);
@@ -261,8 +271,8 @@ export const refreshModels = defineTool({
   description:
     "Reads a subscription's models again, as Refresh in a model menu does: the agent's program " +
     "is looked at afresh and lists them. Returns the models this look found and which are new " +
-    "or gone, or that it isn't signed in. A look that fails changes nothing. The task shows a " +
-    "line once they are read.",
+    "or gone, or that it isn't signed in or didn't list them. A look that fails changes nothing. " +
+    "The task shows a line once they are read.",
   input: {
     subscription: z.string().describe("The subscription's id, from list_subscriptions."),
   },
@@ -288,7 +298,11 @@ export const refreshModels = defineTool({
     if (found.state !== "ready") {
       return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
     }
-    const after = found.modelsListed ? found.models : [];
+    // Signed in, but its program gave no list this time, which is not an empty one.
+    if (!found.modelsListed) {
+      return `${name} is signed in, but it didn't list its models just now. Nothing changed.`;
+    }
+    const after = found.models;
     const had = new Set(before.map((each) => each.id));
     const has = new Set(after.map((each) => each.id));
     const added = after.filter((each) => !had.has(each.id)).map(modelWords);

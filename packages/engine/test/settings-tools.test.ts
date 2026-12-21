@@ -71,16 +71,21 @@ async function settings(
   const named: { models: AgentModel[] | undefined } = { models: undefined };
   /** The agents whose looks fail, as a program that can't be looked at does. */
   const failing = new Set<Agent>();
+  /** The agents whose looks say who is signed in but no models, as a model read that failed does. */
+  const unlisted = new Set<Agent>();
   const adapterFor = (kind: Agent): AgentAdapter => {
     const scripted = new ScriptedAgent({ turns: [] });
     return {
       kind: "scripted",
-      capabilities: () => scripted.capabilities(),
+      // Kiro's own permissions can't be held to asking first, as its adapter says.
+      capabilities: () => ({ ...scripted.capabilities(), ownPermissions: kind === "kiro" }),
       openSession: (input) => scripted.openSession(input),
       look: async (input) => {
         if (failing.has(kind)) throw new Error("The stand-in couldn't be looked at.");
+        const answer = { found: true as const, signedIn: signed[kind] === true };
+        if (unlisted.has(kind)) return answer;
         const listed = input.home === undefined ? models[kind] : (named.models ?? models[kind]);
-        return { found: true, signedIn: signed[kind] === true, models: listed };
+        return { ...answer, models: listed };
       },
     };
   };
@@ -133,7 +138,8 @@ async function settings(
       .messages.flatMap((message) => (message.line == null ? [] : [message.line]));
   const bot = (id: string) => record.view((state) => state.bot(id))!;
   return {
-    ...{ record, programs, signed, models, named, failing, commit, committed, context, run },
+    ...{ record, programs, signed, models, named, failing, unlisted, commit, committed },
+    ...{ context, run },
     ...{ lines, bot, work, taskId },
   };
 }
@@ -394,6 +400,72 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toBe(
       "Ada now runs on Kiro, k-1 (K One). Kiro is signed in.",
     );
+  });
+
+  it("#4093: set_bot_model never moves a bot that asks first to an agent that can't be held to it", async () => {
+    const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
+    s.models.kiro = [
+      model("k-1", "K One", { efforts: [] }),
+      model("k-2", "K Two", { efforts: [] }),
+    ];
+    await s.run(listSubscriptions, {});
+    for (const botId of ["ada", "bo"]) s.commit("bot.update", { botId, permissions: "ask" });
+    // Itself, and another bot, from one that never asks: refused, with nothing written.
+    for (const [bot, name] of [
+      ["ada", "Ada"],
+      ["bo", "Bo"],
+    ] as const) {
+      if (bot === "bo") s.commit("bot.update", { botId: "ada", permissions: "full" });
+      const before = s.bot(bot);
+      const input = { ...(bot === "ada" ? {} : { bot }), subscription: "kiro", model: "k-1" };
+      expect(await s.run(setBotModel, input)).toEqual({
+        refused:
+          `${name} asks before changes, and that agent can't be held to it. ` +
+          `Only the person can make this move, in ${name}'s settings. Nothing was changed.`,
+      });
+      expect(s.bot(bot)).toEqual(before);
+    }
+    expect(s.committed).toEqual([]);
+    expect(s.lines()).toEqual([]);
+    // Claude Code and Codex can be held to it: a bot that asks moves between them.
+    expect(
+      await s.run(setBotModel, { bot: "bo", subscription: "codex", model: "gpt-b" }),
+    ).toContain("Bo now runs on Codex, gpt-b (GPT B)");
+    expect(
+      await s.run(setBotModel, { bot: "bo", subscription: "claude", model: "opus" }),
+    ).toContain("Bo now runs on Claude Code, opus (Opus)");
+    expect(s.bot("bo").permissions).toBe("ask");
+    // A bot that doesn't ask goes anywhere. One the person put there already changes its model.
+    expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toContain(
+      "Ada now runs on Kiro, k-1 (K One)",
+    );
+    s.commit("bot.update", { botId: "ada", permissions: "ask" });
+    expect(await s.run(setBotModel, { subscription: "kiro", model: "k-2" })).toContain(
+      "Ada now runs on Kiro, k-2 (K Two)",
+    );
+  });
+
+  it("#4093: refresh_models says when a signed-in subscription listed no models this time, and leaves no line", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.unlisted.add("codex");
+    for (const [subscription, name] of [
+      ["codex", "Codex"],
+      [s.work, "Codex (Work)"],
+    ] as const) {
+      expect(await s.run(refreshModels, { subscription })).toBe(
+        `${name} is signed in, but it didn't list its models just now. Nothing changed.`,
+      );
+    }
+    expect(s.committed).toEqual([]);
+    expect(s.lines()).toEqual([]);
+    // A list that is really empty is one: it says so, with its line at 0.
+    s.unlisted.clear();
+    s.models.codex = [];
+    expect(await s.run(refreshModels, { subscription: "codex" })).toContain(
+      "Codex is signed in. Models: default (Codex picks) only; it listed no others.",
+    );
+    expect(s.lines()).toMatchObject([{ kind: "subscription-checked", agent: "codex", models: 0 }]);
   });
 
   it("#4093: refresh_models reads a subscription's models again, says which are new and gone, and writes its line", async () => {

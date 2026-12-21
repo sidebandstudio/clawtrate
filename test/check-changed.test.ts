@@ -434,6 +434,22 @@ test("#4022: packaged scripts keep their readers and share one sandbox check", a
   expect(vitest).not.toContain("./test/engine-real-update.test.ts");
 });
 
+test("#4093: the parity list, the bridge and a screen's code each check the parity test", async () => {
+  for (const file of [
+    "test/settings-parity.json",
+    "packages/core/src/bridge.ts",
+    "packages/ui/src/bots/BotSettings.tsx",
+    "packages/ui/src/setup/way-back.ts",
+  ]) {
+    const { put, run } = repository();
+    put(file);
+    expect((await run()).vitest, file).toContain("./test/settings-parity.test.ts");
+  }
+  const { put, run } = repository();
+  put("packages/core/src/bounds.ts");
+  expect((await run()).vitest).not.toContain("./test/settings-parity.test.ts");
+});
+
 test("#4022: a Simulator suite edit checks which iPhone jobs will run it", async () => {
   const { put, run } = repository();
   put("apps/mobile/simulator/ios.test.ts");

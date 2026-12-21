@@ -958,15 +958,17 @@ const PROPOSED_TIME = text(7);
 const PROPOSED_ZONE = text(MAX_TIME_ZONE_CHARS + 2);
 // The engine cuts each of the four names in its lines about what a bot runs on to 80 characters
 // (`nameInLine`): the bot's, a named subscription's on either kind of line, and a model's. It takes
-// an effort of at most 100 (`checkSetting`).
-const LINE_NAME = text(80);
+// an effort of at most 100 (`checkSetting`). Bounds count JSON characters, so each has room for its
+// two quotes and an escape at every character: what the engine kept whole stays whole here.
+const LINE_NAME = text(80 * 2 + 2);
+const LINE_EFFORT = text(100 * 2 + 2);
 const runsOnSide = object<RunsOnSide>()({
   agent: ENUM,
   subscriptionId: ID,
   subscription: LINE_NAME,
   modelId: NAME,
   model: LINE_NAME,
-  effort: text(100),
+  effort: LINE_EFFORT,
 });
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
