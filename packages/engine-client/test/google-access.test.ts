@@ -427,6 +427,26 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
       ).toEqual([]);
     });
 
+  it("a shell still on its way from the last connection brings no account back while the next one's welcome is held", async () => {
+    const { viewer, payload } = await desk();
+    const { stamp: _stamp, ...grant } = payload();
+    viewer.hold.when = (frame) => frame.t === "shell";
+    const changed = viewer.client.command("grant.set", {
+      ...grant,
+      capability: "read",
+      mode: "allow",
+    });
+    void changed.catch(() => {});
+    await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+    const late = viewer.hold.frames.splice(0);
+    viewer.hold.when = (frame) => frame.t === "welcome" || frame.t === "shell";
+    await viewer.client.connect({ url: viewer.sockets[0]!.requested });
+    await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+    expect(viewer.client.state.connection.status).toBe("connecting");
+    for (const frame of late) frame.deliver();
+    expect(viewer.client.state.connections).toBeUndefined();
+  });
+
   for (const replacement of ["without a connections field", "on a different engine"] as const)
     it(`a write pressed before the next connection's first shell, ${replacement}, sends nothing`, async () => {
       const { viewer, payload, reconnect, stamp } = await desk();

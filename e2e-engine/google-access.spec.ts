@@ -1035,3 +1035,134 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
     await desk.remove();
   }
 });
+
+/** Where the page's keyboard focus is: its element's tag and id. */
+const focused = (page: Page) =>
+  page.evaluate(() => ({
+    tag: document.activeElement?.tagName,
+    id: document.activeElement?.id ?? "",
+  }));
+
+/** Two frames painted: what a render would do to the keyboard has happened. */
+const settlePaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+test("#3881 review: a click outside App access is left where it put the keyboard through a later account update", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { gmail } = writing(desk.access);
+    await gmail.focus();
+    await expect(gmail).toBeFocused();
+    await page.getByRole("heading", { name: "Settings", exact: true }).click();
+    expect(await focused(page)).toMatchObject({ tag: "BODY" });
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await settlePaint(page);
+    expect(await focused(page)).toMatchObject({ tag: "BODY" });
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("#3881 review: tabbing out of App access, and a dialog opened over it, keep their keyboard through an account update", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { gmail } = writing(desk.access);
+    await desk.access.getByRole("combobox", { name: "Account" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    expect(
+      await page.evaluate(() => {
+        const active = document.activeElement;
+        return active !== document.body && !active?.closest('[data-testid="app-access"]');
+      }),
+    ).toBe(true);
+    const outside = await focused(page);
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    expect(await focused(page)).toEqual(outside);
+    // A dialog of its own takes the keyboard while App access stays underneath.
+    await gmail.focus();
+    await page.evaluate(() => {
+      const dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-label", "Outside dialog");
+      const button = document.createElement("button");
+      button.textContent = "Outside action";
+      dialog.append(button);
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    const button = page.getByRole("button", { name: "Outside action", exact: true });
+    await expect(button).toBeFocused();
+    await desk.set(desk.made[0]!, "read", "off");
+    await expect(gmail).toHaveAttribute("aria-checked", "false");
+    await expect(button).toBeFocused();
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("#3881 review: with the keyboard dropped as the window goes to the background, App access gives it the heading only once its switch can't hold it", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { gmail } = writing(desk.access);
+    await gmail.focus();
+    await gmail.evaluate((control: HTMLElement) => {
+      control.blur();
+      window.dispatchEvent(new FocusEvent("blur"));
+    });
+    expect(await focused(page)).toMatchObject({ tag: "BODY" });
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await settlePaint(page);
+    // The switch can still hold it: App access leaves it for the browser to give back.
+    expect(await focused(page)).toMatchObject({ tag: "BODY" });
+    // Reading Gmail is taken away elsewhere: the switch it last held can't take it anymore.
+    const signedIn = await signInGoogle(
+      desk.owner,
+      { kind: "connection.scope.remove", connectionId: desk.desk, scope: "gmail.readonly" },
+      { remote: false },
+      new AbortController().signal,
+      desk.remote.browser,
+    );
+    expect(signedIn.kind).toBe("connected");
+    await expect(gmail).toBeDisabled();
+    await expect(heading(page)).toBeFocused();
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("#3881 review: an Off's answer doesn't move the keyboard once the person is in another Settings section", async ({
+  page,
+}) => {
+  const wire = await heldBridge(page);
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { gmail, ask } = writing(desk.access);
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await wire.results();
+    await gmail.press("Enter");
+    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
+    await expect(gmail).toBeFocused();
+    await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
+    const thinking = page.getByRole("switch", { name: "Show thinking", exact: true });
+    await thinking.focus();
+    await expect(thinking).toBeFocused();
+    await wire.release();
+    await settlePaint(page);
+    await expect(thinking).toBeFocused();
+  } finally {
+    await wire.release().catch(() => {});
+    await desk.remove();
+  }
+});
