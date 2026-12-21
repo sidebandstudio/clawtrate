@@ -724,6 +724,7 @@ export function Settings({
     | "engineAgents"
     | "engineUpdate"
     | "usage"
+    | "routines"
     | DeviceSwitch["stateKey"]
   >;
   now: number;
