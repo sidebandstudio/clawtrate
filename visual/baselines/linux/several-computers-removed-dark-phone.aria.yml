@@ -5,11 +5,9 @@
   - status: Removed Clawtrate from homelab. Your bots and their files stay there.
   - button "This MacYour bots Bots here work while This Mac is on."
   - text: Running
-  - button "studio Setup code"
-  - text: Connected
+  - button "studio Setup code · Connected"
   - button "Switch to studio": Switch
-  - button "mac-mini Over SSH"
-  - text: Connected
+  - button "mac-mini Over SSH · Connected"
   - button "Switch to mac-mini": Switch
   - button "Add a computer Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to This Mac"

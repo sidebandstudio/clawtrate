@@ -229,7 +229,7 @@ export type ComputerRequest = { requestId: string };
  */
 export type ComputerOutcome =
   | { kind: "done"; computer: ComputerEntry }
-  | { kind: "removed"; computer: ComputerEntry }
+  | { kind: "removed"; computer: ComputerEntry; result?: MachineResult }
   | { kind: "failed"; why: string; result?: MachineResult };
 
 /**
@@ -244,8 +244,13 @@ export type ComputerCalls = {
   /** Tries the entry again at once, as its Retry does. */
   check(request: ComputerRequest & { id: string }): Promise<ComputerOutcome>;
   rename(request: ComputerRequest & { id: string; name: string }): Promise<ComputerOutcome>;
-  /** Forgets it on this computer only: Clawtrate and its bots stay on that computer. */
-  remove(request: ComputerRequest & { id: string }): Promise<ComputerOutcome>;
+  /**
+   * Remove, as its button: for one over SSH, Clawtrate removed from it (`failed`, `not-removed`,
+   * with the removal's result, when it couldn't be), or with `only: "here"` forgotten here only, as
+   * "Only remove it from" does; for one by setup code, forgotten here. Its bots and their files stay
+   * on that computer every time.
+   */
+  remove(request: ComputerRequest & { id: string; only?: "here" }): Promise<ComputerOutcome>;
 };
 
 export type MachinesOptions = {
@@ -445,6 +450,7 @@ type Machine = {
    */
   check: { key: number; link: string | null } | null;
   /** The ids of the codes made there for a phone, and of the phones that joined with them. */
+  // Bound: `keepLatest` keeps each to the latest KEPT_CODES; both go with the machine.
   phoneCodes: Set<string>;
   phonesJoined: Set<string>;
   /** The latest phone that joined with a code made there, as its engine said it. */
@@ -501,6 +507,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   });
 
   /** The machines kept, in the order they were added: at most one is current. */
+  // Bound: one per machine the person added and kept; a removal or Forget takes its entry out.
   const machines: Machine[] = [];
   {
     const saved = await kept$.load();
@@ -524,6 +531,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Where the reader is in each task a window opened, as the windows said. */
   const places = new Map<string, ReadingPlace | null>();
   /** This device's sessions on the machines whose views may be kept. */
+  // Bound: rebuilt from `machines` at each refresh, one device id per kept machine.
   let pairedMachines = new Set(
     machines.filter((each) => !each.revoked).map((each) => each.kept!.device.id),
   );
@@ -1580,6 +1588,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const entryOf = (id: string | undefined) =>
     listComputers().find((each) => each.id === id) ?? null;
   /** The outcome of each of the latest requests, by its id, for a retry of the same one. */
+  // Bound: KEPT_REQUESTS, the oldest dropped first (`once`).
   const requests = new Map<string, Promise<ComputerOutcome>>();
   const once = (requestId: string, act: () => Promise<ComputerOutcome>) => {
     const first = requests.get(requestId);
@@ -1650,14 +1659,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (entryOf(id) === null) return NOT_FOUND;
         return (await renameEntry(id, name)) ? done(id) : { kind: "failed", why: "refused" };
       }),
-    remove: ({ requestId, id }) =>
+    // The buttons' own calls: Remove (`machineRemove`), Only remove it from here (`machineForget`),
+    // and a computer by code's Remove (`otherComputerForget`).
+    remove: ({ requestId, id, only }) =>
       once(requestId, async () => {
         refuseClosed();
         const computer = entryOf(id);
         if (computer === null) return NOT_FOUND;
-        const machine = byId(id);
-        if (machine === null) await computers.forget(id);
-        else await forgetMachine(machine, false);
+        if (byId(id) === null) await runtime.forget(id);
+        else if (only === "here") await runtime.forgetHere(id);
+        else {
+          const result = await runtime.remove(id);
+          if (result.state !== "removed") return { kind: "failed", why: "not-removed", result };
+          return { kind: "removed", computer, result };
+        }
         // Still kept: a removal of it was already under way.
         return entryOf(id) === null ? { kind: "removed", computer } : BUSY;
       }),

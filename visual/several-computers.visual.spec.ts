@@ -204,6 +204,46 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await picture(page, name("removed"));
       });
+
+      test("#3872: Add a computer while a setup runs opens that setup, and starts no other", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["homelab"]);
+        const list = settings.getByTestId("machines");
+        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        const sheet = page.getByTestId("add-machine");
+        await sheet.getByRole("textbox").fill("mac-mini");
+        await sheet.getByRole("button", { name: "Add", exact: true }).click();
+        const running = page.getByTestId("machine-run");
+        await expect(running.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
+        await running.getByRole("button", { name: "Back" }).click();
+        await expect(running).toHaveCount(0);
+        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await expect(running.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
+        await expect(page.getByTestId("add-machine")).toHaveCount(0);
+        expect(await calls(page)).toEqual([{ type: "machineAdd", name: "mac-mini" }]);
+      });
     });
   }
+
+  // Two names that start alike, at phone width: each reads whole, its state in its grey line.
+  test.describe(`Settings › Computers, names that start alike, ${theme}, at phone`, () => {
+    const phone = SIZES.find((size) => size.name === "phone")!;
+    test.use(contextFor(phone, theme));
+
+    test("#3872: mac-mini and mac-studio read apart at 390", async ({ page }) => {
+      const settings = await open(page, theme, ["mac-mini", "mac-studio"]);
+      const list = settings.getByTestId("machines");
+      for (const machine of ["mac-mini", "mac-studio"]) {
+        const row = list.locator('[data-machine="ssh"]').filter({ hasText: machine });
+        const title = row.locator(".settings-card-title");
+        await expect(title).toHaveText(machine);
+        // Whole on screen: nothing of it cut.
+        expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+        await expect(row.locator("small")).toHaveText("Over SSH · Connected");
+        await expect(row.locator(".mh-end")).toBeHidden();
+      }
+      await picture(page, `several-computers-alike-${theme}-phone.png`);
+    });
+  });
 }

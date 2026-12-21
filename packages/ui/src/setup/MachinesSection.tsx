@@ -183,17 +183,49 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
  * Where the bots live: the words at its row's end, as the rail's foot says them (`waiting`: the
  * word for the wait's stage while its bots load).
  */
-function listState(machine: Machine, waiting: string | null) {
-  if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
+function stateOf(
+  machine: Machine,
+  waiting: string | null,
+): { tone?: "ok" | "danger"; word: string } | null {
+  if (machine.state === "connected") return { tone: "ok", word: W.connectedWord };
   if (machine.state === "trying")
-    return waiting === W.notConnected ? (
-      <State tone="danger">{W.notConnected}</State>
-    ) : (
-      <State>{waiting ?? OTHER_WORDS.trying}</State>
-    );
-  if (machine.state === "offline") return <State>Offline</State>;
-  if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
+    return waiting === W.notConnected
+      ? { tone: "danger", word: W.notConnected }
+      : { word: waiting ?? OTHER_WORDS.trying };
+  if (machine.state === "offline") return { word: "Offline" };
+  if (machine.state === "ended") return { tone: "danger", word: W.notConnected };
   return null;
+}
+
+/**
+ * A row's state at its end; at phone width it is said in the row's grey line instead (`mh-sub`),
+ * so the name has the row's room.
+ */
+function listState(machine: Machine, waiting: string | null) {
+  const state = stateOf(machine, waiting);
+  return (
+    state && (
+      <span className="mh-end">
+        <State {...(state.tone ? { tone: state.tone } : {})}>{state.word}</State>
+      </span>
+    )
+  );
+}
+
+/** The same state, after the row's grey line, shown only at phone width. */
+function SubState({ machine, waiting }: { machine: Machine; waiting: string | null }) {
+  const state = stateOf(machine, waiting);
+  return (
+    state && (
+      <span className="mh-sub">
+        {" · "}
+        <span className="mh-sub-word">
+          <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
+          {state.word}
+        </span>
+      </span>
+    )
+  );
 }
 
 const TESTFLIGHT = "https://testflight.apple.com/join/eHGeScRV";
@@ -289,6 +321,9 @@ function MachinesList({
         {machines.map((machine) => {
           // This computer has a page only while the bots live here.
           const opens = machine.kind !== "here" || machine.current;
+          const waitingHere = machine.current ? waiting : null;
+          const sub =
+            machine.kind === "here" ? null : <SubState machine={machine} waiting={waitingHere} />;
           const line =
             machine.homeId && machine.kind === "code"
               ? "Setup code"
@@ -307,14 +342,20 @@ function MachinesList({
                   <span className="settings-card-title">
                     <Name machine={machine} />
                   </span>
-                  <small>{line}</small>
+                  <small>
+                    {line}
+                    {sub}
+                  </small>
                 </button>
               ) : (
                 <span className="settings-card-text">
                   <span className="settings-card-title">
                     <Name machine={machine} />
                   </span>
-                  <small>{line}</small>
+                  <small>
+                    {line}
+                    {sub}
+                  </small>
                 </span>
               )}
               {machine.current ? (

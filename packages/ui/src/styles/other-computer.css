@@ -412,6 +412,36 @@
   color: var(--text-faint);
 }
 
+/* A row's state: at its end, or at phone width after its grey line, so its name has the room. */
+.mh-end {
+  display: contents;
+}
+
+.mh-sub {
+  display: none;
+}
+
+/* The dot stays with its word when the line wraps. */
+.mh-sub-word {
+  white-space: nowrap;
+}
+
+.mh-sub-word > .settings-card-dot {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+@media (max-width: 520px) {
+  .mh-row > .mh-end {
+    display: none;
+  }
+
+  .mh-sub {
+    display: inline;
+  }
+}
+
 .mh-tag {
   margin-left: 6px;
   padding: 2px 7px;

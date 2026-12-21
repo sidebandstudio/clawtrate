@@ -15,10 +15,17 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { sealedMachineStore, withMachines, type KeptMachines } from "../../src/host/machines.ts";
+import {
+  KEPT_REQUESTS,
+  sealedMachineStore,
+  withMachines,
+  type KeptMachines,
+} from "../../src/host/machines.ts";
 import { sealedComputerStore, withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { pairingId } from "../../src/host/saved-view.ts";
+import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   agents,
   boxTransport,
@@ -580,7 +587,7 @@ describe("several computers", () => {
     ).toEqual(["code", "ssh"]);
   });
 
-  it("removes an entry on this Mac only, never this computer, and its bots stay there", async () => {
+  it("never removes this computer, and Only remove it from leaves Clawtrate and its bots there", async () => {
     const { box, fakes, studio, runtime } = await four();
     await connectedEach(runtime);
     const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
@@ -591,9 +598,15 @@ describe("several computers", () => {
     expect(runtime.computerCalls.list()).toHaveLength(4);
 
     const id = idOf(runtime, "box");
-    const removed = await runtime.computerCalls.remove({ requestId: "forget-box", id });
+    const removed = await runtime.computerCalls.remove({
+      requestId: "forget-box",
+      id,
+      only: "here",
+    });
     expect(removed).toMatchObject({ kind: "removed", computer: { id, name: "box" } });
-    expect(await runtime.computerCalls.remove({ requestId: "forget-box", id })).toEqual(removed);
+    expect(
+      await runtime.computerCalls.remove({ requestId: "forget-box", id, only: "here" }),
+    ).toEqual(removed);
     // Clawtrate and its bots stay on box: nothing was removed there.
     expect(fakes.box.calls).not.toContain("remove");
     expect(fakes.box.calls).not.toContain("uninstall");
@@ -611,5 +624,116 @@ describe("several computers", () => {
     expect(forgotten.kind).toBe("removed");
     expect(botNames(studio.owner.state)).toEqual(["Cy"]);
     await connectedEach(runtime);
+  });
+
+  it("keeps the latest 64 requests' outcomes, the oldest dropped first", async () => {
+    const { runtime } = await four();
+    const mini = idOf(runtime, "mini");
+    const first = await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "One" });
+    expect(first).toMatchObject({ kind: "done", computer: { name: "One" } });
+    // Room for KEPT_REQUESTS in all: r0 and 63 more, and r0 is still answered as it was.
+    expect(KEPT_REQUESTS).toBe(64);
+    for (let i = 1; i < KEPT_REQUESTS; i++)
+      await runtime.computerCalls.check({ requestId: `filler-${i}`, id: "nobody" });
+    expect(await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "Two" })).toEqual(
+      first,
+    );
+    expect(idOf(runtime, "One")).toBe(mini);
+    // One more drops the oldest, r0: asked again, it is a request of its own.
+    await runtime.computerCalls.check({ requestId: `filler-${KEPT_REQUESTS}`, id: "nobody" });
+    expect(
+      await runtime.computerCalls.rename({ requestId: "r0", id: mini, name: "Two" }),
+    ).toMatchObject({ kind: "done", computer: { name: "Two" } });
+  });
+
+  describe("remove: the button and the seam are one action", () => {
+    /** What `fake` ran from now on. */
+    const from = (fake: { calls: string[] }) => {
+      const at = fake.calls.length;
+      return () => fake.calls.slice(at);
+    };
+    const press = (runtime: App, command: Parameters<typeof answerMachineCommand>[0]) =>
+      answerMachineCommand(
+        command,
+        runtime,
+        () => true,
+        async () => {},
+      );
+
+    it("removes Clawtrate from a machine over SSH, its bots staying there", async () => {
+      const { box, mini, fakes, runtime } = await four();
+      await connectedEach(runtime);
+      const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
+      const button = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
+      const id = idOf(runtime, "mini");
+      const seam = await runtime.computerCalls.remove({ requestId: "remove-mini", id });
+      expect(button).toMatchObject({ state: "removed" });
+      expect(seam).toEqual({
+        kind: "removed",
+        computer: expect.objectContaining({ id }),
+        result: button,
+      });
+      expect(onMini()).toEqual(onBox());
+      expect(onBox()).toContain("remove");
+      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["code", "code"]);
+      expect(botNames(box.owner.state)).toEqual(["Ada"]);
+      expect(botNames(mini.owner.state)).toEqual(["Bea"]);
+    });
+
+    it("keeps a machine it couldn't remove from, with the same result", async () => {
+      const { box, mini, fakes, runtime } = await four();
+      await connectedEach(runtime);
+      fakes.box.say.down = true;
+      fakes.mini.say.down = true;
+      const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
+      const button = await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") });
+      const id = idOf(runtime, "mini");
+      const seam = await runtime.computerCalls.remove({ requestId: "remove-mini", id });
+      expect((button as { state: string }).state).not.toBe("removed");
+      expect(seam).toEqual({ kind: "failed", why: "not-removed", result: button });
+      expect(onMini()).toEqual(onBox());
+      // Both stay here, with the removal's result; Clawtrate and the bots stay there.
+      expect(runtime.computerCalls.list()).toHaveLength(4);
+      const list = runtime.client.state.connection.machine?.list ?? [];
+      expect(list.map((each) => each.removal)).toEqual([button, button]);
+      expect(botNames(box.owner.state)).toEqual(["Ada"]);
+      expect(botNames(mini.owner.state)).toEqual(["Bea"]);
+    });
+
+    it("only removes a machine from this Mac, as Only remove it from does", async () => {
+      const { box, mini, fakes, runtime } = await four();
+      await connectedEach(runtime);
+      const [onBox, onMini] = [from(fakes.box), from(fakes.mini)];
+      const button = await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") });
+      const id = idOf(runtime, "mini");
+      const seam = await runtime.computerCalls.remove({ requestId: "only-mini", id, only: "here" });
+      expect(button).toBeUndefined();
+      expect(seam).toEqual({ kind: "removed", computer: expect.objectContaining({ id }) });
+      expect(onMini()).toEqual(onBox());
+      expect(onBox()).not.toContain("remove");
+      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["code", "code"]);
+      expect(botNames(box.owner.state)).toEqual(["Ada"]);
+      expect(botNames(mini.owner.state)).toEqual(["Bea"]);
+    });
+
+    it("removes a computer by setup code from this Mac, its bots staying there", async () => {
+      const { studio, office, runtime } = await four();
+      await connectedEach(runtime);
+      const button = await answerOtherComputerCommand(
+        { type: "otherComputerForget", homeId: idOf(runtime, "studio") },
+        runtime,
+        () => true,
+      );
+      const id = idOf(runtime, "office");
+      const seam = await runtime.computerCalls.remove({ requestId: "remove-office", id });
+      expect(button).toBeUndefined();
+      expect(seam).toEqual({ kind: "removed", computer: expect.objectContaining({ id }) });
+      // Each let this device go there, and nothing else.
+      expect(await studio.devices()).toEqual([]);
+      expect(await office.devices()).toEqual([]);
+      expect(runtime.computerCalls.list().map((each) => each.kind)).toEqual(["ssh", "ssh"]);
+      expect(botNames(studio.owner.state)).toEqual(["Cy"]);
+      expect(botNames(office.owner.state)).toEqual(["Dee"]);
+    });
   });
 });
