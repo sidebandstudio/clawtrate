@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { branchDiff, changes, diffNames, testFiles } from "./changed-files.ts";
+import { branchDiff, browserFiles, changes, diffNames, unitFiles } from "./changed-files.ts";
 import { QUEUE_JOBS, passedQueueRun } from "./queue-checks.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
@@ -763,14 +763,12 @@ async function committedPlan(run: Run) {
   const files = run.files;
   let inventory: string[] | null = [];
   if (files?.length && unitEntries(files))
-    inventory = changed(() => testFiles(process.cwd(), files));
+    inventory = changed(() => unitFiles(process.cwd(), files));
   else if (
     files?.some((file) => file.startsWith("visual/baselines/")) ||
     (files?.length && files.every(specOrHelper))
   )
-    inventory = changed(() =>
-      testFiles(process.cwd(), ["visual", "e2e-engine", "e2e-packaged", "e2e-updates"]),
-    );
+    inventory = changed(() => browserFiles(process.cwd()));
   if (inventory === null) return print({ ...run, files: null });
   const decided = plan(run);
   const wanted = queueCandidates(run, decided.plan);

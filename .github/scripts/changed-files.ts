@@ -15,8 +15,16 @@ export function diffNames(cwd: string, ...revisions: string[]): string[] {
     .filter(Boolean);
 }
 
-/** The planner's sparse checkout has no tests on disk. Only regular files count. */
-export function testFiles(cwd: string, paths: readonly string[]): string[] {
+/** A linked record is still present when deciding whether to check both themes. */
+export function browserFiles(cwd: string): string[] {
+  const suites = ["visual", "e2e-engine", "e2e-packaged", "e2e-updates"];
+  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...suites)
+    .split("\0")
+    .filter(Boolean);
+}
+
+/** Only regular files can be selected as individual unit tests. */
+export function unitFiles(cwd: string, paths: readonly string[]): string[] {
   return git(cwd, "ls-tree", "-r", "-z", "HEAD", "--", ...paths)
     .split("\0")
     .filter((line) => line.startsWith("100"))

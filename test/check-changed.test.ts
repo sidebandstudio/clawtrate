@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
@@ -481,6 +489,14 @@ test("#3992: a PR leaves changes already on main out of the plan and uses its ac
 });
 
 test("#2761: the committed preview and CI see an untouched light record outside the sparse checkout", () => {
+  checkLightRecord(false);
+});
+
+test("#2761: changing a dark record keeps its unchanged linked light counterpart in CI", () => {
+  checkLightRecord(true);
+});
+
+function checkLightRecord(linked: boolean) {
   const { cwd, put, git, merge } = repository();
   const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
   const light = "visual/baselines/linux/first-light-phone.aria.yml";
@@ -489,7 +505,8 @@ test("#2761: the committed preview and CI see an untouched light record outside 
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "record");
   };
   put(dark, "same");
-  put(light, "same");
+  if (linked) symlinkSync("first-dark-phone.aria.yml", join(cwd, light));
+  else put(light, "same");
   commit();
   const base = git("rev-parse", "HEAD").toString().trim();
   put(dark, "changed");
@@ -524,7 +541,7 @@ test("#2761: the committed preview and CI see an untouched light record outside 
   const values = readFileSync(output, "utf8");
   expect(values).toContain("visual-light=\n");
   expect(values).toContain("unit-shards=[1]\n");
-});
+}
 
 for (const [event, ...files] of [
   ["pull_request", "e2e-engine/example.spec.ts"],
