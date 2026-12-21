@@ -140,6 +140,8 @@ export type ConnectionState = {
   routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
+  /** A paired manager can grant bot access without a viewer. */
+  macAccessOnly?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**

@@ -196,7 +196,13 @@ The [engine side](../packages/engine/src/mac/connection.ts) checks the connectio
 
 The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of ordinary builds. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
 
-The following behavior applies to the trial and to tests with a Mac host attached.
+The trial requires one installed copy of Clawtrate. A service bot uses the same app even when its window is open on a different engine. If it has quit, an approved request starts it hidden. Only one engine can use the display at a time. Starting the service alone never opens the app.
+
+A paired manager receives both `macComputer` and `macAccessOnly` in the welcome. The existing card and bot switch work. Neither end offers a viewer or remote input. A missing app stops the request. The service has no installer.
+
+Once the bot starts using the display, the app keeps a small ScreenCaptureKit stream open for the system Stop control. The helper discards samples without encoding them. Only the bot’s driver returns requested screenshots. Stop from the menu bar, Stop from macOS and unexpected loss of that stream all end input, even with no viewer. The service bot’s Stop stays on the menu when the window is showing the app’s own engine.
+
+The following installation and paired control paths remain limited to tests with a host attached.
 
 Before opening the app, the engine checks whether this Mac has one trusted installation. Only an absent app can offer installation. The consent card then carries `installClawtrate` and explains what Allow will install. The answer must acknowledge installation on that same open request in the running turn. A saved grant, an older app’s Allow, a viewer and a retry cannot install anything. After Allow the engine checks the installed app again. It records the grant and the confirmation on the same request together. A failed check closes the request without granting access. The bot needs a fresh screenshot before it can send input.
 
@@ -206,7 +212,7 @@ The [installed app](../packages/engine/src/mac/installed.ts) starts separate dri
 
 The full paired view waits for a display event sampled after the request. An unchanged display can confirm the last complete picture. A blank display, a stalled stream or a late callback from before the request cannot make an old picture current.
 
-On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The private trial requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
+On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The test host requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
 
 The connection checks both Applications folders without starting the app or asking for Mac permissions. An unreadable, incompatible or duplicate app blocks the connection. The installer needs write access to `/Applications`. Even an empty folder at `/Applications/Clawtrate.app` blocks installation.
 
@@ -224,7 +230,7 @@ Take control pauses bot input across the Mac. When a second device takes control
 
 A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
 
-When the app has no visible window, the menu bar shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
+When the app has no visible window, the menu bar shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. For the embedded engine the extra lines go away when the window appears. For the service they stay until the session ends. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 

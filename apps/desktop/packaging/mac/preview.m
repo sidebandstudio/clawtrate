@@ -11,6 +11,7 @@ API_AVAILABLE(macos(13.0))
 @property(nonatomic, strong) CIContext *context;
 @property(nonatomic, strong) dispatch_semaphore_t ready;
 @property(nonatomic) BOOL started;
+@property(nonatomic) BOOL statusOnly;
 @property(atomic, copy) NSString *frame;
 @property(nonatomic, strong) PairedFrame *paired;
 @end
@@ -25,6 +26,9 @@ API_AVAILABLE(macos(13.0))
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
         ofType:(SCStreamOutputType)type {
+    // A bot needs the system Stop control even when nobody has opened a viewer.
+    // Its own driver takes the requested screenshots. Never encode or store these samples.
+    if (self.statusOnly) return;
     @autoreleasepool {
         NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
@@ -61,12 +65,13 @@ API_AVAILABLE(macos(13.0))
 
 // One byte from the app asks for the latest frame. Closing its pipe ends capture.
 API_AVAILABLE(macos(13.0))
-int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
+static int captureDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp, BOOL statusOnly) {
     pid_t parent = getppid();
     Preview *output = [Preview new];
     if (includeApp && full) output.paired = [PairedFrame new];
     output.ready = dispatch_semaphore_create(0);
-    output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
+    output.statusOnly = statusOnly;
+    if (!statusOnly) output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
     __block SCStream *stream = nil;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
@@ -84,22 +89,32 @@ int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
             excludingApplications:excluded exceptingWindows:@[]];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
         double scale = MIN(1.0, (full ? 1440.0 : 480.0) / MAX(screen.width, screen.height));
-        config.width = round(screen.width * scale);
-        config.height = round(screen.height * scale);
-        config.minimumFrameInterval = CMTimeMake(1, full ? 6 : 2);
-        config.showsCursor = YES;
+        config.width = statusOnly ? 16 : round(screen.width * scale);
+        config.height = statusOnly ? 16 : round(screen.height * scale);
+        config.minimumFrameInterval = CMTimeMake(1, statusOnly ? 1 : full ? 6 : 2);
+        config.showsCursor = !statusOnly;
         config.queueDepth = 3;
         stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
         dispatch_queue_t queue = dispatch_queue_create("preview", DISPATCH_QUEUE_SERIAL);
         if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen
                  sampleHandlerQueue:queue error:nil]) exit(1);
-        [stream startCaptureWithCompletionHandler:^(NSError *failure) { if (failure) exit(1); }];
+        [stream startCaptureWithCompletionHandler:^(NSError *failure) {
+            if (failure) exit(1);
+            if (statusOnly) dispatch_semaphore_signal(output.ready);
+        }];
     }];
     if (!output.paired &&
         dispatch_semaphore_wait(output.ready, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) return 1;
     int64_t wait = 3 * NSEC_PER_SEC;
     while (getchar() != EOF) {
         @autoreleasepool {
+            if (statusOnly) {
+                const char *blocked = previewBlocked(display, YES);
+                puts(blocked ?: "ready");
+                fflush(stdout);
+                if (blocked) break;
+                continue;
+            }
             NSString *frame = output.paired
                 ? [output.paired after:mach_absolute_time() until:dispatch_time(DISPATCH_TIME_NOW, wait)]
                 : output.frame;
@@ -112,4 +127,14 @@ int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
     }
     [stream stopCaptureWithCompletionHandler:nil];
     return 0;
+}
+
+API_AVAILABLE(macos(13.0))
+int watchSession(CGDirectDisplayID display) {
+    return captureDisplay(display, NO, YES, YES);
+}
+
+API_AVAILABLE(macos(13.0))
+int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
+    return captureDisplay(display, full, includeApp, NO);
 }

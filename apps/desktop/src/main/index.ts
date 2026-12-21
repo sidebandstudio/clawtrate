@@ -41,6 +41,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1320,8 +1321,11 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
-            menuItem.activity,
+            (stop) =>
+              botComputer(
+                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+              ),
+            (actor) => menuItem.activity(actor, true),
             ended,
           ),
         menuItem.activity,

@@ -46,7 +46,7 @@ export interface ComputerHost extends ComputerSession {
   /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
   installation?: {
     inspect(signal: AbortSignal): Promise<"ready" | "missing" | "locked" | "display" | "failed">;
-    install(signal: AbortSignal): Promise<void>;
+    install?(signal: AbortSignal): Promise<void>;
   };
   /** A windowless host can stop use at the Mac, even between pictures. */
   activity?(current: ComputerActivity | null): void;
@@ -59,6 +59,16 @@ export interface ComputerHost extends ComputerSession {
   controller?(): ComputerSession;
   /** A standalone viewer can outlive any one bot driver. */
   closePreview?(): void;
+}
+
+/** Keep a service session limited to the bot, even if a peer asks for a viewer. */
+export function botComputer(host: ComputerHost): ComputerHost {
+  return {
+    perform: host.perform,
+    close: host.close,
+    ...(host.activity && { activity: host.activity }),
+    ...(host.prepareCapture && { prepareCapture: host.prepareCapture }),
+  };
 }
 
 /** Both a viewer and a bot can start a session. Neither may treat a failed check as absence. */

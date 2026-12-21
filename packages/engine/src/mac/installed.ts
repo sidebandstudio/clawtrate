@@ -30,15 +30,45 @@ export function installedComputer(
   // Each controller has a separate driver. Permission checks and setup never start one.
   function session(viewer: boolean): ComputerSession {
     const probe = macPipe(helper, "check");
+    let sharing: ReturnType<typeof macPipe> | undefined;
     const host = macComputer(
       async (botInput) => {
+        // Leave the focus and dialog probe as the last check before sending input.
+        if (sharing) {
+          const status = availability(await sharing.read("?"));
+          if (status !== "ready") return status;
+        }
         const reply = await probe.read(botInput ? "i" : "?");
         const result = botInput && reply === "dialog" ? reply : availability(reply);
         // Reopen after a missed grant. The old process can cache an earlier denial.
         if (result !== "ready") probe.close();
         return result;
       },
-      start,
+      async (signal) => {
+        if (viewer) return start(signal);
+        // Keep Apple's Stop available between tool calls, even without a viewer.
+        const stream = macPipe(helper, "session", userStopped);
+        sharing = stream;
+        const closeStream = () => {
+          if (sharing === stream) sharing = undefined;
+          stream.close();
+        };
+        try {
+          if ((await stream.read("?")) !== "ready") throw new Error("Screen sharing stopped.");
+          signal.throwIfAborted();
+          const driver = await start(signal);
+          return {
+            call: driver.call,
+            close() {
+              closeStream();
+              driver.close();
+            },
+          };
+        } catch (error) {
+          closeStream();
+          throw error;
+        }
+      },
       viewer
         ? undefined
         : async (permission) => {
@@ -51,6 +81,7 @@ export function installedComputer(
       perform: host.perform,
       close() {
         probe.close();
+        sharing?.close();
         host.close();
       },
     };

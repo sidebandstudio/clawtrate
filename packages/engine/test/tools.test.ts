@@ -30,6 +30,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
+import { botComputer } from "../src/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -769,12 +770,17 @@ describe("tools for agents", () => {
 const fs = require("node:fs");
 const [paired, role] = process.argv.slice(2);
 if (paired !== "--paired") process.exit(1);
+if (role === "session") {
+  setInterval(() => {
+    if (fs.existsSync(${JSON.stringify(state + ".stop")})) process.exit(2);
+  }, 20).unref();
+}
 process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
-  console.log(role === "check" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
+  console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
 });`,
       { mode: 0o700 },
     );
@@ -815,8 +821,57 @@ if (process.argv[2] === "serve") {
       host.closePreview?.();
       host.close();
     });
-    return { host, state, launched };
+    return { host, state, launched, helpers };
   }
+
+  it.runIf(process.platform !== "win32").each(["menu", "system"])(
+    "#3348: the installed app stops a service bot between calls without a viewer (%s)",
+    async (control) => {
+      const { host, state, launched, helpers } = desktopHelpers();
+      writeFileSync(state, "ready");
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const create = vi.fn((stop: () => void) =>
+        botComputer(installedComputer("test.desktop", helpers, stop)),
+      );
+      const session = botComputer(viaMacSession({ ...host, activity }, create));
+      session.installation = { inspect: async () => "ready" };
+      const closed = vi.spyOn(session, "close");
+      const e = await engine({ computerHost: session });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (ev) => ev.kind === "request.changed");
+      const shot = call("computer", { action: "screenshot" });
+      const { action, turnId, requestId } = (await asked).payload;
+      expect(action).toEqual({ kind: "access", computer: "consent", macAccess: "checking" });
+      expect(create).not.toHaveBeenCalled();
+      expect(existsSync(launched)).toBe(false);
+      e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+      expect((await shot).text).toContain("Screenshot");
+      expect(activity.mock.lastCall?.[0]).toMatchObject({ kind: "bot", name: "Ada" });
+      expect(await call("computer", { action: "type", text: "fresh" })).toEqual({
+        error: false,
+        text: "Done.",
+      });
+      closed.mockClear();
+      if (control === "menu") activity.mock.lastCall![0]!.stop();
+      else writeFileSync(state + ".stop", "");
+      await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 5000 });
+      expect(activity.mock.lastCall).toEqual([null]);
+      for (const args of [{ action: "type", text: "late" }, { action: "screenshot" }])
+        expect(await call("computer", args)).toEqual({
+          error: true,
+          text: "Computer use stopped.",
+        });
+      expect(create).toHaveBeenCalledOnce();
+      expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(0);
+      expect(
+        readFileSync(launched + ".actions", "utf8")
+          .trim()
+          .split("\n"),
+      ).toEqual(["start_session", "get_desktop_state", "type_text"]);
+    },
+    15000,
+  );
 
   it.skipIf(process.platform === "win32").each([
     {

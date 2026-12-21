@@ -32,9 +32,6 @@ export function linkDefinitions(
     `-DLINK_ENABLED=${team && (proof || LINK_ENABLED) ? 1 : 0}`,
     `-DTEAM_REQUIREMENT=${JSON.stringify(teamRequirement(team ?? "UNSIGNED00").slice(1))}`,
     `-DAPP_ID="${APP_ID}"`,
-    ...(proof && kind === "engine-darwin"
-      ? [`-DINSTALL_VERSION=${JSON.stringify(proof.version)}`, "-larchive.2"]
-      : []),
   ];
 }
 

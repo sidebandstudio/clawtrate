@@ -162,13 +162,10 @@ it("#3348: the private version and enabled peer appear only in the selected Mac 
   expect(config.mac?.notarize).toBe(true);
   expect(builderConfig({}, "45.7.0").mac?.extendInfo).not.toHaveProperty("ClawtrateComputerLink");
   expect(linkDefinitions(team, "desktop", proof)).toContain("-DLINK_ENABLED=1");
-  expect(linkDefinitions(team, "engine-darwin", client)).toEqual(
-    expect.arrayContaining([
-      "-DLINK_ENABLED=1",
-      "-DINSTALL_VERSION=" + JSON.stringify(version),
-      "-larchive.2",
-    ]),
-  );
+  const link = linkDefinitions(team, "engine-darwin", client);
+  expect(link).toContain("-DLINK_ENABLED=1");
+  expect(link).not.toContain("-larchive.2");
+  expect(link.join(" ")).not.toContain("INSTALL_VERSION");
   expect(linkDefinitions(team, "engine-darwin")).toContain("-DLINK_ENABLED=0");
   expect(linkDefinitions(null, "desktop")).toContain("-DLINK_ENABLED=0");
   expect(() => linkDefinitions(null, "desktop", proof)).toThrow();

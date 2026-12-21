@@ -241,7 +241,7 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
-  "#3348: both Mac targets link the first installer with its selected version without running it",
+  "#3348: both Mac targets check the installed app without carrying an installer",
   () => {
     const folder = tempDir("link-trial-");
     const kind = "engine-darwin";
@@ -267,9 +267,9 @@ it.runIf(process.platform === "darwin")(
       const arch = execFileSync("/usr/bin/lipo", ["-archs", program], { encoding: "utf8" });
       expect(arch.trim()).toBe(target === "darwin-arm64" ? "arm64" : "x86_64");
       const bytes = readFileSync(program);
-      for (const value of [version, digest, "--install", "--inspect", "_archive_read_open_fd"])
-        expect(bytes.includes(value), value).toBe(true);
-      expect(bytes.includes(origin)).toBe(false);
+      for (const value of [digest, "--inspect"]) expect(bytes.includes(value), value).toBe(true);
+      for (const value of [version, origin, "--install", "_archive_read_open_fd"])
+        expect(bytes.includes(value), value).toBe(false);
     }
   },
   30_000,
