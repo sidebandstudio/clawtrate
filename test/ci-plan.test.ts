@@ -595,7 +595,7 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: only pull requests reuse compiler work, and every run checks every project", () => {
+  it("#2761: pull requests and queued changes reuse compiler work and still check every project", () => {
     const steps = workflow.jobs.typecheck!.steps;
     const check = steps.findIndex((step) => step.run === "pnpm typecheck");
     expect(steps[check]).toEqual({ run: "pnpm typecheck" });
@@ -603,10 +603,11 @@ describe("ci.yml", () => {
     const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
     expect(steps[check - 1]).toMatchObject({
       uses: expect.stringMatching(/^actions\/cache\/restore@/),
-      if: "github.event_name == 'pull_request'",
+      if: "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
       with: {
         path,
-        key: prefix + "${{ github.event.pull_request.base.sha }}",
+        key:
+          prefix + "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
         "restore-keys": prefix,
       },
     });
@@ -625,7 +626,13 @@ describe("ci.yml", () => {
         "sparse-checkout-cone-mode": false,
       },
     });
-    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+    expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
+      env: {
+        PR_BASE: "${{ github.event.pull_request.base.sha }}",
+        MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
+        MERGE_GROUP_HEAD: "${{ github.event.merge_group.head_sha }}",
+      },
+    });
   });
 
   it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
