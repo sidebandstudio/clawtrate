@@ -764,6 +764,38 @@ describe("what the skipped jobs run", () => {
     expect(inside([...MOBILE_PATHS, "test/ios-jobs.test.ts"], imports)).toEqual([]);
   });
 
+  it("#2761: a verified repository run leaves every workspace test outside it on main", () => {
+    const spec = "e2e-engine/tasks.spec.ts";
+    const script = "tools/check-changed.ts";
+    const packageTest = "packages/engine/test/built.test.ts";
+    for (const files of [[spec], [script, "test/check-changed.test.ts"], [script, packageTest]]) {
+      const queued = unitJobs({ event: "merge_group", files });
+      const run = { event: "push", files };
+      const decision = plan(run);
+      const jobs = queueCandidates(run, decision.plan);
+      expect(jobs).toContain("repository");
+      useQueueChecks(decision, jobs, "verified");
+      const rest = decision.remainingUnits!;
+      expect(rest.shards).toHaveLength(7);
+      expect(rest.paths).toEqual([]);
+      expect(rest.exclude).toEqual([
+        "test/**/*.test.ts",
+        "apps/desktop/test/no-home-paths.test.ts",
+      ]);
+      const before = queued.paths.map(globMatcher);
+      const excluded = rest.exclude!.map(globMatcher);
+      for (const file of tests.filter((path) => excluded.some((match) => match(path))))
+        expect(
+          before.some((match) => match(file)),
+          file,
+        ).toBe(true);
+    }
+    for (const files of [[packageTest], ["test/ci-plan.test.ts"], ["README.md"]]) {
+      const run = { event: "push", files };
+      expect(queueCandidates(run, plan(run).plan)).not.toContain("repository");
+    }
+  });
+
   it("#2761: the queue and main cover each phone and desktop test once after an iPhone edit", () => {
     const files = ["apps/mobile/src/App.tsx"];
     const phone = unitJobs({ event: "merge_group", files });
@@ -1264,6 +1296,9 @@ describe("ci.yml", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { "unit-scope": "${{ steps.plan.outputs.unit-scope }}" },
+    });
     expect(workflow.jobs.test).toMatchObject({
       strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
       env: {
@@ -1272,6 +1307,7 @@ describe("ci.yml", () => {
       },
       steps: expect.arrayContaining([
         expect.objectContaining({
+          name: "Run pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }} (${{ needs.changes.outputs.unit-scope }})",
           run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
         }),
       ]),

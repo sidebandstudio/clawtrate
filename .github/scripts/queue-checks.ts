@@ -12,13 +12,18 @@ export const NATIVE_JOBS = {
 } as const;
 const shards = (id: string, length: number) => Array.from({ length }, (_, i) => `${id} (${i + 1})`);
 const visualJobs = shards("visual-linux", 16);
-export const QUEUE_JOBS = {
-  ...NATIVE_JOBS,
-  older: ["older-clients"],
+const UNIT_JOBS = {
   test: shards("test", 8),
   client: shards("test", 5),
   desktop: shards("test", 4),
   phone: shards("test", 3),
+  repository: shards("test", 1),
+};
+type UnitJob = keyof typeof UNIT_JOBS;
+export const QUEUE_JOBS = {
+  ...NATIVE_JOBS,
+  older: ["older-clients"],
+  ...UNIT_JOBS,
   "e2e-engine": shards("e2e-engine", 6),
   visual: visualJobs,
   twinless: visualJobs,
@@ -31,11 +36,15 @@ const SHA = /^[0-9a-f]{40}$/;
 export const OLDER_STEP =
   'Run bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
 
-function testStep(name: string, units: readonly string[], themes: "all" | "twinless") {
+function testStep(name: string, selection: UnitJob | undefined, themes: "all" | "twinless") {
   if (name === "older-clients") return OLDER_STEP;
   if (QUEUE_JOBS["e2e-engine"].includes(name)) return "Run pnpm e2e:engine";
-  const unit = units.indexOf(name);
-  if (unit >= 0) return `Run pnpm test --shard=${unit + 1}/${units.length}`;
+  if (selection) {
+    const units = UNIT_JOBS[selection];
+    const unit = units.indexOf(name);
+    if (unit >= 0)
+      return `Run pnpm test --shard=${unit + 1}/${units.length} (${selection === "test" ? "all" : selection})`;
+  }
   const visual = QUEUE_JOBS.visual.indexOf(name);
   if (visual >= 0)
     return `Run pnpm visual --reporter=list,github (${themes} ${visual + 1}/${QUEUE_JOBS.visual.length})`;
@@ -114,11 +123,13 @@ export async function passedQueueRun(
     // matrix, the planner and the final check from that same run and attempt.
     const { total_count, jobs } = await read(`runs/${run.id}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || jobs.length !== total_count) return;
-    const selection = wanted.find(
-      (key) => key === "client" || key === "desktop" || key === "phone" || key === "test",
-    );
-    const units = selection ? QUEUE_JOBS[selection] : [];
-    if (selection && jobs.filter((job) => job.name.startsWith("test (")).length !== units.length)
+    const selections = wanted.filter((key): key is UnitJob => Object.hasOwn(UNIT_JOBS, key));
+    if (selections.length > 1) return;
+    const [selection] = selections;
+    if (
+      selection &&
+      jobs.filter((job) => job.name.startsWith("test (")).length !== UNIT_JOBS[selection].length
+    )
       return;
     const filtered = wanted.includes("twinless");
     if (filtered && wanted.includes("visual")) return;
@@ -148,8 +159,8 @@ export async function passedQueueRun(
           oneStep(job.steps, "Run node tools/lint.ts")
         );
       // The job can pass even if a step was skipped. Verify the command on
-      // every shard. The visual step also records its selection and shard.
-      const step = testStep(name, units, filtered ? "twinless" : "all");
+      // every shard, including which tests it selected.
+      const step = testStep(name, selection, filtered ? "twinless" : "all");
       return !step || oneStep(job.steps, step);
     };
     if (!confirmed("changes") || !confirmed("check")) return;
