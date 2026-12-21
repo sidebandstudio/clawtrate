@@ -48,6 +48,7 @@ function repository() {
       scripts: { typecheck: "tsgo -p tsconfig.json && tsgo -p tsconfig.test.json" },
     }),
   );
+  put("tsconfig.json", '{"include":["test/**/*.ts"]}');
   put("packages/sample/tsconfig.json", '{"include":["src/**/*.ts"]}');
   put(
     "packages/sample/tsconfig.test.json",
@@ -178,6 +179,52 @@ test("#2761: editing a checked test reruns it without rechecking unchanged sourc
   expect(await run(["--fresh"])).toEqual(broad);
   put("packages/sample/src/index.ts", "export const n = 2;");
   expect(await run()).toEqual(broad);
+});
+
+test("#2761: adding a unit test after a pass checks the new file and its project", async () => {
+  const { cwd, put, run, git } = repository();
+  const source = "packages/sample/src/index.ts";
+  const added = "packages/sample/test/extra.test.ts";
+  put(source, "export const n = 1;");
+  put("test/earlier.test.ts", "same");
+  expect((await run()).vitest).toContain("./" + source);
+
+  // It sorts before the old test and has identical bytes.
+  put(added, "same");
+  await expect(
+    run([], () => {
+      throw new Error("new test failed");
+    }),
+  ).rejects.toThrow("new test failed");
+  const next = await run();
+  expect(next.oxlint).toEqual(["./" + added]);
+  expect(next.typecheck).toEqual(["packages/sample/tsconfig.test.json"]);
+  expect(next.vitest).toEqual(["run", "./" + added]);
+  expect(await run()).toEqual({});
+
+  // A rename, a removal and a change to the index all need a fresh plan.
+  const moved = "packages/sample/test/moved.test.ts";
+  renameSync(join(cwd, added), join(cwd, moved));
+  expect((await run()).vitest).toContain("./" + source);
+  rmSync(join(cwd, moved));
+  expect((await run()).vitest).toContain("./" + source);
+  put(added, "same");
+  expect(await run()).toEqual(next);
+  git("add", added);
+  expect((await run()).vitest).toContain("./" + source);
+});
+
+test("#2761: a new test cannot hide other edits or bypass its typecheck", async () => {
+  const { put, run } = repository();
+  const source = "packages/sample/src/index.ts";
+  put(source, "export const n = 1;");
+  await run();
+  put("packages/sample/test/new.test.ts", "new");
+  put(source, "export const n = 2;");
+  expect((await run()).vitest).toContain("./" + source);
+  put("packages/sample/test/missing.test.ts");
+  await expect(run()).rejects.toThrow("missing.test.ts");
+  await expect(run(["--fresh"])).rejects.toThrow("missing.test.ts");
 });
 
 test("#2761: project settings check the full graph and test exclusions never seed a pass", async () => {

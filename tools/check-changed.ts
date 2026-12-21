@@ -218,9 +218,9 @@ function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolea
   );
 }
 
-/** The merge base identifies untouched files. The first digest covers the complete
- * path list, source bytes, install and runtime. Separate digests for test entries in
- * that same order let us rerun just those whose contents changed. */
+/** The merge base identifies untouched files. Keep source bytes, tracked paths,
+ * the install and runtime together. Identify each test separately so inserting a
+ * new test before a checked one cannot give it the other file's result. */
 function fingerprint(cwd: string, inputs: Changes): string | undefined {
   if (process.env.CI || process.env.CLAWTRATE_TEST_EXCLUDE || process.env.CLAWTRATE_REAL_AGENTS)
     return;
@@ -229,7 +229,16 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
     .sort()
     .map((name) => [name, process.env[name]]);
   const runtime = [cwd, process.version, process.platform, process.arch, env];
-  const common = createHash("sha256").update(JSON.stringify([runtime, inputs]));
+  // Unit tests are entry points. Staging one changes the inventory seen by
+  // repository checks, so keep all tracked paths in the shared key.
+  const additions = new Set(inputs.untracked.filter(unitTestFile));
+  const shared = (file: string) => !additions.has(file);
+  const inventory = {
+    ...inputs,
+    files: inputs.files.filter(shared),
+    untracked: inputs.untracked.filter(shared),
+  };
+  const common = createHash("sha256").update(JSON.stringify([runtime, inventory]));
   const tests: string[] = [];
   try {
     for (const file of [
@@ -243,7 +252,10 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
       const hash = testEntry(file) ? createHash("sha256") : common;
       const data = readFileSync(path);
       hash.update(`\0${stat.mode}:${data.length}\0`).update(data);
-      if (hash !== common) tests.push(hash.digest("hex"));
+      if (hash !== common) {
+        const name = createHash("sha256").update(file).digest("hex");
+        tests.push(name + " " + hash.digest("hex"));
+      }
     }
     return [common.digest("hex"), ...tests].join("\n");
   } catch {
@@ -256,8 +268,13 @@ function changedTests(cache: string, key: string, files: string[]): string[] | u
   try {
     const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
     const [after, ...current] = key.split("\n");
-    if (before !== after || prior.length !== current.length) return;
-    return files.filter(testEntry).filter((_, i) => prior[i] !== current[i]);
+    if (before !== after) return;
+    // Removing or renaming a test still requires the normal plan.
+    const name = (entry: string) => entry.split(" ", 1)[0]!;
+    const present = new Set(current.map(name));
+    if (prior.some((entry) => !present.has(name(entry)))) return;
+    const passed = new Set(prior);
+    return files.filter(testEntry).filter((_, i) => !passed.has(current[i]!));
   } catch {
     return;
   }
@@ -292,14 +309,18 @@ export function checkBrowserList(files: string[], output: string) {
   if (empty.length) throw new Error("Playwright found no tests in " + empty.join(", "));
 }
 
+function counted(count: number, unit: string) {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 function step(cwd: string, label: string, script: string, args: string[], specs?: string[]): void {
   if (label === "vitest") {
     const scope =
       args.length === 1
         ? "all unit tests"
         : args[0] === "related"
-          ? `tests related to ${args.length - 3} paths`
-          : `${args.length - 1} test files`;
+          ? `tests related to ${counted(args.length - 3, "path")}`
+          : counted(args.length - 1, "test file");
     console.log(`[check:changed] Running ${scope}…`);
   }
   const started = performance.now();
@@ -394,10 +415,10 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   if (sources.length || broad) {
     let projects = broad ? [] : filters(sources);
     const entries = sources.filter(unitTestFile);
-    if (!broad && entries.some((file) => !file.startsWith("test/"))) {
+    if (entries.some((file) => !file.startsWith("test/"))) {
       // A new test may not be tracked yet, so the repository guard cannot see it.
       const owners = await testProjects(cwd, entries, filters(entries));
-      if (entries.length === sources.length) projects = owners;
+      if (!broad && entries.length === sources.length) projects = owners;
     }
     run("typecheck", "tools/typecheck.ts", projects);
   }
@@ -467,7 +488,7 @@ export async function checkChanged(
   if (!preview && fresh && tests) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
-      `[check:changed] Reusing the last pass for ${count} unchanged inputs. Use --fresh to rerun.`,
+      `[check:changed] Reusing the last pass for ${counted(count, "unchanged input")}. Use --fresh to rerun.`,
     );
     return;
   }
