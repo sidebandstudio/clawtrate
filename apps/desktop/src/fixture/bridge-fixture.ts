@@ -963,9 +963,18 @@ export function createFixtureBridge(
       accountParams,
     );
   if (options.taskModel) state = withTaskModels(state, options.taskModel);
-  // `delete=keep`: an engine that keeps a deleted routine to put back says so as it welcomes.
-  if (routineParams.remove === "keep")
-    state = { ...state, connection: { ...state.connection, routineRestore: true } };
+  // The plain routines scenes predate briefs and guarded edits. Only `delete=keep` offers Undo.
+  if (routineParams.state !== "none" || routineParams.remove === "keep")
+    state = {
+      ...state,
+      connection: {
+        ...state.connection,
+        briefs: false,
+        briefRoutines: false,
+        routineGuards: false,
+        routineRestore: routineParams.remove === "keep",
+      },
+    };
   if (accountParams.openclaw)
     state = {
       ...state,

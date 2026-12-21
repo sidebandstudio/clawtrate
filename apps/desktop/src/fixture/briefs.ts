@@ -460,12 +460,7 @@ export function briefCommands(
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
     // Read the current list along with any routines only the bot's own read can see.
-    if (
-      command.type === "readBotRoutines" &&
-      get().connection.briefs === true &&
-      command.botId !== params.fail &&
-      command.botId !== params.hold
-    )
+    if (command.type === "readBotRoutines" && get().connection.briefs === true)
       return later(null).then(() => ({
         routines: [
           ...get().routines.routines,
