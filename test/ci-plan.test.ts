@@ -142,6 +142,23 @@ describe("the plan", () => {
       expect(pr([file]).macos, file).toBe(true);
   });
 
+  it("#4076: new desktop host modules run on both platforms and web preview modules stay separate", () => {
+    for (const file of ["helper.ts", "devices/queue.ts"]) {
+      expect(pr(["apps/desktop/src/host/" + file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "e2e-engine": true,
+        macos: true,
+        windows: true,
+      });
+      expect(pr(["apps/desktop/src/web-host/" + file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "e2e-engine": true,
+      });
+    }
+  });
+
   it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
     for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
       expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, windows: true });
