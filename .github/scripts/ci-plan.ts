@@ -454,6 +454,10 @@ const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
 const phoneSource = (file: string) =>
   /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
+export const PHONE_TEST_PROJECTS = new Set([
+  "apps/mobile/tsconfig.node.json",
+  "apps/mobile/tsconfig.render.json",
+]);
 const desktopSource = (file: string) =>
   /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
 const clientInput = (file: string) =>
@@ -501,7 +505,8 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!phoneSource(file)) return FULL_UNITS;
+    if (!phoneSource(file) && !PHONE_TEST_PROJECTS.has(file) && file !== "test/ios-jobs.test.ts")
+      return FULL_UNITS;
     phone = true;
   }
 
@@ -514,6 +519,10 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
   for (const path of [
     "apps/mobile/test/**/*.test.ts",
     "test/**/*.test.ts",
+    // These launch Playwright to inspect the desktop fixture and its scenes.
+    // The import checks in ci-plan.test.ts also cover the files they load.
+    "!test/visual-light.test.ts",
+    "!test/visual-pictures.test.ts",
     "apps/desktop/test/auth-status-callers.test.ts",
     "apps/desktop/test/device-pair-list-callers.test.ts",
     "packages/ui/test/appearance-paint.test.ts",
