@@ -702,8 +702,10 @@ export async function withOtherComputer(
       if (!("device" in outcome)) return outcome;
       seen.delete(link.code);
       const { device, engineId } = outcome;
-      // A second code for the same engine replaces only that pairing.
-      const before = [...remotes.values()].find((each) => each.kept.engineId === engineId);
+      // A second code for the same engine replaces only that pairing: the newer one when a
+      // computer kept before engines had ids has it too, which goes once the new one is let in.
+      const same = [...remotes.values()].filter((each) => each.kept.engineId === engineId);
+      const before = same.find((each) => !each.older) ?? same[0];
       if (before) {
         before.stop();
         remotes.delete(before.id);
