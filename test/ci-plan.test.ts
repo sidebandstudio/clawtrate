@@ -30,6 +30,7 @@ import {
   type Run,
 } from "../.github/scripts/ci-plan.ts";
 import { NATIVE_JOBS, QUEUE_JOBS } from "../.github/scripts/queue-checks.ts";
+import { needsChrome } from "../.github/scripts/warm-preview.ts";
 import { testProjects } from "../tools/typecheck.ts";
 import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
@@ -913,6 +914,30 @@ describe("ci.yml", () => {
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
     expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
+  });
+
+  it("#3202: only shards that exercise the real private preview start system Chrome", () => {
+    const unit = (file: string) => needsChrome("unit", "2/8", "", () => [file]);
+    expect(unit("packages/engine/test/tools.test.ts")).toBe(true);
+    expect(unit("packages/engine/test/page-preview-recovery.test.ts")).toBe(true);
+    // The slow-start check uses a stand-in browser.
+    expect(unit("packages/engine/test/page-preview.test.ts")).toBe(false);
+    expect(unit("packages/agents/test/engine-tools.test.ts")).toBe(false);
+    const selected = [1, 2, 3, 4, 5, 6].filter((i) => needsChrome("engine", `${i}/6`, ""));
+    expect(selected).toHaveLength(1);
+    expect(needsChrome("engine", "1/1", "e2e-engine/page-runtime.spec.ts")).toBe(true);
+    expect(needsChrome("engine", "1/1", "e2e-engine/tasks.spec.ts")).toBe(false);
+
+    const prepare = "node .github/scripts/warm-preview.ts";
+    const units = workflow.jobs.test!.steps;
+    expect(units.at(-2)).toMatchObject({
+      if: "needs.changes.outputs.unit-files == ''",
+      run: prepare + " unit ${{ matrix.shard }}/${{ strategy.job-total }}",
+    });
+    const engine = workflow.jobs["e2e-engine"]!.steps;
+    const run = engine.findIndex((step) => step.run === "pnpm e2e:engine");
+    const { env } = engine[run] as { env: Record<string, string> };
+    expect(engine[run - 1]).toMatchObject({ run: prepare + " engine", env });
   });
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
