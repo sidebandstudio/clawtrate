@@ -148,11 +148,12 @@ async function stage(): Promise<Server> {
   const ready = await powershellAsync(
     // Windows PowerShell may start at TLS 1.0, which the server does not speak.
     `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-(Invoke-WebRequest -UseBasicParsing -Uri 'https://${FEED.hostname}/windows-trial/ready').Content`,
+(Invoke-WebRequest -UseBasicParsing -Uri 'https://${FEED.hostname}/windows-trial/ready').StatusCode`,
   );
   check(
     "the feed's host name reaches the staging server through the system's trust",
-    ready === "ready",
+    ready === "200" && requests.includes("/windows-trial/ready"),
+    { status: ready, requests: [...requests] },
   );
   requests.length = 0;
   return server;
@@ -436,7 +437,8 @@ async function upgrade(busy: boolean) {
     requests,
   );
   // The update, asked for from the window as a person asks: its button, then Restart.
-  await opened.page.locator(".update-button").click();
+  // The window has two update buttons for its two layouts: the one showing.
+  await opened.page.locator(".update-button:visible").first().click();
   const panel = await opened.page
     .locator("[popover]:popover-open")
     .innerText()

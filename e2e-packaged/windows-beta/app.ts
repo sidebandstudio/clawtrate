@@ -5,7 +5,7 @@
 // (apps/desktop/src/engine/mode.ts): no agent program runs. Run only on a disposable runner.
 
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -174,6 +174,8 @@ export interface Running {
  * its window's page once its bridge is there.
  */
 export async function launch(location: string, userData: string): Promise<Running> {
+  // A port file left from an earlier start would name that start's port.
+  rmSync(join(userData, "DevToolsActivePort"), { force: true });
   const child = spawn(
     join(location, "Clawtrate.exe"),
     [`--user-data-dir=${userData}`, "--remote-debugging-port=0"],
@@ -193,7 +195,8 @@ export async function launch(location: string, userData: string): Promise<Runnin
   const target = await until("the app's window", 60_000, async () => {
     const listed = await fetch(`http://127.0.0.1:${port}/json/list`, {
       signal: AbortSignal.timeout(10_000),
-    });
+    }).catch(() => null);
+    if (!listed?.ok) return null;
     const targets = (await listed.json()) as { type: string; webSocketDebuggerUrl: string }[];
     return targets.find((each) => each.type === "page") ?? null;
   });
