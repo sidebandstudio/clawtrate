@@ -374,7 +374,7 @@ describe("the Claude Code adapter, against recordings", () => {
   );
 
   it("#2531: starts no fresh conversation for a gone one once the session may no longer act", async () => {
-    const played = play("resume_missing_result/claude_transcript.ndjson");
+    const played = play("resume_missing_result/claude_transcript.ndjson", { holdAt: ["result"] });
     const gone = played.recording.metadata?.resumeSessionId as string;
     let left = false;
     const watched = await open(played, {
@@ -388,7 +388,9 @@ describe("the Claude Code adapter, against recordings", () => {
       text: prompts(played.recording)[0]!,
       files: [],
     });
+    await played.player.reached("result");
     left = true;
+    played.player.release("result");
     expect(await watched.ended("t1")).toMatchObject({ outcome: "failed" });
     await watched.closed();
     expect(played.replay.opened.map((options) => options.resume)).toEqual([gone]);
