@@ -269,7 +269,7 @@ export function runOf(
     anchorItemId: turn.messageId,
     anchorKeyed: true,
     phase: null,
-    model: null,
+    model: turn.model ?? null,
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,

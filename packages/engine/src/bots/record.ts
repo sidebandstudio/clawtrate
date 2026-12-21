@@ -1260,10 +1260,11 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * a copy's or a made bot's: its source's or its maker's.
+   * a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a made bot's
+   * whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules } = event.payload;
+    const { subscription, modelSubscription, rules, usesProfile } = event.payload;
     const bot = botOf(event);
     insertBot(
       db,
@@ -1274,6 +1275,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
+    if (usesProfile === false) {
+      db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
     }
     if (modelSubscription === undefined) return keepChoice(db, bot.id);
     db.prepare(

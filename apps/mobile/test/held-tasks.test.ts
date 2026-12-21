@@ -1280,6 +1280,29 @@ it("F-022: leaving an engine task keeps it unread until the person opens it agai
   ]);
 });
 
+it("F-022: another device's Mark as unread stays on the engine task open on the phone", async () => {
+  const made = await phone();
+  const { chat, disk } = made;
+  await draw(made, { openKey: disk });
+  await act(() => sleep(100));
+  const before = chat.sent("task.mark").length;
+  const other = await another(made);
+  await other.apply({
+    type: "markTask",
+    key: disk,
+    unread: true,
+    opened: false,
+    stamp: stamp(other.client),
+  });
+  const listed = () =>
+    chat.me.client.state.tasksByBot[chat.botId]?.find((task) => task.key === disk)?.unread;
+  await settle(() => listed() === true);
+  await act(() => sleep(200));
+  expect(chat.sent("task.mark").slice(before)).toEqual([]);
+  expect(chat.task().unread).toBe(true);
+  expect(listed()).toBe(true);
+});
+
 describe("Mark as unread and as read (F-022), on a gateway", () => {
   const DISK = "agent:otto:disk";
 

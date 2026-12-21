@@ -1971,8 +1971,8 @@ export type ClawtrateBridge = {
   onReopenRefused?(listener: (key: string, error: string) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
-   * as invalid, never the raw link (docs/design/links.md). Absent where the host
-   * receives none: the web preview and the fixture mode.
+   * as invalid, never the raw link (`chat-link.ts`). Absent where the host
+   * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
   /**

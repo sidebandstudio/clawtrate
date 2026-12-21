@@ -5,7 +5,11 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
-import { IPHONE_SWIFT_INPUTS, TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import {
+  IPHONE_SWIFT_INPUTS,
+  PHONE_TEST_PROJECTS,
+  TESTED_DOCS,
+} from "../.github/scripts/ci-plan.ts";
 import { checkedTest, checkTitles, unitTestFile } from "../test/parity.ts";
 import { testProjects } from "./typecheck.ts";
 
@@ -72,6 +76,7 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  if (PHONE_TEST_PROJECTS.has(file)) return ["test/ci-plan.test.ts"];
   if (IPHONE_SWIFT_INPUTS.includes(file))
     return file === "apps/mobile/test/fixtures/brief-vector.json"
       ? ["apps/mobile/test/swift.test.ts", "apps/mobile/test/briefs.test.ts"]
@@ -290,21 +295,31 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
       ...paths(files),
     ]);
 
-  const sources = scripts.filter(typed);
+  // The phone's two test projects split the same tests between runtimes.
+  // Check both when a file moves between them. Vitest uses neither project.
+  const sources = files.filter((file) => typed(file) || PHONE_TEST_PROJECTS.has(file));
   const removed = deleted.some(scriptFile);
   const all =
-    [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
-  const filters = new Set(
-    sources.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
-  );
+    files.some((file) => projectConfig(file) && !PHONE_TEST_PROJECTS.has(file)) ||
+    deleted.some(projectConfig) ||
+    (removed && !coveredRemovals(cwd, inputs));
+  const filters = (paths: string[]) => [
+    ...new Set(
+      paths.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
+    ),
+  ];
   // Test entry points have no downstream consumers. Shared library changes can
   // affect every workspace, so keep checking the full graph in that case.
   const broad =
     all || removed || sources.some((file) => file.startsWith("packages/") && !unitTestFile(file));
   if (sources.length || broad) {
-    let projects = broad ? [] : [...filters];
-    if (!broad && sources.every(unitTestFile) && sources.some((file) => !file.startsWith("test/")))
-      projects = await testProjects(cwd, sources, projects);
+    let projects = broad ? [] : filters(sources);
+    const entries = sources.filter(unitTestFile);
+    if (!broad && entries.some((file) => !file.startsWith("test/"))) {
+      // A new test may not be tracked yet, so the repository guard cannot see it.
+      const owners = await testProjects(cwd, entries, filters(entries));
+      if (entries.length === sources.length) projects = owners;
+    }
     run("typecheck", "tools/typecheck.ts", projects);
   }
 
