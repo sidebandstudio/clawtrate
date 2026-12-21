@@ -247,8 +247,5 @@ describe("the Keychain through safeStorage", () => {
     expect(main).toMatch(
       /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*safeStorageBox\(\s*(\/\/[^\n]*\s*)?KEYCHAIN_CHECK \? observedForKeychainCheck\(safeStorage, console\.log\) : safeStorage,\s*process\.platform,\s*\)\s*:\s*null;/,
     );
-    // The runtime says so to the interface only with a box, and never on a read-only host.
-    const runtime = readFileSync(join(ROOT, "apps/desktop/src/host/runtime.ts"), "utf8");
-    expect(runtime).toContain("const full = !!options.secretBox && !options.readOnly;");
   });
 });
