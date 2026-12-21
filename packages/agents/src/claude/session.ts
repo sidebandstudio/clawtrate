@@ -133,6 +133,7 @@ export class ClaudeSession implements AgentSession {
   #query: QueryLike | null = null;
   /** Settles once the current query's output has ended and the session has told it. */
   #queryEnded: Promise<void> = Promise.resolve();
+  #initialized: Promise<void> | undefined;
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
@@ -242,11 +243,7 @@ export class ClaudeSession implements AgentSession {
       }
     }
     // Read after any change it waited on.
-    const refused = refusalNow(this.#input);
-    if (refused !== undefined) {
-      this.#endTurn(turn, { outcome: "failed", failure: { kind: "other", message: refused } });
-      return void (await this.close());
-    }
+    if (!this.#maySend(turn)) return;
     const message = this.#message(forConversation(input, this.#resumed));
     if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
     this.#push(turn, message);
@@ -345,6 +342,14 @@ export class ClaudeSession implements AgentSession {
       canUseTool: async (toolName, toolInput, options) => {
         const turnId = this.#turn?.id ?? null;
         const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
+        if (answer.behavior === "deny") return answer;
+        if (refusalNow(input) !== undefined) {
+          return {
+            behavior: "deny",
+            message: "The session can no longer act.",
+            toolUseID: options.toolUseID,
+          };
+        }
         const tickets = (this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer;
         return tickets
           ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
@@ -365,20 +370,45 @@ export class ClaudeSession implements AgentSession {
     );
     this.#answering = null;
     this.#stderr = "";
-    const query = this.#deps.run({ prompt: this.#prompts, options });
+    const prompt = input.beforeActing ? this.#deliver(this.#prompts) : this.#prompts;
+    const query = this.#deps.run({ prompt, options });
     this.#query = query;
     this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
     this.#queryEnded = this.#read(query);
     // The SDK keeps the answer to the start request it already sent: nothing more is asked.
-    query.initializationResult?.().then(
+    this.#initialized = query.initializationResult?.().then(
       (result) => {
         if (this.#query !== query || this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
         this.#offers.rows = result.commands;
         this.#offered();
       },
-      () => {},
+      () => {
+        if (input.beforeActing && this.#query === query) {
+          query.close();
+          this.#ended();
+        }
+      },
     );
+  }
+
+  // The SDK can take messages before it finishes starting and send them later without asking us.
+  async *#deliver(prompts: AsyncQueue<SDKUserMessage>) {
+    for await (const message of prompts) {
+      await this.#initialized;
+      if (this.#prompts !== prompts || !this.#query) return;
+      if (!this.#turn?.outstanding.includes(message.uuid!)) continue;
+      if (!this.#maySend(this.#turn)) return;
+      yield message;
+    }
+  }
+
+  #maySend(turn: Turn): boolean {
+    const refused = refusalNow(this.#input);
+    if (refused === undefined) return true;
+    this.#endTurn(turn, { outcome: "failed", failure: { kind: "other", message: refused } });
+    void this.close();
+    return false;
   }
 
   async #read(query: QueryLike) {
@@ -630,7 +660,12 @@ export class ClaudeSession implements AgentSession {
       this.#resumed = false;
       this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
-      this.#start(undefined);
+      if (this.#state.status === "closed") return;
+      try {
+        this.#start(undefined);
+      } catch {
+        return this.#finish();
+      }
       if (turn) {
         turn.begun = false;
         turn.outstanding = [];
@@ -649,7 +684,12 @@ export class ClaudeSession implements AgentSession {
       }
       return;
     }
+    this.#finish();
+  }
+
+  #finish() {
     this.#prompts.end();
+    const turn = this.#turn;
     if (turn) {
       const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
