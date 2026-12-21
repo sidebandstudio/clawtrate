@@ -869,7 +869,7 @@ The record holds a bot's settings: its name, label, picture, agent, subscription
 
 Memory is kept in files, which stay the truth, in three scopes:
 
-- **personal**: the person's profile, `profile/USER.md` in the engine's home, outside every bot's folder. A bot's `usesProfile` (on for every bot, new and old; `bot.update` `{ botId, usesProfile }` turns it off) decides whether it goes into that bot's turns and whether the bot may save to it.
+- **personal**: the person's profile, `profile/USER.md` in the engine's home, outside every bot's folder. A bot's `usesProfile` (on for every bot, new and old, except a bot made with `make_bot`, which takes its maker's; `bot.update` `{ botId, usesProfile }` turns it off) decides whether it goes into that bot's turns and whether the bot may save to it.
 - **bot**: the bot's `USER.md` and `MEMORY.md`.
 - **task**: the task's notes, `memory/tasks/<taskId>.md` in the bot's folder.
 
