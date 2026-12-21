@@ -956,12 +956,15 @@ const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const PROPOSED_DAYS = list(7, scalar(1));
 const PROPOSED_TIME = text(7);
 const PROPOSED_ZONE = text(MAX_TIME_ZONE_CHARS + 2);
+// The engine cuts each name in a line to 80 characters (`nameInLine`): the bot's, a named
+// subscription's and a model's.
+const LINE_NAME = text(80);
 const runsOnSide = object<RunsOnSide>()({
   agent: ENUM,
   subscriptionId: ID,
-  subscription: NAME,
+  subscription: LINE_NAME,
   modelId: NAME,
-  model: NAME,
+  model: LINE_NAME,
   effort: NAME,
 });
 // The engine cuts a line's name to 100 characters and its path to 200.
@@ -1036,12 +1039,11 @@ const engineLine = union<EngineLine, "kind">("kind")({
       timeZone: PROPOSED_ZONE,
     }),
   }),
-  // A name in a line is cut to 80 characters, a model's name and an effort to 100.
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,
     changeId: ID,
-    bot: NAME,
+    bot: LINE_NAME,
     from: runsOnSide,
     to: runsOnSide,
     undone: FLAG,
@@ -1050,7 +1052,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     check: ENUM,
     agent: ENUM,
-    subscription: NAME,
+    subscription: LINE_NAME,
     models: NUMBER,
   }),
 });
