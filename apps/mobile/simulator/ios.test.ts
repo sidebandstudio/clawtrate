@@ -6955,17 +6955,21 @@ describe("the iOS app", () => {
               closeMenu,
               waitGone("Select Text", 10_000),
             );
-          await steps(`engine-hidden-task-${tag}`, [
-            ...composer,
-            ...chatAction("Task details"),
-            waitFor({ id: "task-info" }, 20_000),
-            notSee({ id: "phone-computer-row" }),
-          ]);
-          await shoot(`engine-hidden-task-${tag}`, "dark");
-          launch({ engine: true });
+          const task = await beforePicture(
+            `engine-hidden-task-${tag}`,
+            [
+              ...composer,
+              ...chatAction("Task details"),
+              waitFor({ id: "task-info" }, 20_000),
+              notSee({ id: "phone-computer-row" }),
+            ],
+            "dark",
+          );
           const settings = await beforePicture(
             `engine-hidden-settings-${tag}`,
             [
+              ...task,
+              ...backToBots(),
               waitFor({ id: "home" }, 120_000),
               ...openSettings,
               waitFor({ id: "usage-open" }),
