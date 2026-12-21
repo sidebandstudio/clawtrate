@@ -142,7 +142,6 @@ const DESKTOP_PATHS = [
   "assets/brand/generated.json",
   "e2e/ports.ts",
   "e2e-updates/**",
-  "e2e-packaged/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
   ...ENGINE_PACKAGE_PATHS,
@@ -165,6 +164,9 @@ export const IPHONE_SWIFT_INPUTS = [
 // job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
 export const MACOS_PATHS = [
   ...DESKTOP_PATHS,
+  // The updater uses these two helpers. Only Windows runs the packaged launch suite in CI.
+  "e2e-packaged/desktop-driver.ts",
+  "e2e-packaged/windows.ts",
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
@@ -180,6 +182,7 @@ export const MACOS_PATHS = [
 // test/ci-windows-gate.test.ts checks this list against the job's steps.
 export const WINDOWS_PATHS = [
   ...DESKTOP_PATHS,
+  "e2e-packaged/**",
   "playwright.packaged.config.ts",
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
@@ -431,6 +434,12 @@ export interface Run {
 
 const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
 const BROWSER_RECORD = /^visual\/baselines\/(?:linux|darwin)\/[a-z0-9][a-z0-9._-]*\.aria\.yml$/;
+// Desktop specs are entry points too, but the platform jobs always run their whole suite.
+// Their helpers also have callers in package tests.
+const specOrHelper = (file: string) =>
+  BROWSER_SOURCE.test(file) ||
+  BROWSER_RECORD.test(file) ||
+  /^e2e-(?:packaged|updates)\/[a-z0-9][a-z0-9.-]*\.spec\.ts$/.test(file);
 
 // A single changed spec can run by itself. Renames, deletions, shared inputs
 // and runs on main keep the full suite. Only simple paths reach job outputs.
@@ -482,9 +491,7 @@ export function unitJobs(run: Run, exists: (path: string) => boolean = existsSyn
 
   // Shared helpers and records need the full browser suite. The unit tests
   // that can read them are the same ones that read a single spec.
-  if (
-    files.every((file) => (BROWSER_SOURCE.test(file) || BROWSER_RECORD.test(file)) && exists(file))
-  )
+  if (files.every((file) => specOrHelper(file) && exists(file)))
     return {
       shards: [1],
       paths: [
@@ -731,7 +738,7 @@ export function queueCandidates({ event, files }: Run, selected: Plan) {
 async function committedPlan(run: Run) {
   const inventory =
     run.files?.some((file) => file.startsWith("visual/baselines/")) ||
-    (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
+    (run.files?.length && run.files.every(specOrHelper))
       ? changed(() => browserFiles(process.cwd()))
       : [];
   if (inventory === null) return print({ ...run, files: null });

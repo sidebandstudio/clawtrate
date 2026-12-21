@@ -529,6 +529,8 @@ test("#2761: the committed preview and CI see an untouched light record outside 
 for (const [event, ...files] of [
   ["pull_request", "e2e-engine/example.spec.ts"],
   ["merge_group", "visual/example.visual.spec.ts"],
+  ["pull_request", "e2e-packaged/launch.spec.ts"],
+  ["merge_group", "e2e-updates/updates.spec.ts"],
   ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
 ] as const) {
   test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
@@ -562,7 +564,7 @@ for (const [event, ...files] of [
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
     expect(requiredPlan(committed)).toBe(hosted);
-    const spec = files.length === 1 ? files[0] : "";
+    const spec = files.length === 1 && /^(visual|e2e-engine)\//.test(files[0]) ? files[0] : "";
     if (spec) expect(committed).toContain(`Browser checks: ${spec} only`);
     else expect(committed).not.toContain("Browser checks:");
     const values = readFileSync(output, "utf8");
@@ -671,6 +673,24 @@ test("#2761: browser edits collect their specs locally and still run the checks 
     expect(mixed.vitest).not.toContain("./" + file);
     expect(mixed.vitest?.[0]).toBe("related");
   }
+});
+
+test("#2761: edits to desktop launch and updater specs collect both suites and check the sandbox", async () => {
+  const { put, run } = repository();
+  const launch = "e2e-packaged/console-close.spec.ts";
+  const update = "e2e-updates/updates.spec.ts";
+  put(launch);
+  const first = await run();
+  expect(first.spec).toEqual([launch]);
+  expect(first.playwright).toContain("playwright.packaged.config.ts");
+  expect(first.vitest).toContain("./test/sandboxed-launches.test.ts");
+  put(update);
+  const both = await run();
+  expect(both.spec).toEqual([launch, update]);
+  expect(both.playwright).toContain("playwright.updates.config.ts");
+  expect(both.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  put(update, "edited");
+  expect((await run()).spec).toEqual([update]);
 });
 
 test("#2761: editing a browser spec after a pass leaves unchanged app tests alone", async () => {
