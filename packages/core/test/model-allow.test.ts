@@ -9,7 +9,6 @@ import {
   ownModelRefusal,
   withoutProfile,
 } from "../src/model-allow.ts";
-import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { AccountsEngine } from "../src/accounts-engine.ts";
 import {
   initialAccountsState,
@@ -18,7 +17,7 @@ import {
   type AccountsState,
 } from "../src/accounts.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
+import { AccountsGateway } from "./accounts-fake.ts";
 import { until } from "./fake-gateway.ts";
 
 const V10 = "2026.10.6";
@@ -29,11 +28,6 @@ const cfg = (config: Record<string, unknown>) => ({
   config: { ...MIGRATED, ...config },
 });
 const gpt = { provider: "openai", model: "gpt-5.5" };
-/** The addition a screen shows, which its Undo names: its bot and its id. */
-const shownOf = (accounts: AccountsState) => ({
-  botId: accounts.allowed!.botId,
-  id: accounts.allowed!.id,
-});
 /** Otto's own model in the accounts fake: what "Allow" names for Otto. */
 const DEV1 = { provider: "acme", model: "dev-1" };
 
@@ -257,172 +251,6 @@ function limited(fake: AccountsGateway, allow: string[]) {
   fake.config.meta = { migrations: { modelPolicyAllowlist: true } };
 }
 
-describe("F-042: setting a bot's model puts it on the list that limits the bot (#799)", () => {
-  it("in the same write as the model, with the line, and Undo takes out that entry alone", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    const writes = patches(fake);
-    expect(writes).toHaveLength(1);
-    expect(JSON.parse(writes[0]!.raw)).toEqual({
-      agents: {
-        entries: { otto: { model: { primary: "acme/dev-2@acme:work", fallbacks: [] } } },
-        defaults: { modelPolicy: { allow: ["acme/dev-1", "acme/dev-2"] } },
-      },
-    });
-    expect(writes[0]!.replacePaths).toEqual([
-      "agents.entries.otto.model.fallbacks",
-      "agents.defaults.modelPolicy.allow",
-    ]);
-    expect(accounts().allowed).toMatchObject({
-      botId: "otto",
-      entry: "acme/dev-2",
-      scope: "gateway",
-      status: "added",
-    });
-    // Undo takes out its own entry, keeps the model, and is held to the hash it read.
-    const hash = `h${fake.revision}`;
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1"] });
-    expect((entries(fake).otto!.model as { primary: string }).primary).toBe("acme/dev-2@acme:work");
-    expect(patches(fake).at(-1)!.baseHash).toBe(hash);
-    expect(accounts().allowed?.status).toBe("undone");
-    // Refused again: the bot's own model is off the list.
-    expect(accounts().modelsRefused).toEqual([
-      { botId: "otto", provider: "acme", model: "dev-2", why: null },
-    ]);
-    client.stop();
-  });
-
-  it("Undo after someone changed that list writes nothing: the entry there may be theirs", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    // Someone adds a model meanwhile.
-    limited(fake, ["acme/dev-1", "acme/dev-2", "acme/dev-3"]);
-    fake.revision += 1;
-    const before = patches(fake).length;
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(patches(fake)).toHaveLength(before);
-    expect(accounts().allowed).toMatchObject({ status: "changed" });
-    expect(defaults(fake).modelPolicy).toEqual({
-      allow: ["acme/dev-1", "acme/dev-2", "acme/dev-3"],
-    });
-    client.stop();
-  });
-
-  it("an account change that moves the model does the same; a model the list allows adds nothing", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1", "acme/dev-2"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.changeBotAccount("otto", "acme:home", "acme", "dev-2", null);
-    expect(JSON.parse(patches(fake).at(-1)!.raw).agents.defaults).toBeUndefined();
-    expect(accounts().allowed).toBeNull();
-    limited(fake, ["acme/dev-1"]);
-    await client.changeBotAccount("otto", "acme:home", "acme", "dev-2", null);
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    client.stop();
-  });
-
-  it("no list where none was, and nothing on another bot's list", async () => {
-    const fake = new AccountsGateway();
-    entries(fake).pip!.modelPolicy = { allow: ["acme/dev-1"] };
-    const { client } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    const raw = JSON.parse(patches(fake).at(-1)!.raw);
-    expect(raw).toEqual({
-      agents: { entries: { otto: { model: { primary: "acme/dev-2@acme:work", fallbacks: [] } } } },
-    });
-    expect(defaults(fake).modelPolicy).toBeUndefined();
-    expect(entries(fake).pip!.modelPolicy).toEqual({ allow: ["acme/dev-1"] });
-    client.stop();
-  });
-
-  it("a refused model write writes no list either", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    fake.failPatch = "invalid model";
-    await expect(client.setBotModel("otto", "dev-2", null)).rejects.toThrow("invalid model");
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1"] });
-    expect(accounts().allowed).toBeNull();
-    client.stop();
-  });
-
-  it("Undo writes nothing once the entry is gone, and never takes out an entry it didn't add", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    limited(fake, ["acme/dev-1"]);
-    const before = patches(fake).length;
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(patches(fake)).toHaveLength(before);
-    expect(accounts().allowed?.status).toBe("changed");
-    client.stop();
-  });
-
-  it("Undo is held to the hash it read: a config changed in between is refused, and nothing changes", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    const get = fake.gateway.handlers["config.get"]!;
-    fake.gateway.handlers["config.get"] = (params) => {
-      const answer = get(params);
-      fake.revision += 1;
-      fake.gateway.handlers["config.get"] = get;
-      return answer;
-    };
-    await expect(client.undoModelAllowed(shownOf(accounts()))).rejects.toThrow("config changed");
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(accounts().allowed?.status).toBe("failed");
-    client.stop();
-  });
-});
-
-describe("F-042 F-587: Allow <model>, for a bot whose own model its list refuses (#799)", () => {
-  it("is read with the accounts, and one press writes the entry and shows the same line", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    expect(accounts().modelsRefused).toEqual([
-      // The default bot runs on the gateway's default model, off the list too.
-      { botId: "main", provider: "acme", model: "dev-1", why: null },
-      { botId: "otto", provider: "acme", model: "dev-1", why: null },
-      { botId: "pip", provider: "acme", model: "dev-1", why: null },
-    ]);
-    await client.allowBotModel("otto", DEV1);
-    expect(JSON.parse(patches(fake).at(-1)!.raw)).toEqual({
-      agents: { defaults: { modelPolicy: { allow: ["acme/dev-2", "acme/dev-1"] } } },
-    });
-    expect(accounts().allowed).toMatchObject({
-      botId: "otto",
-      entry: "acme/dev-1",
-      status: "added",
-    });
-    // The gateway's default list: every bot on that model is allowed now.
-    expect(accounts().modelsRefused).toEqual([]);
-    // Pressed again, with nothing refused: nothing is written.
-    const before = patches(fake).length;
-    await client.allowBotModel("otto", DEV1);
-    expect(patches(fake)).toHaveLength(before);
-    client.stop();
-  });
-
-  it("is never written without admin access, and asks for none", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client } = await accountsClient({ gateway: fake, scopes: INTERACTIVE_SCOPES });
-    await expect(client.allowBotModel("otto", DEV1)).rejects.toThrow(/admin/i);
-    await expect(client.undoModelAllowed({ botId: "otto", id: "a" })).rejects.toThrow(/admin/i);
-    expect(patches(fake)).toHaveLength(0);
-    client.stop();
-  });
-});
-
 // Review of #910: each case where a line or its Undo could act on what it wasn't read from.
 describe("F-042: a line and its Undo act only on what they were read from (#799)", () => {
   it("Undo takes the entry out of the bot's own list when that is the list it went on", () => {
@@ -439,136 +267,6 @@ describe("F-042: a line and its Undo act only on what they were read from (#799)
       patch: { agents: { entries: { pip: { modelPolicy: { allow: ["acme/dev-3"] } } } } },
       replacePaths: ["agents.entries.pip.modelPolicy.allow"],
     });
-  });
-
-  it("Undo after the bot got a list of its own writes nothing, and says the settings changed", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    expect(accounts().allowed).toMatchObject({ scope: "gateway", entry: "acme/dev-2" });
-    entries(fake).otto!.modelPolicy = { allow: ["acme/dev-2", "acme/dev-3"] };
-    fake.revision += 1;
-    const before = patches(fake).length;
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(patches(fake)).toHaveLength(before);
-    expect(accounts().allowed).toMatchObject({ status: "changed" });
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(entries(fake).otto!.modelPolicy).toEqual({ allow: ["acme/dev-2", "acme/dev-3"] });
-    client.stop();
-  });
-
-  it("Undo is for the addition shown: an old Undo after it was undone and allowed again writes nothing", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    const first = shownOf(accounts());
-    await client.undoModelAllowed(first);
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1"] });
-    // Allowed again, by the press: a new addition of the same entry.
-    await client.allowBotModel("otto", { provider: "acme", model: "dev-2" });
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(accounts().allowed!.id).not.toBe(first.id);
-    // A viewer's old Undo arrives now: it names the first addition, so nothing is undone.
-    const before = patches(fake).length;
-    for (const shown of [first, { botId: "pip", id: accounts().allowed!.id }])
-      await expect(client.undoModelAllowed(shown)).rejects.toThrow(
-        "That change is no longer the latest one here, so nothing was undone.",
-      );
-    expect(patches(fake)).toHaveLength(before);
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(accounts().allowed?.status).toBe("added");
-    client.stop();
-  });
-
-  it("a read that fails after the gateway took the write keeps the line, and a read again gives its Undo", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    const get = fake.gateway.handlers["config.get"]!;
-    let patched = false;
-    const patch = fake.gateway.handlers["config.patch"]!;
-    fake.gateway.handlers["config.patch"] = (params) => {
-      const answer = patch(params);
-      patched = true;
-      return answer;
-    };
-    fake.gateway.handlers["config.get"] = (params) => {
-      if (patched) throw new Error("gateway request timeout for config.get");
-      return get(params);
-    };
-    await expect(client.setBotModel("otto", "dev-2", null)).rejects.toThrow(/config\.get/);
-    // The gateway took it: the line says so, with no revision to hold an Undo to yet.
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(accounts().allowed).toMatchObject({
-      entry: "acme/dev-2",
-      status: "added",
-      revision: null,
-    });
-    fake.gateway.handlers["config.get"] = get;
-    // The accounts are read again by themselves: that read's revision is the one Undo is held to.
-    await until(() => accounts().allowed?.revision === `h${fake.revision}`);
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1"] });
-    expect(accounts().allowed?.status).toBe("undone");
-    client.stop();
-  });
-
-  it("saving the same model again after a failed read keeps the line, and ends its Undo", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    const get = fake.gateway.handlers["config.get"]!;
-    const patch = fake.gateway.handlers["config.patch"]!;
-    let failNext = false;
-    fake.gateway.handlers["config.patch"] = (params) => {
-      const answer = patch(params);
-      failNext = true;
-      return answer;
-    };
-    fake.gateway.handlers["config.get"] = (params) => {
-      if (failNext) {
-        failNext = false;
-        throw new Error("gateway request timeout for config.get");
-      }
-      return get(params);
-    };
-    await expect(client.setBotModel("otto", "dev-2", null)).rejects.toThrow(/config\.get/);
-    const first = shownOf(accounts());
-    await until(() => accounts().allowed?.revision !== null);
-    // The person saves again: the entry is there already, so nothing is added; the line stays.
-    fake.gateway.handlers["config.patch"] = patch;
-    await client.setBotModel("otto", "dev-2", "low");
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    expect(shownOf(accounts())).toEqual(first);
-    // That save changed the config since the addition: its Undo writes nothing now.
-    const before = patches(fake).length;
-    await client.undoModelAllowed(first);
-    expect(patches(fake)).toHaveLength(before);
-    expect(accounts().allowed?.status).toBe("changed");
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    // Another model saved afterwards, which adds nothing, ends the line.
-    await client.setBotModel("otto", "dev-1", null);
-    expect(accounts().allowed).toBeNull();
-    client.stop();
-  });
-
-  it("a list past what Clawtrate writes back still refuses the model, and Allow says why", async () => {
-    const fake = new AccountsGateway();
-    const full = Array.from({ length: MAX_ALLOWLIST_ENTRIES }, (_, i) => `acme/old-${i}`);
-    limited(fake, full);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    expect(accounts().modelsRefused.map((each) => each.botId)).toContain("otto");
-    await expect(client.allowBotModel("otto", DEV1)).rejects.toThrow(
-      `This gateway's model list has ${MAX_ALLOWLIST_ENTRIES} entries or more, more than Clawtrate writes back, so it wasn't changed.`,
-    );
-    expect(patches(fake)).toHaveLength(0);
-    // The model menu still saves the model, alone.
-    await client.setBotModel("otto", "dev-2", null);
-    expect(JSON.parse(patches(fake).at(-1)!.raw).agents.defaults).toBeUndefined();
-    expect(accounts().allowed).toBeNull();
-    client.stop();
   });
 });
 
@@ -724,134 +422,6 @@ describe("F-042: a gateway's line and refusals stay with it (#799)", () => {
     // The line says what the gateway took; the refusal stays until a read shows it applied.
     expect(state().allowed).toMatchObject({ entry: "acme/dev-1", status: "added" });
     expect(state().modelsRefused).toEqual([{ botId: "otto", ...DEV1, why: null }]);
-  });
-});
-
-describe("F-042: Allow, a model choice and a typed id add only what the person chose (#799)", () => {
-  it("Allow adds the model its button named, and nothing when the bot has moved on", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    // Another admin moves Otto to dev-3, which the list refuses too, before this press arrives.
-    (entries(fake).otto!.model as { primary: string }).primary = "acme/dev-3@acme:work";
-    fake.revision += 1;
-    await expect(client.allowBotModel("otto", DEV1)).rejects.toThrow(
-      "The bot's model has changed since this was shown, so nothing was changed.",
-    );
-    expect(patches(fake)).toHaveLength(0);
-    // And the refusal shown is the one true now.
-    expect(accounts().modelsRefused.find((each) => each.botId === "otto")).toEqual({
-      botId: "otto",
-      provider: "acme",
-      model: "dev-3",
-      why: null,
-    });
-    client.stop();
-  });
-
-  it("a typed pattern is refused before any gateway call, and no addition is ever a pattern", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client } = await accountsClient({ gateway: fake });
-    const reads = fake.gateway.calls("config.get").length;
-    for (const model of ["*", "dev-*", "dev/*"])
-      await expect(client.setBotModel("otto", model, null)).rejects.toThrow("invalid model");
-    expect(fake.gateway.calls("config.get")).toHaveLength(reads);
-    expect(patches(fake)).toHaveLength(0);
-    for (const model of ["*", "dev-*"])
-      expect(() =>
-        parseBridgeCommand({
-          type: "setBotModel",
-          botId: "otto",
-          model,
-          effort: null,
-          stamp: { gatewayId: "gateway-a", target: 1 },
-        }),
-      ).toThrow("invalid model");
-    // A model in the config that would be a pattern is never written as an entry.
-    expect(
-      allowAddition(
-        cfg({ agents: { defaults: { modelPolicy: { allow: ["acme/dev-2"] } } } }),
-        "pip",
-        { provider: "acme", model: "dev-*" },
-        V11,
-      ),
-    ).toBeNull();
-    client.stop();
-  });
-
-  it("changing only the effort adds nothing to a list", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-1", "low");
-    expect(JSON.parse(patches(fake).at(-1)!.raw)).toEqual({
-      agents: {
-        entries: {
-          otto: {
-            model: { primary: "acme/dev-1@acme:work", fallbacks: [] },
-            thinkingDefault: "low",
-          },
-        },
-      },
-    });
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2"] });
-    expect(accounts().allowed).toBeNull();
-    client.stop();
-  });
-
-  it("a model with an `@` of its own is allowed and undone by its addition's id", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    (entries(fake).otto!.model as { primary: string }).primary = "ollama/example@q4_k_m";
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    const shown = { provider: "ollama", model: "example@q4_k_m" };
-    const stamp = { gatewayId: "gateway-a", target: 1 };
-    // As the bridge carries each: the model as the config names it, the Undo by id.
-    expect(
-      parseBridgeCommand({ type: "allowBotModel", botId: "otto", ...shown, stamp }),
-    ).toMatchObject({ model: "example@q4_k_m" });
-    await client.allowBotModel("otto", shown);
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2", "ollama/example@q4_k_m"] });
-    const undo = { type: "undoModelAllowed", ...shownOf(accounts()), stamp };
-    expect(parseBridgeCommand(undo)).toMatchObject({ id: accounts().allowed!.id });
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2"] });
-    client.stop();
-  });
-
-  it("an Undo the gateway took, with the read after it failing, shows the refusal once read again", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    expect(accounts().modelsRefused.find((each) => each.botId === "otto")).toBeUndefined();
-    const get = fake.gateway.handlers["config.get"]!;
-    const patch = fake.gateway.handlers["config.patch"]!;
-    let failNext = false;
-    fake.gateway.handlers["config.patch"] = (params) => {
-      const answer = patch(params);
-      failNext = true;
-      return answer;
-    };
-    fake.gateway.handlers["config.get"] = (params) => {
-      if (failNext) {
-        failNext = false;
-        throw new Error("gateway request timeout for config.get");
-      }
-      return get(params);
-    };
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(accounts().allowed?.status).toBe("undone");
-    // What it refuses now comes from a read of the running gateway, made again.
-    await until(() => accounts().modelsRefused.some((each) => each.botId === "otto"));
-    expect(accounts().modelsRefused.find((each) => each.botId === "otto")).toEqual({
-      botId: "otto",
-      provider: "acme",
-      model: "dev-2",
-      why: null,
-    });
-    client.stop();
   });
 });
 
@@ -1067,73 +637,10 @@ describe("F-042: aliases, as each version resolves them (#799)", () => {
     // 2026.10.6 reads neither as a wildcard.
     expect(listVerdict(["acme/dev-2*"], ref, V10)).toBe("refuses");
   });
-
-  it("Allow names the model an alias resolved to, and writes nothing once the alias names another", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    defaults(fake).models = { "acme/dev-1": { alias: "workhorse" } };
-    (entries(fake).otto!.model as { primary: string }).primary = "acme/workhorse@acme:work";
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    const shown = accounts().modelsRefused.find((each) => each.botId === "otto")!;
-    expect(shown).toEqual({ botId: "otto", ...DEV1, why: null });
-    // With Settings open, another admin points the alias at another model.
-    defaults(fake).models = { "acme/dev-3": { alias: "workhorse" } };
-    fake.revision += 1;
-    await expect(
-      client.allowBotModel("otto", { provider: shown.provider, model: shown.model }),
-    ).rejects.toThrow("The bot's model has changed since this was shown, so nothing was changed.");
-    expect(patches(fake)).toHaveLength(0);
-    // For the model it names now, the entry is that model, never the alias.
-    await client.allowBotModel("otto", { provider: "acme", model: "dev-3" });
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2", "acme/dev-3"] });
-    client.stop();
-  });
 });
 
 describe("F-042: Effort, Undo's revision and the old layout (#799)", () => {
   const stamp = { gatewayId: "gateway-a", target: 1 };
-
-  it("Effort writes the effort alone, for the model it was drawn for, and nothing once that moved", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-2"]);
-    const { client } = await accountsClient({ gateway: fake });
-    await client.setBotEffort("otto", DEV1, "high");
-    expect(JSON.parse(patches(fake).at(-1)!.raw)).toEqual({
-      agents: { entries: { otto: { thinkingDefault: "high" } } },
-    });
-    // Another viewer saves dev-2 before this viewer's Effort press arrives.
-    (entries(fake).otto!.model as { primary: string }).primary = "acme/dev-2@acme:work";
-    fake.revision += 1;
-    const before = patches(fake).length;
-    await expect(client.setBotEffort("otto", DEV1, "low")).rejects.toThrow(
-      "The bot's model has changed since this was shown, so nothing was changed.",
-    );
-    expect(patches(fake)).toHaveLength(before);
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2"] });
-    expect(
-      parseBridgeCommand({ type: "setBotEffort", botId: "otto", ...DEV1, effort: "high", stamp }),
-    ).toEqual({ type: "setBotEffort", botId: "otto", ...DEV1, effort: "high", stamp });
-    client.stop();
-  });
-
-  it("Undo is bound to the revision after its addition: an identical entry put back by another hand is theirs", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    expect(accounts().allowed).toMatchObject({ status: "added", revision: `h${fake.revision}` });
-    // Another admin takes it out and puts it back in the same place: the list reads the same.
-    limited(fake, ["acme/dev-1"]);
-    fake.revision += 1;
-    limited(fake, ["acme/dev-1", "acme/dev-2"]);
-    fake.revision += 1;
-    const before = patches(fake).length;
-    await client.undoModelAllowed(shownOf(accounts()));
-    expect(patches(fake)).toHaveLength(before);
-    expect(accounts().allowed?.status).toBe("changed");
-    expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-1", "acme/dev-2"] });
-    client.stop();
-  });
 
   it("an Undo whose read is out while another hand takes the entry out and puts it back writes nothing", async () => {
     const fake = new AccountsGateway();
@@ -1156,39 +663,6 @@ describe("F-042: Effort, Undo's revision and the old layout (#799)", () => {
     expect(patches(fake)).toHaveLength(before);
     expect(state().allowed?.status).toBe("changed");
     expect(defaults(fake).modelPolicy).toEqual({ allow: ["acme/dev-2", "acme/dev-1"] });
-  });
-
-  it("a read after the config changed ends Undo before it is pressed; the move case too", async () => {
-    const fake = new AccountsGateway();
-    limited(fake, ["acme/dev-1"]);
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    await client.setBotModel("otto", "dev-2", null);
-    // An admin gives Otto a list of its own and takes the entry off the gateway's, in one edit.
-    entries(fake).otto!.modelPolicy = { allow: ["acme/dev-2"] };
-    defaults(fake).modelPolicy = { allow: ["acme/dev-1"] };
-    fake.revision += 1;
-    await client.refreshAccounts();
-    expect(accounts().allowed?.status).toBe("changed");
-    client.stop();
-  });
-
-  it("the old models layout: the refusal says why, Allow writes nothing, a model choice saves the model alone", async () => {
-    const fake = new AccountsGateway();
-    defaults(fake).models = { "acme/dev-2": {} };
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    expect(accounts().modelsRefused.find((each) => each.botId === "otto")).toEqual({
-      botId: "otto",
-      ...DEV1,
-      why: "layout",
-    });
-    await expect(client.allowBotModel("otto", DEV1)).rejects.toThrow(
-      "This gateway's model list is set up in a way Clawtrate doesn't change, so it wasn't changed.",
-    );
-    expect(patches(fake)).toHaveLength(0);
-    await client.setBotModel("otto", "dev-3", null);
-    expect(JSON.parse(patches(fake).at(-1)!.raw).agents.defaults).toBeUndefined();
-    expect(accounts().allowed).toBeNull();
-    client.stop();
   });
 
   it("a configured id past what the bridge carries: refused, with no Allow, by the one rule both use", () => {
@@ -1322,23 +796,6 @@ describe("F-042: lost replies, read again, and the gateway the refusals are from
     });
     expect(ownModelRefusal(config, "pip", V11)).toBeNull();
     expect(allowAddition(config, "pip", gpt, V11)).toBeNull();
-  });
-
-  it("Effort carries a configured id with an `@` of its own, and writes only the effort", async () => {
-    const fake = new AccountsGateway();
-    (entries(fake).otto!.model as { primary: string }).primary = "ollama/example@q4_k_m";
-    const { client, accounts } = await accountsClient({ gateway: fake });
-    const binding = accounts().bindings.find((each) => each.botId === "otto")!;
-    const shown = { provider: binding.provider!, model: binding.model! };
-    const stamp = { gatewayId: "gateway-a", target: 1 };
-    expect(
-      parseBridgeCommand({ type: "setBotEffort", botId: "otto", ...shown, effort: "high", stamp }),
-    ).toMatchObject({ model: shown.model });
-    await client.setBotEffort("otto", shown, "high");
-    expect(JSON.parse(patches(fake).at(-1)!.raw)).toEqual({
-      agents: { entries: { otto: { thinkingDefault: "high" } } },
-    });
-    client.stop();
   });
 
   it("an Undo whose reads after it fail a few times is read again until one lands", async () => {

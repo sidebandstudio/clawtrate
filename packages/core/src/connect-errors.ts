@@ -48,6 +48,8 @@ export const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(
 
 /** Fixed sentence for any gateway refusal whose code Clawtrate doesn't name on Connect. */
 export const GENERIC_CONNECT_REFUSAL = "The gateway refused this connection.";
+/** An ordinary connection's refusal whose code the pinned protocol doesn't name. A code of the client's own. */
+export const CONNECT_REFUSED = "CONNECT_REFUSED";
 
 const TAILSCALE_IDENTITY_REFUSAL = "The gateway couldn't verify this device's Tailscale identity.";
 const PROXY_SIGN_IN_REFUSAL = "The gateway asked for a verified sign-in through its proxy.";

@@ -26,8 +26,7 @@ import {
   type StepRaw,
   type TaskActivity,
 } from "../src/runs.ts";
-import { agentEvent, grantingGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
+import { agentEvent, KEY, questionRecord } from "./client-harness.ts";
 
 let raw: RawTable;
 const ctx = (table = raw): EngineContext => ({ sessionKey: KEY, now: 5_000, raw: table });
@@ -354,62 +353,6 @@ describe("a step id is never used twice (B2)", () => {
       });
     },
   );
-
-  it("through the client: a reopen from a cut history page reuses no id, and the next segment takes a new one", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({ messages: [], inFlightRun: { runId: "r" } });
-    const { client, transcript } = await openTask({ gateway });
-    const seen = new Set<string>();
-    const note = () => {
-      for (const id of ids(transcript())) seen.add(id);
-    };
-    let seq = 0;
-    for (let i = 0; i < 3; i += 1) {
-      gateway.emit("agent", agentEvent("r", (seq += 1), "thinking", { text: `segment-${i}` }));
-      if (i < 2)
-        gateway.emit("agent", agentEvent("r", (seq += 1), "lifecycle", { phase: "model" }));
-    }
-    await until(() => transcript().runs[0]?.steps.length === 3);
-    note();
-    const live = ids(transcript());
-    // Resyncs of the same window keep every id.
-    for (let i = 0; i < 2; i += 1) {
-      const before = gateway.calls("chat.history").length;
-      gateway.emit("session.message", { sessionKey: KEY });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-      await until(() => transcript().status === "ready");
-    }
-    expect(ids(transcript())).toEqual(live);
-    // Closed and reopened from a page whose start is cut: only the last segment's row remains.
-    client.closeSession(KEY);
-    gateway.handlers["chat.history"] = () => ({
-      messages: [thinkingRow("segment-2", 41)],
-      inFlightRun: { runId: "r" },
-      hasMore: true,
-    });
-    client.openSession(KEY);
-    await until(() => transcript()?.status === "ready" && transcript().runs.length === 1);
-    const reopened = ids(transcript());
-    // The page does not show the run's start: its reasoning is numbered from the cut, never as `s`.
-    expect(reopened).toEqual(["reasoning:r:c:0"]);
-    for (const id of reopened) expect(live).not.toContain(id);
-    note();
-    // The next segment takes an id never used in this task.
-    gateway.emit("agent", agentEvent("r", (seq += 1), "lifecycle", { phase: "model" }));
-    gateway.emit("agent", agentEvent("r", seq + 1, "thinking", { text: "segment-3" }));
-    await until(() => transcript().runs[0]!.steps.length === 2);
-    const next = transcript().runs[0]!.steps.at(-1)!.id;
-    expect(seen.has(next)).toBe(false);
-    expect(client.stepRaw(KEY, next)!.call).toMatchObject({ data: { text: "segment-3" } });
-    // A resync of this window keeps them too.
-    const after = ids(transcript());
-    const reads = gateway.calls("chat.history").length;
-    gateway.emit("session.message", { sessionKey: KEY });
-    await until(() => gateway.calls("chat.history").length === reads + 1);
-    await until(() => transcript().status === "ready");
-    expect(ids(transcript())).toEqual(after);
-    client.stop();
-  });
 });
 
 describe("live, fresh rebuild and two resyncs agree on what is promised (A6, ruling 3)", () => {

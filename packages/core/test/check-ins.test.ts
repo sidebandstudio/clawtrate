@@ -13,10 +13,8 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import { enforce } from "../src/bounds.ts";
-import { ClawtrateClient, NotSentError } from "../src/client.ts";
-import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { FAST, grantingGateway, stampOn, URL_A } from "./client-harness.ts";
-import { GatewayError, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
+import { stampOn } from "./client-harness.ts";
+import { until } from "./fake-gateway.ts";
 import {
   cannotKeep,
   CHECK_INS,
@@ -236,17 +234,6 @@ const unrecognizedHeartbeat = () =>
     code: "INVALID_REQUEST",
     message: 'invalid config: agents.entries.marlow: Unrecognized key: "heartbeat"',
   });
-
-/** A refusal as the fake connection sends it: its code and message, as the gateway's frame has them. */
-function onWire<T>(answer: () => T): T {
-  try {
-    return answer();
-  } catch (error) {
-    if (error instanceof GatewayProtocolRequestError)
-      throw new GatewayError({ code: error.code, message: error.message });
-    throw error;
-  }
-}
 
 /** The draft a dialog sends, from what it was shown. */
 function draft(
@@ -870,40 +857,6 @@ describe("F-201 F-366 saving", () => {
     }
   });
 
-  it("#788: a patch the gateway didn't answer in time, or that was never sent, says so in Clawtrate's words", async () => {
-    const late = fakeGateway({
-      patch: () => {
-        throw new GatewayProtocolRequestTimeoutError({
-          method: "config.patch",
-          timeoutMs: 15_000,
-          requestSent: true,
-        });
-      },
-    });
-    await loadCheckIns(late.ctx);
-    await saveCheckIn(late.ctx, "s1", "marlow", draft(late.state(), "marlow", { every: "24h" }));
-    expect(late.state().save).toMatchObject({
-      status: "unknown",
-      error: "The gateway didn't answer in time.",
-    });
-    const unsent = fakeGateway({
-      patch: () => {
-        throw new NotSentError();
-      },
-    });
-    await loadCheckIns(unsent.ctx);
-    await saveCheckIn(
-      unsent.ctx,
-      "s1",
-      "marlow",
-      draft(unsent.state(), "marlow", { every: "24h" }),
-    );
-    expect(unsent.state().save).toMatchObject({
-      status: "failed",
-      error: "The connection changed before the change was sent.",
-    });
-  });
-
   it("#788: a save whose first read is cut off by a dropped connection or a stopped client says so in Clawtrate's words, as does the list's read", async () => {
     for (const cut of CUT) {
       const { gateway, ctx, state } = fakeGateway();
@@ -1277,187 +1230,3 @@ function fakeJobs(cfg: Config) {
     };
   });
 }
-
-describe("F-201 a save across a real connection change", () => {
-  /** A client with admin on a gateway whose check-ins are Juniper's default, and whose identity can change. */
-  async function adminClient(failIdentity = false) {
-    const gateway = grantingGateway();
-    const world = { identity: "gw-1", patches: 0, model: "heartbeat" as "heartbeat" | "routines" };
-    gateway.handlers["config.schema.lookup"] = (params) =>
-      onWire(() => schemaLookup(world.model, (params as { path?: string }).path));
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "main",
-      agents: [
-        { id: "main", identity: { name: "Juniper" } },
-        { id: "marlow", identity: { name: "Marlow" } },
-      ],
-    });
-    gateway.handlers["gateway.identity.get"] = () => {
-      if (failIdentity) {
-        failIdentity = false;
-        return {};
-      }
-      return { deviceId: world.identity };
-    };
-    const entries = (): Config["agents"]["entries"] =>
-      world.patches === 0
-        ? { main: {}, marlow: {} }
-        : { main: { heartbeat: { every: "30m" } }, marlow: { heartbeat: { every: "24h" } } };
-    gateway.handlers["config.get"] = () => ({
-      hash: `h${world.patches}`,
-      config: { agents: { defaults: { heartbeat: { agentId: "main" } }, entries: entries() } },
-    });
-    gateway.handlers["cron.list"] = () => ({
-      jobs: fakeJobs({
-        agents: { defaults: { heartbeat: { agentId: "main" } }, entries: entries() },
-      }),
-      total: world.patches + 1,
-      offset: 0,
-      snapshotRevision: "r0",
-      hasMore: false,
-      nextOffset: null,
-    });
-    gateway.handlers["cron.status"] = () => ({ enabled: false });
-    gateway.handlers["config.patch"] = () => {
-      if (world.model === "routines")
-        onWire(() => {
-          throw unrecognizedHeartbeat();
-        });
-      world.patches += 1;
-      return { ok: true };
-    };
-    const storage = memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
-        token: "device-token",
-        grantedScopes: ADMIN_SCOPES,
-        heldScopes: INTERACTIVE_SCOPES,
-        adminHeld: true,
-      }),
-    });
-    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
-    await client.start();
-    await until(
-      () => client.state.discovery.status === "ready" && client.state.connection.canAdmin,
-    );
-    await client.refreshCheckIns();
-    return { client, gateway, world };
-  }
-  /** Every day for Marlow, as a dialog read on `client` from `gatewayId` drafts it. */
-  const daily = (client: ClawtrateClient, gatewayId = "gw-1"): CheckInDraft => ({
-    stamp: stampOn(gatewayId, client),
-    every: "24h",
-    prompt: null,
-    was: { every: null, prompt: null },
-    kept: [{ botId: "main", every: "30m" }],
-  });
-
-  it("F-201: check-ins read on this connection are read again on the scheduler's event and when the settings change", async () => {
-    const { client, gateway } = await adminClient();
-    try {
-      const reads = () => gateway.calls("cron.list").length;
-      const before = reads();
-      gateway.emit("cron", { action: "finished", jobId: "heartbeat:main" });
-      await until(() => reads() > before);
-      const afterCron = reads();
-      gateway.emit("config.changed", {});
-      await until(() => reads() > afterCron);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-201: suspending invalidates a snapshot before reconnect reads it again", async () => {
-    const { client } = await adminClient();
-    try {
-      expect(client.state.checkIns?.stamp?.gatewayId).toBe("gw-1");
-      await client.suspend();
-      expect(client.state.checkIns?.stamp).toBeNull();
-      expect(await client.refreshCheckIns("marlow")).toBeNull();
-      await client.retryNow();
-      await until(() => client.state.connection.status === "connected");
-      expect(client.state.checkIns?.stamp).toBeNull();
-      expect(await client.refreshCheckIns("marlow")).not.toBeNull();
-      expect(client.state.checkIns?.stamp?.gatewayId).toBe("gw-1");
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-201: a failed bootstrap identity read is retried on Refresh", async () => {
-    const { client } = await adminClient(true);
-    try {
-      expect(client.state.connection.gatewayId).toBeNull();
-      expect(client.state.checkIns?.stamp?.gatewayId).toBe("gw-1");
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-201: a reconnect between the read and the patch sends nothing on the new connection", async () => {
-    const { client, gateway, world } = await adminClient();
-    expect(client.state.checkIns?.stamp?.gatewayId).toBe("gw-1");
-    gateway.handlers["cron.status"] = () => {
-      gateway.handlers["cron.status"] = () => ({ enabled: false });
-      gateway.dropAll();
-      return { enabled: false };
-    };
-    await client.saveCheckIn("s1", "marlow", daily(client));
-    expect(client.state.checkIns?.save).toMatchObject({
-      status: "failed",
-      error: expect.stringMatching(/connection changed/),
-    });
-    await until(() => client.state.connection.status === "connected");
-    expect(world.patches).toBe(0);
-    client.stop();
-  });
-
-  it("F-201: a gateway that retired heartbeats while connected gets no patch after the reconnect", async () => {
-    const { client, gateway, world } = await adminClient();
-    try {
-      expect(client.state.checkIns?.model).toBe("heartbeat");
-      const drafted = daily(client);
-      // Updated to an OpenClaw without heartbeats: it restarts, and the connection comes back.
-      world.model = "routines";
-      gateway.dropAll();
-      await until(() => client.state.checkIns?.stamp === null);
-      await until(
-        () => client.state.connection.status === "connected" && client.state.connection.canAdmin,
-      );
-      await client.refreshCheckIns();
-      expect(client.state.checkIns).toMatchObject({ model: "routines", jobs: [], settings: null });
-      await client.saveCheckIn("s1", "marlow", { ...drafted, stamp: stampOn("gw-1", client) });
-      expect(client.state.checkIns?.save).toMatchObject({
-        status: "failed",
-        error: CHECKINS_AS_ROUTINES,
-      });
-      expect(gateway.requests.filter((each) => each.method === "config.patch")).toEqual([]);
-      expect(world.patches).toBe(0);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-201: a draft made on one gateway is never saved to the gateway that answers at the same address after a reconnect", async () => {
-    const { client, gateway, world } = await adminClient();
-    world.identity = "gw-2";
-    gateway.dropAll();
-    // Until the new connection says which gateway it is, what is shown belongs to none.
-    await until(() => client.state.checkIns?.stamp === null);
-    await until(
-      () => client.state.connection.status === "connected" && client.state.connection.canAdmin,
-    );
-    await expect(client.saveCheckIn("s1", "marlow", daily(client))).rejects.toThrow(
-      /another gateway/,
-    );
-    await client.refreshCheckIns();
-    expect(client.state.checkIns?.stamp?.gatewayId).toBe("gw-2");
-    await expect(client.saveCheckIn("s2", "marlow", daily(client))).rejects.toThrow(
-      /another gateway/,
-    );
-    expect(world.patches).toBe(0);
-    await client.saveCheckIn("s3", "marlow", daily(client, "gw-2"));
-    expect(world.patches).toBe(1);
-    client.stop();
-  });
-});

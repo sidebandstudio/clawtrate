@@ -4,7 +4,6 @@
 // credential, a raw program output or a path the host runs.
 
 import type { PhoneCodeAnswer } from "./phone-code.ts";
-import type { SetupCodeProblem } from "./setup-code.ts";
 import type { PhoneStamp } from "./types.ts";
 
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
@@ -434,7 +433,7 @@ export type SetupCodeRefusal = "elsewhere" | "gone" | "failed";
  */
 export type SetupCodeRead =
   | { kind: "ready"; host: string; expiresAtMs: number; readId: string }
-  | { kind: SetupCodeProblem }
+  | { kind: "invalid" | "expired" | "cleartext" | "unsafe-address" | "full-access" }
   | { kind: SetupCodeRefusal };
 
 /**
@@ -460,7 +459,7 @@ export type SetupCodeFailure =
   | "too-old"
   | "failed";
 
-/** The most a pasted setup code may be, as text: the parser's own limit (`setup-code.ts`). */
+/** The most a pasted setup code may be, as text. */
 export const MAX_SETUP_CODE_TEXT_CHARS = 8192;
 
 /** The longest host name a pasted code's screen keeps (DNS's own limit). */

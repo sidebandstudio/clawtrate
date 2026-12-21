@@ -6,7 +6,7 @@
 // instruction, and never a line. The checks read: the connection as the client holds it, one
 // read of the gateway's identity just now, and on desktop the host's own last look at this
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
-// and reading again, is the client's (`ClawtrateClient.repairHelp`).
+// and reading again, is the client's.
 
 import { gatewayWords, scrubHeld } from "./diagnostic-words.ts";
 export { gatewayWords, MAX_HELP_WORDS_CHARS, scrubHeld } from "./diagnostic-words.ts";

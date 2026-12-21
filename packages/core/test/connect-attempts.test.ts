@@ -4,7 +4,6 @@
 // address, credential or gateway words in what is kept.
 
 import { describe, expect, it } from "vitest";
-import { ClawtrateClient } from "../src/client.ts";
 import {
   CONNECT_ATTEMPT_MS,
   connectHistory,
@@ -14,8 +13,7 @@ import {
 } from "../src/connect-errors.ts";
 import { connectionCheck, restartCheck } from "../src/diagnostics.ts";
 import { initialState } from "../src/types.ts";
-import { FAST, grantingGateway, ONCE, URL_A } from "./client-harness.ts";
-import { memoryStorage, testHost, until } from "./fake-gateway.ts";
+import { URL_A } from "./client-harness.ts";
 
 // Every marker below is made up, and put together at run time, so the repository's own leak
 // check never reads a literal that looks like a real one.
@@ -25,7 +23,6 @@ const CODE_SHAPED_SECRET = ["CERT", "FAKE", "PASSWORD", "5521"].join("_");
 const ADDRESS = ["192", "0", "2", "61"].join(".");
 const HOST = ["gw", "pipkin", "example"].join(".");
 const FORGED = `refused from ${ADDRESS} (${HOST}): token=${SECRET}; held ${HELD}`;
-const MARKERS = [HELD, SECRET, ADDRESS, HOST, "127.0.0.1", "19001"];
 
 const NOW = Date.UTC(2026, 11, 6, 12, 0);
 const socketFailed = { socketOpened: false, connectRequestSent: false, refusal: null };
@@ -219,197 +216,5 @@ describe("F-688: the connection check", () => {
         setup: undefined,
       }),
     ).toMatchObject({ outcome: "problem", line: "The gateway rejected this device's pairing." });
-  });
-});
-
-describe("F-688: what the client keeps and Get help shows", () => {
-  it("F-688: a refused connect is kept with no address, credential or gateway words, and outlasts a restart", async () => {
-    const storage = memoryStorage();
-    const gateway = grantingGateway();
-    gateway.connectReply = () => ({
-      ok: false,
-      error: {
-        code: "UNAUTHORIZED",
-        message: FORGED,
-        details: { code: "AUTH_TOKEN_MISMATCH", remediationHint: FORGED },
-      },
-    });
-    const first = new ClawtrateClient(testHost(gateway, storage), ONCE);
-    await first.start();
-    void first.connect({ url: URL_A, token: HELD }).catch(() => {});
-    await until(() => storage.data.has("connect-attempts"));
-    first.stop();
-
-    const stored = storage.data.get("connect-attempts")!;
-    for (const marker of MARKERS) expect(stored, marker).not.toContain(marker);
-    expect(JSON.parse(stored).attempts).toEqual([
-      expect.objectContaining({ stage: "asked", kind: "credentials", code: "AUTH_TOKEN_MISMATCH" }),
-    ]);
-
-    // The app opens again: Help reads what was kept.
-    const pending = testHost(grantingGateway(), storage);
-    pending.createWebSocket = () => ({
-      readyState: 0,
-      onopen: null,
-      onmessage: null,
-      onclose: null,
-      onerror: null,
-      send: () => {},
-      close: () => {},
-    });
-    const again = new ClawtrateClient(pending, ONCE);
-    await again.start();
-    await again.checkHelp();
-    try {
-      expect(again.state.connection).toMatchObject({ status: "connecting", connectedAt: null });
-      expect(again.state.help!.attempts).toEqual([
-        expect.objectContaining({ kind: "credentials", code: "AUTH_TOKEN_MISMATCH" }),
-      ]);
-      expect(again.state.help!.checks.find((each) => each.id === "connection")?.line).toBe(
-        "This device can't reach your gateway.",
-      );
-    } finally {
-      again.stop();
-    }
-  });
-
-  it("F-688: repeated reconnect failures keep their diagnosis without filling history or rewriting storage", async () => {
-    const storage = memoryStorage();
-    let writes = 0;
-    const set = storage.set;
-    storage.set = (key, value) => {
-      if (key === "connect-attempts") writes += 1;
-      return set(key, value);
-    };
-    const gateway = grantingGateway();
-    gateway.refuseConnections = true;
-    const host = testHost(gateway, storage);
-    let now = NOW;
-    let failure = "ETIMEDOUT";
-    host.now = () => now;
-    host.createWebSocket = (url) => Object.assign(gateway.createWebSocket(url), { failure });
-    const client = new ClawtrateClient(host, ONCE);
-    const check = async () => {
-      await until(() => client.state.connection.retryAt !== null);
-      await client.checkHelp();
-      return client.state.help!;
-    };
-    try {
-      await client.start();
-      await client.connect({ url: URL_A });
-      expect((await check()).attempts).toHaveLength(1);
-      failure = "ECONNREFUSED";
-      now += 30_000;
-      await client.retryNow();
-      expect((await check()).attempts.map(({ code }) => code)).toEqual([
-        "ECONNREFUSED",
-        "ETIMEDOUT",
-      ]);
-      const kept = storage.data.get("connect-attempts");
-
-      now += 30_000;
-      await client.retryNow();
-      expect((await check()).checks.find((each) => each.id === "connection")?.line).toBe(
-        "Nothing is listening at your gateway's address.",
-      );
-      expect(writes).toBe(2);
-      expect(storage.data.get("connect-attempts")).toBe(kept);
-
-      now += 9 * 60_000 + 30_000;
-      await client.retryNow();
-      expect((await check()).attempts.map(({ at }) => at)).toEqual([now, NOW + 30_000, NOW]);
-      expect(writes).toBe(3);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-688: reading history writes back the attempts still within seven days", async () => {
-    const storage = memoryStorage();
-    const gateway = grantingGateway();
-    gateway.refuseConnections = true;
-    const host = testHost(gateway, storage);
-    host.now = () => NOW;
-    const client = new ClawtrateClient(host, ONCE);
-    try {
-      await client.start();
-      await client.connect({ url: URL_A });
-      await until(() => storage.data.has("connect-attempts"));
-      const raw = JSON.parse(storage.data.get("connect-attempts")!);
-      const [recent] = raw.attempts;
-      await storage.set(
-        "connect-attempts",
-        JSON.stringify({ ...raw, attempts: [recent, { ...recent, at: NOW - CONNECT_ATTEMPT_MS }] }),
-      );
-
-      await client.checkHelp();
-      expect(client.state.help!.attempts).toEqual([recent]);
-      expect(JSON.parse(storage.data.get("connect-attempts")!).attempts).toEqual([recent]);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-688: setup keeps no attempt until its pairing is confirmed", async () => {
-    const storage = memoryStorage();
-    const gateway = grantingGateway();
-    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
-    const setup = () =>
-      client.connectWithSetupCode({
-        url: URL_A,
-        bootstrapToken: "fake-setup-code",
-        expiresAtMs: Date.now() + 60_000,
-      });
-    try {
-      await client.start();
-      gateway.refuseConnections = true;
-      await setup();
-      await until(() => client.state.connection.status === "error");
-      await client.checkHelp();
-      expect(storage.data.has("connect-attempts")).toBe(false);
-
-      gateway.refuseConnections = false;
-      await setup();
-      await until(() => client.state.discovery.status === "ready");
-      expect(storage.data.has("connect-attempts")).toBe(false);
-
-      gateway.refuseConnections = true;
-      gateway.dropAll();
-      await until(() => storage.data.has("connect-attempts"));
-      expect(JSON.parse(storage.data.get("connect-attempts")!).attempts[0]).toMatchObject({
-        stage: "socket",
-        kind: "unknown",
-      });
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-688: a socket the host says was refused makes Help say nothing is listening, with its causes apart", async () => {
-    const storage = memoryStorage();
-    const gateway = grantingGateway();
-    gateway.refuseConnections = true;
-    const host = testHost(gateway, storage);
-    host.createWebSocket = (url) =>
-      Object.assign(gateway.createWebSocket(url), { failure: "ECONNREFUSED" });
-    const client = new ClawtrateClient(host, FAST);
-    await client.start();
-    void client.connect({ url: URL_A }).catch(() => {});
-    await until(() => storage.data.has("connect-attempts"));
-    await client.checkHelp();
-    await until(() => client.state.help?.status === "ready");
-    const check = client.state.help!.checks.find((each) => each.id === "connection")!;
-    expect(check.line).toBe("Nothing is listening at your gateway's address.");
-    expect(check.reason).toMatch(/^This device's last attempt to connect was refused/);
-    expect(check.causes).toMatch(/SSH tunnel/);
-    expect(check.reason).not.toMatch(/SSH/);
-    expect(client.state.help!.attempts[0]).toMatchObject({
-      stage: "socket",
-      kind: "not-listening",
-      code: "ECONNREFUSED",
-    });
-    for (const marker of MARKERS)
-      expect(storage.data.get("connect-attempts"), marker).not.toContain(marker);
-    client.stop();
   });
 });

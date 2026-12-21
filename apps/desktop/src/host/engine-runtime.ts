@@ -209,7 +209,6 @@ export async function startEngineRuntime(
     // The engine's file limits and words: the desktop window and the web host on the engine both
     // hold their files here.
     policy: {
-      devGateway: null,
       attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
     // The client reconnects to an engine of this process by itself; to one the host started, a

@@ -13,6 +13,10 @@ export type TaskModelPatch = {
 export type TaskModelReceipt = { at: number; patch: TaskModelPatch; previousEffort: string | null };
 export type TaskModels = { status: "ready"; models: CatalogModel[] } | { status: "unsupported" };
 
+/** A task's model change whose fresh read couldn't tell whether a turn runs: nothing was written. */
+export const TASK_TURN_UNREAD =
+  "Couldn't read whether this task's turn has ended. Nothing was changed.";
+
 type Request = (method: string, params: unknown) => Promise<unknown>;
 
 export function isTaskModelRow(row: RawRecord | undefined, target: TaskModelTarget): boolean {

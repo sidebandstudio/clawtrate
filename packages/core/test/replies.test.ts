@@ -2,34 +2,8 @@
 // every attempt, and history's references are the only thing that makes a row a reply.
 import { describe, expect, it } from "vitest";
 import { mapHistory } from "../src/mapping.ts";
-import { agentEvent, KEY, openTask } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
 
 describe("replies", () => {
-  it("F-067: Try again on a failed reply sends it again as a reply to the same message", async () => {
-    const { client, gateway, transcript } = await openTask();
-    client.sendMessage(KEY, "Could you read the log another way?", { replyToId: "row-parent" });
-    await until(() => transcript().outbox[0]?.status === "sent");
-    const first = transcript().outbox[0]!;
-    gateway.emit("agent", agentEvent(first.runId!, 1, "lifecycle", { phase: "start" }));
-    gateway.emit(
-      "agent",
-      agentEvent(first.runId!, 2, "lifecycle", {
-        phase: "error",
-        error: "overloaded",
-        executionSettled: true,
-      }),
-    );
-    await until(() => transcript().runs.some((run) => run.state === "failed"));
-    client.sendAgain(KEY, first.id);
-    await until(() => gateway.calls("chat.send").length === 2);
-    const replies = (gateway.calls("chat.send") as Array<{ replyToId?: string }>).map(
-      (each) => each.replyToId ?? null,
-    );
-    expect(replies).toEqual(["row-parent", "row-parent"]);
-    client.stop();
-  });
-
   it("F-067: a row is a reply only by its own gateway reference: a user row's makes the item one, an assistant row's only that row's bubbles", () => {
     const items = mapHistory([
       { role: "assistant", content: "The disk is fine.", __openclaw: { id: "a1", runId: "r1" } },

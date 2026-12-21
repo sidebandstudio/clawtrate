@@ -25,10 +25,6 @@ import {
 } from "../src/diagnostics-bot.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { failoverReasonOf } from "../src/runs.ts";
-import { accountsClient } from "./accounts-fake.ts";
-import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
-import { memoryStorage, tokenKey, until } from "./fake-gateway.ts";
 
 /** What each version wrote, live (the run's end) and in history, for each refusal. */
 const SAID = {
@@ -47,21 +43,6 @@ const SAID = {
     "Rate-limit recovery stopped after 15 automatic retries without a completed model response. Check completed work before trying again.",
   ],
 } as const;
-
-/** Methods that would reach a provider, sign in, or change something. */
-const PROVIDER_OR_WRITE = [
-  "models.probe",
-  "models.authLogin",
-  "models.authSetApiKey",
-  "wizard.start",
-  "wizard.next",
-  "chat.send",
-  "agent",
-  "config.patch",
-  "config.apply",
-  "agents.update",
-  "update.run",
-];
 
 const account = (patch: Partial<GatewayAccount>): GatewayAccount => ({
   id: "acme:work",
@@ -937,128 +918,6 @@ describe("F-654: the bot's checks", () => {
     expect(checks.find((each) => each.id === "model")?.line).toBe(
       "This model isn't available with this bot's accounts now.",
     );
-  });
-});
-
-describe("F-654: through the client", () => {
-  const provider = (gateway: { requests: Array<{ method: string }> }) =>
-    gateway.requests.filter((each) => PROVIDER_OR_WRITE.includes(each.method));
-
-  it("F-654: opened from a bot's failure, Help reads the accounts once with the app's own read, adds the bot's checks, and sends nothing to a provider", async () => {
-    const { client, fake } = await accountsClient({ read: false });
-    expect(client.state.accounts.status).not.toBe("ready");
-    const before = fake.gateway.requests.length;
-    await client.checkHelp({ botId: "otto" });
-    const sent = fake.gateway.requests.slice(before).map((each) => each.method);
-    expect(client.state.accounts.status).toBe("ready");
-    expect(client.state.help?.subject).toEqual({ botId: "otto" });
-    expect(client.state.help?.checks.map((each) => each.id)).toEqual(
-      expect.arrayContaining(["account", "sign-in", "model"]),
-    );
-    expect(client.state.help?.checks.find((each) => each.id === "account")?.line).toBe(
-      "This bot has an account for its model.",
-    );
-    expect(sent).toContain("gateway.identity.get");
-    expect(provider(fake.gateway)).toEqual([]);
-    // A bot the accounts read before it was made isn't in them: they are read again for it.
-    const read = fake.gateway.requests.length;
-    await client.closeHelp();
-    fake.bots.push({ id: "fern", name: "Fern" });
-    const entries = (fake.config.agents as { entries: Record<string, unknown> }).entries;
-    entries.fern = { workspace: "/w/fern", model: { primary: "acme/dev-1@acme:work" } };
-    await client.checkHelp({ botId: "fern" });
-    expect(
-      fake.gateway.requests.slice(read).some((each) => each.method === "models.authStatus"),
-    ).toBe(true);
-    client.closeHelp();
-    await client.checkHelp({ botId: "otto" });
-    // Checked again, the accounts held are used: no second read of them.
-    const again = fake.gateway.requests.length;
-    await client.checkHelp();
-    expect(
-      fake.gateway.requests.slice(again).filter((each) => each.method === "models.authStatus"),
-    ).toEqual([]);
-    expect(provider(fake.gateway)).toEqual([]);
-    client.stop();
-  });
-
-  it("F-654: a run's live end with the gateway's typed reason is what the attempt check says, distinct for each", async () => {
-    const lines = new Set<string>();
-    for (const [failoverReason, line] of [
-      ["auth", "The provider refused the last attempt's sign-in."],
-      ["billing", "The provider refused the last attempt for billing."],
-      ["rate_limit", "The provider limited the last attempt's requests."],
-      ["timeout", "The last attempt timed out."],
-    ] as const) {
-      const { client, gateway, transcript } = await openTask();
-      const runId = `run-${failoverReason}`;
-      gateway.emit("chat", {
-        runId,
-        sessionKey: KEY,
-        seq: 1,
-        state: "error",
-        errorMessage: "A message whose words name no reason.",
-        errorDetail: { provider: "acme", model: "dev-1", failoverReason },
-      });
-      await until(() =>
-        transcript().runs.some((each) => each.id === runId && each.state === "failed"),
-      );
-      await client.checkHelp({ botId: "otto", run: { key: KEY, runId } });
-      const check = client.state.help?.checks.find((each) => each.id === "attempt");
-      expect(check?.line, failoverReason).toBe(line);
-      lines.add(check!.line);
-      expect(provider(gateway)).toEqual([]);
-      client.stop();
-    }
-    expect(lines.size).toBe(4);
-  });
-});
-
-describe("F-654: a routine's recorded words and the credential this client holds", () => {
-  it("F-654: a skipped run's recorded error that repeats this device's token reaches the information button without it", async () => {
-    const HELD = "device-token"; // what the harness's gateway gave this device
-    const routine = "b848f781-dd42-4069-ba05-d104990bec2c";
-    const gateway = grantingGateway();
-    gateway.handlers["cron.status"] = () => ({ enabled: true });
-    gateway.handlers["cron.list"] = () => ({
-      jobs: [
-        {
-          id: routine,
-          agentId: "otto",
-          name: "Morning digest",
-          enabled: true,
-          createdAtMs: 1,
-          updatedAtMs: 2,
-          schedule: { kind: "cron", expr: "0 8 * * *", tz: "America/New_York" },
-          sessionTarget: "isolated",
-          wakeMode: "now",
-          payload: { kind: "agentTurn", message: "Summarise yesterday." },
-          delivery: { mode: "none" },
-          state: { lastRunStatus: "skipped", lastError: `skipped: device ${HELD} is busy` },
-        },
-      ],
-      hasMore: false,
-    });
-    const storage = memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
-        token: HELD,
-        grantedScopes: ADMIN_SCOPES,
-        heldScopes: INTERACTIVE_SCOPES,
-        adminHeld: true,
-      }),
-    });
-    const { client } = await openTask({ gateway, storage });
-    await until(() => client.state.connection.canAdmin);
-    await client.refreshRoutines();
-    await until(() => client.state.routines.routines.length === 1);
-    expect(client.state.routines.routines[0]?.lastStatus).toBe("skipped");
-    await client.checkHelp({ botId: "otto", routine });
-    const check = client.state.help?.checks.find((each) => each.id === "routine");
-    expect(check?.line).toBe("The routine's last run was skipped.");
-    expect(check?.words).toBe("skipped: device [removed] is busy");
-    expect(JSON.stringify(client.state.help)).not.toContain(HELD);
-    client.stop();
   });
 });
 

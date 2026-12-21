@@ -1,19 +1,15 @@
 // Files from "+" on iPhone (#54: F-284, F-285, F-286), rendered: the real chat and its composer
 // over a real engine in this process (fixtures/engine-chat.ts), with the phone's file store and the
-// limits its engine client checks a message against, as the app makes them. A message written
-// offline (F-287) stays on core's in-memory gateway: on the engine a chat that is reconnecting
-// draws no composer. The system's pickers are a fake that hands back files of the test's own;
-// their native side has checks of its own here, over Expo's modules as stand-ins. Files under a
-// message are drawn by `SentFiles`, which has tests of its own (own-pictures.test.ts), so here it
-// is a host element that keeps its props.
+// limits its engine client checks a message against, as the app makes them. The system's pickers
+// are a fake that hands back files of the test's own; their native side has checks of its own
+// here, over Expo's modules as stand-ins. Files under a message are drawn by `SentFiles`, which has
+// tests of its own (own-pictures.test.ts), so here it is a host element that keeps its props.
 
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
-  createBridgeSession,
   fromBase64,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   toBase64,
   type Task,
@@ -22,9 +18,7 @@ import { ENGINE_ATTACHMENTS, ENGINE_SEND_LIMITS } from "@clawtrate/engine-client
 import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
-import type { FakeGateway } from "../../../packages/core/test/fake-gateway.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -230,16 +224,6 @@ const BOT = {
   model: null,
   isDefault: false,
 };
-const TASK: Task = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Disk space",
-  preview: null,
-  updatedAt: null,
-  status: "idle",
-  unread: false,
-};
 const MIB = 1024 * 1024;
 /** A credential this device holds: never shown, a file's name included. */
 const SECRET = "device-token-7f3a9c2e";
@@ -345,23 +329,21 @@ type Drawn = {
   update: (screen: Screen) => Promise<void>;
 };
 
-/** The chat of a task, drawn from the client's state, over a session with core's file store. */
+/** The chat of a task, drawn from the client's state, over the engine's session and file store. */
 async function draw(
-  client: ClawtrateClient,
-  screen: Screen = {},
+  client: EngineChat["me"]["client"],
+  screen: Screen,
   options: {
     drafts?: Drafts;
     refuse?: (command: BridgeCommand) => Error | null;
     /** What a command waits for before it is answered or refused. */
     wait?: (command: BridgeCommand) => Promise<void> | null;
-    /** The engine whose session and file store answer the screens, in place of core's own. */
-    engine?: EngineChat;
-  } = {},
+    engine: EngineChat;
+  },
 ): Promise<Drawn> {
   const pickers = fakePickers();
-  let ids = 0;
-  const store = options.engine?.files ?? new AttachmentStore({ newId: () => `held-${(ids += 1)}` });
-  const session = options.engine?.session ?? createBridgeSession(client, { attachments: store });
+  const store = options.engine.files;
+  const session = options.engine.session;
   const drafts = options.drafts ?? createDrafts(memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
   const attached = createAttached(store, pickers);
@@ -391,11 +373,9 @@ async function draw(
           bot: BOT,
           task:
             task ??
-            (options.engine
-              ? state.tasksByBot[options.engine.botId]!.find(
-                  (each) => each.key === options.engine!.key,
-                )!
-              : TASK),
+            state.tasksByBot[options.engine.botId]!.find(
+              (each) => each.key === options.engine.key,
+            )!,
           now: 0,
           onBack: () => {},
           onRead: () => {},
@@ -470,38 +450,6 @@ const filesShown = (drawn: Drawn) =>
   drawn.renderer.root
     .findAll((node) => (node.type as unknown) === "SentFiles")
     .map((node) => (node.props.files as Array<{ fileName: string }>).map((f) => f.fileName));
-
-type Sent = {
-  message: string;
-  attachments?: Array<{ type: string; mimeType: string; fileName: string; content: string }>;
-};
-const sends = (gateway: FakeGateway) => gateway.calls("chat.send") as Sent[];
-
-// Still on core's in-memory gateway: a message written offline waits in core's outbox and goes on
-// reconnect. On the engine a chat that is reconnecting draws no composer, so there is nowhere to
-// write one (as composer.test.ts's F-287 says).
-describe("a message with files written offline, on a gateway (F-287)", () => {
-  it("F-287: written offline, files and words are marked to send after reconnect and sent exactly once", async () => {
-    const { client, gateway, transcript } = await openTask();
-    onTestFinished(() => client.stop());
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    await act(async () => gateway.dropAll());
-    await settle(() => client.state.connection.status !== "connected");
-    await type(drawn, "While you were away");
-    await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox.length === 1);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when reconnected"]);
-    expect(filesShown(drawn)).toEqual([["notes.txt"]]);
-    expect(sends(gateway)).toEqual([]);
-    gateway.refuseConnections = false;
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    await act(() => sleep(60));
-    expect(sentTexts(gateway)).toEqual(["While you were away"]);
-    expect(sends(gateway)[0]!.attachments!.map((each) => each.fileName)).toEqual(["notes.txt"]);
-  });
-});
 
 describe("more files than a message can carry (F-285)", () => {
   it("F-285: more files than a message can carry, however they came, says so under them in the desktop's words", () => {
@@ -786,7 +734,7 @@ async function onEngine(
     files: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     fileLimits: ENGINE_SEND_LIMITS,
   });
-  const client = chat.me.client as unknown as ClawtrateClient;
+  const client = chat.me.client;
   const drafts = typeof options.drafts === "function" ? await options.drafts(chat) : options.drafts;
   const drawn = await draw(client, screen, {
     engine: chat,

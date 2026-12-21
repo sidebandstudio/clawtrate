@@ -56,7 +56,7 @@ export type TaskActionContext = {
   /** Moves each time a run of the task is seen to end as stopped (`WaitingIndex.stopMark`). */
   stopMark: (key: string) => number;
   /**
-   * The engine's own Stop (`ClawtrateClient.stopRun`) for each run of the task it
+   * The engine's own Stop for each run of the task it
    * follows that is running or waiting. Answers how many of its runs are now
    * running, waiting or stopping: 0 when it follows none.
    */

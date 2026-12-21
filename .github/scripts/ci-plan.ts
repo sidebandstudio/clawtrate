@@ -194,7 +194,6 @@ export const WINDOWS_PATHS = [
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/ui/src/notify.ts",
   "packages/core/src/host.ts",
-  "packages/core/src/node/secure.ts",
   "packages/core/src/notifications.ts",
 ];
 
@@ -489,7 +488,6 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
         "apps/*/test/**/*.test.ts",
         "packages/ui/test/**/*.test.ts",
         "packages/engine-client/test/**/*.test.ts",
-        "packages/core/test/gateway-stamp.test.ts",
         "packages/engine/test/google.test.ts",
         "packages/engine/test/google-tools.test.ts",
         "packages/engine/test/restart-review.test.ts",

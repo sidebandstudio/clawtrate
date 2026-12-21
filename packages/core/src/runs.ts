@@ -1164,6 +1164,19 @@ export type TaskActivity = {
   sessionId?: string;
 };
 
+/**
+ * A task holds work that must outlive its viewers: unsent or failed words,
+ * words the gateway accepted that history has not confirmed, or a run this
+ * client started. Cancelled messages are not work.
+ */
+export function hasUnsettledWork(activity: TaskActivity): boolean {
+  return (
+    activity.outbox.some(
+      (message) => message.status !== "cancelled" && message.status !== "handled",
+    ) || activity.runs.some((run) => run.origin === "local" && !isTerminal(run.state))
+  );
+}
+
 export const emptyActivity: TaskActivity = {
   runs: [],
   outbox: [],

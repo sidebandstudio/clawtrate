@@ -16,12 +16,9 @@ import {
   parseSystemAgentApproval,
   resolutionFromSnapshot,
   settleUnlistedApprovals,
-  type ApprovalKind,
 } from "../src/approvals.ts";
-import { MAX_APPROVAL_OUTCOMES, MAX_UNROUTED_APPROVALS } from "../src/client.ts";
-import { emptyActivity, MAX_SETTLED_APPROVALS } from "../src/runs.ts";
-import { deferred, sleep, until } from "./fake-gateway.ts";
-import { grantingGateway, KEY, openTask } from "./client-harness.ts";
+import { emptyActivity } from "../src/runs.ts";
+import { KEY } from "./client-harness.ts";
 
 /** `buildRequestedApprovalEvent(record, "system-agent")`: `{approvalKind, id, request, createdAtMs, expiresAtMs}`. */
 function systemAgentRequest(id: string, request: Record<string, unknown> = {}) {
@@ -115,20 +112,6 @@ describe("system-agent requests are their own envelope (C1)", () => {
       parseSystemAgentApproval({ ...systemAgentRequest("x"), approvalKind: "exec" }),
     ).toBeNull();
   });
-
-  it("shows a live request and a listed one in the task, linked to its run", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["openclaw.approval.list"] = () => [systemAgentListItem("sa-listed")];
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    gateway.emit("openclaw.approval.requested", systemAgentRequest("sa-live", { runId: "run-2" }));
-    await until(() => transcript().approvals.length === 2);
-    expect(transcript().approvals.map((each) => [each.id, each.kind, each.runId])).toEqual([
-      ["sa-listed", "system-agent", "run-1"],
-      ["sa-live", "system-agent", "run-2"],
-    ]);
-    client.stop();
-  });
 });
 
 describe("system-agent resolutions (C2)", () => {
@@ -165,100 +148,6 @@ describe("system-agent resolutions (C2)", () => {
       decision: null,
       lossy: true,
     });
-  });
-
-  it("keeps the application result apart from the permission outcome, for both emissions", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["openclaw.approval.list"] = () => [systemAgentListItem("sa-1")];
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    // The decision, then the application result (`publishApplicationResult`).
-    gateway.emit(
-      "openclaw.approval.resolved",
-      resolved({ decision: "allow-once", resolvedBy: "Ops" }),
-    );
-    gateway.emit(
-      "openclaw.approval.resolved",
-      resolved({ decision: "allow-once", resolvedBy: "Ops", applicationStatus: "not-applied" }),
-    );
-    await until(() => transcript().approvals[0]!.applicationStatus !== null);
-    expect(transcript().approvals[0]).toMatchObject({
-      status: "allowed",
-      decision: "allow-once",
-      resolvedBy: "Ops",
-      applicationStatus: "not-applied",
-    });
-    client.stop();
-  });
-});
-
-describe("approval.resolve answers with the actual outcome (C3)", () => {
-  it("shows how the approval actually ended, even when another reviewer settled it first", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["openclaw.approval.list"] = () => [systemAgentListItem("sa-1")];
-    gateway.handlers["approval.resolve"] = () => ({
-      applied: false,
-      approval: terminalSnapshot("sa-1", {
-        status: "denied",
-        decision: "deny",
-        reason: "user",
-        source: { agentId: "otto", sessionKey: KEY },
-        resolver: { kind: "channel", id: "reviewer-7" },
-      }),
-    });
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    await client.resolveApproval(KEY, "sa-1", "allow-once");
-    expect(gateway.calls("approval.resolve")).toEqual([
-      { id: "sa-1", kind: "system-agent", decision: "allow-once" },
-    ]);
-    expect(transcript().approvals[0]).toMatchObject({
-      status: "denied",
-      decision: "deny",
-      resolver: { kind: "channel", id: "reviewer-7" },
-      submitting: false,
-    });
-    expect(transcript().approvals[0]!.error).toMatch(/already been settled/);
-    client.stop();
-  });
-
-  it("applies the outcome the gateway reports when it did apply the decision", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["openclaw.approval.list"] = () => [systemAgentListItem("sa-1")];
-    gateway.handlers["approval.resolve"] = () => ({
-      applied: true,
-      approval: terminalSnapshot("sa-1", {
-        status: "allowed",
-        decision: "allow-once",
-        reason: "user",
-        resolver: { kind: "device", id: "device-1" },
-      }),
-    });
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    await client.resolveApproval(KEY, "sa-1", "allow-once");
-    expect(transcript().approvals[0]).toMatchObject({
-      status: "allowed",
-      decision: "allow-once",
-      resolver: { kind: "device", id: "device-1" },
-      error: null,
-    });
-    client.stop();
-  });
-
-  it("refuses a second answer while the first is on its way", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["exec.approval.list"] = () => [execItem("ap-1")];
-    const slow = deferred<unknown>();
-    gateway.handlers["exec.approval.resolve"] = () => slow.promise;
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    const first = client.resolveApproval(KEY, "ap-1", "deny");
-    await expect(client.resolveApproval(KEY, "ap-1", "deny")).rejects.toThrow(/on its way/);
-    slow.resolve({ ok: true });
-    await first;
-    expect(gateway.calls("exec.approval.resolve")).toHaveLength(1);
-    client.stop();
   });
 });
 
@@ -351,156 +240,6 @@ describe("plugin approvals without a decisions list (D7)", () => {
     expect(
       parsePluginApproval(pluginRequest({ allowedDecisions: ["allow-once"] }))!.allowedDecisions,
     ).toEqual(["allow-once", "deny"]);
-  });
-
-  it("lets the user choose the default standing allow, still without a duration", async () => {
-    const gateway = grantingGateway();
-    gateway.handlers["plugin.approval.list"] = () => [pluginRequest({})];
-    gateway.handlers["plugin.approval.resolve"] = () => ({ ok: true });
-    const { client, transcript } = await openTask({ gateway });
-    await until(() => transcript().approvals.length === 1);
-    await expect(
-      client.resolveApproval(KEY, "pl-1", "allow-always", { expiresInDays: 3 }),
-    ).rejects.toThrow(/no duration/);
-    await client.resolveApproval(KEY, "pl-1", "allow-always");
-    expect(gateway.calls("plugin.approval.resolve")).toEqual([
-      { id: "pl-1", decision: "allow-always" },
-    ]);
-    client.stop();
-  });
-});
-
-describe("a resolution that arrives before its request or list entry (B3)", () => {
-  const kinds: Array<{
-    kind: ApprovalKind;
-    list: string;
-    resolvedEvent: string;
-    requestedEvent: string;
-    item: (id: string) => unknown;
-  }> = [
-    {
-      kind: "exec",
-      list: "exec.approval.list",
-      resolvedEvent: "exec.approval.resolved",
-      requestedEvent: "exec.approval.requested",
-      item: (id) => execItem(id),
-    },
-    {
-      kind: "plugin",
-      list: "plugin.approval.list",
-      resolvedEvent: "plugin.approval.resolved",
-      requestedEvent: "plugin.approval.requested",
-      item: (id) => ({
-        id,
-        request: { title: "T", description: "D", sessionKey: KEY, runId: "run-1" },
-        createdAtMs: 1,
-        expiresAtMs: 9_999_999_999_999,
-      }),
-    },
-    {
-      kind: "system-agent",
-      list: "openclaw.approval.list",
-      resolvedEvent: "openclaw.approval.resolved",
-      requestedEvent: "openclaw.approval.requested",
-      item: (id) => systemAgentListItem(id),
-    },
-  ];
-
-  for (const source of kinds) {
-    it(`${source.kind}: a list entry from before the resolution never makes it actionable`, async () => {
-      const gateway = grantingGateway();
-      const slow = deferred<unknown>();
-      gateway.handlers[source.list] = () => slow.promise;
-      const { client, transcript } = await openTask({ gateway });
-      // The task's own read, and the rail's read of this device's pending approvals at the connect.
-      await until(() => gateway.calls(source.list).length === 2);
-      gateway.emit(source.resolvedEvent, { id: "ap", decision: "deny", ts: 2 });
-      await sleep(20);
-      slow.resolve([source.item("ap")]);
-      await until(() => transcript().approvalSources[source.kind] === "ready");
-      // Settled, never actionable; an exec or plugin deny is closed until its snapshot says how.
-      expect(transcript().approvals.map((each) => [each.id, each.status])).toEqual([
-        ["ap", source.kind === "system-agent" ? "denied" : "closed"],
-      ]);
-      client.stop();
-    });
-
-    it(`${source.kind}: a request reordered behind its resolution never makes it actionable`, async () => {
-      const { client, gateway, transcript } = await openTask();
-      await until(() => transcript().approvalAccess === "ready");
-      gateway.emit(source.resolvedEvent, { id: "ap", decision: "allow-once", ts: 2 });
-      gateway.emit(source.requestedEvent, source.item("ap"));
-      await until(() => transcript().approvals.length === 1);
-      expect(transcript().approvals[0]).toMatchObject({
-        status: "allowed",
-        decision: "allow-once",
-      });
-      client.stop();
-    });
-  }
-
-  it(`a replayed entry after its settled card was trimmed (MAX_SETTLED_APPROVALS = ${MAX_SETTLED_APPROVALS}) stays settled`, async () => {
-    const { client, gateway, transcript } = await openTask();
-    await until(() => transcript().approvalAccess === "ready");
-    for (let i = 0; i <= MAX_SETTLED_APPROVALS; i += 1) {
-      gateway.emit("exec.approval.requested", execItem(`ap-${i}`));
-      gateway.emit("exec.approval.resolved", { id: `ap-${i}`, decision: "allow-once", ts: i });
-    }
-    await until(() => !transcript().approvals.some((each) => each.id === "ap-0"));
-    expect(transcript().approvals).toHaveLength(MAX_SETTLED_APPROVALS);
-    gateway.emit("exec.approval.requested", execItem("ap-0"));
-    await until(() => transcript().approvals.some((each) => each.id === "ap-0"));
-    expect(transcript().approvals.find((each) => each.id === "ap-0")!.status).toBe("allowed");
-    client.stop();
-  });
-
-  it(`keeps MAX_APPROVAL_OUTCOMES (${MAX_APPROVAL_OUTCOMES}) outcomes; the oldest gives way first`, async () => {
-    const { client, gateway, transcript } = await openTask();
-    await until(() => transcript().approvalAccess === "ready");
-    // Resolutions with no card yet: kept apart from the cards.
-    for (let i = 0; i <= MAX_APPROVAL_OUTCOMES; i += 1) {
-      gateway.emit("exec.approval.resolved", { id: `gone-${i}`, decision: "allow-once", ts: i });
-    }
-    await sleep(50);
-    // The newest MAX_APPROVAL_OUTCOMES are known: the first of them stays settled on replay.
-    gateway.emit("exec.approval.requested", execItem("gone-1"));
-    // One past the bound: the oldest outcome was let go, so its replay is pending again.
-    gateway.emit("exec.approval.requested", execItem("gone-0"));
-    await until(() => transcript().approvals.length === 2);
-    expect(transcript().approvals.map((each) => [each.id, each.status])).toEqual([
-      ["gone-1", "allowed"],
-      ["gone-0", "pending"],
-    ]);
-    client.stop();
-  });
-
-  it(`keeps at most MAX_UNROUTED_APPROVALS (${MAX_UNROUTED_APPROVALS}) approvals no task can show`, async () => {
-    const { client, gateway, transcript } = await openTask();
-    await until(() => transcript().approvalAccess === "ready");
-    for (let i = 0; i <= MAX_UNROUTED_APPROVALS; i += 1) {
-      gateway.emit(
-        "exec.approval.requested",
-        execItem(`far-${i}`, { sessionKey: "agent:atlas:elsewhere", runId: `run-far-${i}` }),
-      );
-    }
-    // At the bound all are kept; one past it is not kept, and is counted, so nothing vanishes silently.
-    await until(() => client.state.unroutedApprovalsOmitted === 1);
-    expect(client.state.unroutedApprovals).toHaveLength(MAX_UNROUTED_APPROVALS);
-    expect(client.state.unroutedApprovals[0]!.id).toBe("far-0");
-    expect(client.state.unroutedApprovals.at(-1)!.id).toBe(`far-${MAX_UNROUTED_APPROVALS - 1}`);
-    // Settled by the gateway: it is no longer kept.
-    gateway.emit("exec.approval.resolved", { id: "far-1", decision: "allow-once", ts: 1 });
-    await until(() => client.state.unroutedApprovals.length === MAX_UNROUTED_APPROVALS - 1);
-    // Opening its own task shows it there.
-    client.openSession("agent:atlas:elsewhere");
-    await until(
-      () =>
-        client.state.transcripts["agent:atlas:elsewhere"]?.approvals.some(
-          (each) => each.id === "far-2",
-        ) === true,
-    );
-    expect(client.state.unroutedApprovals).toEqual([]);
-    client.stop();
   });
 });
 
