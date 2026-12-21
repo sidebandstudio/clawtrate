@@ -1,7 +1,7 @@
 // What needs you, on the rail: each question and approval a task waits on, led by the decision and
 // what answering it changes, with the task it came from. A request answered on another device goes
-// quiet here before its notification is ever chosen; choosing a notification opens its task and
-// answers nothing; one request makes one notification. Apart from them, in Your plan, a plan's limit
+// quiet here, and its notification is closed, before it is ever chosen; choosing a notification
+// opens its task and answers nothing; one request makes one notification. Apart from them, in Your plan, a plan's limit
 // says when it was read, and a stale, a missing and an unreachable one each say so with no number.
 // The engine is this file's own (needs-you-engine.ts), with two apps on it; the notifications are
 // the desktop host's own, shown on a stand-in of the system's.
@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { startNotifications } from "../apps/desktop/src/main/notifications.ts";
 import type { NoticeTarget } from "../packages/core/src/index.ts";
+import { answeredAs } from "./answers.ts";
 import {
   CONNECTOR,
   MAC_ASK,
@@ -76,16 +77,18 @@ async function picture(page: Page, name: string, list = false) {
 
 /**
  * The desktop host's notifications, following the first app as its window's host does, on a
- * stand-in of the system's: each one shown, and what choosing it hands the window.
+ * stand-in of the system's: each one shown, whether the host closed it, and what choosing it hands
+ * the window.
  */
 async function notifications(viewer: Viewer) {
-  const shown: { title: string; body: string; choose: () => void }[] = [];
+  const shown: { title: string; body: string; choose: () => void; closed: boolean }[] = [];
   const host = startNotifications({
     system: {
       show(text, events) {
-        shown.push({ ...text, choose: events.chosen });
+        const entry = { ...text, choose: events.chosen, closed: false };
+        shown.push(entry);
         events.shown();
-        return { close() {} };
+        return { close: () => (entry.closed = true) };
       },
     },
     file: { read: async () => null, write: async () => {} },
@@ -177,7 +180,7 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
   }
 });
 
-test("#3783: a question answered on another device goes quiet here before its notification is chosen, and makes one notification", async ({
+test("#3783: a question answered on another device goes quiet here and closes its notification before it is chosen, and makes one notification", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Sorrel");
@@ -200,7 +203,7 @@ test("#3783: a question answered on another device goes quiet here before its no
     await expect(row).not.toHaveAttribute("data-settled");
     await expect(needs(page).getByLabel("1 waiting")).toBeVisible();
     await expect.poll(() => notified.after().length).toBe(1);
-    expect(notified.after()[0]).toMatchObject({ title: "Sorrel" });
+    expect(notified.after()[0]).toMatchObject({ title: "Sorrel", closed: false });
     await picture(page, "rail-open", true);
 
     // Answered on the other device: quiet here, before the notification is chosen.
@@ -217,16 +220,61 @@ test("#3783: a question answered on another device goes quiet here before its no
     await expect(needs(page).getByLabel("1 waiting")).toHaveCount(0);
     await picture(page, "rail-settled", true);
 
-    // Chosen now, it opens the task where the answer is; still one notification for the request.
-    notified.after()[0]!.choose();
-    expect(notified.take()).toMatchObject({ botId, taskKey: key, card: "question" });
-    expect(notified.after()).toHaveLength(1);
+    // Once this app's host has it answered, its notification is closed, and none is made again.
+    await expect.poll(() => listed(here, botId, key)?.asking).toBeUndefined();
+    expect(notified.after()).toEqual([expect.objectContaining({ title: "Sorrel", closed: true })]);
     // The quiet row opens its task, where the question shows answered, and then leaves the list.
     await row.click();
     await expect(
       page.getByTestId("transcript").getByText("Watered the bed you chose."),
     ).toBeVisible();
     await expect(needs(page)).toHaveCount(0);
+  } finally {
+    notified.stop();
+    here.close();
+    other.close();
+  }
+});
+
+test("#3783: a notification chosen in the moment before its question is answered elsewhere opens the task as it has become, and answers nothing", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Fleabane");
+  const here = await openViewer(own.url);
+  const other = await openViewer(own.otherUrl);
+  const notified = await notifications(here);
+  try {
+    await page.goto(own.url);
+    const key = await openMain(other, botId);
+    await expect.poll(() => listed(here, botId, key) !== undefined).toBe(true);
+    notified.after();
+    await sendFrom(other, key, "Ask me a question");
+    await expect.poll(() => notified.after().length).toBe(1);
+
+    // Chosen: the system takes it, and the window is handed its task.
+    notified.after()[0]!.choose();
+    expect(notified.take()).toMatchObject({ botId, taskKey: key, card: "question" });
+    // Answered on the other device before the window opens it: nothing more for the request.
+    await expect.poll(() => held(other, key)?.questions.length).toBe(1);
+    await other.call({
+      type: "answerQuestion",
+      key,
+      questionId: held(other, key)!.questions[0]!.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await expect.poll(() => listed(here, botId, key)?.asking).toBeUndefined();
+    expect(notified.after()).toHaveLength(1);
+
+    // The task it names opens as it has become: the other device's answer, once, and no card.
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Fleabane(,|$)/ })
+      .click();
+    await expect(
+      page.getByTestId("transcript").getByText("Watered the bed you chose."),
+    ).toBeVisible();
+    await answeredAs(page, "Which bed should I water?", "North bed");
+    expect(held(other, key)!.questions[0]).toMatchObject({ status: "answered" });
   } finally {
     notified.stop();
     here.close();
