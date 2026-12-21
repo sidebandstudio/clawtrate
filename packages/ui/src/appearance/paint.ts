@@ -245,12 +245,21 @@ const PAINTS: Readonly<Record<`--${string}`, (side: PaintSide) => Paint>> = {
   "--border-strong": () => fixed((dark) => `${ink(dark)}2e`),
   "--button-fill": ({ mode }) =>
     mode === "dark"
-      ? legibleFrom(["canvas", "text"], (b, r) => mix(b.bubble(), text(b, r), 0.16))
+      ? legibleFrom(["canvas", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.bubble(), label, 0.16), label, 4.5);
+        })
       : from(["canvas", "raised"], (b) => b.raised()),
   "--button-fill-hover": ({ mode }) =>
     mode === "dark"
-      ? legibleFrom(["canvas", "text"], (b, r) => mix(b.bubble(), text(b, r), 0.24))
-      : legibleFrom(["canvas", "raised", "text"], (b, r) => mix(b.raised(), text(b, r), 0.08)),
+      ? legibleFrom(["canvas", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.bubble(), label, 0.24), label, 4.5);
+        })
+      : legibleFrom(["canvas", "raised", "text"], (b, r) => {
+          const label = text(b, r);
+          return readableOn(mix(b.raised(), label, 0.08), label, 4.5);
+        }),
   "--button-line": () => fixed((dark) => (dark ? "transparent" : `${ink(dark)}2e`)),
   "--text": () => legibleFrom(["text"], text),
   "--text-muted": () => legibleFrom(["muted"], (b, r) => r.legible(b.role("muted"), 5.15)),
