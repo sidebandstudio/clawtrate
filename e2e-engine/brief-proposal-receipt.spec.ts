@@ -288,7 +288,7 @@ test("#3890: a save in a time zone chosen by another of its names leaves its rec
   ]);
 });
 
-test("#3890: a change proposed to a paused brief says it is paused, and saving it keeps it paused", async ({
+test("#3890: a change proposed to a paused brief says it is paused and names no next brief, and saving it keeps it paused", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Eelgrass");
@@ -308,6 +308,8 @@ test("#3890: a change proposed to a paused brief says it is paused, and saving i
   const card = proposal.getByTestId("repeat-card");
   await expect(card.getByRole("heading", { name: "Change this brief" })).toBeVisible();
   await expect(card.getByTestId("proposal-now")).toHaveText("Eelgrass's brief is paused.");
+  // Paused, it sends nothing, so no next brief is named.
+  await expect(card.getByTestId("repeat-first")).toHaveText("");
   await card.getByRole("button", { name: "Save change" }).click();
   await expect(proposal.getByTestId("proposal-changed")).toHaveText(
     "Changed to weekdays at 8:30 AM New York.",

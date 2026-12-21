@@ -881,6 +881,7 @@ export function RepeatCard({
       </div>
       {proposal?.rows}
       <footer className="rrepeat-foot">
+        {/* A paused brief sends nothing, so it names no next brief. */}
         <p className="rrepeat-first" role={note ? "alert" : undefined} data-testid="repeat-first">
           {note ? (
             <span className="rrepeat-note">{note}</span>
@@ -888,7 +889,7 @@ export function RepeatCard({
             "Choose at least one day."
           ) : checking ? (
             "Checking this brief…"
-          ) : first === null ? null : (
+          ) : first === null || (editing && !editing.enabled) ? null : (
             <>
               {editing ? "Next brief " : "First brief "}
               <b>

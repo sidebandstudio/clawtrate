@@ -22,6 +22,6 @@
   - paragraph: Your bots' work since the last brief, questions waiting on you and tasks that need you.
   - text: Nothing new
   - paragraph: A short brief says so. If it can't run, this chat says why instead.
-  - paragraph: Next brief tomorrow at 8:30 AM New York, from Marlow to this chat and your phone.
+  - paragraph
   - button "Cancel"
   - button "Save change"
