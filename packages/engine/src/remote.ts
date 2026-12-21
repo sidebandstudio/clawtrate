@@ -56,6 +56,8 @@ export const NO_FILES_THERE = "Files can't go with a message to a bot on another
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
+/** Why a session's call ended when the session closed first. */
+export const SESSION_CLOSED = "The bot's session on the machine it works on closed.";
 /** A call the machine hasn't answered in this long ends: past any program's own start. */
 export const CALL_WAIT_MS = 5 * 60_000;
 /** Why a turn ended when its program asked for an approval too long to show here whole. */
@@ -344,23 +346,35 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
 
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
-   * opened after all.
+   * opened after all. `ended`: a session's, whose close ends the call at once, so nothing here
+   * waits on a session that is gone.
    */
   const call = (
     link: Link,
     body: Payload,
     wait = CALL_WAIT_MS,
     late?: () => void,
+    ended?: AbortSignal,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (link.closed) return reject(new Error(MACHINE_GONE));
+      if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
+      const closed = (): void => {
+        if (link.calls.delete(id)) settle();
+        reject(new Error(SESSION_CLOSED));
+      };
       const timer = setTimeout(() => {
+        ended?.removeEventListener("abort", closed);
         if (!link.calls.delete(id)) return;
         if (late !== undefined) link.calls.set(id, { resolve: late, reject: () => {} });
         reject(new Error(NO_ANSWER_THERE));
       }, wait);
-      const settle = () => clearTimeout(timer);
+      ended?.addEventListener("abort", closed, { once: true });
+      const settle = () => {
+        clearTimeout(timer);
+        ended?.removeEventListener("abort", closed);
+      };
       link.calls.set(id, {
         resolve: (value) => (settle(), resolve(value)),
         reject: (error) => (settle(), reject(error)),
@@ -543,7 +557,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      * side can't know, such as a turn running there, so it ends here and is closed there.
      */
     const ask = (name: string, given?: object) =>
-      call(link, { kind: "call", sid, call: name, ...(given && { input: given }) }).then(
+      call(
+        link,
+        { kind: "call", sid, call: name, ...(given && { input: given }) },
+        CALL_WAIT_MS,
+        undefined,
+        remote.calls.signal,
+      ).then(
         () => {},
         (error: unknown) => {
           if (unanswered(error)) {
@@ -574,13 +594,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await ask("steer", steer);
       },
       // Not `ask`: a Stop's own wait is the runner's, which ends the turn in its own words.
-      interruptTurn: () => call(link, { kind: "call", sid, call: "interrupt" }).then(() => {}),
+      interruptTurn: () =>
+        call(
+          link,
+          { kind: "call", sid, call: "interrupt" },
+          CALL_WAIT_MS,
+          undefined,
+          remote.calls.signal,
+        ).then(() => {}),
       respond: (answer) => ask("respond", answer),
       async close() {
         if (state.status === "closed") return;
         // Its turn and tool calls end here at once, whatever the machine answers.
         remote.emit({ type: "session", status: "closed" });
-        await ask("close").catch(() => {});
+        // Not `ask`: its session has closed here, and the machine is still to hear of it.
+        await call(link, { kind: "call", sid, call: "close" }).catch(() => {});
       },
     };
     return session;

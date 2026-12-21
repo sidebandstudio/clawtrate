@@ -381,6 +381,21 @@ function afterTurnEnded(
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
 
+/** Why a message meant for a turn on a machine wasn't run once its bot left that machine. */
+export const LEFT_ITS_MACHINE =
+  "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
+
+/**
+ * Whether the turn ran on a machine, and its bot no longer works there on the same subscription:
+ * what was meant for it goes nowhere else, and on no other sign-in.
+ */
+function leftItsMachine(state: StateView, turnId: string | null): boolean {
+  const turn = turnId === null ? undefined : state.turn(turnId);
+  if (turn?.worksOn === undefined) return false;
+  const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
+  return bot?.worksOn !== turn.worksOn || bot.subscription !== turn.subscriptionId;
+}
+
 const requestOf = (state: StateView, command: Command): AgentRequest | undefined => {
   const turnId = text(command, "turnId");
   const requestId = text(command, "requestId");
@@ -1619,7 +1634,9 @@ const RUNNER: Record<string, Decider> = {
     if (message?.status !== "steered") return NOTHING;
     // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
     // message shows as not run rather than staying steered.
-    const unrunnable = whyTaskNotRunnable(state, message);
+    const unrunnable =
+      whyTaskNotRunnable(state, message) ??
+      (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
     const given = state.given(message.id) || command.payload.given === true;
     const queued = queueTurn(message.taskId, message.id, newId, given);
@@ -1646,7 +1663,10 @@ const RUNNER: Record<string, Decider> = {
     if (request?.status !== "answered" || answer == null) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
     // nothing is sent again.
-    if (request.kind === "question" && whyTaskNotRunnable(state, request) !== undefined) {
+    if (
+      request.kind === "question" &&
+      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
+    ) {
       return NOTHING;
     }
     return afterTurnEnded(state, request, answer, newId);

@@ -18,7 +18,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { createSituation } from "../src/situation.ts";
-import { ALREADY_READ } from "../src/turns/commands.ts";
+import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
 import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
 import { BEFORE_HANDED, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
@@ -481,6 +481,43 @@ describe("a steered message", () => {
     const told = 'The person unlinked the thread "Budget": you can no longer read it.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
+  });
+
+  it("#2531: meant for a turn on a machine the bot has left, is never run anywhere else, a steer or an answer", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record));
+    const first = commit("message.send", { taskId, text: "First" });
+    const turnId = String(first.events[0]?.payload.startsTurn);
+    // It ran on a machine; the bot works here now.
+    const db = new DatabaseSync(path);
+    db.prepare(
+      "UPDATE turns SET works_on = 'machine-1', subscription_id = 'codex' WHERE id = ?",
+    ).run(turnId);
+    db.close();
+    commit("turn.begin", { turnId, canSteer: true });
+    const steered = String(commit("message.send", { taskId, text: "Steered" }).receipt.made[0]);
+    commit("message.hand", { messageId: steered });
+    commit("turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which day?",
+      options: [],
+      status: "open",
+    });
+    commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
+    commit("turn.end", { turnId, status: "failed" });
+
+    commit("message.requeue", { messageId: steered });
+    const own = record.view((state) => state.turnOfMessage(steered));
+    expect(own).toMatchObject({ status: "failed", failureMessage: LEFT_ITS_MACHINE });
+    const before = record.snapshot(taskId).messages.length;
+    expect(commit("request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+    expect(record.snapshot(taskId).messages).toHaveLength(before);
   });
 
   it("can't be unlinked before its steer is given, and stays given if it is requeued and fails", () => {

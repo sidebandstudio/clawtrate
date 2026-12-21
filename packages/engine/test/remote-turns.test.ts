@@ -21,7 +21,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { carriedOnLine, STOP_CONFIRM_MS, STOP_UNCONFIRMED } from "../src/turns/runner.ts";
+import {
+  carriedOnLine,
+  INPUT_UNCONFIRMED,
+  STOP_CONFIRM_MS,
+  STOP_UNCONFIRMED,
+} from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
   ASK_UNSHOWN,
@@ -34,6 +39,7 @@ import {
   NO_ANSWER_THERE,
   NO_FILES_THERE,
   OUTSIDE_A_TURN_A_MINUTE,
+  SESSION_CLOSED,
 } from "../src/remote.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
@@ -548,6 +554,121 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await at.send("Plan the launch.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect(agent.opened[0]).toMatchObject({ fast: true });
+  });
+
+  it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    let steered = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          // Taken, and never confirmed.
+          steerTurn: () => new Promise<void>(() => void steered++),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    await at.send("Also book the room.");
+    await settle(() => expect(steered).toBe(1));
+    const removed = await ask(at.me, "call", "machine.remove", { machineId: at.machineId });
+    expect(removed.refused).toBeUndefined();
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect(await at.turns()).toHaveLength(1);
+    expect(at.atHome).toEqual([]);
+  });
+
+  it("#2531: an answer the machine doesn't take ends the turn plainly, and is never sent again as a message", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: () => Promise.reject(new Error("Not now.")),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    const [turn] = await at.turns();
+    const answered = await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { text: "Friday" },
+    });
+    expect(answered).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: INPUT_UNCONFIRMED },
+      ]),
+    );
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect(await at.turns()).toHaveLength(1);
+  });
+
+  it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
+    let starts = 0;
+    const program = scripted(
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+    );
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          // The first session's start is never confirmed.
+          startTurn: (turn) =>
+            starts++ === 0 ? new Promise<void>(() => {}) : session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(() => expect(starts).toBe(1));
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_CONFIRM_MS);
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: STOP_UNCONFIRMED },
+      ]),
+    );
+    await at.send("Try again.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed" }, { status: "finished" }]),
+    );
   });
 
   it("#2531: a file the bot changed there shows by its name only, never as the file of that name at home", async () => {
@@ -1360,6 +1481,20 @@ describe("the home's remote adapter", () => {
       ]);
       expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
     }
+  });
+
+  it("#2531: a session's calls the machine hasn't answered end when the session closes", async () => {
+    const at = await opened();
+    const starting = at.session.startTurn({ turnId: "t1", text: "Hi", files: [] });
+    const stopping = at.session.interruptTurn();
+    const ended = Promise.all([
+      expect(starting).rejects.toThrow(SESSION_CLOSED),
+      expect(stopping).rejects.toThrow(SESSION_CLOSED),
+    ]);
+    void at.session.close();
+    await ended;
+    // The machine still hears it is closed.
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
   });
 
   it("#2531: a Stop the machine never answers leaves the turn's end to the runner, in its own words", async () => {

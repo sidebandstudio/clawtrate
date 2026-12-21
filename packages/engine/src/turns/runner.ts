@@ -101,6 +101,9 @@ const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
 /** Why a turn ended when its program didn't confirm a Stop. */
 export const STOP_UNCONFIRMED =
   "The bot's program didn't confirm the stop, so its session was closed.";
+/** Why a turn on a machine ended when the machine didn't confirm a steer or an answer. */
+export const INPUT_UNCONFIRMED =
+  "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
 
@@ -1111,6 +1114,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.session !== undefined) unconfirmed(turn, turn.session);
     });
   };
+  /**
+   * A steer or an answer its machine didn't confirm may have reached the program there: it is
+   * never given again, there or here. The turn ends, and its session with it.
+   */
+  const unconfirmedThere = (turn: Running, held: Held): void => {
+    if (!turn.ended) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
+    void closeSession(turn.taskId, held);
+  };
   const interrupt = (turn: Running): void => {
     const held = turn.session;
     if (held === undefined) return;
@@ -1973,8 +1984,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       if (turn !== undefined) {
         await turn.whenStarted;
+        const held = turn.session;
         try {
-          if (!turn.ended && !turn.delegated && turn.session !== undefined) {
+          if (!turn.ended && !turn.delegated && held !== undefined) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
@@ -1991,10 +2003,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
             // now after a refusal is steered again, and each attempt writes its own events.
             mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
-            await turn.session.session.steerTurn(input);
+            await held.session.steerTurn(input);
             return undefined;
           }
         } catch {
+          if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
           // The agent would not take it: the message gets a turn of its own.
         }
       }
@@ -2020,6 +2033,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           await held.session.respond({ requestId, answer });
           return undefined;
         } catch {
+          if (held.machine !== undefined) return void unconfirmedThere(turn!, held);
           // The agent stopped waiting.
         }
       }
