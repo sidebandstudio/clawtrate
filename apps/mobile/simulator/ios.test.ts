@@ -10051,7 +10051,7 @@ describe("the iOS app", () => {
                 still,
               ]);
               swipes += 1;
-              reading = readSheet(await screenText(), forgetTitle, forgetMessage);
+              reading = readSheet(await screenText(), forgetTitle, forgetMessage, reading.geometry);
             }
             if (!("geometry" in reading) || !endInView(reading.geometry)) {
               // The confirm as it was, then only its numbers.
