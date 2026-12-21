@@ -14,15 +14,16 @@ const STORES = [PHOTOS, ORPHANS, CLIPS, CHECKS];
 
 /** Even starting an asynchronous digest copies the input. Send large clips to
  * a worker as Blobs so the page never needs to read or copy those bytes. */
-export async function wallpaperId(asset: string | Blob): Promise<string> {
+export async function wallpaperId(asset: string | Blob, wanted = () => true): Promise<string> {
   if (typeof asset !== "string" && asset.size >= 4 * 1024 * 1024 && typeof Worker === "function") {
     try {
       return await readInWorker<string, Blob>(
         asset,
-        () => true,
+        wanted,
         () => new Worker(new URL("./wallpaper-worker.ts", import.meta.url), { type: "module" }),
       );
-    } catch {
+    } catch (error) {
+      if (!wanted()) throw error;
       // A host that cannot load the worker can still check and show a saved wallpaper.
     }
   }

@@ -149,6 +149,29 @@ describe("wallpaper drawings", () => {
     }
   });
 
+  it("#4028: a wallpaper that left stops its worker without retrying the clip on the page", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    vi.spyOn(clip, "size", "get").mockReturnValue(PICTURE_MAX_BYTES);
+    const read = vi.spyOn(clip, "arrayBuffer");
+    const stop = vi.fn();
+    let current = true;
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = stop;
+        postMessage() {
+          current = false;
+          throw new Error("The worker failed as the theme changed");
+        }
+      },
+    );
+    vi.mocked(getClip).mockResolvedValueOnce(clip);
+    const id = sha256Hex(utf8Bytes("GIF89a123456"));
+    await expect(storedClip(id, () => current)).rejects.toThrow();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("draws a bounded local PNG or a flattened JPEG from the decoded pixels", () => {
     const { toDataURL, context } = drawing();
     const bitmap = { width: 4400, height: 2200 } as ImageBitmap;

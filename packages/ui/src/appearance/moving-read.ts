@@ -238,15 +238,16 @@ export async function saveMoving(read: MovingRead, theme: Paint, beforeWrite?: (
 }
 
 /** Storage is untrusted too: a missing, changed or unreadable clip is never played. */
-export async function storedClip(id: string): Promise<Blob> {
+export async function storedClip(id: string, wanted = () => true): Promise<Blob> {
   const clip = await getClip(id).catch(() => undefined);
-  if (!(clip instanceof Blob)) throw new Error(RENDER_ERROR);
+  if (!wanted() || !(clip instanceof Blob)) throw new Error(RENDER_ERROR);
   const head = new Uint8Array(await clip.slice(0, 16).arrayBuffer());
   const kind = movingKindOf(head);
   if (
     !kind ||
     clip.size > (kind === "video" ? VIDEO_MAX_BYTES : PICTURE_MAX_BYTES) ||
-    (await wallpaperId(clip)) !== id
+    !wanted() ||
+    (await wallpaperId(clip, wanted)) !== id
   )
     throw new Error(RENDER_ERROR);
   return new Blob([clip], { type: movingType(kind, head) });
