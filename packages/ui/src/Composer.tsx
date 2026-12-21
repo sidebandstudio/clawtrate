@@ -262,6 +262,8 @@ export function fieldEscape(
   return field.sheet || field.draft ? null : "stop";
 }
 
+const STILL_IN_COMPOSER = "This message is still in the composer.";
+
 export type Notice = {
   id: string;
   title: string;
@@ -936,6 +938,12 @@ export function Composer({
 
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
+  /** The draft goes: a notice that it is still in the composer no longer holds. */
+  const takeDraft = useCallback(() => {
+    submitting.current = true;
+    for (const notice of notices)
+      if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
+  }, [notices, onDismissNotice]);
 
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
@@ -975,19 +983,19 @@ export function Composer({
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
-            title: "This message is still in the composer.",
+            title: STILL_IN_COMPOSER,
             reason: "Its files are still being added. Send it again when they finish.",
           });
         else if (attaching && !refused)
           onNotice({
-            title: "This message is still in the composer.",
+            title: STILL_IN_COMPOSER,
             reason: "Its skill is still being attached to this task. Send it again when it is.",
           });
         return;
       }
       if (submitting.current) {
         onNotice({
-          title: "This message is still in the composer.",
+          title: STILL_IN_COMPOSER,
           reason:
             "The composer is still handing off the previous message. Send this draft again when it finishes.",
         });
@@ -997,7 +1005,7 @@ export function Composer({
       // "Type your own answer" does: no message waits behind the question to run after it.
       const question = view.answers;
       if (how === "hold" && question !== null) {
-        submitting.current = true;
+        takeDraft();
         const words = text;
         setText("");
         const failed = await pressQuestion(
@@ -1084,13 +1092,13 @@ export function Composer({
       const send = takeQuotes(place);
       if (send === null) {
         onNotice({
-          title: "This message is still in the composer.",
+          title: STILL_IN_COMPOSER,
           reason:
             "The composer is still handing off the previous message. Send this draft again when it finishes.",
         });
         return;
       }
-      submitting.current = true;
+      takeDraft();
       const words = text;
       const chips = tokens;
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
@@ -1275,6 +1283,7 @@ export function Composer({
       setPicker,
       onAnnounce,
       onNotice,
+      takeDraft,
       view,
       stop,
       runId,
