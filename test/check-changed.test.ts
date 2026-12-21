@@ -467,21 +467,24 @@ test("#2761: the committed preview and CI see an untouched light record outside 
   expect(requiredPlan(committed)).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
-  expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
+  const values = readFileSync(output, "utf8");
+  expect(values).toContain("visual-light=\n");
+  expect(values).toContain("unit-shards=[1]\n");
 });
 
-for (const [event, file] of [
+for (const [event, ...files] of [
   ["pull_request", "e2e-engine/example.spec.ts"],
   ["merge_group", "visual/example.visual.spec.ts"],
+  ["merge_group", "e2e-engine/example.spec.ts", "e2e-engine/seed.ts"],
 ] as const) {
-  test(`#2761: the committed preview and a sparse ${event} checkout select only ${file}`, () => {
+  test(`#2761: the committed preview and sparse ${event} checkout agree on ${files.join(" and ")}`, () => {
     const { cwd, put, git } = repository();
     const base = git("rev-parse", "HEAD").toString().trim();
-    put(file);
-    git("add", file);
+    for (const file of files) put(file);
+    git("add", ...files);
     git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
     git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
-    expect(existsSync(join(cwd, file))).toBe(false);
+    for (const file of files) expect(existsSync(join(cwd, file))).toBe(false);
 
     const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
     const output = join(cwd, "outputs");
@@ -504,12 +507,14 @@ for (const [event, file] of [
       env: { ...process.env, GITHUB_ACTIONS: undefined },
     });
     expect(requiredPlan(committed)).toBe(hosted);
-    expect(committed).toContain(`Browser checks: ${file} only`);
+    const spec = files.length === 1 ? files[0] : "";
+    if (spec) expect(committed).toContain(`Browser checks: ${spec} only`);
+    else expect(committed).not.toContain("Browser checks:");
     const values = readFileSync(output, "utf8");
-    expect(values).toContain(`browser-spec=${file}\n`);
-    expect(values).toContain("visual-light=\n");
-    expect(values).toContain(`visual=${file.startsWith("visual/")}\n`);
-    expect(values).toContain(`e2e-engine=${file.startsWith("e2e-engine/")}\n`);
+    expect(values).toContain(`browser-spec=${spec}\n`);
+    if (spec) expect(values).toContain("visual-light=\n");
+    expect(values).toContain(`visual=${files[0].startsWith("visual/")}\n`);
+    expect(values).toContain(`e2e-engine=${files[0].startsWith("e2e-engine/")}\n`);
     expect(values).toContain("unit-shards=[1]");
     expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
   });

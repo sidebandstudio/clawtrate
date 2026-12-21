@@ -426,14 +426,15 @@ export interface Run {
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
 }
 
-const SPEC = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.spec\.ts$/;
+const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
+const BROWSER_RECORD = /^visual\/baselines\/(?:linux|darwin)\/[a-z0-9][a-z0-9._-]*\.aria\.yml$/;
 
 // A single changed spec can run by itself. Renames, deletions, shared inputs
 // and runs on main keep the full suite. Only simple paths reach job outputs.
 export function browserSpec({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
   if ((event !== "pull_request" && event !== "merge_group") || files?.length !== 1) return "";
   const file = files[0]!;
-  return SPEC.test(file) && exists(file) ? file : "";
+  return BROWSER_SOURCE.test(file) && file.endsWith(".spec.ts") && exists(file) ? file : "";
 }
 
 // A PR can leave out a light scene with a dark twin only if the recorded
@@ -472,11 +473,15 @@ const clientInput = (file: string) =>
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
 // Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
-export function unitJobs(run: Run, exists?: (path: string) => boolean) {
+export function unitJobs(run: Run, exists: (path: string) => boolean = existsSync) {
   const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
 
-  if (browserSpec(run, exists))
+  // Shared helpers and records need the full browser suite. The unit tests
+  // that can read them are the same ones that read a single spec.
+  if (
+    files.every((file) => (BROWSER_SOURCE.test(file) || BROWSER_RECORD.test(file)) && exists(file))
+  )
     return {
       shards: [1],
       paths: [
@@ -694,7 +699,7 @@ function print(run: Run, inventory?: ReadonlySet<string>) {
 function committedPlan(run: Run) {
   const inventory =
     run.files?.some((file) => file.startsWith("visual/baselines/")) ||
-    (run.files?.length === 1 && SPEC.test(run.files[0]!))
+    (run.files?.length && run.files.every((file) => BROWSER_SOURCE.test(file)))
       ? changed(() => browserFiles(process.cwd()))
       : [];
   return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
