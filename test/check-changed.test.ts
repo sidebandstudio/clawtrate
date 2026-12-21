@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
 import { workingSpecs } from "./ci-gate.ts";
@@ -19,18 +20,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Use real Git paths and record what each check would run, without nesting test runners.
-function repository() {
-  for (const name of [
-    "CI",
-    "CLAWTRATE_REAL_AGENTS",
-    "CLAWTRATE_TEST_EXCLUDE",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-  ])
-    vi.stubEnv(name, undefined);
-  const cwd = tempDir("changed-");
+function filesIn(cwd: string) {
   const put = (name: string, content = "") => {
     const file = join(cwd, name);
     mkdirSync(dirname(file), { recursive: true });
@@ -39,9 +29,24 @@ function repository() {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
       cwd,
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(cwd, ".git/empty") },
+      env: {
+        ...process.env,
+        GIT_DIR: undefined,
+        GIT_INDEX_FILE: undefined,
+        GIT_WORK_TREE: undefined,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: join(cwd, ".git/empty"),
+      },
     });
-  git("init", "-q");
+  return { put, git };
+}
+
+// Create the starting commit once. Each test gets a private index, refs, files and cache.
+let initial: string;
+beforeAll(() => {
+  initial = tempDir("changed-base-");
+  const { git, put } = filesIn(initial);
+  git("init", "-q", "--template=");
   put(".gitignore", "node_modules/\n");
   put(
     "packages/sample/package.json",
@@ -64,6 +69,22 @@ function repository() {
   put("node_modules/.pnpm/lock.yaml");
   git("add", ".");
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
+});
+
+// Use real Git paths and record what each check would run, without nesting test runners.
+function repository() {
+  for (const name of [
+    "CI",
+    "CLAWTRATE_REAL_AGENTS",
+    "CLAWTRATE_TEST_EXCLUDE",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+  ])
+    vi.stubEnv(name, undefined);
+  const cwd = tempDir("changed-");
+  cpSync(initial, cwd, { recursive: true });
+  const { put, git } = filesIn(cwd);
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
     await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, specs) => {
@@ -82,6 +103,23 @@ function repository() {
   };
   return { cwd, put, run, git, merge };
 }
+
+test("#2761: one changed-file check keeps its edits, index, history and saved pass to itself", async () => {
+  const first = repository();
+  first.put("test/one.test.ts", "export {};");
+  first.git("add", "test/one.test.ts");
+  first.git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "one");
+  first.put("test/two.test.ts", "export {};");
+  first.git("add", "test/two.test.ts");
+  await first.run();
+  const second = repository();
+  const saved = "node_modules/.cache/check-changed";
+  expect(existsSync(join(first.cwd, saved))).toBe(true);
+  expect(existsSync(join(second.cwd, saved))).toBe(false);
+  expect(second.git("log", "-1", "--format=%s").toString().trim()).toBe("base");
+  expect(second.git("status", "--porcelain").toString()).toBe("");
+  expect(existsSync(join(second.cwd, "test/one.test.ts"))).toBe(false);
+});
 
 test("#2761: a test edit runs that test and the root typecheck, then reuses the pass until an input changes", async () => {
   const { put, run } = repository();
