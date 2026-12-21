@@ -15,7 +15,7 @@
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
   - status
-  - button "Studio, running."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Appearance":

@@ -49,7 +49,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "Studio, running."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
