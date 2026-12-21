@@ -2,8 +2,16 @@
 // passing check. CI and --fresh always run the tools themselves.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import {
+  globSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
 import {
   IPHONE_SWIFT_INPUTS,
@@ -366,7 +374,37 @@ function step(cwd: string, label: string, script: string, args: string[], specs?
 
 type Runner = (name: string, script: string, args: string[], specs?: string[]) => void;
 
-async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
+// A local first pass can stop at tests that import the changed sources. If
+// even one source has no direct test, leave discovery to Vitest for the batch.
+async function directTests(cwd: string, targets: string[]) {
+  const sources = targets.filter((file) => !unitTestFile(file));
+  if (
+    !sources.length ||
+    !sources.every((file) => /^(?:apps|packages|tools)\/[^/]+\/src\/.+\.tsx?$/.test(file))
+  )
+    return;
+  const { readImports } = await import("../test/ci-gate.ts");
+  const wanted = new Set(sources.map((file) => resolve(cwd, file)));
+  const found = new Set<string>();
+  const tests = new Set(targets.filter(unitTestFile));
+  const entries = globSync(["test/**/*.test.ts", "{apps,packages,tools}/*/test/**/*.test.ts"], {
+    cwd,
+    exclude: ["**/node_modules/**"],
+  });
+  for (const entry of entries) {
+    const file = resolve(cwd, entry);
+    const path = entry.split(sep).join("/");
+    if (!lstatSync(file).isFile()) continue;
+    for (const dependency of readImports(file, cwd)) {
+      if (!wanted.has(dependency)) continue;
+      found.add(dependency);
+      tests.add(path);
+    }
+  }
+  if (found.size === wanted.size) return [...tests].sort();
+}
+
+async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean, direct = false) {
   const { files, deleted } = inputs;
   const scripts = files.filter(scriptFile);
   const paths = (list: string[]) => list.map((file) => `./${file}`);
@@ -452,11 +490,15 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   ];
   if (!targets.length && !all) return;
 
+  const selected = direct && !all && !deleted.length ? await directTests(cwd, targets) : undefined;
+  if (selected)
+    console.log("[check:changed] Direct tests only. Omit --direct for the full related checks.");
+  const entries = selected ?? targets;
   const args = all
     ? ["run"]
-    : targets.every(unitTestFile)
-      ? ["run", ...paths(targets)]
-      : ["related", "--run", "--passWithNoTests", ...paths(targets)];
+    : entries.every(unitTestFile)
+      ? ["run", ...paths(entries)]
+      : ["related", "--run", "--passWithNoTests", ...paths(entries)];
   run("vitest", "node_modules/vitest/vitest.mjs", args);
 }
 
@@ -467,9 +509,9 @@ export async function checkChanged(
 ) {
   const cache = join(cwd, "node_modules/.cache/check-changed");
   const preview = args.includes("--plan");
-  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan");
+  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan" && arg !== "--direct");
   if (refs.length > 1 || refs[0]?.startsWith("-"))
-    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
+    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--direct] [--plan]");
   if (preview) {
     console.log("[check:changed] Preview only. No checks will run.");
     run = (name, _script, options, specs = []) => {
@@ -489,6 +531,7 @@ export async function checkChanged(
   const key = fingerprint(cwd, inputs);
   const tests = key ? changedTests(cache, key, inputs.files) : undefined;
   const fresh = args.includes("--fresh");
+  const direct = !!key && args.includes("--direct") && !fresh;
   if (!preview && fresh && tests) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
@@ -502,13 +545,13 @@ export async function checkChanged(
     await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
-    await check(cwd, inputs, run, preview);
+    await check(cwd, inputs, run, preview, direct);
   }
   if (preview || !key) return;
   if (fingerprint(cwd, changes(cwd, ref)) !== key) {
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
   }
-  remember(cache, key);
+  if (!direct) remember(cache, key);
 }
 
 if (import.meta.main) await checkChanged(ROOT, process.argv.slice(2));

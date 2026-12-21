@@ -942,3 +942,61 @@ test("#2761: website edits check links, metadata, notices and installer behavior
   expect(edited.vitest).toContain("./test/site-install-animation.test.ts");
   expect(edited.vitest?.filter((file) => file.includes("site-install-command"))).toHaveLength(1);
 });
+
+test("#2761: --direct checks importers and edited tests without recording a full pass", async () => {
+  const { put, run } = repository();
+  put("packages/sample/src/sample-data.ts", "export const marker = 2;");
+  put("test/more.test.ts");
+  const quick = await run(["--direct"]);
+  expect(quick.vitest).toEqual(["run", "./test/data.test.ts", "./test/more.test.ts"]);
+  const normal = await run();
+  expect(normal.vitest?.[0]).toBe("related");
+  expect(quick.oxlint).toEqual(normal.oxlint);
+  expect(quick.oxfmt).toEqual(normal.oxfmt);
+  expect(quick.typecheck).toEqual(normal.typecheck);
+  expect(await run()).toEqual({});
+  expect(await run(["--direct", "--fresh"])).toEqual(normal);
+  vi.stubEnv("CLAWTRATE_TEST_EXCLUDE", "test/data.test.ts");
+  expect(await run(["--direct"])).toEqual(normal);
+  vi.stubEnv("CLAWTRATE_TEST_EXCLUDE", undefined);
+  vi.stubEnv("CI", "true");
+  expect(await run(["--direct"])).toEqual(normal);
+});
+
+test("#2761: --direct includes workspace imports and follows the current exports", async () => {
+  const { put, run, git } = repository();
+  put(
+    "packages/sample/package.json",
+    JSON.stringify({ exports: { "./data": "./src/sample-data.ts" } }),
+  );
+  put("test/external.test.ts", 'import "@clawtrate/sample/data";');
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "entry");
+  put("packages/sample/src/sample-data.ts", "export const marker = 3;");
+  expect((await run(["--direct"])).vitest).toEqual([
+    "run",
+    "./test/data.test.ts",
+    "./test/external.test.ts",
+  ]);
+  put("packages/sample/package.json", "{}");
+  git("add", "packages/sample/package.json");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "remove entry");
+  expect((await run(["--direct"])).vitest).toEqual(["run", "./test/data.test.ts"]);
+});
+
+test("#2761: --direct keeps discovery for the whole batch if a source lacks a direct test", async () => {
+  const { put, run } = repository();
+  put("packages/sample/src/sample-data.ts", "export const marker = 2;");
+  put("packages/sample/src/other.ts", "export const other = 1;");
+  expect((await run(["--direct"])).vitest?.[0]).toBe("related");
+  put("test/new.test.ts", 'import "../packages/sample/src/other.ts";');
+  expect((await run(["--direct"])).vitest).toEqual([
+    "run",
+    "./test/data.test.ts",
+    "./test/new.test.ts",
+  ]);
+  put("test/new.test.ts", "");
+  expect((await run(["--direct"])).vitest?.[0]).toBe("related");
+  put("pnpm-lock.yaml");
+  expect((await run(["--direct"])).vitest).toEqual(["run"]);
+});
