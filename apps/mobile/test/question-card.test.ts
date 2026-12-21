@@ -21,7 +21,7 @@ import { mount, waitForScreen, stubAnimationFrames } from "./fixtures/render.ts"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
-import { deferred, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred, sleep, until } from "../../../packages/core/test/helpers.ts";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";

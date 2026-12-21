@@ -4,7 +4,7 @@
 // and at the end a visible spawn's as 2026.11.10 returns them.
 
 import { describe, expect, it } from "vitest";
-import { mapHistory, mapSessionRow, startedTaskSince } from "../src/mapping.ts";
+import { mapHistory, mapSessionRow } from "../src/mapping.ts";
 
 const PARENT = "agent:pip:main";
 const CHILD = "agent:pip:dashboard:0fcf7cc4-7434-467a-bae5-d830db7970f5";
@@ -83,11 +83,6 @@ const spawnedHistory = [
   botRow("Booked.", CREATED + 9_500, "b1c2d3e4"),
 ];
 
-const sessionInfo = (extra: Record<string, unknown> = {}) => ({
-  sessionInfo: spawnRow(extra),
-  hasMore: false,
-});
-
 describe("F-565: a task a bot started, from its session row", () => {
   it("F-565: names the task it came from and that task's bot", () => {
     const task = mapSessionRow(spawnRow());
@@ -157,13 +152,13 @@ describe("F-565: a task a bot started, from its session row", () => {
 });
 
 describe("F-565: the bot's brief in a task it started", () => {
-  const briefs = (messages: unknown[], history: unknown) =>
-    mapHistory(messages, { startedAt: startedTaskSince(history) })
+  const briefs = (messages: unknown[]) =>
+    mapHistory(messages, { startedAt: CREATED })
       .filter((item) => item.brief)
       .map((item) => (item.blocks[0]?.kind === "text" ? item.blocks[0].text : ""));
 
   it("F-565: the first row the task stored is the brief; the person's later message is theirs", () => {
-    const items = mapHistory(spawnedHistory, { startedAt: startedTaskSince(sessionInfo()) });
+    const items = mapHistory(spawnedHistory, { startedAt: CREATED });
     const users = items.filter((item) => item.role === "user");
     expect(users.map((item) => [item.brief ?? false, item.blocks[0]])).toEqual([
       [true, { kind: "text", text: BRIEF }],
@@ -179,7 +174,7 @@ describe("F-565: the bot's brief in a task it started", () => {
       userRow(BRIEF, CREATED + 332, `${FIRST_RUN}:user`),
       botRow("The lake loop.", CREATED + 1_424, FIRST_RUN),
     ];
-    expect(briefs(forked, sessionInfo())).toEqual([BRIEF]);
+    expect(briefs(forked)).toEqual([BRIEF]);
     // A reset row copied from the requester keeps its earlier time, like the rows around it.
     const copiedReset = {
       role: "system",
@@ -187,18 +182,11 @@ describe("F-565: the bot's brief in a task it started", () => {
       content: "",
       __openclaw: { kind: "reset", id: "reset-0" },
     };
-    expect(briefs([copiedReset, ...forked], sessionInfo())).toEqual([BRIEF]);
+    expect(briefs([copiedReset, ...forked])).toEqual([BRIEF]);
   });
 
   it("F-565: nothing is marked in a task no bot started", () => {
-    expect(briefs(spawnedHistory, sessionInfo({ createdVia: "operator" }))).toEqual([]);
-    expect(briefs(spawnedHistory, { hasMore: false })).toEqual([]);
     expect(mapHistory(spawnedHistory).some((item) => item.brief)).toBe(false);
-  });
-
-  it("F-565: nothing is marked when the history read does not reach the task's start", () => {
-    // The window starts at the person's own message, nine seconds after the task was made.
-    expect(briefs(spawnedHistory.slice(4), { ...sessionInfo(), hasMore: true })).toEqual([]);
   });
 
   it("F-565: a message the person sends before the bot's first reply is theirs", () => {
@@ -207,7 +195,7 @@ describe("F-565: the bot's brief in a task it started", () => {
       userRow("Also check the shade.", CREATED + 500, "q1:user"),
       botRow("The lake loop, and it has shade.", CREATED + 1_100, FIRST_RUN),
     ];
-    expect(briefs(queued, sessionInfo())).toEqual([BRIEF]);
+    expect(briefs(queued)).toEqual([BRIEF]);
   });
 
   it("F-565: after a reset, the person's next message is theirs", () => {
@@ -220,48 +208,43 @@ describe("F-565: the bot's brief in a task it started", () => {
       __openclaw: { kind: "reset", id: "reset-1" },
     };
     const afterReset = [reset, userRow("#text", CREATED + 60_050, "r1:user")];
-    expect(briefs(afterReset, sessionInfo())).toEqual([]);
+    expect(briefs(afterReset)).toEqual([]);
     // A reset within seconds of the task's start: its row, not the time, ends the search.
     const soonAfter = [
       { ...reset, timestamp: CREATED + 5_000 },
       userRow("#text", CREATED + 5_050, "r1:user"),
     ];
-    expect(briefs(soonAfter, sessionInfo())).toEqual([]);
+    expect(briefs(soonAfter)).toEqual([]);
     const untimedReset = [
       { ...reset, timestamp: undefined },
       userRow("#text", CREATED + 50, "r1:user"),
     ];
-    expect(briefs(untimedReset, sessionInfo())).toEqual([]);
+    expect(briefs(untimedReset)).toEqual([]);
     const nextDay = [
       userRow("Morning.", CREATED + 3_600_000, "r2:user"),
       botRow("Morning.", CREATED + 3_601_000, "r2"),
     ];
-    expect(briefs(nextDay, sessionInfo())).toEqual([]);
+    expect(briefs(nextDay)).toEqual([]);
   });
 
   it("F-565: a first row stored later than its task was made is not the brief", () => {
-    expect(briefs([userRow(BRIEF, CREATED + 30_001, `${FIRST_RUN}:user`)], sessionInfo())).toEqual(
-      [],
-    );
-    expect(briefs([userRow(BRIEF, CREATED + 30_000, `${FIRST_RUN}:user`)], sessionInfo())).toEqual([
-      BRIEF,
-    ]);
+    expect(briefs([userRow(BRIEF, CREATED + 30_001, `${FIRST_RUN}:user`)])).toEqual([]);
+    expect(briefs([userRow(BRIEF, CREATED + 30_000, `${FIRST_RUN}:user`)])).toEqual([BRIEF]);
   });
 
   it("F-565: nothing is marked when the first row is not a turn's own input, or has no time", () => {
     const keyless = [userRow(BRIEF, CREATED + 30, null), ...spawnedHistory.slice(1)];
-    expect(briefs(keyless, sessionInfo())).toEqual([]);
+    expect(briefs(keyless)).toEqual([]);
     const untimed = [{ ...spawnedHistory[0], timestamp: undefined }, ...spawnedHistory.slice(1)];
     // A row with no time ends the search: the person's later message is not the brief, even one
     // queued before the bot's first reply.
-    expect(briefs(untimed, sessionInfo())).toEqual([]);
+    expect(briefs(untimed)).toEqual([]);
     const untimedThenQueued = [
       { ...spawnedHistory[0], timestamp: undefined },
       userRow("Also check the shade.", CREATED + 500, "q1:user"),
     ];
-    expect(briefs(untimedThenQueued, sessionInfo())).toEqual([]);
+    expect(briefs(untimedThenQueued)).toEqual([]);
     const replyFirst = [botRow("Hello.", CREATED + 10, FIRST_RUN), ...spawnedHistory];
-    expect(briefs(replyFirst, sessionInfo())).toEqual([]);
-    expect(briefs(spawnedHistory, sessionInfo({ createdAt: "soon" }))).toEqual([]);
+    expect(briefs(replyFirst)).toEqual([]);
   });
 });

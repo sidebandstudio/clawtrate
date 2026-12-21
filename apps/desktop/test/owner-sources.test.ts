@@ -87,8 +87,6 @@ const ALLOWED: Record<string, string> = {
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
-  "packages/core/src/mapping.ts:RUN_STATE_FIELDS":
-    "static, the two run-state fields of a session row",
   "packages/core/src/not-run.ts:PREFIXES":
     "static, three patterns the gateway puts before a reason",
   "packages/core/src/pictures.ts:SIGNATURES.image/png": "static, one byte signature",
@@ -113,7 +111,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
   "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
-  "packages/core/src/accounts.ts:KIND_RECORDS": "static, the four kinds Clawtrate records",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
   "packages/core/src/machines.ts:DEFAULTS_CHOICES":
@@ -211,7 +208,6 @@ const ALLOWED: Record<string, string> = {
   // Weak: an entry lives only as long as the object it is keyed by.
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
-  "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
   "apps/desktop/src/main/index.ts:lastSentState":
     "weak, keyed by each window's contents, cleared when it commits a new document",

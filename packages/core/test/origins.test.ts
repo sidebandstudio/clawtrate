@@ -5,65 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { groupTasks, mapSessionRow } from "../src/mapping.ts";
 import { isOtherToolSession } from "../src/origins.ts";
-
-const OWNER = { type: "human", id: "gateway-owner" };
 /** A task made in Clawtrate: `sessions.create` with no key, by an operator. */
 const CLAWTRATE = "agent:pip:dashboard:ac860166-3144-4c7f-8eb0-b6ad6caeca92";
-/** An API client's session through the gateway's HTTP API, with a `user`: no `createdVia`. */
-const API = "agent:pip:openai-user:probe-client";
-/** A scheduled routine's custom session (`sessionTarget: "session:nightly-sync"`). */
-const SCHEDULED = "agent:pip:nightly-sync";
 const MAIN = "agent:pip:main";
 /** A row with no provenance and no class of another surface: not placed, so listed. */
 const LEGACY = "agent:pip:notes";
-
-const rows = () => [
-  {
-    key: API,
-    agentId: "pip",
-    classification: "custom",
-    lastMessagePreview: "Here is a plain reply.",
-    updatedAt: 500,
-    unread: true,
-  },
-  {
-    key: SCHEDULED,
-    agentId: "pip",
-    createdVia: "cron",
-    createdActor: { type: "system" },
-    classification: "custom",
-    lastMessagePreview: "Nightly sync done.",
-    updatedAt: 400,
-    unread: true,
-  },
-  {
-    key: CLAWTRATE,
-    agentId: "pip",
-    createdVia: "operator",
-    createdActor: OWNER,
-    classification: "dashboard",
-    label: "Trail plan",
-    lastMessagePreview: "The trail is open.",
-    updatedAt: 300,
-  },
-  {
-    key: LEGACY,
-    agentId: "pip",
-    classification: "custom",
-    lastMessagePreview: "Notes",
-    updatedAt: 200,
-  },
-  {
-    key: MAIN,
-    agentId: "pip",
-    createdVia: "operator",
-    classification: "main",
-    isMain: true,
-    updatedAt: 100,
-  },
-];
 
 describe("F-563: which sessions another tool opened, from the row alone", () => {
   it("is another tool's when the gateway records a run, a routine, a plugin, a voice session or its own work", () => {
@@ -113,7 +60,6 @@ describe("F-563: which sessions another tool opened, from the row alone", () => 
     // A blank key gives way to the session key, as the list reads a row's key.
     const blank = { key: " ", sessionKey: "agent:pip:openai-user:c", agentId: "pip" };
     expect(isOtherToolSession(blank)).toBe(true);
-    expect(groupTasks([blank], {}).pip ?? []).toEqual([]);
   });
 
   it("never the bot's main session, nor a row Clawtrate can't place", () => {
@@ -135,21 +81,6 @@ describe("F-563: which sessions another tool opened, from the row alone", () => 
     ]) {
       expect(isOtherToolSession(row), JSON.stringify(row)).toBe(false);
     }
-  });
-
-  it("marks the task, and groupTasks leaves it out unless asked", () => {
-    expect(mapSessionRow(rows()[0]!)).toMatchObject({ key: API, otherTool: true });
-    expect(mapSessionRow(rows()[2]!)).not.toHaveProperty("otherTool");
-    const keys = (options: Parameters<typeof groupTasks>[1]) =>
-      (groupTasks(rows(), options).pip ?? []).map((task) => task.key);
-    expect(keys({})).toEqual([CLAWTRATE, LEGACY, MAIN]);
-    expect(keys({ showOtherToolSessions: true })).toEqual([
-      API,
-      SCHEDULED,
-      CLAWTRATE,
-      LEGACY,
-      MAIN,
-    ]);
   });
 });
 

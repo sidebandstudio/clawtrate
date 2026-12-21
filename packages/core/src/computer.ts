@@ -115,7 +115,7 @@ export type ComputerStop = {
 /**
  * Where a "Stop <Bot> in this task" is, from the runs it named as the task holds them: stopped
  * only once each run's own end says so, not when this client inferred it (`outcomeKnown`). A
- * refused stop puts the run back to running with its error (`revertStop`); an abort that
+ * refused stop puts the run back to running with its error; an abort that
  * aborted nothing is no stop.
  */
 export function stopProgress(

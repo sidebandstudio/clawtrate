@@ -4,7 +4,7 @@
 //
 // What the person types into a sign-in or the API key path is an argument of
 // one request and is kept nowhere: not in the state, not in a field here, not
-// in an error. `withoutSecret` takes it out of anything the gateway answers.
+// in an error.
 
 import { type MissingStep, type SignInState } from "./accounts.ts";
 

@@ -5,7 +5,6 @@ import {
   botFastWords,
   FAST_MODE_COST,
   noFastModeWords,
-  readCatalog,
   taskFastOf,
   taskFastWords,
 } from "../src/index.ts";
@@ -87,22 +86,6 @@ describe("what a switch writes: what was pressed, once", () => {
       expect(() => parseBridgeCommand({ ...command, patch: { fastMode } })).toThrow(
         "invalid fast mode",
       );
-  });
-
-  it("a model the gateway confirms it does nothing for says so; unknown says nothing", () => {
-    expect(
-      readCatalog({
-        models: [
-          { id: "a", provider: "p", supportsFastMode: false },
-          { id: "b", provider: "p", supportsFastMode: true },
-          { id: "c", provider: "p" },
-        ],
-      }).map(({ id, supportsFast }) => ({ id, supportsFast })),
-    ).toEqual([
-      { id: "a", supportsFast: false },
-      { id: "b", supportsFast: true },
-      { id: "c", supportsFast: undefined },
-    ]);
   });
 });
 

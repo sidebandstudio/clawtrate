@@ -10,7 +10,7 @@ import {
   isMainSession,
   stripChannelMetadata,
 } from "../src/channels.ts";
-import { groupTasks, mapSessionRow } from "../src/mapping.ts";
+import { mapSessionRow } from "../src/mapping.ts";
 import { plainPreview } from "../src/plain-preview.ts";
 
 const discord = {
@@ -100,32 +100,6 @@ describe("F-519: which sessions are chats from an external channel", () => {
     expect(mapSessionRow(native)).not.toHaveProperty("channel");
     expect(mapSessionRow(stickyMain)).toMatchObject({ title: "Main", isMain: true });
     expect(mapSessionRow(stickyMain)).not.toHaveProperty("channel");
-  });
-});
-
-describe("F-519: the task list leaves channel chats out unless asked", () => {
-  const rows = [discord, slackDirect, native, stickyMain];
-
-  it("F-519: off, only the bot's own tasks are listed, in the order they had, main among them", () => {
-    const tasks = groupTasks(rows).pip!;
-    expect(tasks.map((task) => task.key)).toEqual([stickyMain.key, native.key]);
-    expect(tasks.some((task) => task.unread)).toBe(false);
-    expect(groupTasks(rows, { showChannelChats: false })).toEqual(groupTasks(rows));
-    expect(groupTasks([native, stickyMain])).toEqual(groupTasks(rows));
-  });
-
-  it("F-519: on, the channel chats are listed with the rest, newest first", () => {
-    expect(groupTasks(rows, { showChannelChats: true }).pip!.map((task) => task.key)).toEqual([
-      discord.key,
-      slackDirect.key,
-      stickyMain.key,
-      native.key,
-    ]);
-  });
-
-  it("F-519: a bot with only channel chats has no list until they are shown", () => {
-    expect(groupTasks([discord])).toEqual({});
-    expect(groupTasks([discord], { showChannelChats: true }).pip).toHaveLength(1);
   });
 });
 

@@ -3,7 +3,7 @@
 // Rows and events here are each version's, as a development gateway sent them, with made-up keys.
 
 import { describe, expect, it } from "vitest";
-import { groupTasks, isPlaceholderName, mapSessionRow, taskTitle } from "../src/mapping.ts";
+import { isPlaceholderName, mapSessionRow, taskTitle } from "../src/mapping.ts";
 
 const KEY = "agent:main:dashboard:5b0e4c1a-8d2f-4e3b-9a61-7c2d9e0f1a2b";
 
@@ -86,27 +86,6 @@ describe("the gateway's placeholder name", () => {
     expect(title({ key: KEY, derivedTitle: "Plan the beds" }, "Plan")).toBe("Plan the beds");
     expect(title({ key: KEY }, "Plan")).toBe("Plan");
     expect(title({ key: KEY })).toBe("New task");
-  });
-
-  it("leaves every titled task's title as it was; the first message names one with none", () => {
-    const grouped = groupTasks(
-      [
-        { key: "agent:main:main" },
-        { key: "agent:main:garden" },
-        { key: "agent:main:dashboard:2cc23cbf-30e2-4416-837a-56d92c983588" },
-        { key: "agent:main:dashboard:abc", derivedTitle: "From the message", displayName: "x" },
-        { key: "agent:main:dashboard:def", displayName: "A model's title" },
-      ],
-      { firstMessageTitle: (key) => (key.includes("2cc23cbf") ? "What I asked" : "Not shown") },
-    );
-    expect(grouped.main!.map((task) => task.title).sort()).toEqual([
-      "A model's title",
-      "From the message",
-      "Main",
-      "What I asked",
-      // A key with its own name keeps it: the floor is for a task the gateway titles itself.
-      "garden",
-    ]);
   });
 });
 

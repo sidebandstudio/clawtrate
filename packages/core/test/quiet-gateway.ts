@@ -3,8 +3,6 @@
 // preview, but no `sessions.changed` says so; the list is read again on the next event
 // (docs/research/skill-notes.md). The rows are the shape development gateways return.
 
-import { memoryStorage, tokenKey } from "./fake-gateway.ts";
-
 export const PIP_KEY = "agent:pip:trail";
 /** The gateway's clock: rows and the list are its times. */
 export const T = 1_790_000_000_000;
@@ -69,26 +67,3 @@ export const updateNotice = (at: number) => ({
   idempotencyKey: `update-run-finished:${RUN}`,
   __openclaw: { id: `u-${at}`, idempotencyKey: `update-run-finished:${RUN}` },
 });
-/** This device's record of that run on gateway `gatewayId`, as the host keeps it. */
-export const followedRun = (gatewayId: string, succeededAt: number) =>
-  JSON.stringify({
-    runs: [{ gatewayId, runId: RUN, to: "2026.11.10", at: Date.now(), succeededAt }],
-  });
-
-export const URL_A = "ws://127.0.0.1:19001";
-export const URL_B = "ws://127.0.0.1:19002";
-
-/** The phone's paired storage, read-only, for both addresses. */
-export function phoneStorage(extra: Record<string, string> = {}) {
-  const record = JSON.stringify({
-    token: "device-token",
-    grantedScopes: ["operator.read"],
-    heldScopes: ["operator.read"],
-  });
-  return memoryStorage({
-    connection: JSON.stringify({ url: URL_A, token: null }),
-    [tokenKey(URL_A)]: record,
-    [tokenKey(URL_B)]: record,
-    ...extra,
-  });
-}
