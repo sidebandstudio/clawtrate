@@ -346,11 +346,14 @@ async function launch(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
   });
+  // Only pairing writes count toward encrypting() or wait on a held pairing save.
+  // The other stores share availability and can still flush when the host stops.
+  const background = sealer && { ...switchable().box, available: sealer.available };
   const runtime = await withMachines({
     computers,
     transport,
-    store: sealedMachineStore(kept.machine, sealer),
-    views: savedViews(kept.views, sealer, { writeMs: 5 }),
+    store: sealedMachineStore(kept.machine, background),
+    views: savedViews(kept.views, background, { writeMs: 5 }),
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
@@ -1137,7 +1140,7 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     expect(recordsOf(kept).map((each) => each.device.id)).toEqual([replacement]);
   }, 40_000);
 
-  it("#3872: a pairing's save that lands after the app stopped lets nothing go there", async () => {
+  it("#3872: quitting saves the new view while a pairing write is held and revokes neither device", async () => {
     const a = await computerWith("Ada");
     const kept = profile();
     const ssh = boxTransport(await engineBox()).transport;
@@ -1151,13 +1154,25 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     kept.state.hold = held.promise;
     const writes = kept.state.encrypted;
     const pairing = host.runtime.connect(await a.link());
-    await kept.encrypting(writes + 1);
-    await host.halt();
-    held.resolve();
+    try {
+      await kept.encrypting(writes + 1);
+      // The new pairing can receive a view before its own save finishes.
+      expect([...host.runtime.pairings().values()]).not.toContain(first);
+      await homesOnce(host.runtime, ["here", "code"]);
+      expect(recordsOf(kept).map((each) => each.device.id)).toEqual([first]);
+      await host.halt();
+    } finally {
+      held.resolve();
+    }
     expect(await pairing).toEqual({ kind: "connected" });
     await host.quit();
     const [saved] = recordsOf(kept);
     expect(saved!.device.id).not.toBe(first);
+    const view = await savedViews(kept.views, kept.box).load({
+      kind: "computer",
+      device: saved!.device.id,
+    });
+    expect(view?.engineId).toBe(a.id);
     // Kept on disk after the stop, but nothing is let go once stopped: best effort, as documented.
     expect((await a.deviceIds()).sort()).toEqual([first, saved!.device.id].sort());
   }, 40_000);
