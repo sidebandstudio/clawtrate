@@ -78,6 +78,11 @@ type Kept = {
   up: boolean;
   made: boolean;
   gone: boolean;
+  /**
+   * Closed the moment it is made: this notification alone, never another for the same request.
+   * On macOS a close before the system has delivered a notification misses it.
+   */
+  closing: boolean;
   notice: HomeNotice;
 };
 
@@ -285,9 +290,9 @@ export function startNotifications(options: {
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
   // stays alive for its choice. At most `MAX_NOTICES_SHOWN` count toward the bound, the oldest that
-  // is up closed first. On macOS a question's or an approval's doesn't count and is never closed
-  // for room, since a close before delivery misses it there: each goes once its request no longer
-  // waits, or once it is chosen, closed or failed, so they are only as many as the requests asking.
+  // is up closed first. On macOS a question's or an approval's doesn't count toward it: each goes
+  // once its request no longer waits, or once it is chosen, closed or failed, and past
+  // `MAX_REQUESTS_KEPT` of them the oldest is closed (`keepRequests`).
   //
   // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
   // misses it: it still comes up. So one is up only once `shown` says so, and while every one
@@ -299,11 +304,6 @@ export function startNotifications(options: {
   // that many notices and that many handles, no more. On macOS only ones that count toward the
   // bound wait.
   const waiting: HomeNotice[] = [];
-  // The requests that no longer wait while a notification kept about one isn't made yet. On macOS
-  // (Electron 45) a close before the system has delivered a notification misses it, and it comes
-  // up after all, so one is closed the moment it is made (`shown`). Each goes once nothing kept is
-  // about it, so there are never more than the notifications kept.
-  const settledRequests = new Set<string>();
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
@@ -331,15 +331,9 @@ export function startNotifications(options: {
   const forget = (kept: Kept) => {
     const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
-    const id = requestIdOf(kept.notice);
-    if (id !== undefined && !shown.some((each) => requestIdOf(each.notice) === id))
-      settledRequests.delete(id);
   };
   // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
   const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
-  // Those kept outside it are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling here
-  // (a computer paired again under a new id, say): past that the oldest is let go, not closed, so
-  // it stays up as main leaves one.
   // A new one fits once one kept is up: that one is closed for it.
   const room = (notice: HomeNotice) => {
     if (!bounded(notice)) return true;
@@ -357,15 +351,17 @@ export function startNotifications(options: {
     }
     keepRequests();
   };
-  // Those kept outside the bound are at most `MAX_REQUESTS_KEPT`: past it the oldest is closed,
-  // as main closes one for room at its smaller bound. One not made yet is closed once it is, since
-  // a close before delivery misses it.
+  // Those kept outside the bound are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling
+  // here (a computer paired again under a new id, say): past it the oldest is closed, as main closes
+  // one for room at its smaller bound. Every one shown and not closed counts, made or not. One not
+  // made yet is marked to close the moment it is, since a close before delivery misses it, and no
+  // longer counts: whatever order the system makes them in, no more than the limit stay up.
   const keepRequests = () => {
     const outside = shown.filter((each) => !bounded(each.notice));
     for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT))) {
       forget(kept);
       if (kept.made) kept.handle!.close();
-      else settledRequests.add(requestIdOf(kept.notice)!);
+      else kept.closing = true;
     }
   };
   const next = () => {
@@ -406,8 +402,15 @@ export function startNotifications(options: {
       ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
     };
     // The events can come before `show` returns.
-    const kept: Kept = { handle: null, up: !windows, made: false, gone: false, notice };
-    const request = requestIdOf(notice);
+    // A new notification starts with no close of its own, whatever was meant for an earlier one.
+    const kept: Kept = {
+      handle: null,
+      up: !windows,
+      made: false,
+      gone: false,
+      closing: false,
+      notice,
+    };
     const done = () => {
       kept.gone = true;
       forget(kept);
@@ -422,9 +425,9 @@ export function startNotifications(options: {
         shown: () => {
           kept.up = true;
           kept.made = true;
-          // Made after the host stopped, or after its request no longer waits: closed now that a
-          // close reaches it.
-          if (stopped || (request !== undefined && settledRequests.has(request))) {
+          // Made after the host stopped, or once this one was to close (its request no longer
+          // waits, or it was past the limit): closed now that a close reaches it.
+          if (stopped || kept.closing) {
             done();
             kept.handle?.close();
             if (stopped) return;
@@ -460,10 +463,9 @@ export function startNotifications(options: {
     for (let at = waiting.length - 1; at >= 0; at -= 1)
       if (settled(waiting[at]!)) waiting.splice(at, 1);
     for (const kept of shown.filter((each) => settled(each.notice))) {
-      settledRequests.add(requestIdOf(kept.notice)!);
-      if (!kept.made) continue;
       forget(kept);
-      kept.handle!.close();
+      if (kept.made) kept.handle!.close();
+      else kept.closing = true;
     }
   };
 

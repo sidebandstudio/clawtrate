@@ -22,6 +22,7 @@ import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   followEngine,
+  MAX_REQUESTS_KEPT,
   NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
   notificationFileText,
@@ -1847,5 +1848,90 @@ it.each([true, false])(
     if (immediate) app.notifications.update(state(keys.map(ended)), true);
     else for (const entry of entries) entry.deliver();
     expect(entries.map((entry) => entry.closes)).toEqual(Array(100).fill(1));
+  },
+);
+
+it.each(["old first", "fresh first"])(
+  "#3875 review: on macOS a close meant for a notice not yet made is that notice's alone, and no more than the limit stay up: %s",
+  async (order) => {
+    // Each notice the system makes, closes or the person dismisses; some held back from delivery.
+    type Entry = { closes: number; dismissed: boolean; made: boolean; deliver(): void };
+    const entries: (Entry & { events: Parameters<SystemNotifier["show"]>[1] })[] = [];
+    let hold = false;
+    const system: SystemNotifier = {
+      show(_text, events) {
+        const entry = {
+          closes: 0,
+          dismissed: false,
+          made: false,
+          events,
+          deliver() {
+            entry.made = true;
+            events.shown();
+          },
+        };
+        entries.push(entry);
+        if (!hold) entry.deliver();
+        return { close: () => (entry.closes += 1) };
+      },
+    };
+    const up = () =>
+      entries.filter((each) => each.made && each.closes === 0 && !each.dismissed).length;
+    let most = 0;
+    const step = () => (most = Math.max(most, up()));
+    const app = await host({ system, platform: "darwin" });
+    const keys = Array.from({ length: 66 }, (_, at) => `agent:marlow:q${at}`);
+    const asking = (count: number, first: Task = askingFor(keys[0]!, "q0")) => [
+      first,
+      ...keys.slice(1, count).map((key, at) => askingFor(key, `q${at + 1}`)),
+      ...keys.slice(count).map((key) => task(key)),
+    ];
+    app.notifications.update(state(keys.map((key) => task(key))), false);
+    // The first question's notice is slow to be made.
+    hold = true;
+    app.notifications.update(state(asking(1)), true);
+    hold = false;
+    const old = entries[0]!;
+    // 64 more questions: the first is past the limit, to close once it is made.
+    for (let count = 2; count <= 65; count++) {
+      app.notifications.update(state(asking(count)), true);
+      step();
+    }
+    expect(entries).toHaveLength(65);
+    // The person dismisses one, which frees a place.
+    entries[1]!.dismissed = true;
+    entries[1]!.events.closed();
+    step();
+    // The first task runs a follow-up and is stopped: the engine goes back to the same open
+    // question, and a fresh notice is shown for it, slow to be made too.
+    app.notifications.update(state(asking(65, task(keys[0]!, { status: "running" }))), true);
+    hold = true;
+    app.notifications.update(state(asking(65)), true);
+    hold = false;
+    expect(entries).toHaveLength(66);
+    const fresh = entries[65]!;
+    const another = () => {
+      // Another question takes the free place.
+      app.notifications.update(state(asking(66)), true);
+      step();
+    };
+    if (order === "old first") {
+      old.deliver();
+      step();
+      fresh.deliver();
+      step();
+      another();
+    } else {
+      fresh.deliver();
+      step();
+      another();
+      old.deliver();
+      step();
+    }
+    // The old notice closes once, as it is made; the fresh one stays for the question still waiting.
+    expect(old.closes).toBe(1);
+    expect(fresh.closes).toBe(0);
+    expect(most).toBeLessThanOrEqual(MAX_REQUESTS_KEPT);
+    expect(up()).toBeLessThanOrEqual(MAX_REQUESTS_KEPT);
   },
 );
