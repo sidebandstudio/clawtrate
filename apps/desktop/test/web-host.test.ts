@@ -1,12 +1,16 @@
-import { createStore, initialState, type ClawtrateClient } from "@clawtrate/core";
+import {
+  createBridgeSession,
+  createStore,
+  initialState,
+  type ClawtrateClient,
+} from "@clawtrate/core";
 import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import WebSocket from "ws";
-import type { HostRuntime } from "../src/host/runtime.ts";
-import { ACCESS_COOKIE, startWebHost } from "../src/web-host/server.ts";
+import { ACCESS_COOKIE, startWebHost, type WebHostOptions } from "../src/web-host/server.ts";
 
 const TOKEN = "test-access-token";
 let host: ReturnType<typeof startWebHost>;
@@ -30,16 +34,17 @@ beforeAll(async () => {
   const staticDir = tempDir("clawtrate-static-");
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate</title>");
   const store = createStore(initialState);
-  const runtime: HostRuntime = {
+  const runtime: WebHostOptions["runtime"] = {
     client: {
       store,
       get state() {
         return store.get();
       },
       withdraw: () => {},
-    } as unknown as ClawtrateClient,
+    } as unknown as WebHostOptions["runtime"]["client"],
     info: { kind: "web", version: "test", devGateway: null },
     policy: {},
+    session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
   };
   host = startWebHost({ runtime, staticDir, host: "127.0.0.1", port: 0, accessToken: TOKEN });
   await new Promise((resolve) => host.server.once("listening", resolve));

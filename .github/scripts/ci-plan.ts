@@ -1,8 +1,8 @@
 // Which of ci.yml's jobs a run needs, and whether the run as a whole passed.
 //
 //   node .github/scripts/ci-plan.ts            in ci.yml's changes job: the plan, to $GITHUB_OUTPUT
-//   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch and edits as
-//                                              a pull request to `base`, origin/main unless named
+//   pnpm ci:plan [base] [--committed]         this branch against the base (origin/main by default)
+//                                              with local edits unless --committed is set
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
@@ -11,7 +11,7 @@
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
 import { appendFileSync, existsSync } from "node:fs";
-import { changes, diffNames, visualRecords } from "./changed-files.ts";
+import { branchDiff, browserFiles, changes, diffNames } from "./changed-files.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -422,6 +422,16 @@ export interface Run {
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
 }
 
+const SPEC = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.spec\.ts$/;
+
+// A single changed spec can run by itself. Renames, deletions, shared inputs
+// and runs on main keep the full suite. Only simple paths reach job outputs.
+export function browserSpec({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
+  if ((event !== "pull_request" && event !== "merge_group") || files?.length !== 1) return "";
+  const file = files[0]!;
+  return SPEC.test(file) && exists(file) ? file : "";
+}
+
 // A PR can leave out a light scene with a dark twin only if the recorded
 // pair was updated together. An unchanged light record can otherwise go stale.
 export function visualLight({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
@@ -451,8 +461,19 @@ const clientInput = (file: string) =>
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
 // Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
-export function unitJobs({ event, files }: Run) {
+export function unitJobs(run: Run, exists?: (path: string) => boolean) {
+  const { event, files } = run;
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  if (browserSpec(run, exists))
+    return {
+      shards: [1],
+      paths: [
+        "test/**/*.test.ts",
+        "apps/desktop/test/no-home-paths.test.ts",
+        "tools/dev-gateway/test/e2e-record.test.ts",
+      ],
+    };
 
   if (files.some(desktopSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
     return {
@@ -629,10 +650,12 @@ function changed(read: () => string[]): string[] | null {
   }
 }
 
-function print(run: Run, records?: ReadonlySet<string>) {
+function print(run: Run, inventory?: ReadonlySet<string>) {
   const decided = plan(run);
   const { files } = run;
-  const units = unitJobs(run);
+  const exists = inventory && ((path: string) => inventory.has(path));
+  const spec = browserSpec(run, exists);
+  const units = unitJobs(run, exists);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
@@ -642,13 +665,24 @@ function print(run: Run, records?: ReadonlySet<string>) {
   if (decided.plan.test)
     console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
   const site = siteOnly(files);
-  const light = site ? "" : visualLight(run, records && ((path) => records.has(path)));
-  if (site) console.log("Visual checks: website only");
+  const light = site || spec ? "" : visualLight(run, exists);
+  if (spec) console.log(`Browser checks: ${spec} only`);
+  else if (site) console.log("Visual checks: website only");
   else if (decided.plan.visual)
     console.log(
       light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
     );
-  return { decided, units, site, light };
+  return { decided, units, site, spec, light };
+}
+
+/** Read the spec and record paths from Git, even in the planner's sparse checkout. */
+function committedPlan(run: Run) {
+  const inventory =
+    run.files?.some((file) => file.startsWith("visual/baselines/")) ||
+    (run.files?.length === 1 && SPEC.test(run.files[0]!))
+      ? changed(() => browserFiles(process.cwd()))
+      : [];
+  return print(inventory === null ? { ...run, files: null } : run, new Set(inventory));
 }
 
 function main(args: string[]): void {
@@ -660,8 +694,17 @@ function main(args: string[]): void {
     return;
   }
   if (env.GITHUB_ACTIONS !== "true") {
+    const refs = args.filter((arg) => arg !== "--committed");
+    if (refs.length > 1 || refs[0]?.startsWith("-"))
+      throw new Error("Usage: pnpm ci:plan [base] [--committed]");
+    const base = refs[0] ?? "origin/main";
+    if (args.includes("--committed")) {
+      const files = changed(() => branchDiff(process.cwd(), base).files);
+      committedPlan({ event: "pull_request", files });
+      return;
+    }
     const files = changed(() => {
-      const { files, deleted } = changes(process.cwd(), args[0] ?? "origin/main");
+      const { files, deleted } = changes(process.cwd(), base);
       return [...files, ...deleted].sort();
     });
     print({ event: "pull_request", files });
@@ -678,24 +721,18 @@ function main(args: string[]): void {
         : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
-  const records = files?.some((file) => file.startsWith("visual/baselines/"))
-    ? changed(() => visualRecords(process.cwd()))
-    : [];
-  const { decided, units, site, light } = print(
-    {
-      event,
-      files: records === null ? null : files,
-      inputs: {
-        keychain: env.KEYCHAIN_ONLY === "true",
-        macos: env.MACOS_INPUT === "true",
-        visual: env.VISUAL_INPUT !== "false",
-      },
+  const { decided, units, site, spec, light } = committedPlan({
+    event,
+    files,
+    inputs: {
+      keychain: env.KEYCHAIN_ONLY === "true",
+      macos: env.MACOS_INPUT === "true",
+      visual: env.VISUAL_INPUT !== "false",
     },
-    new Set(records),
-  );
+  });
   appendFileSync(
     env.GITHUB_OUTPUT!,
-    `site-only=${site}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
   );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);

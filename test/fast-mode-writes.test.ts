@@ -31,6 +31,8 @@ describe("every place in Clawtrate that names fast mode", () => {
     "apps/desktop/src/fixture/task-model.ts": "the pictures' task switch, as core writes it",
     "apps/mobile/src/engine.ts":
       "waits for the engine's list after the bot switch's save; writes none",
+    "apps/mobile/src/engine-profile.ts":
+      "reads the bot's speed for the phone's profile; writes none",
     "apps/mobile/src/components/FastModeRow.tsx": "the native switch and its label",
     "apps/mobile/src/components/ProfileFastMode.tsx": "the phone's bot switch",
     "apps/mobile/src/components/ProfileBotMessages.tsx":

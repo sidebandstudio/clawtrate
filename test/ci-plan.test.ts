@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  browserSpec,
   E2E_ENGINE_TEST_PATHS,
   ENGINE_PACKAGE_PATHS,
   globMatcher,
@@ -157,6 +158,33 @@ describe("the plan", () => {
     });
   });
 
+  it("#2761: only a single existing browser spec can narrow its suite on a pull request", () => {
+    const file = "visual/credits.visual.spec.ts";
+    const engine = "e2e-engine/tasks.spec.ts";
+    for (const event of ["pull_request", "merge_group"]) {
+      for (const path of [file, engine]) {
+        const run = { event, files: [path] };
+        expect(browserSpec(run, () => true)).toBe(path);
+        expect(browserSpec(run, () => false)).toBe("");
+        expect(unitJobs(run, () => true).shards).toEqual([1]);
+        expect(unitJobs(run, () => false).shards).toHaveLength(8);
+      }
+      for (const files of [
+        null,
+        [],
+        [file, engine],
+        [file, "visual/fixture.ts"],
+        [file, "visual/old.spec.ts"],
+        ["test/example.spec.ts"],
+        ["visual/../other.spec.ts"],
+        ["visual/a\nkey=value.spec.ts"],
+      ])
+        expect(browserSpec({ event, files }, () => true)).toBe("");
+    }
+    for (const event of ["push", "workflow_dispatch", "schedule"])
+      expect(browserSpec({ event, files: [file] }, () => true)).toBe("");
+  });
+
   it("#2761: a website change runs its browser checks without starting the app suite", () => {
     for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
       expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
@@ -169,11 +197,6 @@ describe("the plan", () => {
     expect(siteOnly(undefined)).toBe(false);
     expect(siteOnly([])).toBe(false);
     expect(workflow.jobs["visual-linux"]).toMatchObject({
-      strategy: {
-        matrix: {
-          shard: expect.stringContaining("needs.changes.outputs.site-only == 'true' && '[1]'"),
-        },
-      },
       steps: expect.arrayContaining([
         expect.objectContaining({
           run: "pnpm visual --reporter=list,github",
@@ -345,6 +368,21 @@ describe("the plan", () => {
 describe("what the skipped jobs run", () => {
   const tests = repoFiles.filter(unitTestFile);
 
+  it("#2761: an isolated browser spec keeps the repository, privacy and recovery checks", () => {
+    const paths = [
+      "test/**/*.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
+    ];
+    for (const file of ["visual/credits.visual.spec.ts", "e2e-engine/tasks.spec.ts"])
+      expect(unitJobs({ event: "pull_request", files: [file] })).toEqual({ shards: [1], paths });
+    const selected = paths.map(globMatcher);
+    const omitted = tests.filter((file) => !selected.some((match) => match(file)));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const imports = reached(omitted, { packages: true });
+    expect([...imports].filter((file) => file.endsWith(".spec.ts"))).toEqual([]);
+  });
+
   it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
     const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     expect(phone.shards).toEqual([1, 2, 3]);
@@ -478,6 +516,15 @@ describe("what the skipped jobs run", () => {
   };
   const engineOrMobile = [...ENGINE_PACKAGE_PATHS, ...MOBILE_PATHS];
 
+  // An edit to a spec that another file imports would affect both files.
+  const browserWalk = {
+    packages: true,
+    onImport(from: string, to: string) {
+      if (to.endsWith(".spec.ts"))
+        throw new Error(`${from} imports ${to}. Move the shared code into a helper.`);
+    },
+  };
+
   it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS", () => {
     const visual = reached(
       [
@@ -485,7 +532,7 @@ describe("what the skipped jobs run", () => {
         "apps/desktop/src/fixture/main.tsx",
         ...tracked("visual/*.ts", "visual/**/*.ts"),
       ],
-      { packages: true },
+      browserWalk,
     );
     const listed = VISUAL_ENGINE_PATHS.map(globMatcher);
     expect(
@@ -503,7 +550,7 @@ describe("what the skipped jobs run", () => {
         "apps/desktop/src/web-host/main.ts",
         ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
       ],
-      { packages: true },
+      browserWalk,
     );
     const allowed = E2E_ENGINE_TEST_PATHS.map(globMatcher);
     expect(
@@ -595,7 +642,7 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: only pull requests reuse compiler work, and every run checks every project", () => {
+  it("#2761: pull requests and queued changes reuse compiler work and still check every project", () => {
     const steps = workflow.jobs.typecheck!.steps;
     const check = steps.findIndex((step) => step.run === "pnpm typecheck");
     expect(steps[check]).toEqual({ run: "pnpm typecheck" });
@@ -603,10 +650,11 @@ describe("ci.yml", () => {
     const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
     expect(steps[check - 1]).toMatchObject({
       uses: expect.stringMatching(/^actions\/cache\/restore@/),
-      if: "github.event_name == 'pull_request'",
+      if: "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
       with: {
         path,
-        key: prefix + "${{ github.event.pull_request.base.sha }}",
+        key:
+          prefix + "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
         "restore-keys": prefix,
       },
     });
@@ -625,7 +673,13 @@ describe("ci.yml", () => {
         "sparse-checkout-cone-mode": false,
       },
     });
-    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+    expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
+      env: {
+        PR_BASE: "${{ github.event.pull_request.base.sha }}",
+        MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
+        MERGE_GROUP_HEAD: "${{ github.event.merge_group.head_sha }}",
+      },
+    });
   });
 
   it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
@@ -688,14 +742,28 @@ describe("ci.yml", () => {
   });
 
   it("#2761: each browser job selects its files before Playwright loads the tests", () => {
-    for (const [job, command] of [
-      ["e2e-engine", "pnpm e2e:engine"],
-      ["visual-linux", "pnpm visual --reporter=list,github"],
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { "browser-spec": "${{ steps.plan.outputs.browser-spec }}" },
+    });
+    for (const [job, command, total] of [
+      ["e2e-engine", "pnpm e2e:engine", 6],
+      ["visual-linux", "pnpm visual --reporter=list,github", 16],
     ] as const) {
+      const all = Array.from({ length: total }, (_, i) => i + 1);
+      const single =
+        job === "visual-linux"
+          ? "(needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true')"
+          : "needs.changes.outputs.browser-spec";
+      expect(workflow.jobs[job]).toMatchObject({
+        strategy: {
+          matrix: { shard: `\${{ fromJSON(${single} && '[1]' || '${JSON.stringify(all)}') }}` },
+        },
+      });
       expect(workflow.jobs[job]!.steps).toContainEqual(
         expect.objectContaining({
           run: command,
           env: expect.objectContaining({
+            CLAWTRATE_PLAYWRIGHT_SPEC: "${{ needs.changes.outputs.browser-spec }}",
             CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/${{ strategy.job-total }}",
           }),
         }),

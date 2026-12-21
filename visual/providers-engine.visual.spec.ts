@@ -1308,6 +1308,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".turn-error-actions button")).toHaveText([
         "Change model",
         "Try again",
+        "Get help",
         "Details",
       ]);
       await card.getByRole("button", { name: "Details" }).click();

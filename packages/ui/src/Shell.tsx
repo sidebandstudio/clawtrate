@@ -1257,7 +1257,7 @@ export function Shell({
         setPanel(false);
       }
       if (settingsShown) onCloseSettings?.();
-      if (opening.card) arriveAtCard(opening.taskKey);
+      if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Drawn again even when the task is already the one open, so its card is reached now.

@@ -1754,6 +1754,21 @@ test.describe("#3534: answering a brief's question from its card", () => {
     expect(await answerWrites(page)).toEqual([]);
   });
 
+  test("F-303: Escape that ends a text composition in a brief's answer keeps the answer open", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    const own = questionCard(first).getByRole("textbox");
+    await own.fill("二週間");
+    await own.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
+    await expect(own).toHaveValue("二週間");
+    await expect(answerButton(first)).toHaveAttribute("aria-expanded", "true");
+    await expect(own).toBeFocused();
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
   test("#3534: a long question, choice and bot name stay inside the card at phone width", async ({
     page,
   }) => {

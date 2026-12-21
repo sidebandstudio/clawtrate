@@ -22,15 +22,21 @@ export function balance(files: string[], total: number, seconds: (path: string) 
   return shards;
 }
 
-export function shardConfig(suite: Suite, shard = process.env.CLAWTRATE_PLAYWRIGHT_SHARD) {
+export function shardConfig(
+  suite: Suite,
+  shard = process.env.CLAWTRATE_PLAYWRIGHT_SHARD,
+  spec = process.env.CLAWTRATE_PLAYWRIGHT_SPEC,
+) {
+  if (spec && shard !== "1/1") throw new Error("A single spec needs exactly one shard");
   if (shard === undefined) return {};
   const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard);
   if (!match || Number(match[1]) > Number(match[2]))
     throw new Error("Expected CLAWTRATE_PLAYWRIGHT_SHARD to be a shard like 2/6");
   const dir = join(ROOT, suite);
-  const files = globSync("**/*.spec.ts", { cwd: dir, exclude: ["baselines/**", "linux/**"] }).map(
-    (file) => suite + "/" + file.replaceAll("\\", "/"),
-  );
+  const files = globSync("**/*.spec.ts", { cwd: dir, exclude: ["baselines/**", "linux/**"] })
+    .map((file) => suite + "/" + file.replaceAll("\\", "/"))
+    .filter((file) => !spec || file === spec);
+  if (spec && !files.length) throw new Error(`Unknown ${suite} spec`);
   const times = JSON.parse(readFileSync(join(dir, "durations.json"), "utf8")) as Record<
     string,
     number

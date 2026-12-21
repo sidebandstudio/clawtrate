@@ -224,6 +224,23 @@ test("#2761: removed tokens and edited styles run shared readers once, including
   expect(vitest?.filter((path) => path.includes("colour-literals"))).toHaveLength(1);
 });
 
+test("#2761: Playwright changes check the suites that load their config or timings by path", async () => {
+  const { put, run } = repository();
+  put("playwright.engine.config.ts");
+  const engine = await run();
+  expect(engine.vitest).toContain("./test/playwright-configs.test.ts");
+  expect(engine.vitest).not.toContain("./test/visual-light.test.ts");
+  put("playwright.visual.config.ts");
+  put("visual/durations.json", "{}");
+  put("e2e-engine/durations.json", "{}");
+  const both = await run();
+  expect(both.vitest).toContain("./test/visual-light.test.ts");
+  expect(both.vitest?.filter((file) => file === "./test/playwright-configs.test.ts")).toHaveLength(
+    1,
+  );
+  expect(both.vitest?.filter((file) => file === "./test/playwright-shard.test.ts")).toHaveLength(1);
+});
+
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
   const { put, run } = repository();
   put(".github/workflows/ci.yml");
@@ -304,6 +321,13 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(preview).toContain("  docs/development/releases.md\n");
   expect(preview).toContain("  test/one file é.test.ts\n");
   expect(preview).toMatch(/typecheck +runs/);
+  const committed = execFileSync(process.execPath, [ci, "HEAD", "--committed"], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_ACTIONS: "false" },
+  });
+  expect(committed).toContain("0 changed files");
+  expect(committed).toMatch(/typecheck +skipped/);
   const push = execFileSync(process.execPath, [ci], {
     cwd,
     encoding: "utf8",
@@ -319,7 +343,7 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   expect(push).toMatch(/typecheck +skipped/);
 });
 
-test("#2761: the CI plan sees an untouched light record outside the sparse checkout", () => {
+test("#2761: the committed preview and CI see an untouched light record outside the sparse checkout", () => {
   const { cwd, put, git } = repository();
   const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
   const light = "visual/baselines/linux/first-light-phone.aria.yml";
@@ -351,10 +375,61 @@ test("#2761: the CI plan sees an untouched light record outside the sparse check
       },
     },
   );
+  const committed = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "../.github/scripts/ci-plan.ts"), "--committed", base],
+    { cwd, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "false" } },
+  );
+  expect(committed).toBe(result);
   expect(result).toContain("1 changed files");
   expect(result).toContain("Visual checks run both themes");
   expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
 });
+
+for (const [event, file] of [
+  ["pull_request", "e2e-engine/example.spec.ts"],
+  ["merge_group", "visual/example.visual.spec.ts"],
+] as const) {
+  test(`#2761: the committed preview and a sparse ${event} checkout select only ${file}`, () => {
+    const { cwd, put, git } = repository();
+    const base = git("rev-parse", "HEAD").toString().trim();
+    put(file);
+    git("add", file);
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "spec");
+    git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
+    expect(existsSync(join(cwd, file))).toBe(false);
+
+    const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+    const output = join(cwd, "outputs");
+    const hosted = execFileSync(process.execPath, [ci], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: event,
+        PR_BASE: event === "pull_request" ? base : undefined,
+        MERGE_GROUP_BASE: event === "merge_group" ? base : undefined,
+        MERGE_GROUP_HEAD: event === "merge_group" ? "HEAD" : undefined,
+        GITHUB_OUTPUT: output,
+      },
+    });
+    const committed = execFileSync(process.execPath, [ci, base, "--committed"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: undefined },
+    });
+    expect(committed).toBe(hosted);
+    expect(committed).toContain(`Browser checks: ${file} only`);
+    const values = readFileSync(output, "utf8");
+    expect(values).toContain(`browser-spec=${file}\n`);
+    expect(values).toContain("visual-light=\n");
+    expect(values).toContain(`visual=${file.startsWith("visual/")}\n`);
+    expect(values).toContain(`e2e-engine=${file.startsWith("e2e-engine/")}\n`);
+    expect(values).toContain("unit-shards=[1]");
+    expect(values).toContain("tools/dev-gateway/test/e2e-record.test.ts");
+  });
+}
 
 test("#2761: previewing local checks neither runs tools nor saves or revokes a pass", async () => {
   const { put, run } = repository();
@@ -411,6 +486,12 @@ test("#2761: changing a spec or its setup checks the names used to recover an in
     put(file);
     expect((await run()).vitest).toContain("./tools/dev-gateway/test/e2e-record.test.ts");
   }
+});
+
+test("#3953: editing an engine spec checks its bot names against the other shards", async () => {
+  const { put, run } = repository();
+  put("e2e-engine/mid-reply.spec.ts");
+  expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

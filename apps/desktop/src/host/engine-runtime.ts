@@ -1,6 +1,5 @@
 // A host runtime on the engine: the engine started in this process, or one the host started in a
-// process of its own, and its client connected as the owner. Loaded only when a host asks
-// for the engine (`startHostRuntime`'s `engine` option).
+// process of its own, and its client connected as the owner (`startHostRuntime`).
 
 import {
   AttachmentStore,

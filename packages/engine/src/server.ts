@@ -8,6 +8,7 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
+import { readHelp } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -374,6 +375,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
     "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
   const startId = randomUUID();
@@ -503,6 +505,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
     if (kind === "import.undo.task" && !scopes.includes("operate"))
+      return { t: "result", id, ok: false, reason: "not allowed" };
+    // A folder of the person's choosing lets a program run on it, as a confirm does: the owner's
+    // alone. With none given, the engine makes the subscription's own, which `manage` may ask for.
+    if (kind === "subscription.add" && payload.home != null && !scopes.includes("owner"))
       return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.

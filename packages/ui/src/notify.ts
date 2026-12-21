@@ -270,16 +270,19 @@ export function noticeOpening(
   return task && task.sessionId === target.sessionId ? target : null;
 }
 
-// The task whose waiting card a chosen notification brings into view once it is open, once.
-let cardArrival: string | null = null;
+/** The task whose waiting card a chosen notification brings into view, and on the engine that card's id. */
+export type CardArrival = { taskKey: string; requestId?: string };
 
-export function arriveAtCard(taskKey: string): void {
-  cardArrival = taskKey;
+let cardArrival: CardArrival | null = null;
+
+export function arriveAtCard(taskKey: string, requestId?: string): void {
+  cardArrival = requestId === undefined ? { taskKey } : { taskKey, requestId };
 }
 
-/** Whether a chosen notification asked for `taskKey`'s waiting card: true once. */
-export function takeCardArrival(taskKey: string): boolean {
-  if (cardArrival !== taskKey) return false;
+/** What a chosen notification asked of `taskKey`'s waiting card: once, else null. */
+export function takeCardArrival(taskKey: string): CardArrival | null {
+  if (cardArrival?.taskKey !== taskKey) return null;
+  const taken = cardArrival;
   cardArrival = null;
-  return true;
+  return taken;
 }
