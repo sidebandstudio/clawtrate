@@ -32,13 +32,8 @@ import {
   type ArtifactRequest,
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
-import {
-  colourLines,
-  highlightLines,
-  linesOf,
-  MAX_HIGHLIGHT_CHARS,
-  type Node,
-} from "../src/work/highlight.ts";
+import { linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/code-lines.ts";
+import { colourLines, highlightLines, type Node } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { PdfPageList } from "../src/work/PdfPages.tsx";
