@@ -38,7 +38,15 @@ export async function createServer() {
     pauses,
     /** The sockets the listener opened to the service. */
     opened,
-    listen(given: { session?: Session | null; key?: typeof privateKey; login?: string } = {}) {
+    listen(
+      given: {
+        session?: Session | null;
+        key?: typeof privateKey;
+        login?: string;
+        /** Where something else stands in the service's place. */
+        port?: number;
+      } = {},
+    ) {
       const listener = startListener({
         origin: "https://chat.example.com",
         login: given.login ?? LOGIN,
@@ -48,7 +56,7 @@ export async function createServer() {
           const { hostname, pathname, search } = new URL(url);
           const discord = hostname.endsWith(".discord.gg");
           const socket = new WebSocket(
-            `ws://127.0.0.1:${discord ? gateway.port : world.host.port}${pathname}${search}`,
+            `ws://127.0.0.1:${discord ? gateway.port : (given.port ?? world.host.port)}${pathname}${search}`,
           );
           if (!discord) opened.push(socket);
           return socket;

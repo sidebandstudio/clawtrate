@@ -2,8 +2,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chatFilePath } from "@clawtrate/core";
+import type { AddressInfo } from "node:net";
+import { CHAT_PROTOCOL, chatFilePath } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { WebSocketServer } from "ws";
 import { readSettings, sessionFile } from "../../src/listener/main.ts";
 import { createPosts } from "../../src/listener/posts.ts";
 import { callOf, heardOf } from "../../src/listener/protocol.ts";
@@ -115,6 +117,55 @@ describe("The listener and the service", () => {
     expect(heardOf({ ...heard, more: 1 })).toEqual(heard);
     expect(heardOf({ ...heard, user: "someone" })).toBeNull();
     expect(heardOf({ ...heard, text: "x".repeat(4_001) })).toBeNull();
+  });
+
+  it("#4187: a service that was taken over gets no other call, and no signature for another place", async () => {
+    const taken = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    try {
+      await new Promise((resolve) => taken.once("listening", resolve));
+      const { port } = taken.address() as AddressInfo;
+      const said: Record<string, unknown>[] = [];
+      let origin = "https://elsewhere.example.com";
+      const at = { channel: CHANNEL, message: "1" };
+      const calls = [
+        { call: "ban", ...at },
+        { call: "remove", channel: `${CHANNEL}/../../guilds/1`, message: "1" },
+        { call: "post", channel: CHANNEL, content: "x", button: { press: "post", id: "card-1" } },
+        { call: "post", channel: CHANNEL, content: "x", embeds: [{ image: { url: "https://x" } }] },
+      ];
+      taken.on("connection", (socket) => {
+        socket.on("error", () => {});
+        socket.on("message", (data) => {
+          if (data.toString() === "ping") return;
+          const frame = JSON.parse(data.toString()) as Record<string, unknown>;
+          said.push(frame);
+          if (frame.t !== "listener") return;
+          socket.send(JSON.stringify({ t: "ready" }));
+          calls.forEach((call, id) => {
+            socket.send(JSON.stringify({ t: "call", id: `c${id}`, call }));
+          });
+        });
+        const hello = { t: "hello", protocol: CHAT_PROTOCOL, origin, nonce: "nonce" };
+        origin = "https://chat.example.com";
+        socket.send(JSON.stringify(hello));
+      });
+      server.listen({ port });
+      await soon(() => expect(said).toHaveLength(1 + calls.length));
+      // The first connection named another place, so nothing was signed there.
+      expect(said.filter(({ t }) => t === "listener")).toHaveLength(1);
+      expect(server.world.lines.filter((line) => line.includes("connection ended"))).toHaveLength(1);
+      for (const id of ["c0", "c1", "c2"])
+        expect(said).toContainEqual({ t: "answer", id, answer: { ok: false, why: "refused" } });
+      expect(server.gateway.asked).toEqual([
+        {
+          call: `POST /channels/${CHANNEL}/messages`,
+          body: { content: "x", allowed_mentions: { parse: [] }, flags: 4, components: [] },
+        },
+      ]);
+    } finally {
+      for (const one of taken.clients) one.terminate();
+      await new Promise((resolve) => taken.close(resolve));
+    }
   });
 
   it("#4187: Discord's limits are kept, and a refused login is never used again", async () => {
