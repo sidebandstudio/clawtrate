@@ -2196,6 +2196,8 @@ export interface ShellAsking {
   prompt: string;
   createdAt: number;
   action?: RequestAction;
+  /** As on the request (`AgentRequest.ownerOnly`). An app from before it ignores it. */
+  ownerOnly?: true;
 }
 
 /**

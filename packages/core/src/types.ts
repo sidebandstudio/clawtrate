@@ -502,6 +502,8 @@ export type TaskAsking = {
   prompt: string;
   createdAt: number;
   action?: TaskAskingAction;
+  /** Only the engine's owner may allow it (`ApprovalCard.ownerOnly`). */
+  ownerOnly?: true;
 };
 
 export type Task = {

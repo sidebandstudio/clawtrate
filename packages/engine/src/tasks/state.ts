@@ -99,11 +99,9 @@ const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(r
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
-function askedAction(json: unknown): RequestAction | undefined {
-  if (json == null) return undefined;
-  const action = JSON.parse(String(json)) as RequestAction;
-  // Kept there with no action: only the whole text an engine tool's card cuts.
-  if (action.kind === undefined) return undefined;
+function askedAction(action: RequestAction | undefined): RequestAction | undefined {
+  // Kept there with no action: the whole text an engine tool's card cuts, and `ownerOnly`.
+  if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -158,7 +156,11 @@ function openRequests(db: DatabaseSync): {
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row }] of picked) {
-    const action = askedAction(row.action_json);
+    const kept =
+      row.action_json == null
+        ? undefined
+        : (JSON.parse(String(row.action_json)) as RequestAction & Pick<ShellAsking, "ownerOnly">);
+    const action = askedAction(kept);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
@@ -166,6 +168,7 @@ function openRequests(db: DatabaseSync): {
       prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
+      ...(kept?.ownerOnly === true && { ownerOnly: true }),
     });
   }
   return { asks, open };

@@ -168,6 +168,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(words(action.tool) ? { tool: action.tool } : {}),
           },
         }),
+    ...(asking.ownerOnly === true && { ownerOnly: true }),
   };
 }
 
