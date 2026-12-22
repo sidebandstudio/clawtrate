@@ -1815,7 +1815,9 @@ export function Shell({
       };
       window.addEventListener("keydown", clear, true);
       mainRef.current?.querySelector(".transcript")?.addEventListener("wheel", clear);
-      setChatNote("");
+      // Emptied on the page before the frame that says it. Drawn together, the same words as last time
+      // would be no change, and a screen reader would say nothing.
+      flushSync(() => setChatNote(""));
       requestAnimationFrame(() => {
         if (still()) setChatNote(reveal.said);
       });
