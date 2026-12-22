@@ -383,7 +383,16 @@ export function Composer({
         ? chosenMode
         : null;
   const name = bot ? bot.name : firstMessage.name;
-  const view = composerView(transcript, name, connected, answersHere, chosen?.mode ?? null);
+  // The engine keeps no message for later: while it is away, Send waits with the words here.
+  const engineAway = connection.engine === true && !connected;
+  const view = composerView(
+    transcript,
+    name,
+    connected,
+    answersHere,
+    chosen?.mode ?? null,
+    engineAway,
+  );
   const pending =
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
@@ -639,7 +648,9 @@ export function Composer({
             : null
         : skill.pendingChip
           ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-          : (commandRefusal ?? attach.view.sendReason));
+          : engineAway
+            ? waitWords(wait ?? "waiting", connection)
+            : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;

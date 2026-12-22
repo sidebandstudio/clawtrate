@@ -12,8 +12,17 @@ import type {
 } from "../packages/core/src/index.ts";
 import { foundMachines } from "../packages/machines/src/found.ts";
 import type { Transport } from "../packages/machines/src/transport.ts";
-import { contextFor, expect, picture, settingsPage, settle, SIZES, type Theme } from "./fixture.ts";
-import { openFirstRun, reconnect } from "./link-chips-helpers.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+import { reconnect } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
@@ -127,14 +136,8 @@ const machineRun = (page: Page, value: MachineRun) =>
  * The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines.
  * `before`: the install connected to an OpenClaw gateway there, as the host read it.
  */
-async function open(
-  page: Page,
-  found: unknown[] = FOUND,
-  theme?: Theme,
-  before?: GatewayBefore,
-  reconnecting = false,
-) {
-  await openFirstRun(page, FIRST, theme, reconnecting);
+async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
+  await openFixture(page, FIRST, theme);
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await page.evaluate((found) => {
     const host = window as unknown as {
@@ -378,7 +381,7 @@ for (const theme of ["dark", "light"] as const) {
       test.use(contextFor(size, theme));
 
       test("the page stays as it was while the connection comes back", async ({ page }) => {
-        const shown = await open(page, FOUND, theme, undefined, true);
+        const shown = await open(page, FOUND, theme);
         // Held from the drop until the bots are read again, never closed and opened anew (#2416).
         for (const step of ["dropped", "greeted", "read"] as const) {
           await reconnect(page, step);

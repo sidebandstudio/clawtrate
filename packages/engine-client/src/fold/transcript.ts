@@ -274,16 +274,21 @@ function buildTurnIndexes(
 }
 
 /**
- * The last call of its turn a bot message began after, as the engine counted them then
- * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
- * kept.
+ * The last call of its turn a bot message, or a person's answer to its question, came after, as
+ * the engine counted them then (`callsBefore`), never by its time. Undefined when no call came
+ * first, or where it came was not kept.
  */
 function followsOf(
   callsByTurn: ReadonlyMap<string, readonly WorkItem[]>,
   message: Message,
 ): string | undefined {
   const before = message.callsBefore;
-  if (before === undefined || before === 0 || message.role !== "bot" || message.turnId === null)
+  if (
+    before === undefined ||
+    before === 0 ||
+    (message.role !== "bot" && message.answers === undefined) ||
+    message.turnId === null
+  )
     return undefined;
   return callsByTurn.get(message.turnId)?.[before - 1]?.id;
 }

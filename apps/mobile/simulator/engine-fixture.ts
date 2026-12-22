@@ -193,6 +193,8 @@ export const ENGINE_MADE = {
 };
 /** The name a bot takes in that turn. */
 export const ENGINE_RENAMED = "Sorrel";
+/** A turn asked this moves its bot to Garden Small (`ENGINE_MODELS`) and reads Codex's models again. */
+export const ENGINE_MOVE = "Move to the small model, then read the models again";
 /** A turn asked this and a bot's name sends that bot `ENGINE_PASSED` with the engine's `message_bot`. */
 export const ENGINE_PASS_ON = "Pass the watering on to";
 /** What a bot sends another bot, on two lines: the folded row shows the first. */
@@ -580,6 +582,11 @@ async function makeAndRename(server: ToolServer) {
   await callTool(server, "rename_bot", { name: ENGINE_RENAMED });
 }
 
+async function moveAndRead(server: ToolServer) {
+  await callTool(server, "set_bot_model", { subscription: "codex", model: "garden-small" });
+  await callTool(server, "refresh_models", { subscription: "codex" });
+}
+
 /** Tells whoever listens to `session` an event of the fixture's, as its program would. */
 function heard(session: AgentSession): (event: AgentEvent) => void {
   const listeners = new Set<(event: AgentEvent) => void>();
@@ -862,6 +869,10 @@ class LookedAgent extends ScriptedAgent {
       else if (turn.text.includes(ENGINE_MAKE_AND_RENAME))
         void makeAndRename(server)
           .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_MOVE))
+        void moveAndRead(server)
+          .catch((error: unknown) => console.error(`Moving the bot failed: ${String(error)}`))
           .finally(wake);
       else if (turn.text.includes(ENGINE_PASS_ON)) {
         const bot = turn.text.split(ENGINE_PASS_ON)[1]?.trim().split(/\s/)[0] ?? "";
@@ -1868,6 +1879,40 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
       return (
         kinds.includes("bot-made") &&
         kinds.includes("bot-renamed") &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose second message moved it to Garden Small and read Codex's models again
+ * (`ENGINE_MOVE`): resolves with its key once both lines are in it and the turn has ended.
+ */
+export function engineMovedLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_MOVE,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the move and models lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return (
+        kinds.includes("runs-on-changed") &&
+        kinds.includes("subscription-checked") &&
         runs(state)[1]?.state === "completed"
       );
     });
