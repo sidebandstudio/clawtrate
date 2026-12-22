@@ -53,6 +53,7 @@ import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
+import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdWords } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
@@ -272,15 +273,6 @@ function missingFileNote(names: string[]): string {
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList) => void;
-
-/** Words a chat link brought for one task on one engine, until that task's composer adds them. */
-let linkWords: { gatewayId: string; taskKey: string; text: string } | null = null;
-const linkWordsWaiters = new Set<() => void>();
-/** Adds a link's words after that task's draft once its composer is drawn: nothing is sent. */
-export function addLinkWords(words: { gatewayId: string; taskKey: string; text: string }): void {
-  linkWords = words;
-  for (const waiter of linkWordsWaiters) waiter();
-}
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -799,16 +791,8 @@ export function Composer({
   useImperativeHandle(addDraft, () => appendDraft, [appendDraft]);
   const [linkArrivals, setLinkArrivals] = useState(0);
   useEffect(() => {
-    const waiter = () => setLinkArrivals((count) => count + 1);
-    linkWordsWaiters.add(waiter);
-    return () => void linkWordsWaiters.delete(waiter);
+    return onLinkWords(() => setLinkArrivals((count) => count + 1));
   }, []);
-  useEffect(() => {
-    if (linkWords?.gatewayId !== gatewayId || linkWords.taskKey !== taskKey) return;
-    const words = linkWords.text;
-    linkWords = null;
-    appendDraft(words, []);
-  }, [linkArrivals, gatewayId, taskKey, appendDraft]);
   const threadLinks = useContext(ThreadLinksContext);
   const engine = threadLinks?.engine === true;
   const gatewayNow = threadLinks?.gatewayId ?? null;
@@ -930,6 +914,17 @@ export function Composer({
       window.removeEventListener("pagehide", closed);
     };
   }, [speech, dictation, putWords]);
+  // What holds this draft: also a linked task the list no longer shows, and a passage kept until the
+  // task's session is known.
+  const untouched =
+    text === "" &&
+    !holdsContent({ text, files, tokens, quotes, linked: taskKeys }) &&
+    !quotesKeptAt(gatewayId, taskKey) &&
+    !listening;
+  useEffect(() => {
+    const words = takeLinkWords(gatewayId, taskKey);
+    if (words && (untouched || !words.onlyEmpty)) appendDraft(words.text, []);
+  }, [linkArrivals, gatewayId, taskKey, appendDraft, untouched]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
