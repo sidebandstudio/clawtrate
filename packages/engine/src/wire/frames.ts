@@ -2105,6 +2105,21 @@ export interface ShellTask extends Task {
    * doesn't wait, and from an engine before it.
    */
   asking?: ShellAsking;
+  /**
+   * While it waits, runs or is queued: every request of it still open, oldest first, empty when
+   * none is. Absent at any other time, from an engine before it, and when it has more open than
+   * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
+   */
+  openRequests?: ShellOpenRequest[];
+}
+
+/** The most open requests a task's `openRequests` lists; past it the list is left out. */
+export const OPEN_REQUESTS_MAX = 16;
+
+/** An open request of a task, by its id and its turn's, as `request.answer` names it. */
+export interface ShellOpenRequest {
+  requestId: string;
+  turnId: string;
 }
 
 /** The longest request words a waiting task's `asking` carries, one line, cut at a word. */

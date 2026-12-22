@@ -282,13 +282,13 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
 }
 
 /**
- * Whether the request a question's or an approval's notice is about is settled in `state`, as the
- * rail's list says it (`settledAfter` there): its task's rows read on the connection open now of
- * the gateway it came from, and that very task neither waiting, running nor queued, or gone. The
- * task list carries only the request a task waits on now, but on the engine's record a task waits,
- * runs or is queued while any request of it is open: one waiting on another request, or running a
- * later message, may still have this one open. False for a notice with no request, and while the
- * rows aren't read on the connection open now.
+ * Whether the request a question's or an approval's notice is about is settled in `state`: its
+ * task's rows read on the connection open now of the gateway it came from, and that very task
+ * neither waiting, running nor queued, or gone. On the engine's record a task waits, runs or is
+ * queued while any request of it is open, so one at work settles it only when its row lists every
+ * open request (`openRequests`) and this one isn't among them. A row without that list, from an
+ * engine before it or with too many to list, may still have this one open. False for a notice with
+ * no request, and while the rows aren't read on the connection open now.
  */
 export function requestSettled(
   notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
@@ -298,7 +298,8 @@ export function requestSettled(
   const task = state.tasksByBot[notice.botId]?.find(
     (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
   );
-  return task === undefined || !["waiting", "running", "queued"].includes(task.status);
+  if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
+  return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
 }
 
 /**

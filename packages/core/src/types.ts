@@ -505,6 +505,12 @@ export type Task = {
    */
   asking?: TaskAsking;
   /**
+   * On the engine, while it waits, runs or is queued: the id of every request of it still open,
+   * each as `asking.requestId` names one. Absent at any other time, and from an engine that
+   * doesn't list them all: then a request it doesn't name may still be open.
+   */
+  openRequests?: string[];
+  /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
