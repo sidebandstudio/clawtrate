@@ -220,8 +220,9 @@ export const SOMETIMES_ONLINE: ReadonlyMap<string, (input: ToolInput) => boolean
 ]);
 
 /**
- * Its tools that stay on the machine, in every version the engine runs. `Bash` and `PowerShell` are
- * the shell's rule, and a tool server's resources its own.
+ * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead, and the
+ * tools that read a tool server's resources sit here, not under that server's rule. Making a
+ * worktree may fetch from the repository's own remote, as a command can.
  */
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set([
   "AgentOutputTool",
@@ -322,9 +323,22 @@ export function deniedWords(pattern: string): string {
   return tool === undefined ? `using ${server}` : `using ${server}'s ${tool}`;
 }
 
-/** What a call of `tool` that `pattern` refuses would have done: an unknown tool goes by its name. */
+/**
+ * The program's own tools the web rule blocks not because a call of theirs went online, but because
+ * the engine can't see what they start or connect (`Workflow` and `REPL` run a script, `Config` can
+ * connect the session). Their row names the tool, as an unknown one's does, since "the web" isn't
+ * what happened.
+ */
+export const OPAQUE_ONLINE: ReadonlySet<string> = new Set(["Workflow", "REPL", "Config"]);
+
+/**
+ * What a call of `tool` that `pattern` refuses would have done: a tool the engine doesn't know, or
+ * one the web rule blocks for what it can't see (`OPAQUE_ONLINE`), goes by its name.
+ */
 export const refusedWords = (pattern: string, tool: string): string =>
-  pattern === "web" && isUnknown(tool) ? `using ${tool}` : deniedWords(pattern);
+  pattern === "web" && (isUnknown(tool) || OPAQUE_ONLINE.has(tool))
+    ? `using ${tool}`
+    : deniedWords(pattern);
 
 /** What the agent is told of a refused call. */
 export const refusalText = (words: string): string => `Not allowed for this bot: ${words}.`;

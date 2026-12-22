@@ -88,6 +88,10 @@ describe("#4320: the web rule covers every tool that goes online", () => {
     expect(refuse("NewTool", ["web"])).toEqual({ what: "using NewTool", rule: "no web" });
     expect(refuse("WebFetch", ["web"])).toEqual({ what: "using the web", rule: "no web" });
     expect(refuse("NewTool", ["shell"])).toBeUndefined();
+    // Workflow, REPL and Config are blocked for what the engine can't see, and named the same way.
+    for (const tool of ["Workflow", "REPL", "Config"]) {
+      expect(refuse(tool, ["web"]), tool).toEqual({ what: `using ${tool}`, rule: "no web" });
+    }
     // A tool server's tool, Clawtrate's own included, is never one of the program's.
     for (const tool of ["mcp__clawtrate__remember", "mcp__mail__send"]) {
       expect(refuse(tool, ["web"]), tool).toBeUndefined();
