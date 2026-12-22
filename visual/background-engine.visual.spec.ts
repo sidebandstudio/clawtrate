@@ -645,7 +645,8 @@ test.describe("Where the card for this Mac's background engine stands", () => {
         const above = await top(card);
         await tell(page, { ...OPEN, app: "on" });
         await expect(card).toHaveCount(0);
-        const today = await top(settings.getByTestId("machines"));
+        // Without it, the first thing on the page is the computers' group, its heading first.
+        const today = await top(settings.getByRole("group", { name: "Where your bots live" }));
         expect(above).toBe(today);
       });
     });
@@ -1090,20 +1091,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openComputers(page);
       const own = row(settings, "here");
       const background = row(settings, "code");
-      await expect(own.locator(".settings-card-title")).toHaveText(`${OWN}Your bots`);
-      await expect(background.locator(".settings-card-title")).toHaveText("This Mac");
-      await expect(background.locator("small")).toContainText(KEEPS);
+      await expect(own.locator(".sp-title")).toHaveText(`${OWN}Your bots`);
+      await expect(background.locator(".sp-title")).toHaveText("This Mac");
+      await expect(background.locator(".sp-line")).toContainText(KEEPS);
       await expect(background).toContainText("Connected");
       // The long name breaks only between words.
-      await expect(own.locator(".settings-card-title")).toHaveCSS("word-break", "normal");
+      await expect(own.locator(".sp-title")).toHaveCSS("word-break", "normal");
       // The background side's state starts a line of its own at phone width, with no "·" before it.
-      await expect(background.locator("small")).not.toContainText("·");
+      await expect(background.locator(".mh-sub")).not.toContainText("·");
       if (size.name === "phone")
         await expect(background.locator(".mh-sub")).toHaveCSS("display", "block");
       await picture(page, `this-mac-both-computers-dark-${size.name}.png`);
       // The laptop on both rows and both pages of this Mac.
-      const laptop = await own.locator(".other-mark").innerHTML();
-      expect(await background.locator(".other-mark").innerHTML()).toBe(laptop);
+      const laptop = await own.locator(".sp-icon").innerHTML();
+      expect(await background.locator(".sp-icon").innerHTML()).toBe(laptop);
       for (const side of [own, background]) {
         await side.locator(".mh-open").click();
         expect(await settings.locator(".mh-head .other-mark").innerHTML()).toBe(laptop);
@@ -1121,9 +1122,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${ON}&background=ready`);
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const settings = await openComputers(page);
-      await expect(row(settings, "here").locator(".settings-card-title")).toHaveText(
-        "This MacYour bots",
-      );
+      await expect(row(settings, "here").locator(".sp-title")).toHaveText("This MacYour bots");
       await expect(row(settings, "code")).toHaveCount(0);
       await picture(page, `this-mac-background-alone-dark-${size.name}.png`);
     });
@@ -1132,9 +1131,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${ON}&background=ready-beside`);
       await expect(page.getByTestId("background-screen")).toHaveCount(0);
       const settings = await openComputers(page);
-      await expect(row(settings, "here").locator(".settings-card-title")).toHaveText(
-        "This MacYour bots",
-      );
+      await expect(row(settings, "here").locator(".sp-title")).toHaveText("This MacYour bots");
       await expect(row(settings, "code")).toHaveCount(0);
       await picture(page, `this-mac-own-alone-dark-${size.name}.png`);
     });

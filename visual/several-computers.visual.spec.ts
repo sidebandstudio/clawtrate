@@ -665,7 +665,7 @@ const row = (settings: Locator, name: string) =>
     .getByTestId("machines")
     .locator(".mh-row")
     .filter({
-      has: settings.page().locator(".settings-card-title", { hasText: new RegExp(`^${name}`) }),
+      has: settings.page().locator(".sp-title", { hasText: new RegExp(`^${name}`) }),
     });
 
 for (const theme of ["dark", "light"] as const) {
@@ -694,7 +694,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(1);
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
@@ -725,7 +725,7 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
@@ -795,7 +795,7 @@ for (const theme of ["dark", "light"] as const) {
         await open(page, theme, MACHINES);
         await inUse(page, "homelab");
         const settings = await computersAgain(page);
-        await expect(row(settings, "This Mac").locator("small")).toHaveText(
+        await expect(row(settings, "This Mac").locator(".sp-line")).toHaveText(
           size.name === "phone"
             ? "Bots here work while This Mac is on · Connected"
             : "Bots here work while This Mac is on.",
@@ -837,8 +837,7 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const settings = await open(page, theme, ["homelab"]);
-        const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
@@ -860,8 +859,7 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme, ["homelab"]);
         await setUpElsewhere(page);
-        const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
           "A computer is being set up in another window.",
@@ -1183,10 +1181,7 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const settings = await open(page, theme, ["homelab"]);
-        await settings
-          .getByTestId("machines")
-          .getByRole("button", { name: /^Add a computer/ })
-          .click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const add = page.getByTestId("add-machine");
         await add.getByRole("textbox").fill("mac-mini");
@@ -1398,10 +1393,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         await picture(page, name("busy"));
         await settings.getByRole("button", { name: "Back to Computers" }).click();
-        await settings
-          .getByTestId("machines")
-          .getByRole("button", { name: /^Add a computer/ })
-          .click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
         await expect(page.getByTestId("add-machine")).toHaveCount(0);
@@ -1470,11 +1462,11 @@ for (const theme of ["dark", "light"] as const) {
       const list = settings.getByTestId("machines");
       for (const machine of ["mac-mini", "mac-studio"]) {
         const row = list.locator('[data-machine="ssh"]').filter({ hasText: machine });
-        const title = row.locator(".settings-card-title");
+        const title = row.locator(".sp-title");
         await expect(title).toHaveText(machine);
         // Whole on screen: nothing of it cut.
         expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
-        await expect(row.locator("small")).toHaveText("Over SSH · Connected");
+        await expect(row.locator(".sp-line")).toHaveText("SSH · Connected");
         await expect(row.locator(".mh-end")).toBeHidden();
       }
       await picture(page, `several-computers-alike-${theme}-phone.png`);
@@ -1485,9 +1477,7 @@ for (const theme of ["dark", "light"] as const) {
     }) => {
       const prefix = "render-farm-north-america-macos-runner-0";
       const settings = await open(page, theme, [prefix + "1", prefix + "2"]);
-      const titles = settings
-        .getByTestId("machines")
-        .locator('[data-machine="ssh"] .settings-card-title');
+      const titles = settings.getByTestId("machines").locator('[data-machine="ssh"] .sp-title');
       const ends = await titles.evaluateAll((nodes) =>
         nodes.map((title) => {
           const text = title.firstChild!;
@@ -1812,7 +1802,7 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
         return invoke(command);
       };
     });
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     const ssh = settings.getByRole("button", { name: /^Set up over SSH/ });
     await ssh.click();
     await page
@@ -2151,10 +2141,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     page,
   }) => {
     const settings = await open(page, "dark", MACHINES);
-    await settings
-      .getByTestId("machines")
-      .getByRole("button", { name: /^Add a computer/ })
-      .click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");

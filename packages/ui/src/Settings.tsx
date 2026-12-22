@@ -51,6 +51,7 @@ import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSecti
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import {
   BackIcon,
   ChevronIcon,
@@ -878,6 +879,8 @@ export function Settings({
   // One level down is a page; the list of a section, the level the section list opens.
   const depth = connecting || view?.back !== toNav ? 1 : 0;
   const viewKey = `${section}:${page ?? ""}:${depth}`;
+  // The end of the title row, where a page puts its action.
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [move, setMove] = useState({ key: viewKey, section, depth, dir: "none" });
   if (move.key !== viewKey)
     setMove({ key: viewKey, section, depth, dir: viewMove(move, { section, depth }) });
@@ -887,15 +890,20 @@ export function Settings({
         <PanelBoundary key="accounts-connect">{accountsSection.connect}</PanelBoundary>
       ) : (
         <>
-          <header className="b-section-head">
-            {view.back}
-            <h3 id="b-section-title" tabIndex={-1}>
-              {view.title}
-            </h3>
+          <TitleRow
+            back={view.back}
+            backTo={view.backTo}
+            mark={view.mark}
+            title={view.title}
+            actions={view.actions}
+            actionRef={setActionSlot}
+          >
             {section === "appearance" && page === null && <AppearanceModes />}
-          </header>
+          </TitleRow>
           <div className="b-section-body">
-            <PanelBoundary key={section}>{view.body}</PanelBoundary>
+            <PageActionSlot.Provider value={actionSlot}>
+              <PanelBoundary key={section}>{view.body}</PanelBoundary>
+            </PageActionSlot.Provider>
           </div>
           {view.foot && <footer className="b-section-foot">{view.foot}</footer>}
         </>

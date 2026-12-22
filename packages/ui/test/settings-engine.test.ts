@@ -195,9 +195,11 @@ describe("Settings on the engine", () => {
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
-    expect(html).toContain("<small>Your bots live here</small>");
+    // Its bots aren't named: no list of them has been read here.
+    expect(html).toContain('<span class="sp-line">This device</span>');
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Add a computer");
+    // Add a computer goes to the title row's end once the page is drawn in a window.
+    expect(html).toContain('<span class="sp-title-action"></span>');
     expect(html).toContain("Connect a phone to this Mac");
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
