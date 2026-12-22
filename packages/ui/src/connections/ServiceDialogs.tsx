@@ -6,14 +6,24 @@ import type {
   Bot,
   ChatServiceName,
   ServiceLink,
+  ServiceLinkChannel,
   ServiceLinking,
   ServiceLinkPlace,
   ServiceLinksState,
 } from "@clawtrate/core";
-import { useId, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { CloseIcon } from "../icons.tsx";
+import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import { placeName, placeWords, SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
 
@@ -423,21 +433,19 @@ export function PickBot({
   );
 }
 
-/** The question before a link moves to another bot: both bots named, and what stops. */
+/** The question before a link moves, to another bot or another channel: both named, and what stops. */
 export function MoveConfirm({
   service,
-  where,
-  from,
-  to,
+  title,
+  line,
   busy,
   fallbackFocus,
   onMove,
   onCancel,
 }: {
   service: ChatServiceName;
-  where: string;
-  from: string;
-  to: string;
+  title: string;
+  line: string;
   busy: boolean;
   fallbackFocus: RefObject<HTMLElement | null>;
   onMove: () => void;
@@ -446,8 +454,8 @@ export function MoveConfirm({
   return (
     <Card
       service={service}
-      title={SERVICE_WORDS.moveTitle(where, from, to)}
-      line={SERVICE_WORDS.moveLine(from)}
+      title={title}
+      line={line}
       onClose={busy ? () => {} : onCancel}
       testId="link-move"
       fallbackFocus={fallbackFocus}
@@ -523,6 +531,7 @@ export function MoreSheet({
                 type="button"
                 className="button"
                 data-size="sm"
+                data-add={service}
                 disabled={busy || disabled}
                 onClick={onAdd}
               >
@@ -533,5 +542,97 @@ export function MoreSheet({
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Choose channel: the public channels Clawtrate was added to, read as this opens and only while
+ * Read channel is on. While it is off, how to link another channel.
+ */
+export function ChooseChannel({
+  link,
+  bot,
+  onPick,
+  onClose,
+}: {
+  link: ServiceLink;
+  bot: string;
+  onPick: (channel: ServiceLinkChannel) => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const { gatewayId, target, hello } = useClawtrateState().connection;
+  const [channels, setChannels] = useState<ServiceLinkChannel[] | "failed" | null>(null);
+  const [tries, setTries] = useState(0);
+  const { id: linkId } = link;
+  const reads = link.read === "on";
+  useEffect(() => {
+    if (!reads) return;
+    let current = true;
+    setChannels(null);
+    bridge
+      .invoke({ type: "readServiceChannels", linkId, stamp: { gatewayId, target, hello } })
+      .then(
+        (found) => current && setChannels(found),
+        () => current && setChannels("failed"),
+      );
+    return () => {
+      current = false;
+    };
+  }, [bridge, reads, tries, linkId, gatewayId, target, hello]);
+  const others = Array.isArray(channels)
+    ? channels.filter((each) => each.placeId !== link.placeId)
+    : [];
+  return (
+    <Card
+      service={link.service}
+      title={SERVICE_WORDS.chooseTitle(bot)}
+      line={reads ? undefined : SERVICE_WORDS.chooseMention}
+      onClose={onClose}
+      testId="link-channel"
+      actions={
+        <>
+          <button type="button" className="button" data-variant="quiet" onClick={onClose}>
+            {reads ? SERVICE_WORDS.cancel : SERVICE_WORDS.done}
+          </button>
+          {channels === "failed" && (
+            <button type="button" className="button" onClick={() => setTries(tries + 1)}>
+              {SERVICE_WORDS.tryAgain}
+            </button>
+          )}
+        </>
+      }
+    >
+      {reads && others.length === 0 && (
+        <p className="cx-wait" role="status">
+          {channels === null
+            ? SERVICE_WORDS.chooseReading
+            : channels === "failed"
+              ? SERVICE_WORDS.chooseFailed
+              : SERVICE_WORDS.chooseNone}
+        </p>
+      )}
+      {others.length > 0 && (
+        <div className="cx-choices">
+          <button type="button" className="cx-choice" aria-current="true" onClick={onClose}>
+            <span className="cx-choice-words">
+              <span>{placeName(link)}</span>
+              <small>{SERVICE_WORDS.chosenNow}</small>
+            </span>
+            <CheckIcon className="cx-check" />
+          </button>
+          {others.map((each) => (
+            <button
+              key={each.placeId}
+              type="button"
+              className="cx-choice"
+              onClick={() => onPick(each)}
+            >
+              <span className="cx-choice-words">{each.place}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }

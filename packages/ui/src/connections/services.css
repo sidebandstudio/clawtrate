@@ -28,14 +28,54 @@
   color: var(--text-muted);
 }
 
+/* Under a row with an icon, the lines start at its words. */
+.cx-use[data-icon] .cx-means {
+  padding-left: 57px;
+}
+
 .cx-use > .sp-row {
   padding-bottom: 10px;
 }
 
 @container sp-page (max-width: 600px) {
+  /* One above the other, so the link's name keeps its room. */
+  .cx-link-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
   .cx-means {
     padding: 0 18px 15px;
     font-size: var(--text-sm);
+  }
+
+  .cx-use[data-icon] .cx-means {
+    padding-left: 50px;
+  }
+}
+
+@media (max-width: 687px) {
+  .cx-means {
+    padding-inline: 16px;
+  }
+
+  .cx-use[data-icon] .cx-means {
+    padding-left: 48px;
+  }
+
+  /* What a service will ask for is a long sentence: its button goes under it. */
+  .sp-row:has(> .sp-value > [data-add]) {
+    flex-wrap: wrap;
+  }
+
+  .sp-row:has(> .sp-value > [data-add]) > .sp-words {
+    flex: 1 1 0;
+    min-width: 60%;
+  }
+
+  .sp-row:has(> .sp-value > [data-add]) > .sp-value {
+    flex: 1 0 100%;
+    max-width: 100%;
   }
 }
 

@@ -46,7 +46,7 @@ export const SERVICE_WORDS = {
       "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
     discord: "On a message in Discord, open its menu, then Apps. You alone see the answer.",
   },
-  channelName: "Answer in a channel",
+  channelName: { slack: "Post a reply", discord: "Answer in a channel" },
   channelLine: {
     slack: "You alone see each answer first, with Post and Don't post, in Slack and in Clawtrate.",
     discord:
@@ -62,6 +62,28 @@ export const SERVICE_WORDS = {
   },
   /** How a channel in Slack is linked: there, by mentioning the app, and then here. */
   linkChannel: "To link a channel, mention Clawtrate there, then choose the bot here.",
+  readName: "Read channel",
+  readLine: (place: string) =>
+    `The last messages in ${place}, only when you ask something that needs them.`,
+  /** What the switch means, and what Slack will ask, each its own line. */
+  readMeans: (place: string) => [
+    `Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only ${place}.`,
+    "Once it has read the channel, accounts stay closed for the rest of that chat.",
+  ],
+  readOff: (bot: string, place: string) => `${bot} no longer reads ${place}`,
+  chooseName: "Choose channel",
+  chooseLine: "Only this channel is linked.",
+  chooseTitle: (bot: string) => `Which channel should ${bot} answer in?`,
+  chooseReading: "Reading the channels…",
+  chooseFailed: "Couldn't read the channels.",
+  chooseNone: "Clawtrate isn't in another public channel. Add it there in Slack first.",
+  /** Without Read channel there is no list: the channel says itself which it is. */
+  chooseMention: "Mention Clawtrate in the channel you want, then choose the bot here.",
+  chosenNow: "linked now",
+  placeTitle: (bot: string, from: string, to: string) => `Move ${bot} from ${from} to ${to}?`,
+  placeLine: (from: string) =>
+    `Anything not answered yet in ${from} stops. Read channel starts off in the new channel.`,
+  placeMoved: (bot: string, to: string) => `${bot} now answers in ${to}`,
   ownTools: (bot: string) => `Let ${bot} use what it can use in Clawtrate`,
   /** What the switch means, each its own line. */
   useMeans: {

@@ -9,6 +9,8 @@
 //   use        as linked, with Otto let to use what it can use in Clawtrate
 //   nouse      as linked, with a bot on Codex in Slack, which can't be let to
 //   channel    as linked, and Quartermaster answers in Slack's #desk too
+//   read       as channel, with Read channel on
+//   asking     as channel, and Slack open in the browser for Read channel's permission
 //   mention    as linked, and Clawtrate mentioned in Slack's #desk: to choose a bot and link
 //   unnamed    the same, in a channel Slack gave no name for
 //   removed    as linked, with Clawtrate removed in Slack
@@ -30,6 +32,7 @@ import type {
   BridgeCommand,
   ClawtrateState,
   ServiceLink,
+  ServiceLinkChannel,
   ServiceLinking,
   ServiceLinkPlace,
   ServiceLinksState,
@@ -42,6 +45,8 @@ const SCENES = [
   "use",
   "nouse",
   "channel",
+  "read",
+  "asking",
   "mention",
   "unnamed",
   "removed",
@@ -80,6 +85,7 @@ const SLACK: ServiceLink = {
   by: null,
   linkedAt: LINKED_AT,
   use: "off",
+  read: null,
   trouble: null,
 };
 const DISCORD: ServiceLink = {
@@ -95,6 +101,7 @@ const DISCORD: ServiceLink = {
   by: null,
   linkedAt: LINKED_AT,
   use: null,
+  read: null,
   trouble: null,
 };
 const RAES: ServiceLink = {
@@ -113,7 +120,14 @@ const DESK: ServiceLink = {
   audience: "shared",
   botId: "quartermaster",
   use: null,
+  read: "off",
 };
+/** The public channels Clawtrate was added to there. */
+const CHANNELS: ServiceLinkChannel[] = [
+  { placeId: DESK.placeId, place: "#desk" },
+  { placeId: "C0PRESS", place: "#press-day" },
+  { placeId: "C0PROOF", place: "#proofs" },
+];
 
 const placeOf = ({
   service,
@@ -133,19 +147,22 @@ const placeOf = ({
   audience,
 });
 
-const BACK_FROM_SLACK: ServiceLinking = {
+/** The step that asks for a bot, once a place is known. */
+type Confirming = Extract<ServiceLinking, { step: "confirm" }>;
+
+const BACK_FROM_SLACK: Confirming = {
   step: "confirm",
   request: "request-slack",
   ...placeOf(SLACK),
   chosenAt: null,
 };
-const MENTIONED: ServiceLinking = {
+const MENTIONED: Confirming = {
   step: "confirm",
   request: "request-desk",
   ...placeOf(DESK),
   chosenAt: LINKED_AT,
 };
-const USED_IN_ROTA: ServiceLinking = {
+const USED_IN_ROTA: Confirming = {
   step: "confirm",
   request: "request-rota",
   ...placeOf(DISCORD),
@@ -184,6 +201,10 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [{ ...SLACK, botId: "marlow", use: "codex" }, DISCORD] };
     case "channel":
       return { ...base, links: [SLACK, DESK, DISCORD] };
+    case "read":
+      return { ...base, links: [SLACK, { ...DESK, read: "on" }, DISCORD] };
+    case "asking":
+      return { ...base, links: [SLACK, { ...DESK, read: "asking" }, DISCORD] };
     case "mention":
       return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
     case "unnamed":
@@ -259,6 +280,7 @@ export function servicesCommand(
         by: null,
         linkedAt: LINKED_AT,
         use: linking.direct ? "off" : null,
+        read: linking.service === "slack" && !linking.direct ? "off" : null,
         trouble: null,
       };
       put({
@@ -283,6 +305,25 @@ export function servicesCommand(
         ),
       });
       return Promise.resolve();
+    case "setServiceLinkRead":
+      put({
+        links: links.links.map((each) =>
+          each.id === command.linkId ? { ...each, read: command.on ? "on" : "off" } : each,
+        ),
+      });
+      return Promise.resolve();
+    case "readServiceChannels":
+      return Promise.resolve(CHANNELS);
+    case "changeServiceLinkPlace": {
+      const to = CHANNELS.find((each) => each.placeId === command.placeId);
+      if (!to) return Promise.reject(new Error("That channel is gone."));
+      put({
+        links: links.links.map((each) =>
+          each.id === command.linkId ? { ...each, ...to, read: "off" } : each,
+        ),
+      });
+      return Promise.resolve();
+    }
     case "retryServiceLinks":
       put({ reachable: true });
       return Promise.resolve();

@@ -12,6 +12,9 @@ export const SERVICE_LINK_COMMANDS = {
   confirmServiceLink: notOffered,
   changeServiceLinkBot: notOffered,
   setServiceLinkUse: notOffered,
+  setServiceLinkRead: notOffered,
+  readServiceChannels: notOffered,
+  changeServiceLinkPlace: notOffered,
   retryServiceLinks: notOffered,
   unlinkService: notOffered,
 } satisfies Handlers;

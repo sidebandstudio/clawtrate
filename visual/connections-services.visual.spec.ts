@@ -72,7 +72,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "linked", theme);
         const slack = row(page, "slack:T0HARBOUR");
         await expect(slack).toContainText("Slack");
-        await expect(slack).toContainText("Harbour Press");
+        await expect(slack).toHaveAccessibleName(/^Slack ?, Harbour Press/);
         await expect(slack.getByRole("img", { name: /Otto/ })).toBeVisible();
         await expect(slack.locator("img.cx-logo")).toHaveAttribute("alt", "");
         const discord = row(page, "discord:880000000000000001");
@@ -205,8 +205,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "You alone see each answer first, with Post and Don't post, in Slack and in Clawtrate.",
         );
         await expect(page.getByTestId("service-can-do")).not.toContainText("Who sees the answers");
-        // The switch is for the person's own conversation alone.
-        await expect(page.getByRole("switch")).toHaveCount(1);
+        // What the bot can use in Clawtrate is for the person's own conversation alone.
+        await expect(page.getByRole("switch", { name: /use what it can use/ })).toHaveCount(1);
         await expect(
           page.getByText("To link a channel, mention Clawtrate there, then choose the bot here."),
         ).toBeVisible();
@@ -274,6 +274,75 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const more = page.getByTestId("service-more");
         await expect(more.getByRole("button", { name: "Add to Slack" })).toBeVisible();
         await picture(page, name("more"));
+      });
+
+      test("#4187: Read channel is off until turned on, for the one linked channel, and says what Slack asks", async ({
+        page,
+      }) => {
+        await connections(page, "channel", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const read = page.getByRole("switch", { name: "Read channel" });
+        await expect(read).toHaveCount(1);
+        await expect(read).toHaveAttribute("aria-checked", "false");
+        await expect(read).toHaveAccessibleDescription(
+          /^The last messages in #desk, only when you ask something that needs them\..+Slack will ask to let Clawtrate view every public channel it was added to, with its messages\. Your bot reads only #desk\..+accounts stay closed for the rest of that chat\.$/,
+        );
+        await read.click();
+        await expect(read).toHaveAttribute("aria-checked", "true");
+        await read.click();
+        await expect(read).toHaveAttribute("aria-checked", "false");
+
+        await connections(page, "asking", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const asking = page.getByTestId("read-link-desk");
+        await expect(asking).toContainText("Waiting for Slack in your browser");
+        await picture(page, name("read-asking"));
+        await asking.getByRole("button", { name: "Cancel" }).click();
+        await expect(page.getByRole("switch", { name: "Read channel" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
+      });
+
+      test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
+        page,
+      }) => {
+        await connections(page, "channel", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page.getByTestId("channel-link-desk").click();
+        const choose = page.getByTestId("link-channel");
+        await expect(choose).toContainText(
+          "Mention Clawtrate in the channel you want, then choose the bot here.",
+        );
+        await expect(choose.getByText("#proofs")).toHaveCount(0);
+        await picture(page, name("choose-off"));
+
+        await connections(page, "read", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByRole("switch", { name: "Read channel" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
+        await page.getByTestId("channel-link-desk").click();
+        await expect(choose.getByRole("button", { name: /#desk/ })).toHaveAttribute(
+          "aria-current",
+          "true",
+        );
+        await picture(page, name("choose"));
+        await choose.getByRole("button", { name: "#proofs" }).click();
+        const move = page.getByTestId("link-move");
+        await expect(move.getByRole("heading")).toHaveText(/^Move .+ from #desk to #proofs\?$/);
+        await expect(move).toContainText(
+          "Anything not answered yet in #desk stops. Read channel starts off in the new channel.",
+        );
+        await picture(page, name("choose-move"));
+        await move.getByRole("button", { name: "Move", exact: true }).click();
+        await expect(move).toHaveCount(0);
+        await expect(page.getByTestId("link-link-desk")).toContainText("#proofs");
+        await expect(page.getByRole("switch", { name: "Read channel" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
       });
 
       for (const [scene, id, said, button, needs] of [

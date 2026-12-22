@@ -47,7 +47,7 @@ const EVERY: Record<Kind, 0> = {
   claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,
   checkEngineUpdate: 0, updateEngine: 0, dismissEngineUpdate: 0,
   setGoogleAccess: 0, setGoogleSend: 0, removeGoogleAccess: 0, readGoogleActivity: 0, readGoogleSendActivity: 0,
-  startServiceLink: 0, cancelServiceLink: 0, confirmServiceLink: 0, changeServiceLinkBot: 0, setServiceLinkUse: 0, retryServiceLinks: 0, unlinkService: 0,
+  startServiceLink: 0, cancelServiceLink: 0, confirmServiceLink: 0, changeServiceLinkBot: 0, setServiceLinkUse: 0, setServiceLinkRead: 0, readServiceChannels: 0, changeServiceLinkPlace: 0, retryServiceLinks: 0, unlinkService: 0,
   askAgent: 0, stopAskingAgent: 0, listAskableSubscriptions: 0,
   importHomes: 0, importPreview: 0, importStart: 0, importStop: 0, importResult: 0, importUndo: 0,
   importStarted: 0, importSettle: 0, importRelease: 0,

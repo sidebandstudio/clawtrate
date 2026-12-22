@@ -23,6 +23,7 @@ const link = (over: Partial<ServiceLink>): ServiceLink => ({
   by: null,
   linkedAt: 0,
   use: "off",
+  read: null,
   trouble: null,
   ...over,
 });

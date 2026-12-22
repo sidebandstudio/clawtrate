@@ -411,6 +411,13 @@ export const UsageIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A number sign: a channel. */
+export const HashIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 6h10.5M2.75 10h10.5M6.6 2.75 5.4 13.25M10.6 2.75 9.4 13.25" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />

@@ -8,6 +8,7 @@ import type {
   ChatServiceName,
   HelloStamp,
   ServiceLink,
+  ServiceLinkChannel,
   ServiceLinksState,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -21,6 +22,7 @@ import {
   DownloadIcon,
   EyeIcon,
   FileIcon,
+  HashIcon,
   LockIcon,
   MoreIcon,
   PersonIcon,
@@ -30,12 +32,20 @@ import {
 import {
   SettingsCard,
   SettingsGroup,
+  SettingsOpenRow,
   SettingsPage,
   SettingsRow,
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
-import { LinkingDialog, MoreSheet, MoveConfirm, ownLinkAt, PickBot } from "./ServiceDialogs.tsx";
+import {
+  ChooseChannel,
+  LinkingDialog,
+  MoreSheet,
+  MoveConfirm,
+  ownLinkAt,
+  PickBot,
+} from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
   endedNote,
@@ -52,7 +62,14 @@ import "./services.css";
 /** A service's page: one workspace or server, or the service alone while nothing is linked there. */
 type ServicePage = { service: ChatServiceName; workspaceId: string | null };
 /** What is open over a page. */
-type Over = { pick: string } | { move: string; to: string } | { unlink: string } | "more" | null;
+type Over =
+  | { pick: string }
+  | { move: string; to: string }
+  | { unlink: string }
+  | { channel: string }
+  | { place: string; to: ServiceLinkChannel }
+  | "more"
+  | null;
 
 /** Where the links are, by service and workspace, in the order the engine lists them. */
 export function serviceGroups(state: ServiceLinksState | undefined) {
@@ -124,7 +141,11 @@ export function useServiceLinks({
         ? over.pick
         : "move" in over
           ? over.move
-          : over.unlink
+          : "channel" in over
+            ? over.channel
+            : "place" in over
+              ? over.place
+              : over.unlink
       : null;
   const overHeld = overLink === null || links?.links.some((each) => each.id === overLink);
   useEffect(() => {
@@ -193,8 +214,11 @@ export function useServiceLinks({
 
   const linking = links.linking;
   const finish = () => setClosed(linkingKey);
+  // Only a card that says how linking ended can be closed for good; a step stays until it is over.
   const linkingShown =
-    linking !== null && offered.includes(linking.service) && linkingKey !== closed;
+    linking !== null &&
+    offered.includes(linking.service) &&
+    (linkingKey === null || linkingKey !== closed);
   const linkable = linkableBots(links, bots);
   // First the bot chosen here, then the one already linked to that place.
   const there = linking?.step === "confirm" ? ownLinkAt(links, linking)?.botId : undefined;
@@ -237,17 +261,24 @@ export function useServiceLinks({
       {groups.map((group) => {
         const key = rowKey(group);
         const answering = bots.filter((bot) => group.links.some((each) => each.botId === bot.id));
-        const first = group.links[0]!;
+        const workspace =
+          group.links[0]!.workspace ?? SERVICE_WORDS.unnamedWorkspace[group.service];
         const needs = groupNeeds(links, group.links);
         return (
           <ConnectionRow
             key={key}
             id={key}
             mark={<ServiceMark service={group.service} size={20} />}
-            name={SERVICE_NAMES[group.service]}
+            // Two workspaces are two rows, so each row's name says which it is.
+            name={
+              <>
+                {SERVICE_NAMES[group.service]}
+                <span className="visually-hidden">, {workspace}</span>
+              </>
+            }
             line={
               <>
-                {first.workspace ?? SERVICE_WORDS.unnamedWorkspace[group.service]}
+                {workspace}
                 {needs && (
                   <>
                     {" · "}
@@ -386,6 +417,57 @@ export function useServiceLinks({
   const onlyDirect = live.length > 0 && live.every((each) => each.direct);
   const asked = (id: string) => group.links.find((each) => each.id === id);
 
+  // Read channel, on a public Slack channel alone: a switch, or waiting for Slack's permission.
+  const readRow = (link: ServiceLink, bot: string) => {
+    if (link.read === null) return null;
+    const place = placeName(link);
+    const set = (on: boolean) =>
+      void run(
+        () => bridge.invoke({ type: "setServiceLinkRead", linkId: link.id, on, reviewed, stamp }),
+        // Turning it on is said once Slack has answered, by the switch itself.
+        on ? null : SERVICE_WORDS.readOff(bot, place),
+      );
+    if (link.read === "asking")
+      return (
+        <SettingsRow
+          icon={<EyeIcon />}
+          title={SERVICE_WORDS.readName}
+          line={SERVICE_WORDS.waitBrowser(service)}
+          testId={`read-${link.id}`}
+        >
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={() => set(false)}
+          >
+            {SERVICE_WORDS.cancel}
+          </button>
+        </SettingsRow>
+      );
+    const means = `${meansId}-read-${link.id}`;
+    return (
+      <div className="cx-use" data-icon="">
+        <SettingsSwitchRow
+          icon={<EyeIcon />}
+          title={SERVICE_WORDS.readName}
+          line={SERVICE_WORDS.readLine(place)}
+          on={link.read === "on"}
+          busy={busy}
+          describedBy={means}
+          testId={`read-${link.id}`}
+          onToggle={() => set(link.read !== "on")}
+        />
+        <ul className="cx-means" id={means}>
+          {SERVICE_WORDS.readMeans(place).map((each) => (
+            <li key={each}>{each}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+
   const linkRow = (link: ServiceLink) => {
     const bot = botName(link.botId);
     const face = bots.find((each) => each.id === link.botId);
@@ -447,6 +529,21 @@ export function useServiceLinks({
         )}
       </SettingsRow>
     );
+    if (mine && service === "slack" && !link.direct)
+      return (
+        <Fragment key={link.id}>
+          {row}
+          {readRow(link, bot)}
+          <SettingsOpenRow
+            icon={<HashIcon />}
+            title={SERVICE_WORDS.chooseName}
+            line={SERVICE_WORDS.chooseLine}
+            value={placeName(link)}
+            testId={`channel-${link.id}`}
+            onOpen={() => setOver({ channel: link.id })}
+          />
+        </Fragment>
+      );
     // What the bot may use there, under the bot that answers: only the person's own to turn on,
     // and only in their own conversation.
     if (!mine || !link.direct || link.use === null) return <Fragment key={link.id}>{row}</Fragment>;
@@ -500,8 +597,24 @@ export function useServiceLinks({
   const unlinking =
     over !== null && typeof over === "object" && "unlink" in over ? asked(over.unlink) : undefined;
 
+  const choosing =
+    over !== null && typeof over === "object" && "channel" in over
+      ? asked(over.channel)
+      : undefined;
+  const placing =
+    over !== null && typeof over === "object" && "place" in over ? asked(over.place) : undefined;
+  const place = () => {
+    if (!placing || over === null || typeof over !== "object" || !("place" in over)) return;
+    const { id: linkId, botId } = placing;
+    const { placeId, place: to } = over.to;
+    void run(
+      () => bridge.invoke({ type: "changeServiceLinkPlace", linkId, placeId, reviewed, stamp }),
+      SERVICE_WORDS.placeMoved(botName(botId), to),
+    ).then(() => setOver(null));
+  };
+
   const move = () => {
-    if (!moving || over === null || typeof over !== "object" || !("to" in over)) return;
+    if (!moving || over === null || typeof over !== "object" || !("move" in over)) return;
     const { id: linkId, botId: fromId } = moving;
     const to = over.to;
     void run(
@@ -606,7 +719,7 @@ export function useServiceLinks({
               {live.some((each) => !each.direct) && (
                 <SettingsRow
                   icon={<EyeIcon />}
-                  title={SERVICE_WORDS.channelName}
+                  title={SERVICE_WORDS.channelName[service]}
                   line={SERVICE_WORDS.channelLine[service]}
                 />
               )}
@@ -638,15 +751,41 @@ export function useServiceLinks({
               onClose={() => setOver(null)}
             />
           )}
-          {moving && over !== null && typeof over === "object" && "to" in over && (
+          {moving && over !== null && typeof over === "object" && "move" in over && (
             <MoveConfirm
               service={service}
-              where={placeWords(moving)}
-              from={botName(moving.botId)}
-              to={botName(over.to)}
+              title={SERVICE_WORDS.moveTitle(
+                placeWords(moving),
+                botName(moving.botId),
+                botName(over.to),
+              )}
+              line={SERVICE_WORDS.moveLine(botName(moving.botId))}
               busy={busy}
               fallbackFocus={moreButton}
               onMove={move}
+              onCancel={() => setOver(null)}
+            />
+          )}
+          {choosing && (
+            <ChooseChannel
+              link={choosing}
+              bot={botName(choosing.botId)}
+              onPick={(to) => setOver({ place: choosing.id, to })}
+              onClose={() => setOver(null)}
+            />
+          )}
+          {placing && over !== null && typeof over === "object" && "place" in over && (
+            <MoveConfirm
+              service={service}
+              title={SERVICE_WORDS.placeTitle(
+                botName(placing.botId),
+                placeName(placing),
+                over.to.place,
+              )}
+              line={SERVICE_WORDS.placeLine(placeName(placing))}
+              busy={busy}
+              fallbackFocus={moreButton}
+              onMove={place}
               onCancel={() => setOver(null)}
             />
           )}

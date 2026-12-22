@@ -2264,12 +2264,21 @@ export interface ServiceLink extends ServiceLinkPlace {
    */
   use: "off" | "on" | "codex" | null;
   /**
+   * Whether the bot may read the last messages of this one public Slack channel when a question
+   * needs them: `off` until the person turns it on. `asking`: turned on, and Slack is open in the
+   * browser for its permission. Null everywhere else, where it is never offered.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `cleanup`: unlinked, and the service hasn't
    * confirmed that the app is gone yet.
    */
   trouble: "app-removed" | "sign-in-ended" | "permission-missing" | "place-gone" | "cleanup" | null;
 }
+
+/** A public channel the app was added to, as Slack names it. */
+export type ServiceLinkChannel = { placeId: string; place: string };
 
 /** Where linking stands, one step at a time, from the press or the mention that starts it. */
 export type ServiceLinking =

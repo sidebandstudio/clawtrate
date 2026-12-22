@@ -32,6 +32,15 @@ describe("#4187: linking a bot to Slack or Discord, off for now", () => {
       },
       { type: "changeServiceLinkBot", linkId: "link-1", botId: "pip", reviewed: 1, stamp },
       { type: "setServiceLinkUse", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "setServiceLinkRead", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "readServiceChannels", linkId: "link-1", stamp },
+      {
+        type: "changeServiceLinkPlace",
+        linkId: "link-1",
+        placeId: "C01",
+        reviewed: 1,
+        stamp,
+      },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "link-1", reviewed: 1, stamp },
     ];
