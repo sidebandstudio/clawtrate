@@ -1,5 +1,6 @@
 // Which the desktop app runs on, and where its engine keeps its home. Read by the main process and
 // by the checks that walk the app as it starts.
+import { defaultServeHome } from "@clawtrate/engine/control";
 import { join } from "node:path";
 import type { SetupLaunch } from "../setup/sandbox.ts";
 
@@ -20,6 +21,22 @@ export function engineHome(
   if (launchData === null)
     throw new Error("An automated launch runs its engine only in a data folder of its own.");
   return join(launchData, "engine");
+}
+
+/**
+ * The folder of this computer's background engine (`serve`), which the app asks where that engine
+ * listens. A person's own launch looks in the person's home; every other launch only in the data
+ * folder its start chose for it, as `engineHome` does, and never asks where the person's home is.
+ */
+export function backgroundEngineHome(
+  launch: SetupLaunch["kind"],
+  launchData: string | null,
+  personHome: () => string,
+): string {
+  if (launch === "production") return defaultServeHome(personHome());
+  if (launchData === null)
+    throw new Error("An automated launch looks for an engine only in a data folder of its own.");
+  return join(launchData, "background-engine");
 }
 
 /** The agent kinds a launch that isn't a person's own may be given for real, by name. */

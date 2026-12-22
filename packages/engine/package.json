@@ -8,6 +8,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./control": "./src/control-client.ts",
     "./computer": "./src/computer.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",
     "./update-keys": "./src/update-keys.ts",
