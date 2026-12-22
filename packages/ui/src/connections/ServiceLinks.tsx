@@ -297,7 +297,8 @@ export function useServiceLinks({
   const crumb = (
     <button
       type="button"
-      className="b-back"
+      className="icon-button b-back"
+      data-variant="quiet"
       aria-label={`Back to ${ACCESS_WORDS.section}`}
       onClick={() => go(null)}
     >

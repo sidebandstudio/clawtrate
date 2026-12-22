@@ -14,7 +14,8 @@
 //   quiet         as on, with no attempts today
 //   unreadable    as granted, with club's attempts unreadable
 //   alone         desk alone, with only Otto allowed something on it
-//   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk
+//   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk, and
+//                 a third attempt today: Pip's email, refused
 //   asked         as on, with Pip set to ask before sending before Pip last changed
 // `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
 // on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
@@ -26,6 +27,7 @@ import type {
   GoogleAbility,
   GoogleAccount,
   GoogleActivity,
+  GoogleSendActivity,
 } from "@clawtrate/core";
 
 const SCENES = [
@@ -72,7 +74,7 @@ const LONG_NAME = "The allotment society's newsletter helper";
 
 let failing = false;
 /** What today's attempts read as: two on desk, none at all, or club's unreadable. */
-let reads: "two" | "none" | "unreadable" = "two";
+let reads: "two" | "none" | "unreadable" | "sending" = "two";
 
 /** Every bot allowed something on desk (`granted`), in the bots' order. */
 const EVERY_BOT: GoogleAccount["bots"] = [
@@ -89,7 +91,14 @@ export function connectionsScene(
   googleMail: boolean,
 ): ClawtrateState {
   failing = scene === "failing";
-  reads = scene === "quiet" ? "none" : scene === "unreadable" ? "unreadable" : "two";
+  reads =
+    scene === "quiet"
+      ? "none"
+      : scene === "unreadable"
+        ? "unreadable"
+        : scene === "asking"
+          ? "sending"
+          : "two";
   const desk: GoogleAccount =
     scene === "disconnected"
       ? { ...DESK, state: "disconnected", offered: [] }
@@ -163,6 +172,13 @@ function activity(connectionId: string): GoogleActivity[] {
   ];
 }
 
+/** Pip's email on desk, two minutes before the page's clock, refused (`asking`). */
+function sends(connectionId: string): GoogleSendActivity[] {
+  if (connectionId !== DESK.id || reads !== "sending") return [];
+  const at = Date.now() - 2 * 60_000;
+  return [{ id: 3, at, botId: "pip", botName: "Pip", ability: "send", outcome: "denied" }];
+}
+
 export function connectionsCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -172,17 +188,20 @@ export function connectionsCommand(
     command.type !== "setGoogleAccess" &&
     command.type !== "setGoogleSend" &&
     command.type !== "removeGoogleAccess" &&
-    command.type !== "readGoogleActivity"
+    command.type !== "readGoogleActivity" &&
+    command.type !== "readGoogleSendActivity"
   )
     return undefined;
   const state = get();
   const held = state.connections;
   const account = held?.accounts.find((each) => each.id === command.connectionId);
   if (!held || !account) return Promise.reject(new Error("This isn't available yet."));
-  if (command.type === "readGoogleActivity")
+  if (command.type === "readGoogleActivity" || command.type === "readGoogleSendActivity")
     return reads === "unreadable" && account.id === CLUB.id
       ? Promise.reject(new Error("This isn't available yet."))
-      : Promise.resolve(activity(account.id));
+      : Promise.resolve(
+          command.type === "readGoogleActivity" ? activity(account.id) : sends(account.id),
+        );
   if (failing) return Promise.reject(new Error("The bot or account has changed."));
   const change = (next: GoogleAccount) =>
     set({

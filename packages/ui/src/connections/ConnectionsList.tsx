@@ -5,7 +5,7 @@ import type { Bot, GoogleAccount } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, holds } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, hasAccess } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -50,13 +50,19 @@ export function GoogleRow({
   onOpen: (id: string) => void;
 }) {
   const needs = accountNeeds(account);
-  // Only from an engine that says whether each grant still works.
-  const holding = account.grantsKnown ? bots.filter((bot) => holds(account, bot.id)) : null;
+  // Only from an engine that says whether each grant still works, and only those that do.
+  const holding = account.grantsKnown ? bots.filter((bot) => hasAccess(account, bot.id)) : null;
   return (
     <ConnectionRow
       id={account.id}
       mark={<GoogleMark size={24} />}
-      name={ACCESS_WORDS.google}
+      // Two accounts are two rows: the address is in the row's name, not only its line.
+      name={
+        <>
+          {ACCESS_WORDS.google}
+          <span className="visually-hidden">, {account.address}</span>
+        </>
+      }
       line={
         <>
           {account.address}
@@ -90,7 +96,7 @@ export function ConnectionRow({
 }: {
   id: string;
   mark: ReactNode;
-  name: string;
+  name: ReactNode;
   line: ReactNode;
   bots: readonly Bot[] | null;
   onOpen: (id: string) => void;

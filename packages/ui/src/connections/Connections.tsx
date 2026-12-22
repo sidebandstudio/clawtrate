@@ -13,13 +13,14 @@ import type {
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { BackIcon, HistoryIcon, MoreIcon } from "../icons.tsx";
+import { BackIcon, HistoryIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import {
   AccountPage,
   AccountsDialog,
   DraftsOffConfirm,
   landOnTab,
+  MoreButton,
   MoreDialog,
   RemoveConfirm,
 } from "./AccountPage.tsx";
@@ -144,6 +145,11 @@ export function useConnectionsSection({
   useEffect(() => {
     if (draftsAsked && !draftsHeld) setOver(null);
   }, [draftsAsked, draftsHeld]);
+
+  // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
+  useEffect(() => {
+    if (accounts.length === 0) setOver(null);
+  }, [accounts]);
 
   /**
    * Another page, with the keyboard on its title; back to the list, on the row or button that
@@ -284,7 +290,8 @@ export function useConnectionsSection({
   const crumb = (
     <button
       type="button"
-      className="b-back"
+      className="icon-button b-back"
+      data-variant="quiet"
       aria-label={`Back to ${ACCESS_WORDS.section}`}
       onClick={() => go({ page: "list" })}
     >
@@ -294,15 +301,18 @@ export function useConnectionsSection({
   );
 
   if (services.page) return services.page;
-  if (page.page === "activity")
+  if (page.page === "activity") {
+    // A bot removed since it was chosen is no choice any more: every bot's attempts show.
+    const of = bots.some((each) => each.id === filter) ? filter : null;
     return {
       title: ACCESS_WORDS.activity,
       back: crumb,
       backTo: ACCESS_WORDS.section,
-      actions: <ActivityFilter bots={bots} value={filter} onChange={setFilter} />,
-      body: <ActivityPage bots={bots} accounts={accounts} filter={filter} shown={shown} />,
+      actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
+      body: <ActivityPage bots={bots} accounts={accounts} filter={of} shown={shown} />,
       foot: null,
     };
+  }
 
   if (page.page === "account") {
     const canRemove = !!account && !!bot && account.grantsKnown && holds(account, bot.id);
@@ -313,18 +323,7 @@ export function useConnectionsSection({
       mark: <GoogleMark size={26} tile />,
       back: crumb,
       backTo: ACCESS_WORDS.section,
-      actions: more && (
-        <button
-          ref={moreButton}
-          type="button"
-          className="icon-button cx-more-button"
-          aria-label={ACCESS_WORDS.more}
-          aria-haspopup="dialog"
-          onClick={() => setOver("more")}
-        >
-          <MoreIcon />
-        </button>
-      ),
+      actions: more && <MoreButton buttonRef={moreButton} onPress={() => setOver("more")} />,
       body: (
         <>
           <AccountPage
