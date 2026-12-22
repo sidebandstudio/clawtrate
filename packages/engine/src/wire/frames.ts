@@ -2457,6 +2457,11 @@ export interface HelpProgram {
  */
 export interface HelpAnswer {
   agents: HelpProgram[];
+  /**
+   * Whether the engine's computer is almost out of space (`LOW_SPACE_BYTES`, or less than a copy
+   * of the record needs); absent from an engine before it, or where it couldn't tell.
+   */
+  lowOnSpace?: boolean;
   bot?: {
     id: string;
     folderMissing: boolean;
@@ -2465,9 +2470,10 @@ export interface HelpAnswer {
     /**
      * The other computer the bot works on, to a connection with `manage` alone, as `bot.relocate`
      * finds it now; absent from an engine before it. Its program there is not this engine's to look
-     * at, so the bot's program is then `unknown`.
+     * at, so the bot's program is then `unknown`; `program` is the sign-in there of the bot's
+     * agent, as that computer last said it, absent while it hasn't said or isn't linked.
      */
-    computer?: { name: string; connected: boolean };
+    computer?: { name: string; connected: boolean; program?: Exclude<AgentState, "looking"> };
   };
   turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
 }

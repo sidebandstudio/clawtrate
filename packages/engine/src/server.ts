@@ -197,6 +197,8 @@ export interface EngineServerOptions {
   waitForYes?: WaitForYes;
   /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
   administratorCommand?: string;
+  /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
+  lowOnSpace?: () => boolean | undefined;
 }
 
 type Answered =
@@ -857,7 +859,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               readHelp(record, programs, given, () => clock.now(), {
                 look: callers["agents.look"],
                 signal: connection.gone.signal,
-                ...(seesMachines(connection) && { there: helpThere }),
+                ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
+                ...(seesMachines(connection) && {
+                  there: helpThere,
+                  ...(machines && { lookThere: (id: string) => machines.look(id) }),
+                }),
               })
           : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
             ? (given: Payload) => deviceCallTable[kind]!(given, caller)
@@ -1203,11 +1209,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
-  const helpThere: HelpThere = (worksOn) => {
+  const helpThere: HelpThere = (worksOn, agent) => {
     const found = thereNow(worksOn);
-    return found.known === true && typeof found.name === "string"
-      ? { name: found.name, connected: found.connected === true }
-      : undefined;
+    if (found.known !== true || typeof found.name !== "string") return undefined;
+    const program = machines?.signIns(worksOn)?.[agent];
+    return {
+      name: found.name,
+      connected: found.connected === true,
+      ...(program !== undefined && { program }),
+    };
   };
   /**
    * A machine bots work on has ended, however it ended: its bots work on this engine from their

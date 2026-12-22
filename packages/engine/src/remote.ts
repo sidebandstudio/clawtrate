@@ -63,9 +63,9 @@ export interface MachineHub {
   /**
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
-   * `signIns`. At once for a machine not linked or that says none.
+   * `signIns`. At once for a machine not linked or that says none. True only when it said them.
    */
-  look(machineId: string): Promise<void>;
+  look(machineId: string): Promise<boolean>;
   /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
    * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
@@ -484,8 +484,8 @@ interface Link {
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
-  /** Each look asked of it, waiting for the next sign-ins it says. */
-  readonly looks: Set<() => void>;
+  /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
+  readonly looks: Set<(said: boolean) => void>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -966,7 +966,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                       Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
                   ),
                 ) as Record<string, SignInState>;
-                for (const settle of link.looks) settle();
+                for (const settle of link.looks) settle(true);
               }
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
@@ -1031,7 +1031,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
         close() {
           link.closed = true;
-          for (const settle of link.looks) settle();
+          for (const settle of link.looks) settle(false);
           endMoves(link);
           if (links.get(machineId) === link) links.delete(machineId);
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
@@ -1049,13 +1049,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     look(machineId) {
       const link = links.get(machineId);
-      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve();
+      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);
       return new Promise((resolve) => {
-        const timer = setTimeout(settle, LOOK_DEADLINE_MS);
-        function settle(): void {
+        const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
+        function settle(said: boolean): void {
           clearTimeout(timer);
           link!.looks.delete(settle);
-          resolve();
+          resolve(said);
         }
         link.looks.add(settle);
         link.send({ kind: "look" });
