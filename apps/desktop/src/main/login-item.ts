@@ -40,7 +40,9 @@ export function keepOpenAtLogin(
 ): "added" | "failed" | "left" {
   if (!realMac || !botsHere(state) || once.added()) return "left";
   if (!once.mark()) return "failed";
-  if (!isAdded(items.status())) items.register();
+  // Nothing to add, so nothing is read again: a removal from now on is the person's, and stays.
+  if (isAdded(items.status())) return "added";
+  items.register();
   if (isAdded(items.status())) return "added";
   once.unmark();
   return "failed";
