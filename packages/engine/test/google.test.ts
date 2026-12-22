@@ -79,9 +79,12 @@ async function setup(configured = true, groups?: readonly GoogleGroup[]) {
       },
     }).receipt;
   const grant = (capability: string) => grantReceipt(capability).status;
-  /** The engine stopped and started again on the same record, keychain and stand-in Google. */
-  async function restart() {
-    await accounts.close();
+  /**
+   * The engine stopped and started again on the same record, keychain and stand-in Google. With
+   * `cut`, what it was doing never gets to finish, as when its process is killed.
+   */
+  async function restart(cut = false) {
+    if (!cut) await accounts.close();
     await server.close();
     record.close();
     let leaving: (id: string) => boolean = () => false;
@@ -1373,6 +1376,92 @@ it("#4283: an engine stopped while a confirmed Disconnect waits its turn to ask 
   });
   expect(s.fake.revocations).toBe(1);
   expect(await s.keychain.get(id)).toBeUndefined();
+});
+
+/** Once the next sign-in is in the keychain, the engine hears so only on `release`. */
+function heldWrite(keychain: Awaited<ReturnType<typeof setup>>["keychain"]) {
+  const written = Promise.withResolvers<string>();
+  const released = Promise.withResolvers<void>();
+  onTestFinished(() => released.resolve());
+  const set = keychain.set;
+  vi.spyOn(keychain, "set").mockImplementationOnce(async (id, value) => {
+    await set(id, value);
+    written.resolve(id);
+    await released.promise;
+  });
+  return { written: written.promise, release: () => released.resolve() };
+}
+
+it("#4283: an engine killed between keeping a new account's sign-in and recording it leaves no sign-in behind after a restart", async () => {
+  const s = await setup();
+  const write = heldWrite(s.keychain);
+  void s.sign();
+  const id = await write.written;
+  expect(await s.keychain.get(id)).toBeDefined();
+  expect(s.record.shell().connections).toEqual([]);
+
+  // The keychain is locked at the first start: nothing shows or uses the sign-in, and it is
+  // deleted before the next sign-in.
+  const remove = vi.spyOn(s.keychain, "delete").mockRejectedValueOnce(new Error("locked"));
+  const again = await s.restart(true);
+  await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+  expect(again.record.shell().connections).toEqual([]);
+  await expect(again.accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
+  expect(again.record.signInsUnfinished()).toEqual([id]);
+  const stop = new AbortController().signal;
+  const signed = await signInGoogle(again.engine, connectAll, local, stop, s.browser);
+  expect(signed.kind).toBe("connected");
+  expect(await s.keychain.get(id)).toBeUndefined();
+  expect(again.record.signInsUnfinished()).toEqual([]);
+  const [row] = again.record.shell().connections!;
+  expect(row!.id).not.toBe(id);
+  expect(await s.keychain.get(row!.id)).toBeDefined();
+});
+
+for (const end of ["the engine is killed", "Clawtrate closes"] as const)
+  it(`#4283: when ${end} as a disconnected account signs in again, no bot can use it and the owner can remove the new sign-in`, async () => {
+    const s = await setup();
+    await s.sign();
+    const id = s.current().id;
+    expect(s.grant("read")).toBe("accepted");
+    await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true);
+    expect(s.fake.revocations).toBe(1);
+    const write = heldWrite(s.keychain);
+    void s.sign({ kind: "connection.reconnect", connectionId: id, groups: ["mail"] });
+    await write.written;
+
+    // Closing it ends the sign-in, which is tidied up before the engine stops in its own time.
+    if (end === "Clawtrate closes") {
+      await s.server.close();
+      write.release();
+    }
+    const now = await s.restart(end === "the engine is killed");
+    const row = () => now.record.shell().connections![0]!;
+    expect(row()).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+    expect(await s.keychain.get(id)).toBeDefined();
+    await expect(now.accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
+    expect(s.fake.revocations).toBe(1);
+
+    const reviewed = now.record.shell().sequence;
+    expect(await disconnectGoogle(now.engine, id, reviewed, async () => true)).toEqual({
+      kind: "disconnected",
+    });
+    expect(s.fake.revocations).toBe(2);
+    expect(row()).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
+    expect(await s.keychain.get(id)).toBeUndefined();
+  });
+
+it("#4283: an engine killed after recording a new account keeps its sign-in at the next start", async () => {
+  const s = await setup();
+  vi.spyOn(s.record, "signInEnded").mockImplementation(() => {});
+  await s.sign();
+  const id = s.current().id;
+  expect(s.record.signInsUnfinished()).toEqual([id]);
+  const again = await s.restart(true);
+  await vi.waitFor(() => expect(again.record.signInsUnfinished()).toEqual([]));
+  const kept = await s.keychain.get(id);
+  expect(kept).toBeDefined();
+  expect(await again.accounts.use!.access(id, new AbortController().signal)).toBe(kept!.access);
 });
 
 it("#4283: while a Disconnect waits behind another account's sign-in no account's token is renewed, and once Google is asked to revoke another account's is", async () => {
