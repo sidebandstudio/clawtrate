@@ -43,6 +43,7 @@ import {
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
+import { lowOnSpace } from "./help.ts";
 import { ACTIVATION_LOOK_MS, mayRunWork } from "./activation.ts";
 import {
   checkImports,
@@ -816,6 +817,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
         tools.computer &&
