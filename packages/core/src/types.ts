@@ -168,6 +168,12 @@ export type ConnectionState = {
    * and leave the card without one: the card offers no press there.
    */
   proposalReceipts?: boolean;
+  /**
+   * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
+   * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
+   * marked on a page would come back as a separate page: marking isn't offered there.
+   */
+  pageRevisions?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */

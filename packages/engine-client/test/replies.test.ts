@@ -1,6 +1,9 @@
 // A reply in a thread, against a real engine in this process: it names the message it answers,
 // which the engine keeps and gives back with the reply, live and from a fresh read.
+import { initialState } from "@clawtrate/core";
+import type { ServerFrame } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { welcomed } from "../src/fold/connection.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const send = (me: Peer, key: string, text: string, replyToId?: string) =>
@@ -15,6 +18,29 @@ const send = (me: Peer, key: string, text: string, replyToId?: string) =>
 
 const replyTo = (me: Peer, key: string, messageId: string) =>
   me.client.state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.replyTo;
+
+describe("#3866: whether a bot is given the page a reply is for", () => {
+  it("#3866: is its welcome's `pageRevisions`, and false for an engine from before or any other value", () => {
+    const welcome = (more: Record<string, unknown> = {}) =>
+      ({
+        t: "welcome",
+        protocol: 1,
+        engineId: "e1",
+        startId: "s1",
+        version: "1",
+        scopes: ["operate"],
+        ...more,
+      }) as Extract<ServerFrame, { t: "welcome" }>;
+    const first = welcomed(initialState.connection, welcome({ pageRevisions: true }), 0);
+    expect(first.pageRevisions).toBe(true);
+    for (const odd of [undefined, "true", 1, {}, null])
+      expect(
+        welcomed(initialState.connection, welcome({ pageRevisions: odd }), 0).pageRevisions,
+      ).toBe(false);
+    // Each welcome says it again: an older engine met later reads as false.
+    expect(welcomed(first, welcome(), 1).pageRevisions).toBe(false);
+  });
+});
 
 describe("a reply in a thread, on the engine", () => {
   it("F-778: carries a quote without message text through a fresh read", async () => {
@@ -57,6 +83,45 @@ describe("a reply in a thread, on the engine", () => {
     const other = await peer(address);
     await other.apply({ type: "openSession", key });
     expect(await read(other.client)).toEqual(kept);
+  });
+
+  it("#3866 a reply sent under the caller's own id has it on its row, on its place in the queue and on its message", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const say = { type: "say" as const, pieces: ["Read it."] };
+    const { address } = await engine([[say], [{ type: "pause", ms: 1 }, say], [say]], {
+      agent: { clock: { sleep: () => held } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    await send(me, key, "Hi");
+    const first = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    // A turn that is held, so the next message waits for it.
+    await send(me, key, "Work on it");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Then this",
+      mode: "auto",
+      attachmentIds: [],
+      replyToId: first.messageId!,
+      sendId: "send-1",
+    });
+    const rows = () => me.client.state.transcripts[key]?.outbox ?? [];
+    await until(me.client, () => rows().find((row) => row.id === "send-1" && row.onItsWay));
+    const { messageId } = await sending;
+    const waiting = await until(me.client, () => rows().find((row) => row.id === messageId));
+    expect(waiting.idempotencyKey).toBe("send-1");
+    expect(rows().filter((row) => row.text === "Then this")).toHaveLength(1);
+    release();
+    const said = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.messageId === messageId),
+    );
+    expect(said.idempotencyKey).toBe("send-1");
   });
 
   it("names the message it answers, with its words and its bot, live and after a fresh read", async () => {

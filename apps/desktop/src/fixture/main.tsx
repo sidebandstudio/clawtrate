@@ -31,17 +31,11 @@
 //   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import {
-  App,
-  BridgeProvider,
-  markEditsForChecks,
-  requestUsagePage,
-  rosterKey,
-  rosterScope,
-} from "@clawtrate/ui";
+import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -311,11 +305,12 @@ if (params.has("calls"))
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
-// "Mark an edit" on a page, for the checks of marking before it ships (page-edits.ts).
-markEditsForChecks();
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
+  clawtrateBudgetEdits: (answer: BudgetAnswer) =>
+    bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,

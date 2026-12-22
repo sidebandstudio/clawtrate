@@ -459,7 +459,8 @@ function itemOf(
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
+    ...((message.quotes || message.replyTo) &&
+      message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     ...(missedRun === null ? {} : { missedRun }),
@@ -674,7 +675,10 @@ function outgoing(
     error: null,
     attachments: attachmentsOf(message),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.replyTo && {
+      replyToId: message.replyTo.messageId,
+      ...(message.commandId && { idempotencyKey: message.commandId }),
+    }),
     ...(message.call && { callId: message.call.id }),
   };
 }

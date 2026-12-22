@@ -176,22 +176,23 @@ export function useHandedText(
   const from = previewFrom(row, connection).status;
   const on = from === "read" ? connectionOf(connection) : null;
   const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
-  const [held, setHeld] = useState<{ on: string; read: HandedRead } | null>(null);
+  const [held, setHeld] = useState<{ on: string; id: string; read: HandedRead } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // The connection and attempt whose read has finished: a block back on screen isn't read again.
+  // The connection, attempt and file whose read has finished: a block back on screen isn't read
+  // again, and another file in its place (a page's revision) is.
   const settled = useRef<string | null>(null);
   const artifactId = file.artifactId;
   useEffect(() => {
     if (tooLarge || !artifactId || !onScreen || on === null) return;
-    const key = `${on}\n${attempt}`;
+    const key = `${on}\n${attempt}\n${artifactId}`;
     if (settled.current === key) return;
     let current = true;
     const settle = (next: HandedRead) => {
       if (!current) return;
       settled.current = key;
-      setHeld({ on, read: next });
+      setHeld({ on, id: artifactId, read: next });
     };
-    setHeld({ on, read: { status: "loading" } });
+    setHeld({ on, id: artifactId, read: { status: "loading" } });
     readHanded(bridge, taskKey, artifactId, row).then(settle, (error: unknown) =>
       settle({
         status: "failed",
@@ -208,7 +209,7 @@ export function useHandedText(
       ? { status: "unreadable" }
       : tooLarge
         ? { status: "too-large", bytes: file.sizeBytes! }
-        : held !== null && held.on === on
+        : held !== null && held.on === on && held.id === artifactId
           ? held.read
           : { status: "waiting" };
   return [read, () => setAttempt((n) => n + 1), shownStamp(connection)];
