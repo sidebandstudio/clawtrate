@@ -1,21 +1,35 @@
 // What a person sets on an interactive page, kept per result (page-values.ts): each result's values
-// are its own, only text within the limit is kept, the result used longest ago goes first, and a
-// reload of the window starts every page over.
+// are its own, only text within the limit is kept, the result used longest ago goes first, and they
+// come through a reload of the window and nothing else.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** A window's session storage, which the values must never reach. */
+/** A window's session storage, with room for `room` characters. */
 function sessionStore() {
   const items = new Map<string, string>();
-  return {
+  const store = {
     items,
+    room: Infinity,
     getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
+    setItem: (key: string, value: string) => {
+      if (value.length > store.room) throw new DOMException("Full", "QuotaExceededError");
+      items.set(key, value);
+    },
     removeItem: (key: string) => void items.delete(key),
   };
+  return store;
 }
 
 let session = sessionStore();
+let onWindow = new Map<string, (event: object) => void>();
+/** What the window does as it unloads. */
+const unload = () => onWindow.get("pagehide")!({});
+/** The module as this window finds it after a load of `type`. */
+const loadAs = async (type: "reload" | "navigate" | "back_forward") => {
+  vi.stubGlobal("performance", { getEntriesByType: () => [{ type }] });
+  onWindow = new Map();
+  return load();
+};
 /** The module as a window that has just loaded the app finds it. */
 const load = async () => {
   vi.resetModules();
@@ -26,10 +40,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   session = sessionStore();
   vi.stubGlobal("sessionStorage", session);
+  onWindow = new Map();
+  vi.stubGlobal("addEventListener", (type: string, listener: (event: object) => void) =>
+    onWindow.set(type, listener),
+  );
 });
 afterEach(() => {
-  vi.useRealTimers();
+  // First what was put over the fake clock's own, then the clock.
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("page values", () => {
@@ -101,14 +120,75 @@ describe("page values", () => {
     expect(store.pageValues(results.at(-1)!)).toEqual([["n", "last"]]);
   });
 
-  it("#3918 a reload of the window starts every page over: nothing is kept outside its memory", async () => {
-    const first = await load();
-    const result = first.pageResult("task", "file");
-    first.keepPageValues(result, [["deposit", "on"]]);
+  it("#3925 a reload of the window keeps each page's last values, and nothing is stored while it runs", async () => {
+    const first = await loadAs("navigate");
+    const [budget, plan] = [first.pageResult("task", "budget"), first.pageResult("task", "plan")];
+    first.keepPageValues(budget, [["deposit", "off"]]);
+    first.keepPageValues(plan, [["bed", "north"]]);
+    first.keepPageValues(budget, [["deposit", "on"]]);
     await vi.runAllTimersAsync();
     expect(session.items.size).toBe(0);
-    const reloaded = await load();
-    expect(reloaded.pageValues(result)).toEqual([]);
+    unload();
+    const reloaded = await loadAs("reload");
+    // A tab duplicated now copies nothing.
+    expect(session.items.size).toBe(0);
+    expect(reloaded.pageValues(budget)).toEqual([["deposit", "on"]]);
+    expect(reloaded.pageValues(plan)).toEqual([["bed", "north"]]);
+    expect(reloaded.pageValues(reloaded.pageResult("other", "budget"))).toEqual([]);
+    // One forgotten since, as Restart page does, stays forgotten.
+    reloaded.forgetPageValues(budget);
+    unload();
+    const again = await loadAs("reload");
+    expect(again.pageValues(budget)).toEqual([]);
+    expect(again.pageValues(plan)).toEqual([["bed", "north"]]);
+  });
+
+  it("#3925 a load that isn't a reload starts every page over, and leaves nothing for a later one", async () => {
+    for (const type of ["navigate", "back_forward"] as const) {
+      const first = await loadAs("navigate");
+      const result = first.pageResult("task", "file");
+      first.keepPageValues(result, [["deposit", "on"]]);
+      unload();
+      expect((await loadAs(type)).pageValues(result)).toEqual([]);
+      expect(session.items.size).toBe(0);
+      expect((await loadAs("reload")).pageValues(result)).toEqual([]);
+    }
+  });
+
+  it("#3925 a full store never brings back older values: the pages used last fit, and the others start over", async () => {
+    const first = await loadAs("navigate");
+    const [old, last] = [first.pageResult("task", "old"), first.pageResult("task", "last")];
+    first.keepPageValues(old, [["note", "x".repeat(400)]]);
+    first.keepPageValues(last, [["note", "first"]]);
+    unload();
+    // Shown again without a load, as going back can: what was stored is taken out.
+    onWindow.get("pageshow")!({ persisted: true });
+    expect(session.items.size).toBe(0);
+    first.keepPageValues(last, [["note", "second"]]);
+    session.room = 100;
+    unload();
+    const reloaded = await loadAs("reload");
+    expect(reloaded.pageValues(old)).toEqual([]);
+    expect(reloaded.pageValues(last)).toEqual([["note", "second"]]);
+    session.room = 0;
+    unload();
+    expect((await loadAs("reload")).pageValues(last)).toEqual([]);
+  });
+
+  it("#3925 what is stored is checked again as it is read", async () => {
+    const store = await loadAs("navigate");
+    const result = store.pageResult("task", "file");
+    for (const wrong of [
+      "not JSON",
+      "{}",
+      JSON.stringify([[result, [["deposit", 1]]]]),
+      JSON.stringify([[result, [["deposit", "x".repeat(store.MAX_PAGE_VALUE_BYTES)]]]]),
+      JSON.stringify([[7, [["deposit", "on"]]], null]),
+    ]) {
+      session.items.set("clawtrate.page-values", wrong);
+      expect((await loadAs("reload")).pageValues(result)).toEqual([]);
+      expect(session.items.size).toBe(0);
+    }
   });
 
   it("#3918 a snapshot over 32 KiB of UTF-8 is refused, and the values kept before it stay", async () => {

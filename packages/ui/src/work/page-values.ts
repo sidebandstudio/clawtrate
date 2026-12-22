@@ -4,11 +4,13 @@
 // turned on stays on when the frame moves into the expanded view and back. When the frame is
 // removed (another conversation, the page scrolled away, a routine run left), its values go with
 // it, and coming back starts the page over: nothing is half kept, so a return never depends on
-// timing. Keeping them across those is #3925. Another result, even one from the same source,
-// starts with none. A page never names the result it writes to or reads: the host does.
+// timing. Another result, even one from the same source, starts with none. A page never names the
+// result it writes to or reads: the host does.
 //
-// They are kept in this window's memory only. A reload of the app, quitting it or a new window
-// starts every page over.
+// They are kept in this window's memory, and across a reload of it (#3925): written to its session
+// storage as it unloads, and taken out again as it loads. While the window runs nothing is there,
+// so a duplicated tab, which copies the storage, copies none, and what doesn't fit leaves nothing
+// older to come back. Quitting the app or a new window starts every page over.
 
 /** The most a page keeps, keys and values together, in UTF-8 bytes. */
 export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
@@ -73,4 +75,49 @@ export function keepPageValues(result: string, pairs: unknown): void {
 /** Forgets what was set on `result`: the person restarted the page, or its frame was removed. */
 export function forgetPageValues(result: string): void {
   results.delete(result);
+}
+
+const STORED = "clawtrate.page-values";
+
+/** Writes the values to the session storage: the results used last, when all don't fit. */
+function storeAll(): void {
+  try {
+    sessionStorage.removeItem(STORED);
+  } catch {
+    return;
+  }
+  const entries = [...results];
+  for (let from = 0; from < entries.length; from++)
+    try {
+      sessionStorage.setItem(STORED, JSON.stringify(entries.slice(from)));
+      return;
+    } catch {
+      // Too much for the storage: without the one used longest ago, then.
+    }
+}
+
+/** Takes out what the last load of this window left. Only a reload keeps it. */
+function takeStored(): void {
+  try {
+    const stored = sessionStorage.getItem(STORED);
+    if (stored === null) return;
+    sessionStorage.removeItem(STORED);
+    const [load] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (load?.type !== "reload") return;
+    const entries: unknown = JSON.parse(stored);
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries as unknown[])
+      if (Array.isArray(entry) && typeof entry[0] === "string") keepPageValues(entry[0], entry[1]);
+  } catch {
+    // No storage, or not what was written: every page starts over.
+  }
+}
+
+if (typeof addEventListener === "function") {
+  takeStored();
+  addEventListener("pagehide", storeAll);
+  // Shown again without a load, the window still has them in its memory.
+  addEventListener("pageshow", ({ persisted }) => {
+    if (persisted) takeStored();
+  });
 }

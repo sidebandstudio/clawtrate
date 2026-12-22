@@ -160,10 +160,12 @@ export function PageSurface({
       keepPageValues(result, carried);
   }, [result, carried]);
   // The result's values live as long as this frame: removed, it takes them along, and the page
-  // met again starts over (page-values.ts).
+  // met again starts over (page-values.ts). A frame removed before its page ran takes nothing: a
+  // conversation can be drawn again as it loads, and the values are for the frame that stays.
+  const ran = useRef(false);
   useEffect(
     () => () => {
-      if (result !== undefined) forgetPageValues(result);
+      if (result !== undefined && ran.current) forgetPageValues(result);
     },
     [result],
   );
@@ -239,6 +241,7 @@ export function PageSurface({
     let up = false;
     const fail = (words: string) => {
       clearTimeout(timeout);
+      ran.current = true;
       onHeight(96);
       setError(words);
       if (!up) failed();
@@ -259,6 +262,7 @@ export function PageSurface({
         close();
         return;
       }
+      if (data.started || "kept" in data) ran.current = true;
       if ("kept" in data) {
         if (result !== undefined) keepPageValues(result, data.kept);
         return;

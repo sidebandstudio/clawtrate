@@ -2,10 +2,10 @@
 // with one switch, made by a scripted bot as HTML and as React, turned on and then expanded, closed
 // and opened in the work panel, the switch and the totals checked each time. Met again after
 // another conversation, or after leaving a routine run, it starts over, whatever the timing. A
-// reload of the app starts it over, as a new window does, and the same page made again is a result
-// of its own that starts clean. A write past what a page may keep throws, and leaves what was set.
-// The engine is one of this file's own, whose bot answers with the page the check gives it
-// (recording-engine.ts).
+// reload of the window keeps it (#3925), a new window starts it over, and the same page made again
+// is a result of its own that starts clean. A write past what a page may keep throws, and leaves
+// what was set. The engine is one of this file's own, whose bot answers with the page the check
+// gives it (recording-engine.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
@@ -138,15 +138,17 @@ for (const [name, source] of [
   });
 }
 
-test("#3918 a reload of the app starts a page over, as a new window does", async ({
+test("#3925 a page keeps its switch through each reload of its window until it is restarted, and a new window starts it over", async ({
   page,
   browser,
 }) => {
   kind = { jsx: JSX_PAGE };
   await budgetOn(page, "Mossgrove");
-  await page.reload();
-  await showTask(page, "Mossgrove", "Club budget");
-  await expectSet(page, false);
+  for (let reload = 0; reload < 2; reload++) {
+    await page.reload();
+    await showTask(page, "Mossgrove", "Club budget");
+    await expectSet(page, true);
+  }
 
   const fresh = await browser.newPage();
   try {
@@ -156,6 +158,12 @@ test("#3918 a reload of the app starts a page over, as a new window does", async
   } finally {
     await fresh.close();
   }
+
+  await budget(page).sheet.getByRole("button", { name: "Restart page" }).click();
+  await expectSet(page, false);
+  await page.reload();
+  await showTask(page, "Mossgrove", "Club budget");
+  await expectSet(page, false);
 });
 
 test("#3865 the same page made again is a result of its own and starts clean", async ({ page }) => {
@@ -431,6 +439,81 @@ for (const action of ["expand", "close"] as const)
     await expect(sheet.locator("dialog:modal")).toHaveCount(action === "expand" ? 1 : 0);
     await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
   });
+
+test("#3925 a save sent just before the window reloads is kept", async ({ page }) => {
+  await actWhenSaveSent(page);
+  const surface = await pageOpen(page, "Meadowsweet", SLOW_SAVE_PAGE);
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  await page.evaluate(() =>
+    window.addEventListener("message", (event) => {
+      if ((event.data as { saveSent?: boolean } | null)?.saveSent) location.reload();
+    }),
+  );
+  await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+  const reloaded = page.waitForEvent("load");
+  await surface.locator("#save").dispatchEvent("click");
+  await reloaded;
+  await showTask(page, "Meadowsweet", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
+});
+
+test("#3925 a full session store never brings an older value back after a reload", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Harebell", SLOW_SAVE_PAGE);
+  const status = surface.locator("#status");
+  const save = async (plot: string) => {
+    await surface.getByRole("textbox", { name: "Plot name" }).fill(plot, { timeout: 30_000 });
+    await surface.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText(plot);
+  };
+  await save("North bed");
+  await page.reload();
+  await showTask(page, "Harebell", "Club budget");
+  await expect(status).toHaveText("North bed", { timeout: 30_000 });
+  await save("South bed");
+  await page.evaluate(() => {
+    let held = "";
+    for (let size = 4 * 1024 * 1024; size >= 1; size = Math.floor(size / 2))
+      for (;;)
+        try {
+          sessionStorage.setItem("full", held + "x".repeat(size));
+          held += "x".repeat(size);
+        } catch {
+          break;
+        }
+  });
+  await page.reload();
+  await showTask(page, "Harebell", "Club budget");
+  await expect(status).toHaveText("No saved value", { timeout: 30_000 });
+});
+
+test("#3925 a tab opened from a reloaded one starts with none of its values, also once it is reloaded itself", async ({
+  page,
+}) => {
+  kind = { html: HTML_PAGE };
+  await budgetOn(page, "Speedwell");
+  await page.reload();
+  await showTask(page, "Speedwell", "Club budget");
+  await expectSet(page, true);
+  const opened = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    sessionStorage.setItem("copied-tab", "copied");
+    window.open(location.href);
+  });
+  const popup = await opened;
+  try {
+    for (const reload of [false, true]) {
+      if (reload) await popup.reload();
+      await showTask(popup, "Speedwell", "Club budget");
+      expect(await popup.evaluate(() => sessionStorage.getItem("copied-tab"))).toBe("copied");
+      await expectSet(popup, false);
+    }
+  } finally {
+    await popup.close();
+  }
+  await expectSet(page, true);
+});
 
 test("#3918 a routine run's page starts over when the person leaves the run and comes back", async ({
   page,
