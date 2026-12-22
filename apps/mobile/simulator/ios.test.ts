@@ -4546,7 +4546,14 @@ describe("the iOS app", () => {
           // A message sent now waits for the machine, and Home says the task waits.
           typeInto("composer-field", "And the roses?"),
           tap({ id: "send" }),
-          waitFor({ id: "outgoing-caption", text: lit(W.waitingFor(ENGINE_MACHINE)) }, 60_000),
+          // The message is read whole, its caption after its words.
+          waitFor(
+            {
+              id: "outgoing-waiting",
+              text: lit(`And the roses?, ${W.waitingFor(ENGINE_MACHINE)}`),
+            },
+            60_000,
+          ),
           still,
           capture("engine-works-on-waiting", "dark"),
           navBack("Home"),
@@ -4568,10 +4575,14 @@ describe("the iOS app", () => {
           capture("engine-works-on-needs", "dark"),
           tap({ id: "needs-subscription-choose" }),
           waitFor({ id: "move-bot-title", text: lit(RUNS_ON_WORDS.sheetTitle("Pip")) }, 20_000),
-          // Codex's subscription here, by the name the engine gives it.
-          see(sheetChoice("codex", "[^,]+", here)),
+          // Several subscriptions here, and the one it ran on there is none of them: nothing is
+          // chosen until one is picked.
+          see({ id: "move-bot-choice-codex", text: `[^,]+${lit(`, ${W.signedInOn(here)}`)}` }),
+          see({ id: "move-bot-confirm", enabled: false }),
           still,
           capture("engine-works-on-choose-sheet", "dark"),
+          tap({ id: "move-bot-choice-codex" }),
+          waitFor(sheetChoice("codex", "[^,]+", here), 10_000),
           tap({ id: "move-bot-confirm", enabled: true }),
           waitGone({ id: "move-bot" }, 30_000),
           waitGone({ id: "needs-subscription-line" }, 30_000),

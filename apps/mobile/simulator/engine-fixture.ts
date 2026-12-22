@@ -1209,7 +1209,12 @@ export async function serveMachineEngine() {
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
   const there = (agent: string, signedIn: boolean): AgentAdapter => ({
     kind: agent,
-    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    // A machine runs a bot only at a mode its program offers: these offer every one.
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      }).capabilities(),
     look: async () => ({ found: true, signedIn }),
     openSession: (input) =>
       new ScriptedAgent({
