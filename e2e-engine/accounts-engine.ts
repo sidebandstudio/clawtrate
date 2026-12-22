@@ -125,7 +125,8 @@ export async function startAccountsEngine(
               (resolve) => (device = resolve),
             );
             const stop = async () => device?.("failed");
-            return { started: { url: DEVICE_PAGE, code: SHORT_CODE, ended, stop } };
+            const exited = ended.then(() => {});
+            return { started: { url: DEVICE_PAGE, code: SHORT_CODE, ended, stop, exited } };
           },
         }
       : {}),

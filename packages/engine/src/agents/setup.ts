@@ -438,6 +438,11 @@ export interface AgentWork {
    * had not by then. Nothing is looked at after. For a subscription being removed.
    */
   endSignInOf(id: string): Promise<boolean>;
+  /**
+   * Ends every sign-in the device sessions `ids` started, as their own stop does, for sessions that
+   * have ended. Once its program has exited, its subscription is looked at again.
+   */
+  endSignInsBy(ids: readonly string[]): void;
 }
 
 /** What is looked at: a subscription's program, on its home when it has one. */
@@ -503,7 +508,14 @@ interface SignIn {
    * Set once its program has started: only then does it show, and only then is its end kept.
    * `exited` settles once it has ended, the device way with how.
    */
-  child: { readonly exited: Promise<unknown>; end(): Promise<void> } | undefined;
+  child:
+    | {
+        readonly exited: Promise<unknown>;
+        end(): Promise<void>;
+        /** The device way: its program's own exit, which comes after `exited`. */
+        readonly gone?: Promise<void>;
+      }
+    | undefined;
   away?: Away;
   over: boolean;
   cancel: (() => void)[];
@@ -735,6 +747,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
+  /** By subscription, a sign-in ended with its device: settles once its program has exited. */
+  const leaving = new Map<string, Promise<void>>();
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
@@ -1298,6 +1312,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       going.over = true;
       if (signIns.get(target.id) === going) signIns.delete(target.id);
     };
+    // One ended with its device may still be ending: this one waits for that, never for long.
+    const before = leaving.get(target.id);
+    if (before !== undefined) {
+      let cancel = (): void => {};
+      const late = new Promise<"late">((resolve) => {
+        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve("late"));
+      });
+      const left = await Promise.race([before, stopped, late]);
+      cancel();
+      if (left === "late") {
+        release();
+        return { result: "failed", reason: "signing-in" };
+      }
+    }
     // Started only when a look just before, that finished, says the program is there and not
     // signed in, or there with nothing said of its sign-in.
     const looked = await Promise.race([look(target), stopped]);
@@ -1429,7 +1457,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       dropStale(target, going);
       return { result: "failed", reason: "could-not-start" };
     }
-    going.child = { exited: device.ended, end: () => device.stop() };
+    going.child = { exited: device.ended, end: () => device.stop(), gone: device.exited };
     const expiresAt = clock.now() + AWAY_SIGN_IN_LIMIT_MS;
     changed();
     waitForSignIn(target, going, going.child);
@@ -1481,6 +1509,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const ended = await Promise.race([going.child.exited.then(() => true), late]);
       cancel();
       return ended;
+    },
+    endSignInsBy(ids) {
+      for (const going of signIns.values()) {
+        const { target, child, away } = going;
+        if (going.over || typeof away?.by !== "string" || !ids.includes(away.by)) continue;
+        endSignIn(target, going, "not-finished", true);
+        if (child === undefined) continue;
+        const left = Promise.all([child.exited, child.gone])
+          // A look from before its program exited can't say how it left things.
+          .then(() => looks.get(lookKey(target)))
+          .then(() => {
+            if (!closed && !replaced(target)) void look(target);
+          });
+        leaving.set(target.id, left);
+      }
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -1591,6 +1634,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       async "agent.sign-in.away"(payload, _signal, caller) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
+        if (caller?.removed?.()) return NOT_YOURS;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
         if (signedInBy(target.agent) !== "engine")
