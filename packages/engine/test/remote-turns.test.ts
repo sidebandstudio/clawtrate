@@ -2296,7 +2296,10 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       (await ask(at.me, "read", "help.check", { botId: at.botId, ...payload })).value as Frame;
     const elsewhere = {
       agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
-      bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: true } }),
+      bot: expect.objectContaining({
+        elsewhere: true,
+        computer: { name: "Spare laptop", connected: true },
+      }),
     };
     expect(await help()).toMatchObject(elsewhere);
     // Check again looks at nothing here for it.

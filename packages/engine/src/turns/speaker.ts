@@ -138,9 +138,10 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
 }
 
 /**
- * A turn's words: its own message, every person's message in it, given or still waiting, and the
- * replies that came back late and were given with it. A retry's are those of the turns it retries
- * too: what joined them is in what its agent is given.
+ * A turn's words: its own message, every person's message in it, given or still waiting, and all
+ * that was given late with it (`lateReplies`): replies, messages handed to another bot, and answers
+ * an archive set aside. A retry's are those of the turns it retries too: what joined them is in
+ * what its agent is given.
  */
 const wordsOf = (state: StateView, turn: Turn) =>
   state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
