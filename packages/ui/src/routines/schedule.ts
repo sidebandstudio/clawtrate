@@ -337,11 +337,12 @@ export function runOutcome(
 ): { text: string; mark: "failed" | "stopped" | null } {
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
-  if (run.status === "skipped")
-    return {
-      text: run.error ? `Skipped: ${run.error.split("\n")[0]}` : "Skipped",
-      mark: "stopped",
-    };
+  if (run.status === "skipped") {
+    const why = run.error?.split("\n")[0];
+    // The engine's own sentence, which goes on after the colon here.
+    const words = run.skip === "run-limit" ? why?.replace(/^Its/u, "its") : why;
+    return { text: words ? `Skipped: ${words}` : "Skipped", mark: "stopped" };
+  }
   // On the engine, how the turn the run started went, while it is kept; else that it started.
   if (engine && run.status === "ok") return { text: ENGINE_RUN[run.turn ?? "started"], mark: null };
   if (run.status === "ok" && run.completion === "failed")

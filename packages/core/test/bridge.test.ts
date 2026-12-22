@@ -197,6 +197,22 @@ describe("parseBridgeCommand", () => {
   });
 });
 
+describe("parseBridgeCommand for a bot's daily run limit", () => {
+  const stamp = { gatewayId: "gw", target: 1 };
+  it("#4319: takes a whole number from 1 to 1,000 or none, and nothing else with it", () => {
+    for (const runsADay of [1, 20, 1000, null]) {
+      const command = { type: "setBotRunLimit", botId: "otto", runsADay, stamp };
+      expect(parseBridgeCommand({ ...command, more: 1 })).toEqual(command);
+    }
+    for (const runsADay of [0, 1001, 2.5, "20", undefined, NaN])
+      expect(() =>
+        parseBridgeCommand({ type: "setBotRunLimit", botId: "otto", runsADay, stamp }),
+      ).toThrow("invalid runs a day");
+    const read = { type: "readBotRuns", botId: "otto", stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
+  });
+});
+
 describe("parseBridgeCommand for routines", () => {
   it("takes a run by its start when it has no run id, and the calendar's dates", () => {
     const session = "agent:marlow:cron:job-1:run:abc";

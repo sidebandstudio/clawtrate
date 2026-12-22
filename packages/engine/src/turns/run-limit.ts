@@ -189,11 +189,11 @@ export const RUN_LIMIT_DECIDERS: Record<string, Decider> = {
 export const RUN_LIMIT_READERS: Record<string, Reader> = {
   /** The bot's limit, its runs today and when they start again: worked out as it is asked. */
   "bot.runs"(db, payload) {
-    const { botId } = payload;
-    if (typeof botId !== "string") return { refused: "Bad read." };
+    const { botId, now = Date.now() } = payload;
+    if (typeof botId !== "string" || typeof now !== "number") return { refused: "Bad read." };
     const row = db.prepare("SELECT runs_a_day FROM bots WHERE id = ?").get(botId);
     if (row === undefined) return { refused: "That bot does not exist." };
-    const day = dayOf(Date.now());
+    const day = dayOf(now);
     const value: BotRuns = {
       runsADay: row.runs_a_day === null ? null : Number(row.runs_a_day),
       used: runLimitView(db).runsBetween(botId, day),

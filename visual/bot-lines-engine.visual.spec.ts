@@ -5,7 +5,7 @@
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
-import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+import { OPEN, TASK, onEngine, runsUsedLine, type Fixture } from "./link-chips-helpers.ts";
 
 const JOB =
   "Finds flights for the trips I plan: checks every airline and the dates on either side, " +
@@ -82,6 +82,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-bot-lines-dark-${size.name}.png`);
+    });
+
+    test("#4319: the line that its runs for today are used, with Change limit", async ({
+      page,
+    }) => {
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await runsUsedLine(page);
+      const shown = page.getByTestId("engine-line");
+      await expect(shown.getByRole("status")).toHaveText(
+        "Otto has used its 20 runs for today. Routines and other bots can start it again tomorrow.",
+      );
+      await expect(shown.getByRole("button")).toHaveText(["Change limit"]);
+      await shown.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-runs-used-dark-${size.name}.png`);
     });
 
     test("both undone, as the record says", async ({ page }) => {

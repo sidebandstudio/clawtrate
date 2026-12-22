@@ -462,6 +462,11 @@ export type Bot = {
    * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
    */
   tools?: string[];
+  /**
+   * On the engine, how many runs it may have in a day, null for no limit; absent from an engine
+   * that can't hold one.
+   */
+  runsADay?: number | null;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -476,6 +481,15 @@ export type Bot = {
   needsSubscription?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
+};
+
+/** A bot's runs today, as the engine counts them. */
+export type BotRuns = {
+  /** Its limit; null for none. */
+  runsADay: number | null;
+  used: number;
+  /** When its next day starts, by the engine's own clock and time zone. */
+  resetsAt: number;
 };
 
 export type TaskStatus =
@@ -926,6 +940,8 @@ export type TranscriptItem = {
   engineLine?: EngineLine;
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
+  /** On the engine, a line that says the bot has used this many runs, its limit for the day. */
+  runsUsed?: number;
   /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
