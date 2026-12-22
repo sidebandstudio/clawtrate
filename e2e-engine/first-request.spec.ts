@@ -1993,6 +1993,50 @@ test("#3931: a Create refused after a switch to another engine is said only once
   }
 });
 
+test("#3931: New bot left open through a switch to another engine says a refused Create only once the window is back on its own", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+    await makeBot(await one.openAsOwner(page), "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    // Another Tamsin is made elsewhere before the window hears of it: the engine refuses this one.
+    answers.holdList();
+    await one.owner.command("bot.create", {
+      name: "Tamsin",
+      agent: "codex",
+      model: "default",
+      job: "Keeps another list.",
+    });
+    await dialog.getByTestId("create").click();
+    await expect.poll(answers.held).toBe(true);
+    answers.releaseList();
+    await expect(listed(page, "Tamsin")).toBeVisible();
+
+    // The refusal comes with the window on the other engine: New bot stays as sent, and says nothing.
+    const refused = dialog.getByText("Another bot is already called Tamsin.");
+    await one.reconnect(two.address);
+    await expect(listed(page, "Wexford")).toBeVisible();
+    answers.release();
+    await expect(dialog.getByTestId("create")).not.toHaveText("Creating…");
+    await expect(refused).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Back to the picture" })).toHaveCount(0);
+    expect(answers.ids).toHaveLength(1);
+
+    // Back on its own, the engine refuses it again under its id, and New bot says so.
+    await one.reconnect();
+    await expect(refused).toBeVisible();
+    expect(answers.ids).toHaveLength(2);
+    expect(answers.ids[1]).toEqual(answers.ids[0]);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
+
 /**
  * The window's host with two machines, as the desktop app has them: this computer's, on
  * `localEngine`, and another one paired with it, on `remote`, the one the window is on. Each lists

@@ -846,11 +846,12 @@ export function NewBot({
           answeredAway(tried, first, { error }, now);
           return null;
         }
-        const next = attemptAfter(tried, error, first);
-        if (next && !matchesOpening(now)) {
-          attemptHeld(next, first);
+        // A refusal too: sent again under its id, its engine refuses it again, and that is said there.
+        if (!matchesOpening(now)) {
+          attemptHeld(tried, first);
           return null;
         }
+        const next = attemptAfter(tried, error, first);
         if (next?.unconfirmed) {
           if (!first) {
             if (recall<Kept>(KEPT)?.step !== "account") setStep("account");
