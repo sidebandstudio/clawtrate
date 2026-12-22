@@ -546,16 +546,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (link.closed) return reject(new MachineGoneError());
       if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
-      const closed = (): void => {
-        if (link.calls.delete(id)) settle();
-        reject(new Error(SESSION_CLOSED));
-      };
-      const timer = setTimeout(() => {
-        ended?.removeEventListener("abort", closed);
+      const stopWaiting = (reason: string) => {
         if (!link.calls.delete(id)) return;
+        settle();
         if (late !== undefined) link.calls.set(id, { resolve: late, reject: () => {} });
-        reject(new Error(NO_ANSWER_THERE));
-      }, wait);
+        reject(new Error(reason));
+      };
+      const closed = () => stopWaiting(SESSION_CLOSED);
+      const timer = setTimeout(() => stopWaiting(NO_ANSWER_THERE), wait);
       ended?.addEventListener("abort", closed, { once: true });
       const settle = () => {
         clearTimeout(timer);
@@ -795,6 +793,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         return () => listeners.delete(listener);
       },
       async startTurn(turn) {
+        if (retiring) throw new MachineGoneError();
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
         const calls = new AbortController();
@@ -818,7 +817,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await ask("start", given, ended, taken).catch((error: unknown) => {
           if (remote.ran === turn.turnId) return;
           endTurn();
-          if (retiring) remote.retire();
+          // Let the runner record the refusal before it hears that the session closed.
+          if (retiring) setImmediate(() => remote.retire());
           throw error;
         });
       },

@@ -2555,6 +2555,9 @@ describe("the home's remote adapter", () => {
     linked(old.hub);
     await expect(opening).rejects.toThrow(MACHINE_GONE);
     expect(old.sent.at(-1)).toMatchObject({ call: "close", sid: old.sent[0]!.sid });
+    // The first close can reach the computer before there is a session to close.
+    old.link.receive({ kind: "answer", id: old.sent[0]!.id, ok: true });
+    expect(old.sent.map((frame) => frame.call ?? frame.kind)).toEqual(["open", "close", "close"]);
   });
 
   it("#4482: a replaced link closes its session even if it refuses the pending start", async () => {
@@ -2562,8 +2565,16 @@ describe("the home's remote adapter", () => {
     const starting = old.session.startTurn({ turnId: "first", text: "Hi", files: [] });
     linked(old.hub);
     old.link.receive({ kind: "answer", id: old.sent.at(-1)!.id, ok: false, reason: "Refused" });
-    await expect(starting).rejects.toThrow("Refused");
-    expect(old.seen.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    const order: string[] = [];
+    old.session.subscribe((event) => {
+      if (event.type === "session" && event.status === "closed") order.push("closed");
+    });
+    await starting.catch((error: Error) => order.push(error.message));
+    await expect(old.session.startTurn({ turnId: "next", text: "Hi", files: [] })).rejects.toThrow(
+      MACHINE_GONE,
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(order).toEqual(["Refused", "closed"]);
     expect(old.sent.at(-1)).toMatchObject({ call: "close" });
   });
 
