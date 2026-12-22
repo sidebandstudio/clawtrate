@@ -1,7 +1,7 @@
 // The iOS host: what the engine's client and the app's screens ask of the phone, from React
 // Native and Expo's native modules.
 
-import type { KeyValueStore, WebSocketFactory } from "@clawtrate/core";
+import type { KeyValueStore } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
@@ -25,7 +25,7 @@ import * as SecureStore from "expo-secure-store";
 import type { ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
-import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
+import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { READS_STORE } from "../reads-store.ts";
@@ -59,8 +59,8 @@ export const APP_VERSION = nativeApplicationVersion ?? "0.2.0";
 export const DEVICE_NAME = "Clawtrate iPhone";
 
 export type IosHost = {
-  /** Opens the engine's socket (React Native's WebSocket). */
-  createWebSocket: WebSocketFactory;
+  /** Opens a socket that checks the supplied engine key before sending a hello. */
+  createWebSocket: ReturnType<typeof createSocketFactory>;
   randomId: () => string;
   /** An engine the app runs on, named only by the Simulator checks. */
   devEngine: DevEngineHint | null;
@@ -223,7 +223,9 @@ export function createIosHost(): IosHost {
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera, requireNativeModule<NativePaste>("ClawtratePaste"));
   pickers.sweep();
-  const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
+  const fetch = requireNativeModule<SimulatorCheck & PinnedSockets & { deviceModel(): string }>(
+    "ClawtrateFetch",
+  );
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   if (sender !== null)
     void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
@@ -241,7 +243,10 @@ export function createIosHost(): IosHost {
           },
     taps: iosTaps,
     answers: iosAnswers,
-    createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
+    createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
+      native: fetch,
+      newId: randomUUID,
+    }),
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),

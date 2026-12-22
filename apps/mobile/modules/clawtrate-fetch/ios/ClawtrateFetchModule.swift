@@ -54,8 +54,8 @@ public final class ClawtrateFetchModule: Module {
       }
     }
 
-    AsyncFunction("openSetupSocket") { (id: String, url: String) in
-      self.setupSockets.open(id: id, url: url) { [weak self] id, kind, data in
+    AsyncFunction("openPinnedSocket") { (id: String, url: String, pin: String) in
+      self.setupSockets.open(id: id, url: url, pin: pin) { [weak self] id, kind, data in
         var event = ["id": id, "kind": kind]
         if let data { event["data"] = data }
         self?.sendEvent("setupSocket", event)
