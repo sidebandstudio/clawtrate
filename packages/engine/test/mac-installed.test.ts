@@ -2,11 +2,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type { ComputerAction } from "../src/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import type { HeldKeyboard } from "../src/mac/own-window.ts";
 import { windowlessComputer } from "../src/mac/session.ts";
 
 const shot = { action: "screenshot" } as const;
+const key: ComputerAction = { action: "key", key: "s", modifiers: ["cmd"] };
 const click = { action: "click", x: 4, y: 7 } as const;
 const signal = new AbortController().signal;
 
@@ -166,13 +168,54 @@ describe.runIf(process.platform !== "win32")(
       held.mockReturnValueOnce(undefined);
       await host.perform(shot, signal);
       host.close();
-      await host.perform({ action: "key", key: "s", modifiers: ["cmd"] }, signal);
+      await host.perform(key, signal);
       await host.perform(shot, signal);
       expect([asked(), back.mock.calls.length]).toEqual([2, 1]);
       // A person controlling the screen from another device.
       const control = host.controller!();
       expect(await control.perform(shot, signal)).toMatchObject({ status: "picture" });
       expect([asked(), back.mock.calls.length]).toEqual([2, 1]);
+    });
+
+    it.each([
+      ["a picture", shot, 1],
+      ["a key", key, 0],
+    ] as const)(
+      "#4583: a driver starting again in a run that began with %s decides nothing new",
+      async (_, first, times) => {
+        const back = vi.fn();
+        const held = vi.fn(() => back);
+        const { host, commands, change, begin } = desktop(held);
+        const drivers = () => commands().filter((entry) => entry === "driver").length;
+        begin();
+        change("front");
+        await host.perform(first, signal);
+        expect(back).toHaveBeenCalledTimes(times);
+        // The driver answers the next picture with an error, and the host closes it.
+        change("failure");
+        expect(await host.perform(shot, signal)).not.toMatchObject({ status: "picture" });
+        change("front");
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        expect(drivers()).toBe(2);
+        expect([held.mock.calls.length, back.mock.calls.length]).toEqual([times, times]);
+        // The next run asks again.
+        host.close();
+        await host.perform(shot, signal);
+        expect(back).toHaveBeenCalledTimes(times + 1);
+      },
+    );
+
+    it("#4583: a first picture that fails leaves the keyboard for the next one to give back", async () => {
+      const back = vi.fn();
+      const { host, change, begin } = desktop(() => back);
+      begin();
+      change("failure");
+      await host.perform(shot, signal);
+      expect(back).not.toHaveBeenCalled();
+      change("front");
+      await host.perform(shot, signal);
+      await host.perform(shot, signal);
+      expect(back).toHaveBeenCalledTimes(1);
     });
 
     it("#3348: a Mac dialog opening during the final display check blocks only the bot", async () => {

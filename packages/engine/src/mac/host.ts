@@ -170,13 +170,21 @@ export function macComputer(
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   let active: AbortController | undefined;
+  // Settled by a run's first action and used up by its first picture. A driver that fails can
+  // start again within the run, so only the end of the run clears them.
+  let begun = false;
+  let takeBack: ReturnType<HeldKeyboard>;
   function close() {
     active?.abort();
     driver?.close();
     driver = picture = undefined;
   }
   return {
-    close,
+    close() {
+      begun = false;
+      takeBack = undefined;
+      close();
+    },
     async perform(action, signal, until): Promise<ComputerResult> {
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
@@ -204,7 +212,10 @@ export function macComputer(
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
         stop.throwIfAborted();
-        const takeBack = !driver && action.action === "screenshot" ? keyboard?.held() : undefined;
+        if (!begun) {
+          begun = true;
+          takeBack = action.action === "screenshot" ? keyboard?.held() : undefined;
+        }
         const session = driver ?? (await start(stop));
         if (stop.aborted) {
           session.close();
@@ -280,8 +291,9 @@ export function macComputer(
           };
           // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
           // back from it, never an app the person or the bot has gone to.
-          if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
-            takeBack();
+          const back = takeBack;
+          takeBack = undefined;
+          if (back && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted) back();
           return { status: "picture", width, height, png };
         }
         const recheck = async (): Promise<ComputerResult | undefined> => {
