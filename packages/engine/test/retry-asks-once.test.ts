@@ -12,7 +12,10 @@ import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { messageTask } from "../src/tools/message-task.ts";
 import { readTask } from "../src/tools/read-task.ts";
+import { listRoutines, pauseRoutine } from "../src/tools/routines.ts";
+import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
 import { startTask } from "../src/tools/start-task.ts";
+import { briefHandoff, lateRepliesHandoff } from "../src/turns/handoff.ts";
 import {
   MAX_TASKS_PER_TURN,
   type Tool,
@@ -243,6 +246,20 @@ describe("messages from another computer (#4483)", () => {
       message_id: reply.id,
     });
     expect(JSON.parse(read.text).messages[0].text).toBe(reply.text);
+    const brief = briefHandoff(e.record(), {
+      taskId: a.taskId,
+      message: reply,
+      timeZone: "UTC",
+      readTask: true,
+      machine: "laptop",
+    });
+    expect(brief!.handoff).not.toMatch(/for the full reply/i);
+    const late = lateRepliesHandoff(e.record(), {
+      replies: [reply],
+      timeZone: "UTC",
+      readRepliesFrom: "laptop",
+    });
+    expect(late).not.toContain("for the full reply");
   });
 
   it("#4483: a retry on another computer can't recover a reply from a run at home", async () => {
@@ -262,6 +279,26 @@ describe("messages from another computer (#4483)", () => {
     expect(e.started("bo")).toHaveLength(1);
   });
 
+  it("#4532: a run on the previous computer can't schedule or change a routine", async () => {
+    const e = retried();
+    e.write("UPDATE bots SET works_on = 'laptop' WHERE id = 'ada'");
+    const { taskId, turnId } = e.ada();
+    const ask = { every_minutes: 60, text: "Check the build." };
+    await e.call(taskId, turnId, scheduleCheckIn, ask);
+    const list = await e.call(taskId, turnId, listRoutines, {});
+    const routine_id = JSON.parse(list.text).routines[0].id;
+    e.write("UPDATE bots SET works_on = NULL WHERE id = 'ada'");
+    const next = { ...ask, text: "Report the result." };
+    expect(e.refusal(taskId, turnId, scheduleCheckIn, next)).toMatch(/moved/);
+    await expect(e.call(taskId, turnId, scheduleCheckIn, next)).rejects.toThrow(/moved/);
+    await expect(e.call(taskId, turnId, pauseRoutine, { routine_id })).rejects.toThrow(/moved/);
+    expect(e.record().view((state) => state.botMadeCheckIns("ada"))).toBe(1);
+    expect(e.record().view((state) => state.checkIn(routine_id)?.enabled)).toBe(true);
+    const home = e.ada();
+    await e.call(home.taskId, home.turnId, pauseRoutine, { routine_id });
+    expect(e.record().view((state) => state.checkIn(routine_id)?.enabled)).toBe(false);
+  });
+
   it("#4483: a run still on another computer can't start or send to its own tasks after moving home", async () => {
     const e = retried();
     e.write("UPDATE bots SET works_on = 'laptop' WHERE id = 'ada'");
@@ -270,8 +307,8 @@ describe("messages from another computer (#4483)", () => {
     const made = await e.call(taskId, turnId, startTask, ask);
     e.write("UPDATE bots SET works_on = NULL WHERE id = 'ada'");
     const more = { task_id: made.startedTaskId, message: "Go on" };
-    await expect(e.call(taskId, turnId, startTask, ask)).rejects.toThrow(/no longer works/);
-    await expect(e.call(taskId, turnId, messageTask, more)).rejects.toThrow(/no longer works/);
+    await expect(e.call(taskId, turnId, startTask, ask)).rejects.toThrow(/moved/);
+    await expect(e.call(taskId, turnId, messageTask, more)).rejects.toThrow(/moved/);
     expect(e.started("ada")).toHaveLength(1);
   });
 });

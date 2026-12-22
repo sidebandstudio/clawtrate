@@ -13,7 +13,7 @@ import { graphemes, guardMarks, mark } from "@clawtrate/agents";
 import { wordsElsewhere } from "../briefs/commands.ts";
 import type { EngineRecord } from "../record.ts";
 import { withQuotes } from "./quotes.ts";
-import { readTask } from "../tools/read-task.ts";
+import { readTask, replyFrom } from "../tools/read-task.ts";
 import { ownWritten } from "../tools/written.ts";
 import type { Message } from "../types.ts";
 
@@ -376,7 +376,7 @@ export function briefHandoff(
     message: Message;
     timeZone: string;
     readTask: boolean;
-    elsewhere: boolean;
+    machine: string | undefined;
   },
 ): { handoff: string; text: string } | undefined {
   const { message } = input;
@@ -392,9 +392,9 @@ export function briefHandoff(
   const name = record.view((state) => state.bot(sender))?.name;
   const intro = !reply
     ? briefIntro(name)
-    : input.elsewhere
+    : input.machine !== undefined
       ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
-        (input.readTask
+        (input.readTask && record.view((state) => replyFrom(state, fromTask, input.machine))
           ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
           : "")
       : replyIntro(
@@ -443,7 +443,7 @@ export const LATE_ANSWERS_INTRO =
  */
 export function lateRepliesHandoff(
   record: EngineRecord,
-  input: { replies: readonly Message[]; timeZone: string; readReplies: boolean },
+  input: { replies: readonly Message[]; timeZone: string; readRepliesFrom: string | undefined },
 ): string | undefined {
   const bots = record.view((state) => state.bots());
   const own = input.replies.some((message) => message.role === "bot");
@@ -462,9 +462,11 @@ export function lateRepliesHandoff(
           : message.role === "bot"
             ? `Your task, from task_id ${message.fromTask ?? ""}`
             : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-              (input.readReplies
-                ? `, read_task with message_id "${message.id}" for the full reply`
-                : `, from task_id ${message.fromTask ?? ""}`),
+              (input.readRepliesFrom === undefined
+                ? `, from task_id ${message.fromTask ?? ""}`
+                : record.view((state) => replyFrom(state, message.fromTask, input.readRepliesFrom))
+                  ? `, read_task with message_id "${message.id}" for the full reply`
+                  : ""),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

@@ -121,6 +121,8 @@ export const SESSION_ENDED = "session-ended";
 export const MAX_TASKS_PER_TURN = 5;
 
 export const OTHER_COMPUTER = "You can only message bots on the computer you work on.";
+export const MOVED_DURING_RUN =
+  "This bot moved to another computer. Only a new run there can do that.";
 
 /** The tools that start a task of a bot, as a started task's binding names them. */
 export type StartingTool = "message_bot" | "start_task";
