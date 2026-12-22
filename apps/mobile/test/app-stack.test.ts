@@ -369,6 +369,7 @@ vi.mock("../src/screens/Search.tsx", () => ({
           botId: first.botId,
           messageId: "message-1",
           said: "Found",
+          query: "garden",
         }),
     });
   },
@@ -1504,7 +1505,10 @@ it("F-553: unfolded message search keeps its anchor and Search state across fold
   await act(async () => renderer.update(createElement(App, {})));
   expect(host(root, "Search")[0]!.props.results).toBe(results);
   await press(host(root, "Search")[0]!, "onMessage");
-  expect(host(root, "Chat").at(-1)!.props.at).toMatchObject({ messageId: "message-1" });
+  expect(host(root, "Chat").at(-1)!.props.at).toMatchObject({
+    messageId: "message-1",
+    query: "garden",
+  });
 });
 
 it("F-555: All tasks remains under its chat after unfolding and folding", async () => {
