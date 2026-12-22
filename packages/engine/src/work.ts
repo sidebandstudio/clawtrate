@@ -486,7 +486,7 @@ const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
 
 /**
  * Whether the home says this computer's session there has ended: it names its own engine and that
- * session. Any other refusal, as from another engine at the address, ends nothing here.
+ * session. Any other refusal ends only the link and leaves the join in place.
  */
 function endedThere(frame: Record<string, unknown> | undefined, joined: Joined): boolean {
   const ended = frame?.ended as Record<string, unknown> | null | undefined;
@@ -905,6 +905,8 @@ export function startWork(options: WorkOptions): Work {
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
           opened.delete(sid);
+          // The home needs the close even when the session may no longer send its details.
+          return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
         if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
         // Its program waits on what the home never heard: the turn ends, and the session with it.
@@ -1111,7 +1113,7 @@ export function startWork(options: WorkOptions): Work {
       } catch {
         return resolve("lost");
       }
-      let ended = false;
+      let refused: "ended" | "lost" | undefined;
       let serving: Served | undefined;
       const unlink = (): void => {
         if (link?.socket === socket) link = undefined;
@@ -1138,12 +1140,11 @@ export function startWork(options: WorkOptions): Work {
         check();
       });
       socket.on("message", (data) => {
-        if (ended) return;
+        if (refused !== undefined) return;
         heard();
         const frame = frameOf(data);
         if (frame?.t === "refused") {
-          if (!endedThere(frame, joined)) return;
-          ended = true;
+          refused = endedThere(frame, joined) ? "ended" : "lost";
           unlink();
           return socket.terminate();
         }
@@ -1177,7 +1178,7 @@ export function startWork(options: WorkOptions): Work {
         cancel();
         signal.removeEventListener("abort", stop);
         unlink();
-        resolve(ended ? "ended" : "lost");
+        resolve(refused ?? "lost");
       });
     });
 
@@ -1272,6 +1273,7 @@ export function startWork(options: WorkOptions): Work {
       opening += 1;
       let session: AgentSession;
       try {
+        let timedOut = false;
         const pending = adapter.openSession({
           cwd,
           instructions: asked.instructions,
@@ -1285,6 +1287,7 @@ export function startWork(options: WorkOptions): Work {
           ...(rules !== undefined && { rules }),
           ...own,
           beforeActing: () => {
+            if (timedOut) throw new Said(COULD_NOT_START);
             const why = refused();
             if (why !== undefined) throw new Said(why);
           },
@@ -1293,6 +1296,7 @@ export function startWork(options: WorkOptions): Work {
         // opens after that is closed as it comes, and runs nothing.
         session = await new Promise<AgentSession>((resolve, reject) => {
           const cancel = clock.after(OPEN_WAIT_MS, () => {
+            timedOut = true;
             reject(new Said(COULD_NOT_START));
             void pending.then(
               (late) => late.close().catch(() => {}),
