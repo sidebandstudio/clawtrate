@@ -61,6 +61,7 @@ import { usesProfileLine } from "../../../packages/ui/src/memory/memory-groups.t
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
+import { panes } from "../src/presentation/panes.ts";
 import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { beforePicture, capture, picturedSteps } from "./picture-steps.ts";
@@ -5452,6 +5453,142 @@ describe("the iOS app", () => {
         ]);
       } finally {
         await reset(() => duoPosture("folded"));
+      }
+    },
+  );
+
+  it(
+    "#4632: on the engine: on the open iPhone Duo, Settings keeps its list beside the plan or page chosen in it, with no blank pane and no Back over that page, through switching plans, Subscriptions, a page's Back, Close and folding mid-way",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Yarrow"]));
+      // Yarrow's reply reports the ChatGPT plan's limits, so Settings lists that plan and Claude's.
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"]);
+      const key = await engineTask(url, credential, yarrow!, "Water the beds");
+      await until("Yarrow's reply, which reports the limits", async () =>
+        (await engineTasks(url, credential, yarrow!)).some(
+          (task) => task.key === key && task.status === "done",
+        ),
+      );
+      const close = { id: "settings-close" };
+      const subscriptions = { id: "providers-open" };
+      const chatGpt = { id: "usage-plan-codex:codex" };
+      const computers = { id: "gateway-details-open" };
+      const machine = { id: "machine-open" };
+      // The system's Back on a stack, or Settings' own in the vertical bar.
+      const backs = async () => {
+        await pause(1000);
+        return duoEntries(/.*/).entries.filter(
+          ({ uniqueId }) => uniqueId === "BackButton" || uniqueId?.endsWith("-back"),
+        );
+      };
+      type Box = { frame: { x: number; width: number } };
+      const beside = (list: Box, page: Box) =>
+        expect(list.frame.x + list.frame.width).toBeLessThanOrEqual(page.frame.x);
+      // A row of the list keeps even margins in its pane, with no inset for the bar beyond it.
+      const even = ({ frame: { x, width } }: Box) => {
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const split = panes({
+          ...seen,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: seen.bar,
+          safeArea: seen.safe,
+          regions: [],
+        });
+        if (split.kind !== "split") throw new Error(`No split in ${JSON.stringify(seen)}`);
+        expect(
+          Math.abs(x - (split.list.width - x - width)),
+          JSON.stringify(seen),
+        ).toBeLessThanOrEqual(2);
+      };
+      launch({ fresh: true, engine: true });
+      await steps("duo-settings-pane-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${yarrow}` }),
+        ...openSettings,
+        waitFor({ id: "usage-open" }, 20_000),
+      ]);
+      try {
+        await duoPosture("wide");
+        await waitForDuoLabels({ id: "usage-open" }, close);
+        tapDuo({ id: "usage-open" });
+        const plan = await waitForDuoLabels(subscriptions, chatGpt, close);
+        beside(plan.entries[0]!, plan.entries[1]!);
+        even(plan.entries[0]!);
+        expect(await backs()).toEqual([]);
+        await shoot("duo-settings-plan-wide");
+
+        tapDuo({ id: "usage-open-claude:claude" });
+        const switched = await waitForDuoLabels(subscriptions, chatGpt);
+        beside(switched.entries[0]!, switched.entries[1]!);
+        expect(await backs()).toEqual([]);
+
+        tapDuo(subscriptions);
+        const page = await waitForDuoLabels(subscriptions, { id: "provider-codex:codex" });
+        await waitForDuoGone(chatGpt);
+        beside(page.entries[0]!, page.entries[1]!);
+        expect(await backs()).toEqual([]);
+        // Without the vertical bar, Close is the page's, in its pane's own bar.
+        await duoPosture("upright");
+        const upright = await waitForDuoLabels(
+          subscriptions,
+          { id: "provider-codex:codex" },
+          close,
+        );
+        beside(upright.entries[0]!, upright.entries[2]!);
+        expect(await backs()).toEqual([]);
+        await shoot("duo-settings-subscriptions-upright");
+        await duoPosture("wide");
+
+        // A page under the chosen one has one Back, its pane's, which goes back to the chosen page.
+        tapDuo(computers);
+        await waitForDuoLabels(computers, machine);
+        tapDuo(machine);
+        await waitForDuoGone(machine);
+        const [back, ...more] = await backs();
+        expect(more).toEqual([]);
+        expect(back?.uniqueId).toBe("BackButton");
+        beside((await waitForDuoLabels(computers)).entries[0]!, back!);
+        await shoot("duo-settings-machine-wide");
+        tapDuo({ id: "BackButton" });
+        await waitForDuoLabels(computers, machine);
+        expect(await backs()).toEqual([]);
+
+        // Folded mid-way, the same pages are on Settings' one stack, with Back in the vertical bar.
+        tapDuo(machine);
+        await waitForDuoGone(machine);
+        await duoPosture("folded");
+        await steps("duo-settings-pane-folded", [waitFor({ id: "gateway-details" }, 20_000)]);
+        await shoot("duo-settings-machine-folded");
+        await steps("duo-settings-pane-folded-back", [
+          tap({ id: "gateway-details-back" }),
+          waitFor(machine),
+          tap(machine),
+          waitFor({ id: "gateway-details" }),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(computers, close);
+        await waitForDuoGone(machine);
+        expect((await backs()).map(({ uniqueId }) => uniqueId)).toEqual(["BackButton"]);
+
+        tapDuo(close);
+        await waitForDuoGone(close);
+        await waitForDuoLabels({ id: `bot-${yarrow}` });
+        // Opened again, Settings starts at its list, across the window.
+        tapDuo({ id: "settings-button" });
+        await waitForDuoLabels(subscriptions, close);
+        expect(hasDuoLabel(computers)).toBe(true);
+        expect(hasDuoLabel(chatGpt)).toBe(false);
+        expect(await backs()).toEqual([]);
+        tapDuo(close);
+        await waitForDuoGone(close);
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );

@@ -33,7 +33,7 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
+import { PROVIDERS_TITLE, SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
 import { USAGE_PLAN } from "../simulator/usage-plan.ts";
@@ -1183,105 +1183,137 @@ async function usageSettings(
   };
 }
 
-it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible", async () => {
-  const screen = await usageSettings(undefined, undefined, undefined, true);
-  const wide: Panes = {
+/** The open Duo's inner display, with or without the vertical bar along its right edge. */
+const openDuo = (bar: "horizontal" | "vertical") => ({
+  layout: {
     kind: "split",
     list: { x: 0, width: 330 },
     chat: { x: 330, width: 520 },
     atFold: false,
-  };
-  try {
-    await screen.render({ layout: wide });
-    await screen.button("usage-open");
-    await screen.button("gateway-details-open");
-    expect(titles(screen.renderer)).toEqual(["Computers", PLAN_SECTION]);
-    expect(hidden(screen.byId("machine-open"))).toBe(false);
-    await screen.render({ layout: { kind: "stack" } });
-    expect(titles(screen.renderer)).toEqual([PLAN_SECTION]);
-    expect(() => screen.byId("machine-open")).toThrow();
-    expect(hidden(screen.byId("usage-screen"))).toBe(false);
-    await screen.back();
-    expect(titles(screen.renderer)).toEqual(["Computers"]);
-    expect(hidden(screen.byId("machine-open"))).toBe(false);
-  } finally {
-    screen.dispose();
-  }
+  } satisfies Panes,
+  shape: {
+    width: 850,
+    height: 600,
+    hasHinge: true,
+    sizeClass: "regular",
+    verticalBarEdge: bar === "vertical" ? "right" : "none",
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  } satisfies WindowShape,
 });
 
+const twoPlans = {
+  ...initialState.accounts,
+  status: "ready" as const,
+  accounts: (["codex", "claude"] as const).map((agent): GatewayAccount => ({
+    id: `${agent}:${agent}`,
+    provider: agent,
+    label: null,
+    type: null,
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+  })),
+};
+
+const stackPaths = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as string) === "NavigationStack")
+    .map((node) => node.props.path as string[]);
+
+const barItems = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAllByType(NativeBar)
+    .flatMap((bar) => bar.props.items.map((item: BarProps["items"][number]) => item.id));
+
+const pressBarItem = (renderer: ReactTestRenderer, id: string) =>
+  act(async () => renderer.root.findByType(NativeBar).props.onItemPress({ nativeEvent: { id } }));
+
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and a machine's page each keep a Back control with the %s bar",
+  "#4632: on the open iPhone Duo with the %s bar, Settings keeps its list beside the page chosen in it, with no Back over that page and one Close",
   async (bar) => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close, true);
     const { byId, button, renderer } = screen;
-    const vertical = bar === "vertical";
-    const pressBar = async (id: string) => {
-      const native = renderer.root.findByType(NativeBar);
-      expect(native.props.items.map((item: BarProps["items"][number]) => item.id)).toContain(id);
-      await act(async () => native.props.onItemPress({ nativeEvent: { id } }));
-    };
-    const pressUsageControl = vertical ? pressBar : button;
-
     try {
-      await screen.render({
-        layout: {
-          kind: "split",
-          list: { x: 0, width: 330 },
-          chat: { x: 330, width: 520 },
-          atFold: false,
-        },
-        shape: {
-          width: 850,
-          height: 600,
-          hasHinge: true,
-          sizeClass: "regular",
-          verticalBarEdge: vertical ? "right" : "none",
-          nativeBar: true,
-          safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
-          regions: [],
-        },
-      });
+      await screen.render({ ...openDuo(bar), accounts: twoPlans });
+      expect(stackPaths(renderer)).toEqual([[]]);
       await button("usage-open");
-      await button("gateway-details-open");
-      await button("machine-open");
-      // The machine's page has the system's Back on its own stack, beside Usage.
-      const [left, right] = screen.renderer.root.findAll(
-        (node) => (node.type as string) === "NavigationStack",
-      );
-      expect(left!.props.path).toEqual(["gateways", "gateway"]);
-      expect(right!.props.path).toEqual(["usage"]);
+      // The list opens the plan beside it: a push on the list's own stack had no page, and iOS drew it
+      // blank with a Back of its own (#4632).
+      expect(stackPaths(renderer)).toEqual([[], []]);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PLAN_SECTION]);
+      expect(hidden(byId("providers-open"))).toBe(false);
       expect(hidden(byId("usage-screen"))).toBe(false);
-      // With no vertical bar, Usage's Back is the system's on its pane, and it says Settings.
-      if (vertical) await pressBar("usage-back");
-      else {
-        expect(titles(renderer)).toEqual([expect.any(String), PLAN_SECTION]);
-        const under = right!.findAll((node) => (node.type as string) === "Toolbar")[0]!;
-        expect(modifierOf(under.props, "navigationTitle")).toBe(SETTINGS_WORDS.title);
-        await screen.back();
-      }
-      expect(() => byId("usage-screen")).toThrow();
-      expect(byId("gateway-details")).toBeDefined();
-      back(renderer);
-      back(renderer);
+      expect(
+        byId("usage-open").findAll((node) => node.props.systemName === "chevron.forward"),
+      ).toHaveLength(1);
+      if (bar === "vertical") expect(barItems(renderer)).toEqual(["settings-close"]);
 
-      await button("usage-open");
+      await button("usage-open-claude:claude");
+      expect(stackPaths(renderer)).toEqual([[], []]);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PLAN_SECTION]);
+
+      // Another row's page takes the plan's place, beside the same list.
+      await button("providers-open");
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PROVIDERS_TITLE]);
+      expect(() => byId("usage-screen")).toThrow();
       await button("gateway-details-open");
       await button("machine-open");
-      back(renderer);
-      expect(() => byId("gateway-details")).toThrow();
-      expect(byId("usage-screen")).toBeDefined();
+      // A page under the chosen one has its pane's own Back, and the bar holds only Close.
+      expect(stackPaths(renderer)).toEqual([[], ["gateway"]]);
+      expect(byId("gateway-details")).toBeDefined();
+      if (bar === "vertical") expect(barItems(renderer)).toEqual(["settings-close"]);
+      back(renderer, 1);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, "Computers"]);
+      expect(hidden(byId("machine-open"))).toBe(false);
 
-      await button("machine-open");
-      await pressUsageControl("settings-close");
+      if (bar === "vertical") await pressBarItem(renderer, "settings-close");
+      else await button("settings-close");
       expect(close).toHaveBeenCalledOnce();
-      expect(() => byId("usage-screen")).toThrow();
       expect(() => byId("gateway-details")).toThrow();
     } finally {
       screen.dispose();
     }
   },
 );
+
+it("#4632: folding the open iPhone Duo mid-way moves the chosen page and the one under it onto Settings' stack, VoiceOver reaching only the front one, and opening it again puts them back beside the list", async () => {
+  const screen = await usageSettings(undefined, undefined, () => {}, true);
+  const { byId, button, renderer } = screen;
+  const folded: WindowShape = {
+    ...openDuo("vertical").shape,
+    width: 390,
+    height: 844,
+    sizeClass: "compact",
+  };
+  try {
+    await screen.render(openDuo("vertical"));
+    await button("gateway-details-open");
+    await button("machine-open");
+    await screen.render({ layout: { kind: "stack" }, shape: folded });
+    expect(stackPaths(renderer)).toEqual([["gateways", "gateway"]]);
+    expect(hidden(byId("gateway-details"))).toBe(false);
+    expect(() => byId("machine-open")).toThrow();
+    expect(barItems(renderer)).toEqual(["gateway-details-back", "settings-close"]);
+    await pressBarItem(renderer, "gateway-details-back");
+    expect(titles(renderer)).toEqual(["Computers"]);
+    expect(hidden(byId("machine-open"))).toBe(false);
+
+    await button("machine-open");
+    await screen.render(openDuo("vertical"));
+    expect(stackPaths(renderer)).toEqual([[], ["gateway"]]);
+    expect(hidden(byId("settings"))).toBe(false);
+    expect(hidden(byId("gateway-details"))).toBe(false);
+    expect(barItems(renderer)).toEqual(["settings-close"]);
+  } finally {
+    screen.dispose();
+  }
+});
 
 describe("Usage in iPhone Settings", () => {
   it("#3451: a limit is the system's capacity gauge and a bot's share its progress bar, in the accent until 80%, then amber", async () => {
@@ -3436,7 +3468,7 @@ describe("#3453: Settings as a system grouped list", () => {
     act(() => renderer.unmount());
   });
 
-  it("#3823: beside the vertical bar, folded or open, each of Settings' lists drops the bar's inset its frame already keeps, and beside Usage or on an iPhone keeps the system's", async () => {
+  it("#3823: beside the vertical bar, folded or open, each of Settings' lists drops the bar's inset its frame already keeps, beside a page it opened too, and on an iPhone keeps the system's", async () => {
     const form = (renderer: ReactTestRenderer, id: string) =>
       renderer.root.find((node) => node.props.testID === id && (node.type as string) === "Form");
     for (const verticalBarEdge of ["left", "right"] as const) {
@@ -3491,15 +3523,19 @@ describe("#3453: Settings as a system grouped list", () => {
         regions: "container",
         edges: "horizontal",
       });
-      // Usage takes the pane by the bar; the list beside it never reaches the bar.
+      // Beside a page by the bar, UIKit still gives the list the bar's inset, which it leaves out
+      // for even margins in its pane (#4632).
       await open.button("usage-open");
-      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toBeUndefined();
+      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toEqual({
+        regions: "container",
+        edges: "horizontal",
+      });
     } finally {
       open.dispose();
     }
   });
 
-  it("#3453: on the open iPhone Duo, Settings' first page fills the vertical bar with its one working Close, and Back shows only on an inner page", async () => {
+  it("#3453: on the open iPhone Duo, Settings' first page fills the vertical bar with its one working Close, and a page it opens keeps it the bar's one item", async () => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close, true);
     try {
@@ -3537,10 +3573,9 @@ describe("#3453: Settings as a system grouped list", () => {
         expect(items()).toEqual(["settings-close"]);
       }
 
+      // A page opens beside the list, which is its way back, so the bar keeps only Close (#4632).
       await screen.button("bubbles-open");
-      expect(items()).toEqual(["messages-settings-back", "settings-close"]);
-      await pressBar("messages-settings-back");
-      expect(titles(screen.renderer)).toEqual([SETTINGS_WORDS.title]);
+      expect(titles(screen.renderer)).toEqual([SETTINGS_WORDS.title, "Message color"]);
       expect(items()).toEqual(["settings-close"]);
 
       await pressBar("settings-close");
