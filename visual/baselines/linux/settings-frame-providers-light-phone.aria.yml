@@ -1,0 +1,19 @@
+- status
+- region "Providers":
+  - button "Back to settings"
+  - heading "Providers" [level=3]
+  - list:
+    - listitem:
+      - button "openai · Work, openai · 2 bots. Open.": openai · Work openai · 2 bots
+    - listitem:
+      - button "openai · Home, openai · 1 bot. Open.": openai · Home openai · 1 bot
+    - listitem:
+      - button "xai · Personal, xai · No bots yet. Open.": xai · Personal xai · No bots yet
+    - listitem:
+      - button "github-copilot, github-copilot · No bots yet. Open.": github-copilot github-copilot · No bots yet
+    - listitem:
+      - button "anthropic · Lab key, anthropic · No bots yet. Open.": anthropic · Lab key anthropic · No bots yet
+    - listitem:
+      - button "anthropic · Pip's key, anthropic · No bots yet. Open.": anthropic · Pip's key anthropic · No bots yet
+  - status
+- status

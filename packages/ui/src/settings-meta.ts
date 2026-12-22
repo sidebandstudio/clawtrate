@@ -19,6 +19,7 @@ export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
 /** This app's names for the engine's pages of subscriptions and of the plans. */
 export const PROVIDERS_NAME = "Providers";
 export const USAGE_NAME = "Usage";
+export const COMPUTER_USE_TITLE = "Computer use";
 
 export type SettingsSection =
   | "accounts"
@@ -26,6 +27,8 @@ export type SettingsSection =
   | "access"
   /** On the engine: what each bot does without asking. */
   | "allowed"
+  /** On an engine that lets its bots use its Mac: which bots may. */
+  | "computer-use"
   | "general"
   | "appearance"
   /** Where this device has notifications to set. */
@@ -54,12 +57,17 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
 export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]> = [
   ["Preferences", ["general", "appearance", "notifications", "voice"]],
   ["Bots", ["accounts", "usage"]],
-  ["Access", ["access", "allowed"]],
+  ["Access", ["access", "computer-use", "allowed"]],
   ["System", ["gateway", "updates", "advanced"]],
 ];
 
 /** The pages that have something in them only on some devices or engines. */
-export type SettingsShown = { access: boolean; notifications: boolean; voice: boolean };
+export type SettingsShown = {
+  access: boolean;
+  computerUse: boolean;
+  notifications: boolean;
+  voice: boolean;
+};
 
 /**
  * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
@@ -82,11 +90,13 @@ const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
     ? ["allowed", ALLOWED_LABEL, ""]
     : id === "access"
       ? ["access", ACCESS_WORDS.section, ""]
-      : SETTINGS_SECTIONS.find(([each]) => each === id)!;
+      : id === "computer-use"
+        ? ["computer-use", COMPUTER_USE_TITLE, ""]
+        : SETTINGS_SECTIONS.find(([each]) => each === id)!;
 
 /**
  * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
- * left empty. What the bots do without asking, and Connections, are the engine's.
+ * left empty. What the bots do without asking, Connections and Computer use are the engine's.
  */
 export function settingsGroupsOn(
   engine: boolean,
@@ -95,11 +105,13 @@ export function settingsGroupsOn(
   const listed = (id: SettingsSection) =>
     id === "access"
       ? engine && shown.access
-      : id === "allowed"
-        ? engine
-        : id === "notifications" || id === "voice"
-          ? shown[id]
-          : true;
+      : id === "computer-use"
+        ? engine && shown.computerUse
+        : id === "allowed"
+          ? engine
+          : id === "notifications" || id === "voice"
+            ? shown[id]
+            : true;
   return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
     ([group, ids]) => {
       const entries = ids.filter(listed).map(entryOf);

@@ -55,8 +55,8 @@ export function GoogleRow({
       // Two accounts are two rows: the address is in the row's name, not only its line.
       name={
         <>
-          {ACCESS_WORDS.google}
-          <span className="visually-hidden">, {account.address}</span>
+          <span aria-hidden="true">{ACCESS_WORDS.google}</span>
+          <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
       line={

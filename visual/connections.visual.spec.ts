@@ -214,6 +214,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(
           activity.getByText("Only you can see this. It leaves out what was read or written."),
         ).toBeVisible();
+        // The line under the title is whole: nothing above it cuts it off.
+        const cut = await activity.getByText("Only you can see this.").evaluate((line) => {
+          const body = line.closest(".b-section-body")!.getBoundingClientRect();
+          return line.getBoundingClientRect().top < body.top;
+        });
+        expect(cut).toBe(false);
         const rows = activity.getByTestId("access-today").getByRole("listitem");
         await expect(rows).toHaveCount(2);
         await expect(rows.first()).toContainText("Pip · Read Gmail");

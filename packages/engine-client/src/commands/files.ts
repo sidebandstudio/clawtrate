@@ -138,6 +138,7 @@ export async function sendWithFiles(
   linkKeys?: readonly string[],
   replyTo?: string,
   quotes?: ReplyQuote[],
+  queue = false,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -165,6 +166,7 @@ export async function sendWithFiles(
     files: sources,
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
+    ...(queue && { queue: true as const }),
   };
   // Taken, or sent with no answer: either way the composer keeps nothing to send again.
   const letGo = () => {
@@ -192,6 +194,7 @@ export async function sendWithFiles(
         ...links,
         ...reply,
         ...(quotes?.length && { quotes }),
+        ...(queue && { queue: true as const }),
       };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;

@@ -4,7 +4,13 @@
 // it. The call belongs to the task: opening another task or bot, or closing the window, hangs up;
 // a window hidden or behind another keeps it. Only the meter and the Clawling move, on transform
 // alone, and they hold still under reduced motion.
-import type { Bot, ConnectionState, Transcript, TranscriptItem } from "@clawtrate/core";
+import type {
+  Bot,
+  CallSpeechSource,
+  ConnectionState,
+  Transcript,
+  TranscriptItem,
+} from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -13,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -59,11 +66,23 @@ const CallViewContext = createContext<CallView>(CALL_OFF);
 /** This window's call in the open task, for the composer: null where Call isn't offered. */
 export const useCall = () => useContext(CallContext);
 
+const noOffer = () => () => {};
+
+/**
+ * Whether the host offers calls: where it checks the device first, only once it has said yes. Read
+ * inside the call scope, so Call comes into its place with nothing around it made again.
+ */
+function useOffered(speech: CallSpeechSource | undefined): boolean {
+  const offered = speech?.offered;
+  const on = () => offered?.on() ?? true;
+  return useSyncExternalStore(offered?.subscribe ?? noOffer, on, on);
+}
+
 type On = Exclude<CallView, { phase: "off" }>;
 
 /**
  * The call scope of one task: its session on the host's speech and voice, fed the task's record,
- * and the rows' view of it. Call is offered only where the host has both sources.
+ * and the rows' view of it. Call is offered only where the host has both sources and offers it.
  */
 export function CallProvider({
   taskKey,
@@ -84,6 +103,7 @@ export function CallProvider({
 }) {
   const bridge = useBridge();
   const { callSpeech: speech, voice } = bridge;
+  const offered = useOffered(speech);
   const invokeRef = useRef(bridge.invoke.bind(bridge));
   useLayoutEffect(() => {
     invokeRef.current = bridge.invoke.bind(bridge);
@@ -152,7 +172,9 @@ export function CallProvider({
   // A call on in this task that this window didn't make is another window's.
   const elsewhere = !on && (transcript?.calls?.some((call) => call.ended === null) ?? false);
   const offer: CallOffer =
-    speech && voice ? callOffer(connection, { interactive, elsewhere }) : { shown: false };
+    speech && voice && offered
+      ? callOffer(connection, { interactive, elsewhere })
+      : { shown: false };
   // Call no longer offered here mid-call (the connection lost its leave to write): hang up.
   useEffect(() => {
     if (on && !offer.shown) session?.made.hangUp();

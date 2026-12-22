@@ -8,6 +8,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { clockTime } from "../format.ts";
+import { ChevronIcon } from "../icons.tsx";
 import {
   RowState,
   SettingsCard,
@@ -34,19 +35,21 @@ export function ActivityFilter({
   onChange: (botId: string | null) => void;
 }) {
   return (
-    <select
-      className="input cx-filter"
-      aria-label={ACCESS_WORDS.bot}
-      value={value ?? ""}
-      onChange={(event) => onChange(event.target.value || null)}
-    >
-      <option value="">{ACCESS_WORDS.allBots}</option>
-      {bots.map((bot) => (
-        <option key={bot.id} value={bot.id}>
-          {bot.name}
-        </option>
-      ))}
-    </select>
+    <span className="cx-mode">
+      <select
+        aria-label={ACCESS_WORDS.bot}
+        value={value ?? ""}
+        onChange={(event) => onChange(event.target.value || null)}
+      >
+        <option value="">{ACCESS_WORDS.allBots}</option>
+        {bots.map((bot) => (
+          <option key={bot.id} value={bot.id}>
+            {bot.name}
+          </option>
+        ))}
+      </select>
+      <ChevronIcon />
+    </span>
   );
 }
 
