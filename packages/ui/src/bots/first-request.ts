@@ -679,24 +679,35 @@ export const createFailed = taker<NotMade>();
 
 /**
  * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made
- * with nothing to send): `ask` in place of that bot's own on that engine. A first request that
- * wasn't sent yet stays, for its engine and bot, until it goes: another bot never clears it. Any
- * other ask gives way, as the one ask held always did.
+ * with nothing to send). A first request that wasn't sent yet stays, for its engine and bot, until
+ * it goes or the person takes it away: neither another bot nor an ask to set its own bot up clears
+ * it (#4436), only a newer request for that bot. Any other ask gives way, as the one ask held
+ * always did.
  */
 export function askTaken(held: readonly HeldAsk[], ask: SetupAsk | null, bot: MadeBot): HeldAsk[] {
   const kept = held.filter(
     (each) =>
-      each.ask.request === true && !(ask && each.bot.on === bot.on && each.bot.botId === bot.botId),
+      each.ask.request === true &&
+      !(ask?.request && each.bot.on === bot.on && each.bot.botId === bot.botId),
   );
   return ask ? [...kept, { ask, bot }] : kept;
 }
 
 /**
  * The ask held for `botId` that the window may offer now: only while its bot is `here`
- * (`madeBotNow`). One for a bot removed, or made again under its id, is never offered.
+ * (`madeBotNow`). One for a bot removed, or made again under its id, is never offered. A bot can
+ * have its first request and an ask to set up: one still to send goes first, once none is on its
+ * way, and otherwise the request is the one offered.
  */
-export const heldAskFor = (held: readonly HeldAsk[], now: Listing, botId: string) =>
-  held.find((each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here") ?? null;
+export function heldAskFor(held: readonly HeldAsk[], now: Listing, botId: string): HeldAsk | null {
+  const its = held.filter(
+    (each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here",
+  );
+  const next = its.some((each) => each.ask.state === "sending")
+    ? undefined
+    : its.find((each) => each.ask.state === "send");
+  return next ?? its.find((each) => each.ask.request === true) ?? its[0] ?? null;
+}
 
 /** What is held once the ask `was` became `now`: let go once sent (null). */
 export const askBecame = (held: readonly HeldAsk[], was: SetupAsk, now: SetupAsk | null) =>

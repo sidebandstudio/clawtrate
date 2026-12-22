@@ -1299,8 +1299,8 @@ for (const size of SIZES)
     });
   }
 
-/** The window's bridge, with the host's answer to the first setup message refused once. */
-async function refuseFirstSetup(page: Page) {
+/** The window's bridge, with the host's answer to the first setup message, or `times`, refused. */
+async function refuseFirstSetup(page: Page, times = 1) {
   const attempts: Array<{ text: string; on: string | null }> = [];
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
@@ -1308,7 +1308,7 @@ async function refuseFirstSetup(page: Page) {
       const sent = JSON.parse(String(message)) as BridgeClientMessage;
       if (sent.command?.type === "sendSetupMessage") {
         attempts.push({ text: sent.command.text, on: sent.command.stamp?.gatewayId ?? null });
-        if (attempts.length === 1)
+        if (attempts.length <= times)
           return ws.send(
             JSON.stringify({
               type: "result",
@@ -1529,6 +1529,102 @@ test("#3933: a refused first request stays offered to its bot after another bot 
       .poll(() => engine.turns.filter((each) => each.agent === "claude").map((each) => each.text))
       .toEqual([ASKED]);
     expect(attempts).toHaveLength(3);
+  } finally {
+    await engine.remove();
+  }
+});
+
+const NEW_JOB = "Keeps my reading list.";
+
+/**
+ * Pellucid's first request refused, and Pellucid then asked to set up for a job of its own, its
+ * first since its Personality was cleared. Ends at the press of that ask.
+ */
+async function askedToSetUpAfterRefusal(page: Page, engine: AccountsEngine) {
+  await makeBot(await engine.openAsOwner(page), "Ostrel");
+  const dialog = await toRunsOn(page, "Pellucid");
+  await request(page).fill(ASKED);
+  await dialog.getByTestId("create").click();
+  await expect(dialog).toHaveCount(0);
+  const botId = await madeOnClaude(engine, "Pellucid");
+  await inItsChat(page, "Pellucid");
+  await expect(page.getByRole("button", { name: "Ask Pellucid", exact: true })).toBeVisible();
+  const soul = (await engine.owner.read("bot.file", { botId, name: "SOUL.md" })) as {
+    hash: string;
+  };
+  await engine.owner.call("bot.file.write", { botId, name: "SOUL.md", text: "", hash: soul.hash });
+
+  // Its chat opened again reads that it has no job.
+  await listed(page, "Ostrel").click();
+  await inItsChat(page, "Ostrel");
+  await listed(page, "Pellucid").click();
+  await inItsChat(page, "Pellucid");
+  await page.getByTestId("job-line").getByRole("button", { name: "Set what it's for" }).click();
+  const job = page.getByRole("textbox", { name: "What Pellucid is for" });
+  await job.fill(NEW_JOB);
+  await job.press("Enter");
+  await page
+    .getByTestId("setup-line")
+    .getByRole("button", { name: "Ask Pellucid to set up" })
+    .click();
+}
+
+for (const refused of [false, true])
+  test(`#4436: a refused first request stays offered, with its words, once its own bot is asked to set up${refused ? " and that is refused too" : ""}, and goes once`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const attempts = await refuseFirstSetup(page, refused ? 2 : 1);
+      await askedToSetUpAfterRefusal(page, engine);
+      const setUp = setupMessage(NEW_JOB);
+      await expect.poll(() => attempts.map((each) => each.text)).toEqual([ASKED, setUp]);
+      const transcript = page.getByTestId("transcript");
+      const line = page.getByTestId("request-line");
+      if (refused) {
+        await expect(page.getByTestId("setup-line")).toContainText(
+          "Couldn't send it, so Pellucid wasn't asked.",
+        );
+        await expect(transcript).toContainText(ASKED);
+      } else {
+        // Its answer is in the chat, and the request waits above the composer.
+        await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1);
+        await expect(line).toContainText("Your first request to Pellucid wasn't sent.");
+        await expect(line).toContainText(ASKED);
+        await picture(page, "first-request-kept-after-set-up", { widths: true });
+      }
+
+      const retry = page.getByRole("button", { name: "Ask Pellucid", exact: true });
+      await retry.click();
+      const went = refused ? [ASKED] : [setUp, ASKED];
+      await expect.poll(() => engine.turns.map((each) => each.text)).toEqual(went);
+      await expect(transcript.locator('.msg[data-role="user"]').last()).toHaveText(ASKED);
+      await expect(retry).toHaveCount(0);
+      await expect(line).toHaveCount(0);
+      expect(attempts.map((each) => each.text)).toEqual([ASKED, setUp, ASKED]);
+    } finally {
+      await engine.remove();
+    }
+  });
+
+test("#4436: a first request kept after its bot is asked to set up goes for good once it is taken away, and nothing is sent", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const attempts = await refuseFirstSetup(page);
+    await askedToSetUpAfterRefusal(page, engine);
+    const line = page.getByTestId("request-line");
+    await line.getByRole("button", { name: "Not now" }).click();
+    await expect(line).toHaveCount(0);
+    await listed(page, "Ostrel").click();
+    await inItsChat(page, "Ostrel");
+    await listed(page, "Pellucid").click();
+    await inItsChat(page, "Pellucid");
+    await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toHaveCount(1);
+    await expect(line).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Ask Pellucid", exact: true })).toHaveCount(0);
+    expect(attempts.map((each) => each.text)).toEqual([ASKED, setupMessage(NEW_JOB)]);
   } finally {
     await engine.remove();
   }
@@ -2695,7 +2791,8 @@ test("#3734: Use for the machine a New bot draft was made on keeps its words, an
       .toBe(local.address.engineId);
     await page.keyboard.press("Escape");
     await expect(settings.getByRole("heading", { name: "Computers" })).toHaveCount(0);
-    await expect(listed(page, "Wexford")).toBeVisible();
+    // Both computers' bots are listed on either, so the chat open is what tells the window has moved.
+    await inItsChat(page, "Wexford");
     await expect(page.getByTestId("composer-input")).toBeEditable();
 
     // New bot, and Use for the machine its draft was made on: the words stay, the choices don't.

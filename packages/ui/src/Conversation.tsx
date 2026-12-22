@@ -87,6 +87,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
   placeOnce,
   requestNotSentWords,
@@ -2194,6 +2195,8 @@ export function Conversation({
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
+    /** The person takes it away: it is offered no more. */
+    drop: () => void;
   } | null;
   /** Words typed in New bot's request that no press sent: put in the message field once, unsent. */
   unsentDraft?: UnsentDraft | null;
@@ -2249,6 +2252,9 @@ export function Conversation({
     // Once per readiness: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupReady]);
+  // The task whose first request was asked again from above its composer (#4436): only a refusal of
+  // that press says why there. An older reason would read as one that holds now.
+  const [askedAbove, setAskedAbove] = useState<string | null>(null);
   // Words New bot's press didn't send wait in the message field for a press of their own (#3734),
   // put there once: never again when the conversation is drawn again.
   const unsentReady = !!unsentDraft && transcript?.status === "ready";
@@ -2977,6 +2983,21 @@ export function Conversation({
     <>
       <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
+      {(itemCount > 0 || hasLive) &&
+        setupAsk?.state === "unasked" &&
+        setupAsk.request !== undefined && (
+          <FirstRequestLine
+            bot={bot.name}
+            request={setupAsk.request}
+            refused={connection.engine && askedAbove === task.key ? setupAsk.refused : undefined}
+            disabled={!interactive}
+            onAsk={() => {
+              setAskedAbove(task.key);
+              setupAsk.ask();
+            }}
+            onDrop={setupAsk.drop}
+          />
+        )}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task.isMain === true && (
         <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />
