@@ -13,6 +13,7 @@ import {
   hold,
   openFixture,
   OTTO_DISK,
+  pressRowSettled,
   release,
   settle,
   SIZES,
@@ -36,8 +37,7 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 
 /** Open `name` in the pane and wait for its body or state, with nothing hovered or focused. */
 async function show(page: Page, name: string, state: string, body?: string) {
-  await opener(page, name).scrollIntoViewIfNeeded();
-  await opener(page, name).click();
+  await pressRowSettled(opener(page, name));
   await expect(reader(page)).toHaveAttribute("data-state", state);
   if (body) await expect(reader(page)).toHaveAttribute("data-body", body);
   if (body === "code" || (body === "markdown" && state === "content"))

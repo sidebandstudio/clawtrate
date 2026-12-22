@@ -291,12 +291,7 @@ export function botPageScene(
       : {}),
     transcripts: {
       ...base.transcripts,
-      [OPEN_TASK]: exchanged(
-        OPEN_TASK,
-        "otto",
-        exchanges(scene, now - 20 * 60 * SECOND),
-        now,
-      ),
+      [OPEN_TASK]: exchanged(OPEN_TASK, "otto", exchanges(scene, now - 20 * 60 * SECOND), now),
     },
   };
 }
