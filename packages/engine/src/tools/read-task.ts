@@ -132,7 +132,14 @@ export const readTask = defineTool({
         !message.text.endsWith("…")
       )
         return { ...message, text: wordsElsewhere(message, botId) };
-      const reply = context.record.view((state) => state.messageBotReply(id, fromTask));
+      const reply = context.record.view((state) => {
+        // A bot moved from home keeps the words it received, without further access to the sender.
+        const first = state.handoffOf(fromTask)?.turnId;
+        if (first == null || context.turnId === undefined) return [];
+        const machine = state.turn(context.turnId)?.worksOn;
+        if (machine === undefined || state.turn(first)?.worksOn !== machine) return [];
+        return state.messageBotReply(id, fromTask);
+      });
       return reply.length === 0 ? message : { ...message, text: replyWords(reply) };
     });
     const show = (message: Message, room: number) => ({

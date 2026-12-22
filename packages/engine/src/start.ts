@@ -7,7 +7,6 @@ import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -57,7 +56,7 @@ import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
-import { createSituation, type Computer } from "./situation.ts";
+import { botsToAsk, createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
@@ -700,15 +699,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       options.remoteTurns === true &&
       createMachineHub({
         name: (botId) => held.view((state) => state.bot(botId)?.name),
-        // The bots it is told of (situation.ts), so its cards name no bot it can't message.
-        names: (botId) =>
-          held
-            .shell()
-            .bots.filter(
-              (bot) =>
-                bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
-            )
-            .map(({ id, name }) => ({ id, name })),
+        names: (botId, machineId) =>
+          held.view((state) =>
+            botsToAsk(state.bots(), botId, machineId).map(({ id, name }) => ({ id, name })),
+          ),
         // Before the runner, a restart's `turns.recover` starts what waits for it.
         back: (machineId) => {
           if (runner === undefined) return;
