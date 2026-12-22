@@ -1835,7 +1835,7 @@ const RUNNER: Record<string, Decider> = {
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
-    // nothing is sent again.
+    // nothing is sent again. An archived task's is set aside for its next turn (`answerAsMessage`).
     if (
       request.kind === "question" &&
       (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
