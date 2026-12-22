@@ -63,7 +63,7 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 export type SearchTarget =
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
-  | { kind: "message"; botId: string; key: string; messageId: string; said: string };
+  | { kind: "message"; botId: string; key: string; messageId: string; said: string; query: string };
 
 export function Search({
   state,
@@ -285,6 +285,7 @@ export function Search({
       key: open.hit.key,
       messageId: open.hit.messageId,
       said: open.said,
+      query,
     });
   };
   // While its history loads, each change to what the phone holds is checked, and what it holds

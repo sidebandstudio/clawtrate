@@ -30,6 +30,7 @@ import type {
 
 export type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   HandoffOutcome,
   HandoffStop,
@@ -176,6 +177,13 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /**
+   * The first message (`turns/first-message.ts`) of the newest message the person sent into the
+   * turns `turnIds` that was given, else of the turn's own message.
+   */
+  firstMessage(turn: Pick<Turn, "taskId" | "messageId">, turnIds: readonly string[]): string;
+  /** How many tasks the first message `id` has led to, those deleted since included. */
+  tasksStarted(id: string): number;
   /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
   speakerOf(id: string): Speaker;
   /**
@@ -357,6 +365,8 @@ export interface StateView
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
+  /** The SHA-256 of that file's bytes, by which the engine keeps them. */
+  fileHash(id: string): string | undefined;
   /**
    * A file of the task `taskId` that a message of that task carries, where the message is a
    * person's own that a client sent; undefined for any other id.
@@ -376,8 +386,10 @@ export interface StateView
 export interface Handoff {
   taskId: string;
   sourceTaskId: string;
-  sourceTurnId: string;
-  tool: "message_bot" | "start_task";
+  /** The turn whose call started it; null for a person's message handed to another bot. */
+  sourceTurnId: string | null;
+  /** `person`: a person's message handed from the source task (`task.handTo`), with no turn. */
+  tool: "message_bot" | "start_task" | "person";
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;

@@ -1181,6 +1181,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
+      showsFiles: true,
     });
 
   /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
@@ -1347,6 +1348,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         open: (address) => open(socketPath, address),
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
+        showsFiles: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {

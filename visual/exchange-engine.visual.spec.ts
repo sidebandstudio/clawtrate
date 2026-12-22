@@ -2,7 +2,7 @@
 // with its button, the exchange beside the conversation (over it on a phone), one with files, one
 // with a reply that went with its task, and one that couldn't be read. Otto's transcript is the engine client's fold of its events
 // (packages/engine-client/src/fold/transcript.ts); the exchange is answered here as the client does.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   ChatFile,
   ClawtrateState,
@@ -71,6 +71,11 @@ const LISTED = message(
   "Three folders are over 10 GB and untouched since January. The list has each with its size and owner, and the survey has every folder.",
   [NOTES, SURVEY],
 );
+/** Otto's first message with two files, and Marlow's reply. */
+const WITH_FILES = [
+  message(1, "otto", 0, "Which of these can go? The survey has every folder.", [NOTES, SURVEY]),
+  FIVE[1]!,
+];
 const page_ = (
   messages: ExchangeMessage[],
   earlier: { at: number; n: number } | null = null,
@@ -264,7 +269,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await withExchange(page, page_([...FIVE, LISTED]));
       await button(page).click();
-      const file = view(page).getByRole("button", { name: "large-files.md" });
+      const file = view(page).getByRole("button", {
+        name: /^large-files\.md.*Open in the Work pane/,
+      });
       await expect(file).toBeVisible();
       const scroller = view(page).locator(".exchange-scroll");
       const top = await scroller.evaluate((element) => {
@@ -283,6 +290,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await reader.getByRole("button", { name: "Back to the exchange" }).click();
       await expect(file).toBeFocused();
       expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top);
+    });
+
+    test("#4325: a message's two files are listed the same on its card and in the exchange, and one opens from either", async ({
+      page,
+    }) => {
+      const card = await withExchange(page, page_(WITH_FILES));
+      const names = [NOTES.name, SURVEY.name];
+      const opens = (within: Locator) =>
+        within.getByRole("button", { name: /^large-files\.md.*Open in the Work pane/ });
+      await expect(card.locator(".bot-file-name")).toHaveText(names);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-message-files-card-dark-${size.name}.png`);
+
+      await button(page).click();
+      await expect(rows(page).first().locator(".bot-file-name")).toHaveText(names);
+      await expect(
+        rows(page)
+          .first()
+          .getByRole("button", { name: /^Save / }),
+      ).toHaveCount(2);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-message-files-dark-${size.name}.png`);
+      const reader = page.getByTestId("artifact-reader");
+      await opens(view(page)).click();
+      await expect(reader).toHaveAttribute("data-state", "content");
+      await reader.getByRole("button", { name: "Back to the exchange" }).click();
+      await expect(opens(view(page))).toBeFocused();
+      await view(page).getByRole("button", { name: "Close exchange" }).click();
+
+      // From the card it opens in the pane itself.
+      await opens(card).click();
+      await expect(reader).toHaveAttribute("data-state", "content");
+      await expect(view(page)).toHaveCount(0);
     });
 
     test("#4326: a reply that went with its task is said to be gone, in its place", async ({
@@ -409,7 +451,8 @@ test.describe("The full exchange", () => {
     await withExchange(page, page_(FIVE));
     await button(page).click();
     await expect(rows(page)).toHaveCount(5);
-    const status = view(page).getByRole("status");
+    // Its own, not a file's Save.
+    const status = view(page).locator(":scope > [role=status]");
     await expect(status).toHaveText("");
     await answer(page, page_([...FIVE, LISTED]));
     await reconnected(page, { connectedAt: NOW.getTime() + 1 });

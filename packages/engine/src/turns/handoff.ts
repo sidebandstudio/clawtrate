@@ -224,6 +224,7 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
 
 /** Who said `message` in a task of `botId`'s. */
 function whoOf(record: EngineRecord, botId: string, message: Message): string {
+  if (message.handedTo !== undefined) return handedWho(record, message.handedTo);
   if (message.fromBot === null) return message.role === "bot" ? "You" : PERSON;
   if (message.checkInId !== null && message.fromBot === botId) {
     const id = message.checkInId;
@@ -426,6 +427,36 @@ export function briefHandoff(
   return { handoff, text: reply ? replyTurnText : briefTurnText };
 }
 
+/**
+ * Who wrote a person's message handed from the task straight to another bot, as its bot is told:
+ * the person, to that bot, which you did not run for.
+ */
+function handedWho(record: EngineRecord, to: NonNullable<Message["handedTo"]>): string {
+  const name = record.view((state) => state.bot(to.botId))?.name;
+  const bot = name === undefined ? "a bot since removed" : `the bot ${named(name)}`;
+  return `${PERSON}, to ${bot} in its task_id ${to.taskId}, not to you`;
+}
+
+/**
+ * The intro of what came to a task with no turn when the person handed a message from it to another
+ * bot: that message, its reply, or both. Each other kind given with them adds its own sentence
+ * (`HANDED_WITH`), and `HANDED_CLOSE` ends it.
+ */
+export const HANDED_INTRO =
+  "These came to this task from Clawtrate's record. Messages the person sent from it straight " +
+  "to other bots, which you did not run for, and the replies that came back to them are not " +
+  "requests to you.";
+
+/** What the intro says of each other kind given with a handed message or its reply. */
+export const HANDED_WITH = {
+  replies: "Replies from other bots you messaged came back too: they are not new requests.",
+  answers:
+    "The person's answers to your questions reached this task after you had stopped waiting.",
+  own: "Results of your own tasks were already delivered in this chat: use read_task with the task_id for one if needed.",
+} as const;
+
+export const HANDED_CLOSE = "Use them as you need with the message that follows.";
+
 /** The intro of the replies that came back to a task with no turn of their own. */
 export const LATE_REPLIES_INTRO =
   "These replies came back to this task from other bots you messaged, from Clawtrate's record. " +
@@ -448,25 +479,48 @@ export function lateRepliesHandoff(
   const bots = record.view((state) => state.bots());
   const own = input.replies.some((message) => message.role === "bot");
   const answers = input.replies.every((message) => message.answers !== undefined);
+  // The person's message handed to another bot, or that bot's reply to it.
+  const isHanded = ({ handedTo, fromTask, role }: Message) =>
+    handedTo !== undefined ||
+    (role === "person" &&
+      fromTask !== undefined &&
+      record.view((state) => state.handoffOf(fromTask))?.tool === "person");
+  const handed = input.replies.some(isHanded);
+  // With one, each kind given says what it is in its own sentence.
+  const with_ = (kind: keyof typeof HANDED_WITH, is: (message: Message) => boolean) =>
+    input.replies.some((message) => !isHanded(message) && is(message)) ? [HANDED_WITH[kind]] : [];
+  const handedIntro = [
+    HANDED_INTRO,
+    ...with_("replies", (message) => message.role === "person" && message.fromTask !== undefined),
+    ...with_("answers", (message) => message.answers !== undefined),
+    ...with_("own", (message) => message.role === "bot"),
+    HANDED_CLOSE,
+  ].join(" ");
   return buildHandoff({
-    intro: own
-      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
-      : answers
-        ? LATE_ANSWERS_INTRO
-        : LATE_REPLIES_INTRO,
+    intro: handed
+      ? handedIntro
+      : own
+        ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
+        : answers
+          ? LATE_ANSWERS_INTRO
+          : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
       who:
-        message.answers !== undefined
-          ? PERSON
-          : message.role === "bot"
-            ? `Your task, from task_id ${message.fromTask ?? ""}`
-            : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-              (input.readRepliesFrom === undefined
-                ? `, from task_id ${message.fromTask ?? ""}`
-                : record.view((state) => replyFrom(state, message.fromTask, input.readRepliesFrom))
-                  ? `, read_task with message_id "${message.id}" for the full reply`
-                  : ""),
+        message.handedTo !== undefined
+          ? handedWho(record, message.handedTo)
+          : message.answers !== undefined
+            ? PERSON
+            : message.role === "bot"
+              ? `Your task, from task_id ${message.fromTask ?? ""}`
+              : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+                (input.readRepliesFrom === undefined
+                  ? `, from task_id ${message.fromTask ?? ""}`
+                  : record.view((state) =>
+                        replyFrom(state, message.fromTask, input.readRepliesFrom),
+                      )
+                    ? `, read_task with message_id "${message.id}" for the full reply`
+                    : ""),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

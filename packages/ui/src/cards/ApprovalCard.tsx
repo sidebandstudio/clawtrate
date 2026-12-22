@@ -31,6 +31,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { MailCardView } from "./MailCard.tsx";
+import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
@@ -413,6 +414,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             {outcome.winner ? ` ${outcome.winner}` : ""}
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
+          <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
           {!view.stopAsking && <FullRequest view={view} card={card} whole={null} open />}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
@@ -767,6 +769,7 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
       {view.reason && <p className="request-reason">{view.reason}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (

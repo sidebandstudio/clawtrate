@@ -1,7 +1,8 @@
 // A queued message sent ahead of its turn, and what a follower of its task sees of it.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
   Live,
@@ -9,6 +10,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import type { TaskFiles } from "../src/turns/files.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
@@ -20,7 +22,8 @@ const command = (record: EngineRecord, kind: string, payload: Record<string, unk
 
 /** A record whose turns wait until `run` starts its runner and worker. */
 function engine(options: { canSteer: boolean }) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   let release = () => {};
@@ -37,18 +40,19 @@ function engine(options: { canSteer: boolean }) {
     const sent = command(record, "message.send", { taskId, text }).events[0]?.payload;
     return { messageId: String(sent?.messageId), turnId: String(sent?.startsTurn) };
   };
-  const run = () => {
+  const run = (files?: TaskFiles) => {
     const runner = createTurnRunner({
       record,
       agents: new Map([["scripted", agent]]),
       resolveBot: async () => BOT,
       live: new Live(),
       clock,
+      ...(files && { files }),
     });
     onTestFinished(() => runner.close());
     return record.startWorker({ handlers: runner.handlers, now: clock.now });
   };
-  return { record, clock, agent, taskId, send, run, release };
+  return { path, record, clock, agent, taskId, send, run, release };
 }
 
 const taskOf = (result: { events: StoredEvent[] }) => String(result.events[0]?.taskId);
@@ -114,6 +118,42 @@ describe("queued.send-now", () => {
     await worker.drain();
     expect(e.agent.steered).toEqual(["Also check the changelog"]);
     expect(e.record.snapshot(e.taskId).turns).toHaveLength(1);
+  });
+
+  it("#4325: files a bot was given with a message count as given when it is sent now again", async () => {
+    const e = engine({ canSteer: true });
+    e.send("Plan the release");
+    const second = e.send("Here is the plan.");
+    // Another bot sent it, with a file.
+    const db = new DatabaseSync(e.path);
+    const plan = { id: "plan", name: "plan.txt", type: "text/plain", size: 1 };
+    db.prepare("UPDATE messages SET from_bot = 'nova', files_json = ? WHERE id = ?").run(
+      JSON.stringify([plan]),
+      second.messageId,
+    );
+    db.close();
+    // The program takes no steer, so the message waits again though it was given.
+    const open = e.agent.openSession.bind(e.agent);
+    vi.spyOn(e.agent, "openSession").mockImplementation(async (input) =>
+      Object.assign(await open(input), {
+        steerTurn: () => Promise.reject(new Error("Not now")),
+      }),
+    );
+    const receive = vi.fn<TaskFiles["receive"]>(() => []);
+    const files = { receive, give: () => [], folder: () => "/files", close: () => {} };
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run(files);
+    await began;
+    for (const givenBefore of [false, true]) {
+      const waits = until(e.record, (event) => event.kind === "turn.queued");
+      const { messageId } = second;
+      expect(command(e.record, "queued.send-now", { messageId }).receipt.status).toBe("accepted");
+      await waits;
+      expect(receive).toHaveBeenLastCalledWith(e.taskId, "bot-1", ["plan"], givenBefore);
+    }
+    expect(receive).toHaveBeenCalledTimes(2);
+    e.release();
+    await worker.drain();
   });
 
   it("makes a queued message's turn the next to start when none is running", async () => {

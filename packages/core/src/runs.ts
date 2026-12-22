@@ -25,7 +25,7 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
-import type { Transcript, TranscriptItem } from "./types.ts";
+import type { MessageFile, Transcript, TranscriptItem } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -245,12 +245,16 @@ export type Step = {
     /** What the call asked, word for word; `askedCut` when only its start is here. */
     asked?: string;
     askedCut?: true;
+    /** The files the call sends with it: each with its id once sent, else by its name alone. */
+    files?: MessageFile[];
     /**
      * `waiting` while the call runs; `refused` when the engine sent the message to no bot. Once the
      * bot was given it: its run `failed` or was `stopped`, or the call failed (`timed-out`) or was
      * ended with its run (`cut-off`) before a reply came. Absent once it is sent with no more said.
      */
     outcome?: "waiting" | "refused" | "failed" | "stopped" | "timed-out" | "cut-off";
+    /** With `refused`, for its files: why, as the person reads it. The call's result is the bot's. */
+    refusal?: string;
     /**
      * The other bot replied: to the call that waited for it, or in a message here that names that
      * task as the one it came from (the record's `fromTask`), its own "Message from" line.
@@ -424,6 +428,8 @@ export type RunError = {
    * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
+  /** On the engine, for an `other` run: a rule of the bot's that its agent can't be held to stopped it. */
+  rules?: true;
   /**
    * On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any.
    * For an `other` run it is there only when `message` is the engine's own line, which says what to

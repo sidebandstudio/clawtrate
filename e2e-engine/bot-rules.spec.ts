@@ -2,7 +2,8 @@
 // the app reads whether each holds, a call they deny is blocked and its row reaches the app, and the
 // tools the bot's agent reported are there to choose from. A viewer of the web host sends what a
 // screen sends, on an engine whose scripted agents report made-up tools (recording-engine.ts). Then
-// the Rules page and the chat of a bot whose program can't hold a rule for one of its servers.
+// the Rules page and the chat of a bot whose program can't hold a rule for one of its servers, and
+// the way from the chat's card to that page.
 // Last, the chat of a bot that tries one of the engine's own tools its rules deny.
 import { expect, test } from "@playwright/test";
 import { SCRIPTED_TOOLS } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -134,6 +135,53 @@ test("#4320: a rule Codex can't be held to is not offered, says it isn't enforce
       "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.",
     );
     expect(codex.turns).toHaveLength(turns);
+  } finally {
+    screen.close();
+    await codex.stop();
+  }
+});
+
+test("#4320: Open Rules on the card of a run its rules stopped opens that bot's Rules page", async ({
+  page,
+}) => {
+  const codex = await startRecordingEngine({ tools: ["mcp__mail"], unheld: ["mcp__docs"] });
+  const screen = await openViewer(codex.url);
+  try {
+    const { botId } = await screen.call<{ botId: string }>({
+      type: "createBot",
+      name: "Juniper",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "default",
+      effort: null,
+      job: "Sorts the notes.",
+      stamp: stampOf(screen),
+    });
+    const bot = () => screen.state().bots.find((each) => each.id === botId);
+    await expect.poll(() => bot()?.name).toBe("Juniper");
+    const key = await openMain(screen, botId);
+    await sendFrom(screen, key, "Hello");
+    await expect.poll(() => bot()?.tools).toEqual(["mcp__mail"]);
+    await screen.call({
+      type: "setBotRules",
+      botId,
+      rules: { deny: ["mcp__docs"] },
+      stamp: stampOf(screen),
+    });
+    await sendFrom(screen, key, "Hello again");
+
+    await page.goto(codex.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Juniper(,|$)/ })
+      .click();
+    const card = page.getByTestId("turn-error");
+    await expect(card).toContainText("This bot's rules are not enforced on Codex: using docs.");
+    await expect(card.getByRole("button", { name: "Details" })).toHaveCount(0);
+    await card.getByRole("button", { name: "Open Rules" }).click();
+    const settings = page.getByTestId("bot-settings");
+    await expect(settings.locator('[data-rule="mcp__docs"]')).toContainText("Can't use docs");
   } finally {
     screen.close();
     await codex.stop();

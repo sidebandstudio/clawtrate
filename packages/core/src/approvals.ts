@@ -17,7 +17,7 @@ import {
 } from "./runs.ts";
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
-import type { AllowedAction } from "./types.ts";
+import type { AllowedAction, MessageFile } from "./types.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -59,6 +59,8 @@ export type PluginApprovalDetail = {
   detail: string | null;
   /** The engine kept only the first part of the detail: the call's text is longer. */
   detailCut?: true;
+  /** On the engine, the files a yes would send, by name and size. */
+  files?: MessageFile[];
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;

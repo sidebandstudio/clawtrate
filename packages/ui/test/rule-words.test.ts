@@ -171,6 +171,15 @@ describe("#3548: a bot's rules in words", () => {
     ).toEqual(["web", "mcp__course", "mcp__mail"]);
   });
 
+  it("#4320: a rule about a whole server hides only that server, never a tool of the same spelling", () => {
+    // The tool docs of the server my, and the server my--docs.
+    const tools = ["mcp__my__docs", "mcp__my--docs"];
+    const deny = ["mcp__my--docs"];
+    expect(
+      ruleChoices({ tools, rules: { deny, status: { deny: {} } } }).map((each) => each.pattern),
+    ).toEqual(["shell", "web", "mcp__my", "mcp__my__docs"]);
+  });
+
   it("#4320: says a rule can be got around on each program that can't limit a bot's files", () => {
     const deny = ["mcp__clawtrate__message_bot"];
     const rules = { deny, status: { deny: { mcp__clawtrate__message_bot: "bypassable" } } };

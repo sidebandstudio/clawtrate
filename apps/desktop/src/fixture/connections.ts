@@ -8,6 +8,8 @@
 //   failing       as granted, and every change is refused
 //   stale         as on, with Otto's Read calendar allowed before Otto last changed
 //   older         as on, from an engine that doesn't say whether each grant still works
+//   calendar      as on, with club confirmed and connected for the calendar alone, and Pip under a
+//                 long name
 
 import type {
   BridgeCommand,
@@ -18,7 +20,7 @@ import type {
   GoogleActivity,
 } from "@clawtrate/core";
 
-const SCENES = ["on", "granted", "disconnected", "failing", "stale", "older"] as const;
+const SCENES = ["on", "granted", "disconnected", "failing", "stale", "older", "calendar"] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
 export const isConnectionsScene = (value: string | null): value is ConnectionsScene =>
@@ -43,6 +45,9 @@ const CLUB: GoogleAccount = {
   bots: [],
 };
 
+/** Pip's long name (`calendar`). */
+const LONG_NAME = "The allotment society's newsletter helper";
+
 let failing = false;
 
 export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState): ClawtrateState {
@@ -64,10 +69,15 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
-      : [desk, CLUB];
+      : scene === "calendar"
+        ? [desk, { ...CLUB, confirmed: true, offered: ["calendar-read" as const] }]
+        : [desk, CLUB];
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,
+    ...(scene === "calendar" && {
+      bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
+    }),
     connection: { ...state.connection, engine: true, computer: "Devbox" },
     connections,
   };

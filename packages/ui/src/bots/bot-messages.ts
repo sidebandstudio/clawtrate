@@ -50,9 +50,11 @@ export function useBotMessages(
       }
       write(next === "every" ? null : "all");
     },
-    switchBot(botId: string, on: boolean) {
+    switchBot(botId: string, on: boolean, current = bot) {
+      const blocked = current.closedTo ?? [];
+      if (blocked === "all" || blocked.includes(botId) !== on) return;
       setPicking(true);
-      write(on ? left.filter((id) => id !== botId) : [...left, botId]);
+      write(on ? blocked.filter((id) => id !== botId) : [...blocked, botId]);
     },
   };
 }

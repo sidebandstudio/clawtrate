@@ -20,7 +20,7 @@ import { buildModules, MODULE_FILES } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } from "./mac-sign.ts";
 import { packageOutput } from "./output.ts";
-import { macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
+import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
@@ -66,9 +66,9 @@ export function afterPack(env: Env, proof?: ComputerProof) {
       buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
-      const team = macSigningRequested(env) ? env.CLAWTRATE_ENGINE_TEAM_ID?.trim() : null;
-      buildLinkModule(helpers, team || null, proof);
-      if (COMPUTER_USE) stageComputer(helpers, proof);
+      const team = linkTeam(env);
+      buildLinkModule(helpers, team, proof);
+      if (COMPUTER_USE) stageComputer(helpers, team, proof);
     }
     if (platform === "darwin" && macSigningRequested(env)) {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
@@ -175,7 +175,7 @@ export function builderConfig(
       // The app's alone: nested code keeps electron-builder's default entitlements.
       entitlements: APP_ENTITLEMENTS,
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
-      extendInfo: { ...USAGE_STRINGS, ...(proof && { ClawtrateComputerLink: "1" }) },
+      extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
       notarize: signMac && notarizeWith(env) !== null,
     },
     dmg: { writeUpdateInfo: false },

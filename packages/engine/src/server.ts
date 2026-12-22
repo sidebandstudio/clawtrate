@@ -195,6 +195,10 @@ export interface EngineServerOptions {
   machines?: MachineHub;
   /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
   waitForYes?: WaitForYes;
+  /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
+  administratorCommand?: string;
+  /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
+  lowOnSpace?: () => boolean | undefined;
 }
 
 type Answered =
@@ -220,8 +224,16 @@ export interface EngineServer {
 
 /** What the person at this computer may do without a socket of the server's own. */
 export interface ServerOwner {
-  /** Answered when its work ends; `signal` aborts when whoever asked has gone. */
-  call(kind: OwnerCall, payload: Payload, signal: AbortSignal): Promise<Answered>;
+  /**
+   * Answered when its work ends; `signal` aborts when whoever asked has gone. A code is for the
+   * control socket, unless `byAdministrator` says the computer's administrator asked for it.
+   */
+  call(
+    kind: OwnerCall,
+    payload: Payload,
+    signal: AbortSignal,
+    byAdministrator?: boolean,
+  ): Promise<Answered>;
   sharing(): Sharing;
   /** The tunnel as last looked at; undefined for an engine without one. */
   tunnel(): ShellTunnel | undefined;
@@ -301,6 +313,12 @@ interface Connection {
    * with only Don't send (`older-view.ts`). Fixed as `retries` is.
    */
   mail: boolean;
+  /**
+   * It said it understands the files a bot asks to send another bot (`connection.understands` with
+   * `files`), before anything of a task was sent to it; otherwise such a request is sent with them
+   * in its words (`older-view.ts`). Fixed as `retries` is.
+   */
+  files: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -675,7 +693,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
-    const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
+    const links =
+      kind === "message.send" || kind === "task.create" || kind === "task.handTo"
+        ? payload.links
+        : undefined;
     if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
@@ -847,7 +868,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               readHelp(record, programs, given, () => clock.now(), {
                 look: callers["agents.look"],
                 signal: connection.gone.signal,
-                ...(seesMachines(connection) && { there: helpThere }),
+                ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
+                ...(seesMachines(connection) && {
+                  there: helpThere,
+                  ...(machines && { lookThere: (id: string) => machines.look(id) }),
+                }),
               })
           : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
             ? (given: Payload) => deviceCallTable[kind]!(given, caller)
@@ -908,6 +933,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.mail !== undefined && typeof payload.mail !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.files !== undefined && typeof payload.files !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -931,6 +959,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.mail !== undefined) {
       connection.mail = payload.mail;
     }
+    if (!connection.delivered && payload.files !== undefined) {
+      connection.files = payload.files;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -949,6 +980,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
+        ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -1100,7 +1132,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if ("refused" in redeemed) return refuse(connection, redeemed.refused);
       if ("session" in redeemed) return letIn(redeemed.session);
       connection.waiting = redeemed.waiting.id;
-      return send(connection, { t: "join.waiting", expiresAt: redeemed.waiting.expiresAt });
+      const { administratorCommand: command } = options;
+      return send(connection, {
+        t: "join.waiting",
+        expiresAt: redeemed.waiting.expiresAt,
+        ...(command !== undefined && { command }),
+      });
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost
@@ -1188,11 +1225,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
-  const helpThere: HelpThere = (worksOn) => {
+  const helpThere: HelpThere = (worksOn, agent) => {
     const found = thereNow(worksOn);
-    return found.known === true && typeof found.name === "string"
-      ? { name: found.name, connected: found.connected === true }
-      : undefined;
+    if (found.known !== true || typeof found.name !== "string") return undefined;
+    const program = machines?.signIns(worksOn)?.[agent];
+    return {
+      name: found.name,
+      connected: found.connected === true,
+      ...(program !== undefined && { program }),
+    };
   };
   /**
    * A machine bots work on has ended, however it ended: its bots work on this engine from their
@@ -1256,6 +1297,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      ...(scopes.includes("operate") && { handTo: {} }),
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
@@ -1469,6 +1511,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       recovery: false,
       quotes: false,
       mail: false,
+      files: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1781,7 +1824,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}`;
       // A call's start says whether it is each person's own.
       let text = event.kind === "call.started" ? undefined : texts.get(key);
       if (text === undefined) {
@@ -1840,9 +1883,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return lastError;
     },
     owner: {
-      async call(kind, payload, signal) {
+      async call(kind, payload, signal, byAdministrator = false) {
         if (Object.hasOwn(deviceCallTable, kind)) {
-          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, door: true });
+          const door = byAdministrator ? {} : { door: true as const };
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, ...door });
         }
         const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
         return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);

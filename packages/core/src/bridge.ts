@@ -1128,6 +1128,7 @@ export type BridgeCommand =
       botId: string;
       model: string;
       effort: string | null;
+      shownEffort?: string | null;
       stamp: GatewayStamp;
     }
   /**
@@ -4309,6 +4310,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotModel",
         botId: botId(command.botId),
         model: modelId(command.model),
+        ...(command.shownEffort === undefined
+          ? {}
+          : {
+              shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
+            }),
         effort:
           command.effort === null || command.effort === undefined
             ? null

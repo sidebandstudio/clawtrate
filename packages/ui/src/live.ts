@@ -1524,6 +1524,8 @@ export function turnErrorOf(
     reason !== "Choose another model for this bot." &&
     !instead &&
     !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
+  // The engine's line said again under Details says nothing the card doesn't: no Details then.
+  const own = run.error?.detail ?? null;
   return {
     earlier,
     notRun,
@@ -1534,7 +1536,7 @@ export function turnErrorOf(
     resend,
     sending,
     reason,
-    details: busy || instead ? (run.error?.detail ?? null) : details,
+    details: busy ? own : instead ? (own === reason ? null : own) : details,
     resentAway,
     retryLeads,
   };

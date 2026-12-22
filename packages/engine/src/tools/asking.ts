@@ -17,7 +17,8 @@ import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import { refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import type { OutgoingFile } from "./outgoing.ts";
+import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
@@ -114,32 +115,23 @@ function standsFor(
  * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
+ * Returns the files the call would send, as the card listed them: the yes is for those alone.
  */
 export async function askPerson(
   tool: Tool,
   input: Record<string, unknown>,
   context: ToolContext,
   held: () => void,
-): Promise<void> {
-  const { record, botId, taskId, signal } = context;
+): Promise<readonly OutgoingFile[] | undefined> {
+  const { record, botId, signal } = context;
   const turnId = runningTurn(context);
-  /** Whether the call's run is still going and isn't being stopped. */
-  const runs = () =>
-    context.turnId === turnId &&
-    record.view((state) => {
-      const turn = state.turn(turnId);
-      return (
-        turn?.status === "running" &&
-        !turn.stopRequested &&
-        state.task(taskId)?.archivedAt === null &&
-        state.bot(botId)?.status === "ready"
-      );
-    });
+  const approved = await tool.outgoing?.(input, context);
+  const asked = approved === undefined ? context : { ...context, approved };
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
-    if (signal.aborted || !runs()) return notAllowed(STOPPED);
+    if (signal.aborted || !goesOn(context)) return notAllowed(STOPPED);
     held();
-    const refused = tool.refusal?.(input, context);
+    const refused = tool.refusal?.(input, asked);
     if (refused !== undefined) return refuse(refused);
     return record.view((state) => ({
       prompt: cardWords(state, botId, tool.name, input),
@@ -161,6 +153,7 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
   };
   const answer = await context.awaitAnswer(
     turnId,
@@ -172,11 +165,12 @@ export async function askPerson(
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed" });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
-    return notAllowed(runs() ? NOT_ANSWERED : STOPPED);
+    return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
   const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
   if (reworded || now.meant !== meant) return notAllowed(CHANGED);
+  return approved;
 }
