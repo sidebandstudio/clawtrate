@@ -17,7 +17,12 @@ export {
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
-export { OwnSettings, OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
+export {
+  OwnSettings,
+  OWN_SETTINGS_FOLDERS,
+  OWN_SETTINGS_REFUSAL,
+  OWN_SETTINGS_RULE,
+} from "./settings-files.ts";
 export * from "./rules.ts";
 export { ruleRefusal } from "./rule-check.ts";
 export {
