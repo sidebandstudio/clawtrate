@@ -95,11 +95,14 @@ export interface OpenSessionInput {
 
 /**
  * A card's words for a call of one of the engine's tools, given its name and input, or none; or
- * the engine's refusal of a call it would refuse anyway, which is then refused with no card.
+ * the engine's refusal of a call it would refuse anyway, which is then refused with no card. `call`
+ * is its work item, as for a ticket, from an adapter that knows it by then: the engine can mark one
+ * it refuses.
  */
 export type EngineToolCard = (
   tool: string,
   input: Record<string, unknown>,
+  call?: { readonly turnId: string; readonly itemId: string },
 ) => string | { readonly refused: string } | undefined;
 
 export interface NameTaskInput {

@@ -1133,6 +1133,9 @@ export interface HandoffOutcome {
   stop: HandoffStop;
 }
 
+/** How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`). */
+export type TargetEnd = "replied" | "failed" | "stopped";
+
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
@@ -1178,6 +1181,13 @@ export interface WorkItem {
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
   /**
+   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, or `replied` when
+   * a call that waited was given its reply. None while it runs, for a reply no call was given (one
+   * that comes back is a message of its own, `fromTask`), once the task is deleted, or from an engine
+   * before it said so.
+   */
+  targetEnd?: TargetEnd;
+  /**
    * On a call of the engine's `message_bot`: what it asked, word for word. Once it started a task,
    * the message that task was given; before that, or when it was refused, the message the call
    * named. At most `MAX_ASKED_CHARS`; a client drops a longer one.
@@ -1185,6 +1195,11 @@ export interface WorkItem {
   asked?: string;
   /** With `asked`, on such a call that started no task: the bot as the call named it. */
   askedBot?: string;
+  /**
+   * On a call of the engine's `message_bot`: the engine refused it, so no bot was given the message.
+   * A failed call without it may have reached the bot, or is from an engine before it said so.
+   */
+  refused?: true;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.

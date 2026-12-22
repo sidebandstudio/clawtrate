@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
-import { TASK_ONLY } from "./task-result.ts";
+import { REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -22,6 +22,7 @@ import { askedOfCall, keptInput } from "./call-asked.ts";
 import {
   recoveryOf,
   type RequestAction,
+  type TargetEnd,
   type TaskChange,
   type TurnRecovery,
 } from "../wire/frames.ts";
@@ -62,12 +63,24 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model FROM turns`;
 
 /**
+ * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
+ * `h` and its task `t`: its first turn's end; `replied` only once a call was given its words. One a
+ * Stop cancelled before it began left no turn.
+ */
+const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
+    WHEN h.stop = 'cancelled' THEN 'stopped'
+    ELSE (SELECT CASE WHEN r.status IN ('failed', 'stopped') THEN r.status
+      WHEN r.status = 'finished' AND h.reply_back = ${REPLY_GIVEN} THEN 'replied' END
+      FROM turns r WHERE r.id = h.turn_id) END`;
+
+/**
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
 export const ITEMS = `SELECT items.*, (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
-    'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END)
+    'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
+    'end', ${TARGET_END})
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
   AS handoff,
@@ -160,10 +173,11 @@ const toHandoff = (row: Row): Handoff => ({
 
 function destination(row: Row): Partial<WorkItem> {
   if (row.handoff == null) return {};
-  const { turnId, botId, state } = JSON.parse(String(row.handoff));
+  const { turnId, botId, state, end } = JSON.parse(String(row.handoff));
   return {
     ...(turnId === null ? {} : { startedTurnId: turnId }),
     ...(botId === null ? {} : { messagedBotId: botId, targetState: state }),
+    ...(end === null ? {} : { targetEnd: end }),
   };
 }
 
@@ -179,6 +193,9 @@ const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
         : undefined,
     input: () => keptInput(row.input_json),
   });
+
+/** items.engine_existed: 1 when the call found its item already there, this when it was refused. */
+const REFUSED = 2;
 
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
@@ -203,6 +220,7 @@ export const toItem = (row: Row): WorkItem => ({
     ? {}
     : { engineTitle: String(row.engine_title) }),
   ...(row.engine_tool != null && row.engine_existed === 1 ? { existed: true as const } : {}),
+  ...(row.engine_tool != null && row.engine_existed === REFUSED ? { refused: true as const } : {}),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -270,6 +288,7 @@ type TurnView = Pick<
   | "handoffTo"
   | "pendingHandoffsTo"
   | "handoffOf"
+  | "targetEnd"
   | "itemInput"
   | "startingCalls"
   | "itemStartedTask"
@@ -362,6 +381,15 @@ export function turnView(db: DatabaseSync): TurnView {
     handoffOf(taskId) {
       const row = db.prepare("SELECT * FROM handoffs WHERE task_id = ?").get(taskId);
       return row === undefined ? undefined : toHandoff(row);
+    },
+    targetEnd(taskId) {
+      const row = db
+        .prepare(
+          `SELECT ${TARGET_END} AS ended FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
+           WHERE h.task_id = ?`,
+        )
+        .get(taskId);
+      return row?.ended == null ? undefined : (String(row.ended) as TargetEnd);
     },
     itemInput(turnId, itemId) {
       const row = db
@@ -963,9 +991,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       typeof event.payload.engineTool === "string" && typeof event.payload.engineTitle === "string"
         ? event.payload.engineTitle
         : null,
-      typeof event.payload.engineTool === "string" && event.payload.engineExisted === true
-        ? 1
-        : null,
+      typeof event.payload.engineTool !== "string"
+        ? null
+        : event.payload.engineExisted === true
+          ? 1
+          : event.payload.engineRefused === true
+            ? REFUSED
+            : null,
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
@@ -1032,8 +1064,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
-  // The target task's own event projects its state. This copy reaches the sender's followers.
-  "handoff.target": () => {},
+  // The target task's own event projects its state. This copy reaches the sender's followers, and
+  // keeps that a call was given the reply, which nothing else says.
+  "handoff.target"(db, { payload }) {
+    if (payload.targetEnd !== "replied") return;
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = 0").run(
+      REPLY_GIVEN,
+      String(payload.taskId),
+    );
+  },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
     const changed = db

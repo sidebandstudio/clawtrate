@@ -3512,6 +3512,66 @@ if (process.argv[2] === "serve") {
     expect(boTasks()).toHaveLength(3);
   });
 
+  it("#3844: says in one sentence why a bot can't be messaged now, starts nothing, and goes through once it can", async () => {
+    const e = await engine();
+    const { call } = await e.client((await e.working("ada")).token);
+    const set = (status: string, failure: string | null) => {
+      const db = new DatabaseSync(e.path);
+      try {
+        db.prepare("UPDATE bots SET status = ?, failure = ? WHERE id = 'bo'").run(status, failure);
+      } finally {
+        db.close();
+      }
+    };
+    const tasks = () =>
+      e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+    for (const [status, failure, text] of [
+      ["removed", null, "Bo was removed."],
+      ["creating", null, "Bo is still being set up."],
+      ["failed", "missing", "Bo's folder is missing."],
+      ["failed", "unavailable", "Bo couldn't be set up."],
+    ] as const) {
+      set(status, failure);
+      expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual({
+        text,
+        error: true,
+      });
+    }
+    expect(await call("message_bot", { bot: "June", message: "Hi" })).toEqual({
+      text: "No bot is named June.",
+      error: true,
+    });
+    expect(tasks()).toEqual([]);
+    set("ready", null);
+    expect((await call("message_bot", { bot: "Bo", message: "Hi" })).error).toBe(false);
+    expect(tasks()).toHaveLength(1);
+  });
+
+  it("#3844: a removed bot never hides the bot that has its name now", async () => {
+    const e = await engine();
+    const db = new DatabaseSync(e.path);
+    try {
+      db.exec("UPDATE bots SET status = 'removed' WHERE id = 'bo'");
+    } finally {
+      db.close();
+    }
+    e.commit("bot.create", { name: "Bo", job: "", agent: "codex" });
+    await e.worker.drain();
+    const now = e.record.shell().bots.find((bot) => bot.name === "Bo" && bot.status === "ready")!;
+    expect(now.id).not.toBe("bo");
+    const mine = await e.working("ada");
+    const { call } = await e.client(mine.token);
+    // By its name, and by the name in lower case, which is the removed one's id.
+    for (const bot of ["Bo", "bo"]) {
+      expect(mine.input.engineToolCard?.("message_bot", { bot, message: "Hi" })).toBe(
+        "Message Bo: Hi",
+      );
+      expect((await call("message_bot", { bot, message: "Hi" })).error).toBe(false);
+    }
+    const started = e.record.shell().tasks.filter((task) => task.startedBy?.botId === "ada");
+    expect(started.map((task) => task.botId)).toEqual([now.id, now.id]);
+  });
+
   it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {
     const e = await engine();
     const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
@@ -4972,6 +5032,39 @@ describe("proof that a call is the engine's own", () => {
         .items.map(({ id, engineTool, engineTitle }) => ({ id, engineTool, engineTitle }));
     return { turnId, report, marks };
   };
+
+  it("#3844: a message refused before its card is marked as one no bot was given; one that may be asked, or input the tool won't take, isn't", async () => {
+    const e = await engine();
+    const { taskId, input } = await e.working();
+    const { turnId, report } = reporter(e, taskId);
+    // The session takes reports once its turn was given to it.
+    await vi.waitFor(() => expect(e.given).toHaveLength(1));
+    const ask = (id: string, given: Frame) => {
+      report({ id, status: "running", title: "clawtrate: message_bot", input: given });
+      const card = input.engineToolCard!("message_bot", given, { turnId, itemId: id });
+      const detail = typeof card === "object" ? card.refused : "The person declined.";
+      report({ id, status: "failed", title: "clawtrate: message_bot", detail });
+    };
+    ask("nobody", { bot: "June", message: "Hi" });
+    ask("declined", { bot: "Bo", message: "Hi" });
+    ask("empty", { bot: "Bo", message: "" });
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(taskId).items.map((item) => item.status)).toEqual([
+        "failed",
+        "failed",
+        "failed",
+      ]),
+    );
+    const [nobody, declined, empty] = e.record.snapshot(taskId).items;
+    expect(nobody).toMatchObject({
+      engineTool: "message_bot",
+      refused: true,
+      detail: "No bot is named June.",
+      asked: "Hi",
+      askedBot: "June",
+    });
+    for (const item of [declined, empty]) expect(item).not.toHaveProperty("refused");
+  });
 
   it("takes a ticket a program could only put in the call's arguments, and the tool never reads it", async () => {
     const e = await engine();

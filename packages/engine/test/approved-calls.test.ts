@@ -233,7 +233,7 @@ describe("#4168: a tool's own limits, before any card", () => {
     stop();
     expect(written).toEqual([]);
 
-    expect(notReady).toEqual({ refused: expect.stringMatching(/^Cy is not ready: it is /) });
+    expect(notReady).toEqual({ refused: "Cy is still being set up." });
     expect(full).toEqual({
       refused: e.commit("checkin.schedule", schedule("One more")).receipt.error,
     });

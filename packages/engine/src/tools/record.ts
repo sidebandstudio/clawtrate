@@ -389,6 +389,23 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (first?.status !== "finished") return NONE;
     return { events: lateReply(state, handoff, first, newId), effects: [] };
   },
+  /**
+   * A `message_bot` call that waited was given the reply: the item of the call that asked says so
+   * from then on. Nothing for a reply that comes back as a message of its own.
+   */
+  "handoff.replied"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    const target = state.task(taskId);
+    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    if (target === undefined || state.task(handoff.sourceTaskId) === undefined) return NONE;
+    const targetState = target.archivedAt === null ? "open" : "archived";
+    const payload = { taskId, targetState, targetEnd: "replied" };
+    return {
+      events: [{ kind: "handoff.target", taskId: handoff.sourceTaskId, payload }],
+      effects: [],
+    };
+  },
 
   /**
    * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped

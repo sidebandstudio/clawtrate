@@ -2,8 +2,12 @@ import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 
-/** handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there. */
+/**
+ * handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there,
+ * 4 the reply was given to the call that waited for it. An earlier engine reads 4 as 0.
+ */
 export const TASK_ONLY = 3;
+export const REPLY_GIVEN = 4;
 
 /**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell

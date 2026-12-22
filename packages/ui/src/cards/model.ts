@@ -23,12 +23,14 @@ import type {
 import {
   approvalHeadline,
   cleanLine,
+  cutText,
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
   shownExactly,
   startedTaskOf,
 } from "@clawtrate/core";
+import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -578,6 +580,7 @@ export type MessagedKey =
   | "failed"
   | "blocked"
   | "not-sent"
+  | "refused"
   | "unknown"
   | "call-made"
   | "delivery-unknown";
@@ -600,6 +603,7 @@ export const MESSAGED_STATES: Record<
   failed: ["failed", "Failed", "danger"],
   blocked: ["failed", "Blocked by policy", "danger"],
   "not-sent": ["stopped", "Not sent", null],
+  refused: ["failed", "Not sent", "danger"],
   unknown: ["queued", "Unknown", null],
   "call-made": ["check", "Call made", null],
   "delivery-unknown": ["queued", "Delivery unknown", null],
@@ -635,7 +639,8 @@ export const LIVE_STATES: ReadonlySet<MessagedKey> = new Set(["call-started", "w
  * The one line a message to another bot folds to: its verb, whether the exchange is in flight
  * (a working recipient and a sweep), and the state word it shows. While the call has only started,
  * the verb says so ("Messaging") and no word claims more; once the connection is lost nothing
- * moves and live states read "Last seen …". `name` is the word for the line's accessible name.
+ * moves and live states read "Last seen …". A message the engine sent to no bot says so in its verb
+ * alone. `name` is the word for the line's accessible name.
  */
 export function botLine(
   key: MessagedKey,
@@ -646,6 +651,7 @@ export function botLine(
   const [, word] = MESSAGED_STATES[key];
   const name = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   const started = key === "call-started";
+  if (key === "refused") return { verb: "Couldn't message", live: false, word: null, name };
   return {
     verb: started ? (followUp ? "Sending to" : "Messaging") : followUp ? "Sent to" : "Messaged",
     live: LIVE_STATES.has(key) && !lost,
@@ -686,14 +692,13 @@ export function botMessageKey(card: BotMessageCard): MessagedKey {
     case "failed":
       // The send was accepted and the recipient's own run then failed: the failure is the recipient's.
       return card.recipientRunState === "failed" &&
-        card.resultStatus !== null &&
-        card.resultStatus !== "error"
+        (card.engine || (card.resultStatus !== null && card.resultStatus !== "error"))
         ? "recipient-failed"
         : "failed";
     case "blocked-by-policy":
       return "blocked";
     case "not-sent":
-      return "not-sent";
+      return card.engine ? "refused" : "not-sent";
     case "unknown":
       return "unknown";
   }
@@ -738,7 +743,17 @@ function notSentLine(
   return `${sender} moved on before making this call. Nothing was sent.`;
 }
 
-/** What the open card says came back from the recipient, for every state but Working and Replied. */
+/**
+ * The engine's refusal of a bot that isn't allowed to message another, whole. It speaks to the bot,
+ * and nothing else in the record marks this reason, so it is known by its sentence. The name in it
+ * is the bot's at the time, which may have changed since.
+ */
+const NOT_ALLOWED = /^You can't message .+\.$/u;
+
+/**
+ * What the open card says came back from the recipient, for every state but Working, and Replied when
+ * the card holds the reply.
+ */
 export function botMessageNote(
   key: MessagedKey,
   card: BotMessageCard,
@@ -752,14 +767,25 @@ export function botMessageNote(
     case "approval":
       return "This message waits for your approval. Nothing has been sent.";
     case "call-started":
-      return `${s} began this call. Nothing yet shows that it was made.`;
+      return card.engine
+        ? `No answer from ${r} yet.`
+        : `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
       // A gateway's send that went always carries its status; the engine's carries none, and no
       // reply tied to it, so it claims none.
-      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
+      return card.resultStatus === null
+        ? conversationLine(r, card.unavailable)
+        : `${r} received it. No reply yet.`;
+    case "replied":
+      return card.engine ? conversationLine(r, card.unavailable) : "";
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
+      // On the engine, a call that failed gave up on the reply; one ended with its run did not.
+      if (card.engine)
+        return card.error === null
+          ? `No answer from ${r} yet.`
+          : "The message was sent, and no reply came in time.";
       return `${card.resultStatus === "timeout" ? "The message was sent, and no reply came in time." : `${r}'s run finished without a reply.`} A reply that names this message appears here; any other arrives as a message from ${r}.`;
     case "finished":
       return card.recipientRunHasAnswer
@@ -775,6 +801,10 @@ export function botMessageNote(
       return `A messaging rule stopped this${card.error ? `: ${card.error}` : ""}. Nothing was sent.`;
     case "not-sent":
       return notSentLine(approvalOf(card.approvalId, approvals), s, run);
+    case "refused":
+      if (card.error && NOT_ALLOWED.test(card.error))
+        return `${s} can't message ${r}. To allow it, open ${r}'s settings, ${BOT_MESSAGES_LABEL}.`;
+      return card.error || "The call failed.";
     case "unknown":
       return senderStopped(run)
         ? `${s} was stopped before the call returned. The gateway cannot say whether ${r} received it.`
@@ -920,6 +950,17 @@ export function conversationLine(recipient: string, unavailable?: BotMessageCard
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
   return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
+}
+
+/** A request's first line is read out up to about this long. */
+const SPOKEN_CHARS = 160;
+
+/** The accessible name of a line: what it did, the request's first line as a sentence, the state. */
+export function spokenLine(did: string, first: string, state: string): string {
+  if (!first) return `${did}. ${state}.`;
+  const kept = cutText(first, SPOKEN_CHARS);
+  const said = kept === first ? first : `${kept.replace(/\s+\S*$/u, "") || kept}…`;
+  return `${did}: ${said}${/[.!?…。！？]["'”’)\]]*$/u.test(said) ? "" : "."} ${state}.`;
 }
 
 /** A bot for an avatar: the listed one, or one drawn from its id. */
