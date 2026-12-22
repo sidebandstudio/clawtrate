@@ -861,7 +861,17 @@ async function startOnEngine(): Promise<boolean> {
       restart: restartForThisMac,
       // The app's own engine, while its owner's client is connected to it.
       own: () => (thisMac?.state.connection.status === "connected" ? thisMac.state : null),
-      add: (link) => engine!.connect(link),
+      // Shown as a typed code is, or only listed, as a start lists it.
+      add: (link, show) =>
+        show
+          ? engine!.connect(link)
+          : (engine!.setup.run(undefined, () =>
+              engine!.addCode(
+                link,
+                () => false,
+                () => false,
+              ),
+            ) ?? Promise.resolve({ kind: "busy" })),
     });
     backgroundEngine = here;
   }

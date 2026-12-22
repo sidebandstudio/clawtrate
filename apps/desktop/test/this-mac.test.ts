@@ -2115,6 +2115,80 @@ describe("what the person can do about this Mac's background engine", () => {
     expect(await devices()).toEqual([]);
   });
 
+  /**
+   * A control socket in `home` that says its engine is starting, until `up`: then it passes each
+   * request to the engine in `real`, as if that engine had opened there.
+   */
+  async function rising(home: string, real: string) {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    let up = false;
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", async (data) => {
+        const request = JSON.parse(String(data)) as { request: "status" };
+        const said = up
+          ? await askControlWithin(real, request, process.platform, 5_000).catch(() => null)
+          : { ok: false, reason: "starting", version: "0.2.0" };
+        socket.end(`${JSON.stringify(said)}\n`);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(controlPath(home), resolve));
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    return { open: () => void (up = true) };
+  }
+
+  it("#4124: beside the app's own bots, an engine still starting is looked at until it opens, then listed without a switch", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const real = join(at.run, "real");
+    const { devices } = await background(real);
+    const there = await rising(at.home, real);
+    const first = await start(at);
+    expect(first.here.engine).toBeNull();
+    expect(first.here.shown()).toMatchObject({ state: "starting", app: "beside" });
+    const { runtime } = await withOwn(at, first, { background: first.here });
+    const shown = runtime.client.state.botHomeId;
+    const { restarts } = presses(first.here, {
+      add: (link, show) =>
+        show
+          ? runtime.connect(link)
+          : (runtime.setup.run(undefined, () =>
+              runtime.addCode(
+                link,
+                () => false,
+                () => false,
+              ),
+            ) ?? Promise.resolve({ kind: "busy" })),
+    });
+    there.open();
+    // Its note is the join's last write.
+    await vi.waitFor(() => {
+      const [note] = existsSync(at.notes) ? readdirSync(at.notes) : [];
+      expect(JSON.parse(readFileSync(join(at.notes, note!), "utf8"))).toMatchObject({
+        session: "joined",
+        device: expect.any(String),
+      });
+    });
+    expect(first.here.status()).toMatchObject({ engine: { state: "open" }, joined: true });
+    expect(await devices()).toHaveLength(1);
+    expect(runtime.client.state.botHomes!.map(({ name }) => name)).toContain("This Mac");
+    expect(runtime.client.state.botHomeId).toBe(shown);
+    expect(restarts()).toBe(0);
+  });
+
+  it("#4124: while an offer stands and the app is open on the engine, a stop and a start are told, and nothing joins", async () => {
+    const at = mac();
+    const { here, close, port } = await removedThere(at);
+    await close();
+    await vi.waitFor(() => expect(here.shown()).toMatchObject({ state: "stopped" }));
+    const again = await background(at.home, { port });
+    await vi.waitFor(() =>
+      expect(here.shown()).toMatchObject({ state: "open", offer: "device-removed" }),
+    );
+    expect(await again.devices()).toEqual([]);
+    expect(here.status().joined).toBe(false);
+  });
+
   it("#4124: screens that look at once share one look, and a press meanwhile isn't refused", async () => {
     const at = mac();
     const { asked } = await standIn(at.home, () => ({

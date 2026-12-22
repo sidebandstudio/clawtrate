@@ -418,8 +418,8 @@ export type ThisMacHooks = {
   restart(): "restarting" | "working" | "quitting";
   /** The app's own engine's state, while it runs and is connected; else null. */
   own(): Pick<ClawtrateState, "bots" | "connections"> | null;
-  /** Adds a computer by its setup link and switches to it, as a typed code does. */
-  add(link: string): Promise<OtherComputerAnswer>;
+  /** Adds a computer by its setup link and, with `show`, switches to it, as a typed code does. */
+  add(link: string, show: boolean): Promise<OtherComputerAnswer>;
 };
 
 /** The person's presses: each answers once it is done, and one runs at a time. */
@@ -892,7 +892,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
    * Beside the app's own bots: a code there for this Mac itself, added as a typed code is, which
    * switches to it. A session kept when the person opened without it is let go of once it is.
    */
-  const list = async (found: Open, agreed: boolean, { add }: ThisMacHooks) => {
+  const list = async (found: Open, agreed: boolean, { add }: ThisMacHooks, show = true) => {
     const id = found.engineId;
     // Asked right before the code, which turns sharing on.
     const now = await lookAt(home, platform, lookMs);
@@ -908,7 +908,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       noteBack(id, was);
       return false;
     }
-    const added = await add(engineLink(`127.0.0.1:${now.port}`, code)).catch(() => null);
+    const added = await add(engineLink(`127.0.0.1:${now.port}`, code), show).catch(() => null);
     if (added?.kind !== "connected" && added?.kind !== "added" && added?.kind !== "connecting") {
       // The engine may have taken the code: one try, as a start's that ended so.
       if (added?.kind === "used") status.offer = "unfinished";
@@ -927,6 +927,27 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     status.offer = null;
     status.joined = true;
     return true;
+  };
+
+  /**
+   * Beside the app's own engine: one that is starting is looked at again, with the waits the app
+   * open on it uses, until it opens, stops or is held. Opened and never joined, it is joined as a
+   * start would, beside the app's own bots: into the list, with no switch. With none of the app's
+   * own, a start opens on it and waits there (`followed`); here it is only told.
+   */
+  let rising: ReturnType<typeof setTimeout> | undefined;
+  let risen = 0;
+  const joinsBeside = async (found: Open) => {
+    if (hooks !== null && !ownEmpty(hooks)) await list(found, false, hooks, false);
+  };
+  const whileStarting = () => {
+    clearTimeout(rising);
+    if (on || closed || status.engine.state !== "starting") return;
+    rising = setTimeout(
+      () => void step(joinsBeside).finally(whileStarting),
+      Math.min(retryFirstMs * 2 ** risen++, RETRY_MAX_MS),
+    );
+    rising.unref?.();
   };
 
   const press: ThisMacPress = {
@@ -1025,7 +1046,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       engine,
       store: shared,
       left,
-      attach: (given) => void (hooks = given),
+      attach: (given) => {
+        hooks = given;
+        void first.finally(whileStarting);
+      },
       press,
       check,
     };
@@ -1080,7 +1104,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       clearTimeout(timer);
       await (looked ?? step()).catch(() => {});
       looking = false;
-      if (closed || status.offer !== null) return;
+      if (closed) return;
+      // The person's to choose: it is only told what it finds, and joined by nothing here.
+      if (status.offer !== null) return later();
       if (status.engine.state !== "open" || session === null || session.engineId !== engineId)
         return later();
       await client.connect({
@@ -1107,6 +1133,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       else if (now === "error" && error?.code === DEVICE_SESSION_ENDED) {
         if (session !== null) left(session, "there");
         void keep(null).catch(() => {});
+        later();
       } else if (now === "error") {
         if (error?.code === "PROTOCOL_MISMATCH" && status.engine.state === "open") {
           unspoken = status.engine.version;
