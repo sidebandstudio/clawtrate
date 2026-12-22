@@ -1479,18 +1479,27 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await command(at.me, "settings.set", { turnLimitMinutes: 1 });
     await at.send("Ask me.");
     await settle(() => expect(agent.started).toHaveLength(1));
-    const { client, turn } = await toolClient(agent);
-    const ticket = agent.opened.at(-1)!.toolServer!.ticket!(turn.turnId, "item-day");
+    const server = agent.opened.at(-1)!.toolServer!;
+    const ticket = server.ticket!(agent.started.at(-1)!.turnId, "item-day");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     onTestFinished(() => void vi.useRealTimers());
+    // A program that drops the call's connection and says nothing more.
     const cut = new AbortController();
-    const asked = { name: "ask_question", arguments: { question: "Which day?" } };
-    void client
-      .callTool({ ...asked, _meta: { [ENGINE_TICKET]: ticket } }, undefined, {
-        onprogress: () => {},
-        signal: cut.signal,
-      })
-      .catch(() => undefined);
+    const params = {
+      name: "ask_question",
+      arguments: { question: "Which day?" },
+      _meta: { progressToken: 1, [ENGINE_TICKET]: ticket },
+    };
+    void fetch(server.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${server.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+      signal: cut.signal,
+    }).catch(() => undefined);
     await settle(async () =>
       expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
     );
