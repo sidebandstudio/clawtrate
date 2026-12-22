@@ -30,8 +30,6 @@ export function parseEnrollLink(text: string): EnrollLink | null {
 
 /** What the phone asks every computer linked to its account. The key is public. */
 export type Ask = Readonly<{ id: string; account: string; key: string; endsAt: number }>;
-/** Why the phone ended its request. */
-export type Ended = "joined" | "cancelled";
 type Clock = { now(): number; after(ms: number, fire: () => void): () => void };
 
 const digest = (text: string) => createHash("sha256").update(text).digest();
@@ -55,7 +53,9 @@ export function engineEnrollment(options: {
 }) {
   const { pin, clock, linked } = options;
   const requests = new Map<string, Pending>();
-  /** By the device's key. `pending` until the phone comes back on a connection of its own. */
+  /** Requests that were over before this computer heard of them. */
+  const early = new Set<string>();
+  /** By the device's key. `pending` until the phone settles it on a connection of its own. */
   type Pairing = { person: string; pending: Pending | null };
   const paired = new Map<string, Pairing>();
   // A receipt can only take access away. It never opens a route after a code was used.
@@ -85,6 +85,7 @@ export function engineEnrollment(options: {
     asked(ask: Ask): string | null {
       const known = requests.get(ask.id);
       if (known) return live(known) ? known.selector : null;
+      if (early.has(ask.id)) return null;
       const endsAt = Math.min(ask.endsAt, clock.now() + REQUEST_MS);
       if (linked()?.account !== ask.account || !(clock.now() < endsAt)) return null;
       const { account, key } = ask;
@@ -142,22 +143,35 @@ export function engineEnrollment(options: {
         },
       };
     },
-    /** A fresh connection for work, with the key it proved. The first one settles the pairing. */
-    connect(peerKey: string): { ownerDevice: true } | null {
+    /**
+     * A fresh connection, with the key it proved. It allows no work until the phone settles the
+     * pairing on it. Until then a cancellation or the deadline still takes the pairing away.
+     */
+    connect(peerKey: string): { settle(): { ownerDevice: true } | null } | null {
       const pairing = paired.get(peerKey);
       if (!pairing) return null;
-      const { pending, person } = pairing;
-      if (pending && !(clock.now() < pending.endsAt && isLinked(pending.account, person))) {
+      const stands = () => {
+        if (paired.get(peerKey) !== pairing) return false;
+        const { pending, person } = pairing;
+        if (!pending) return true;
+        if (clock.now() < pending.endsAt && isLinked(pending.account, person)) return true;
         paired.delete(peerKey);
-        return null;
-      }
-      pairing.pending = null;
-      return { ownerDevice: true };
+        return false;
+      };
+      if (!stands()) return null;
+      return {
+        settle() {
+          if (!stands()) return null;
+          pairing.pending = null;
+          return { ownerDevice: true };
+        },
+      };
     },
-    /** The phone's own word that its request is over, however late the service brings it. */
-    ended(id: string, how: Ended) {
+    /** The phone's own word that its request is over, however early or late the service brings it. */
+    ended(id: string) {
       const request = requests.get(id);
-      if (request && (how === "cancelled" || !request.over)) end(request);
+      if (request) end(request);
+      else early.add(id);
     },
     /** The owner cancelled or closed the request on this computer. */
     cancel(id: string) {
@@ -168,6 +182,8 @@ export function engineEnrollment(options: {
     disconnected() {
       for (const request of requests.values()) request.offer = null;
     },
+    /** How many used codes it still has a digest of. */
+    remembered: () => receipts.size,
   };
 }
 
@@ -178,7 +194,7 @@ export type Service = {
   selectors(account: string, id: string): Promise<readonly string[]>;
   /** A way to one of them, made when a code is scanned. */
   ticket(account: string, id: string, selector: string): Promise<string | null>;
-  ended(id: string, how: Ended): void;
+  ended(id: string): void;
 };
 /** An open TLS session. `peerPin` is the key the other end proved. */
 export type Session = {
@@ -197,7 +213,7 @@ export type Scan =
 
 /** Stand-in for the shared result the phone will display. */
 export const scanAdvice = (result: Scan) =>
-  result === "refused"
+  result === "refused" || result === "wrong-computer"
     ? "This iPhone wasn't added. On your Mac, look in Paired devices and remove any phone you don't know. Then show a new code."
     : null;
 
@@ -207,7 +223,11 @@ export function phoneEnrollment(options: {
   service: Service;
   dial: (ticket: string, key: string) => Promise<Session | null>;
   /** A separate device connection. It must prove both identities again. */
-  connect: (target: string, key: string, expectedPin: string) => Promise<boolean>;
+  connect: (
+    target: string,
+    key: string,
+    expectedPin: string,
+  ) => Promise<{ settle(): Promise<boolean> } | null>;
   /** The account signed in on this phone now. */
   account: () => string | null;
   newKey: () => string;
@@ -218,15 +238,15 @@ export function phoneEnrollment(options: {
   let joined: { key: string; pin: string } | null = null;
 
   /** Ends the request everywhere and drops its key. */
-  function end(which: Request, how: Ended) {
+  function end(which: Request) {
     if (which.over) return;
     which.over = true;
     if (request === which) request = null;
-    service.ended(which.ask.id, how);
+    service.ended(which.ask.id);
   }
 
   function live(which: Request): boolean {
-    if (clock.now() >= which.ask.endsAt || account() !== which.ask.account) end(which, "cancelled");
+    if (clock.now() >= which.ask.endsAt || account() !== which.ask.account) end(which);
     return !which.over;
   }
 
@@ -244,24 +264,19 @@ export function phoneEnrollment(options: {
       if (session.peerPin !== link.pin) return "wrong-computer";
       if (!live(which)) return "over";
       if (!(await session.redeem(link.code))) return "refused";
-    } catch {
-      // The computer may have said yes. Trying another could leave two joined.
-      if (!live(which)) return "over";
-      end(which, "cancelled");
-      return "refused";
     } finally {
       session.close();
     }
     if (!live(which)) return "over";
-    // Even a successful redemption can have been cancelled while its answer was in flight.
-    const connected = await options.connect(link.target, key, link.pin);
+    const own = await options.connect(link.target, key, link.pin);
+    // Cancelled or too late. The computer hasn't kept this phone, and now never will.
     if (!live(which)) return "over";
-    if (!connected) {
-      end(which, "cancelled");
-      return "refused";
-    }
+    // Cancel ends here. From now on only the computer's answer says whether it kept this phone.
+    request = null;
+    const kept = own !== null && (await own.settle().catch(() => false));
+    end(which);
+    if (!kept) return "refused";
     joined = { key, pin: link.pin };
-    end(which, "joined");
     return "joined";
   }
 
@@ -270,7 +285,7 @@ export function phoneEnrollment(options: {
     start(allowed: boolean): Ask | null {
       const owner = account();
       if (!allowed || owner === null) return null;
-      if (request) end(request, "cancelled");
+      if (request) end(request);
       const endsAt = clock.now() + REQUEST_MS;
       const ask = { id: randomUUID(), account: owner, key: newKey(), endsAt };
       request = { ask, over: false, scanning: false };
@@ -287,15 +302,16 @@ export function phoneEnrollment(options: {
       try {
         return await join(which, link);
       } catch {
+        // The computer may have said yes. Trying another could leave two joined.
         if (!live(which)) return "over";
-        end(which, "cancelled");
+        end(which);
         return "refused";
       } finally {
         which.scanning = false;
       }
     },
     cancel() {
-      if (request) end(request, "cancelled");
+      if (request) end(request);
     },
     /** The computer this phone joined, and the key it made for it. */
     joined: () => joined,

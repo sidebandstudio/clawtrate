@@ -1,5 +1,5 @@
 // Checks compare codes, links and pins as yes or no, so a failure never prints one.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { createDevices } from "../../engine/src/devices/devices.ts";
 import { testRecord } from "../../engine/test/helpers.ts";
@@ -21,6 +21,8 @@ const MINUTE = 60_000;
 const OWNER = { person: "ada", role: "owner" };
 /** Shaped as an engine's pin. No key is behind it. */
 const pinFor = (name: string) => createHash("sha256").update(name).digest("base64url");
+const ADVICE =
+  "This iPhone wasn't added. On your Mac, look in Paired devices and remove any phone you don't know. Then show a new code.";
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function setup() {
@@ -58,7 +60,10 @@ function setup() {
     impostor: null as string | null,
     /** Holds back the computer's yes or no. */
     receipt: null as PromiseWithResolvers<void> | null,
+    /** Holds back the phone's own connection once the computer has accepted it. */
     device: null as PromiseWithResolvers<void> | null,
+    /** Holds back the computer's word that it kept the phone. */
+    kept: null as PromiseWithResolvers<void> | null,
     devicePin: null as string | null,
     release() {
       net.holding = false;
@@ -111,7 +116,7 @@ function setup() {
         const { target, code } = parseEnrollLink(link)!;
         return self.engine.enter(target, key)?.redeem(code) ?? false;
       },
-      works: (key) => self.engine.connect(key) !== null,
+      works: (key) => !!self.engine.connect(key)?.settle(),
     };
     computers.push(self);
     return self;
@@ -138,9 +143,9 @@ function setup() {
       tickets.set(ticket, route);
       return ticket;
     },
-    ended(id, how) {
-      net.seen.push({ id, how });
-      for (const each of computers) tell(each, () => each.engine.ended(id, how));
+    ended(id) {
+      net.seen.push({ id });
+      for (const each of computers) tell(each, () => each.engine.ended(id));
     },
   };
 
@@ -154,10 +159,18 @@ function setup() {
       newKey: () => `${name}-key-${++keys}`,
       async connect(target, key, expectedPin) {
         net.log.push("connect");
-        await net.device?.promise;
         const to = routes.find((r) => r.selector === target)?.computer;
-        if (!to?.online || (net.devicePin ?? to.pin) !== expectedPin) return false;
-        return to.works(key);
+        const own = to?.online ? to.engine.connect(key) : null;
+        await net.device?.promise;
+        if (!own || (net.devicePin ?? to?.pin) !== expectedPin) return null;
+        return {
+          async settle() {
+            net.log.push("settle");
+            const kept = own.settle() !== null;
+            await net.kept?.promise;
+            return kept;
+          },
+        };
       },
       async dial(ticket, key) {
         net.log.push("dial");
@@ -282,7 +295,7 @@ it("#638: an ordinary setup code and a signed-in one never work in each other's 
   devices.redeem(devices.findCode(plain, via)!, "Phone");
   expect(devices.list(() => false, "owner").map((each) => each.ownerDevice)).toEqual([undefined]);
   expect(await mine.scan(link)).toBe("joined");
-  expect(mac.engine.connect(mine.joined()!.key)).toEqual({ ownerDevice: true });
+  expect(mac.engine.connect(mine.joined()!.key)?.settle()).toEqual({ ownerDevice: true });
 });
 
 it("#638: signing in alone opens nothing, and only the linked local owner shows a code", async () => {
@@ -375,6 +388,22 @@ it("#638: if the same live code reaches the Mac from two phones it removes both"
   }
 });
 
+it("#638: a request that reaches the Mac twice under one key adds its phone once", async () => {
+  const { net, computer, phone } = setup();
+  const mac = computer("mac");
+  const ask = phone("mine").ask();
+  const twin = { ...ask, id: randomUUID() };
+  net.notify(twin);
+  const [first, second] = [ask, twin].map((each) => {
+    const { target, code } = parseEnrollLink(mac.show(each))!;
+    return { code, entrance: mac.engine.enter(target, ask.key)! };
+  });
+  expect(first!.entrance.redeem(first!.code)).toBe(true);
+  expect(second!.entrance.redeem(second!.code)).toBe(false);
+  expect(mac.works(ask.key)).toBe(true);
+  expect(mac.warnings).toEqual([]);
+});
+
 it("#638: another code or a receipt at its deadline cannot take a pairing away", async () => {
   const { clock, computer, phone } = setup();
   const mac = computer("mac");
@@ -383,6 +412,7 @@ it("#638: another code or a receipt at its deadline cannot take a pairing away",
   const { code } = parseEnrollLink(link)!;
   expect(await first.scan(link)).toBe("joined");
   for (const expired of [false, true]) {
+    // Only the time moves. The timer that drops the digest hasn't run.
     if (expired) clock.jump(CODE_MS);
     const ask = phone(expired ? "late" : "unrelated").ask();
     const target = parseEnrollLink(mac.show(ask))!.target;
@@ -392,6 +422,9 @@ it("#638: another code or a receipt at its deadline cannot take a pairing away",
     expect(mac.warnings).toEqual([]);
     expect(first.worksOn(mac)).toBe(true);
   }
+  expect(mac.engine.remembered()).toBe(1);
+  clock.advance(0);
+  expect(mac.engine.remembered()).toBe(0);
 });
 
 it("#638: a changed key, account, person or approval after Show code opens nothing", async () => {
@@ -429,7 +462,7 @@ it("#638: a changed key, account, person or approval after Show code opens nothi
   expect(await mine.scan(mac.show(next))).toBe("refused");
   expect(mac.works(next.key)).toBe(false);
 
-  // Signing out on the phone ends its request on the computer too.
+  // A scan after signing out asks for nothing, and ends the request on the computer too.
   const last = mine.ask();
   const unused = mac.show(last);
   mine.account = null;
@@ -443,14 +476,16 @@ it("#638: a computer with another key gets no code, and the service never sees o
   const mine = phone("mine");
   const link = mac.show(mine.ask());
   net.impostor = pinFor("another computer");
-  expect(await mine.scan(link)).toBe("wrong-computer");
+  const elsewhere = await mine.scan(link);
+  expect(elsewhere).toBe("wrong-computer");
+  expect(scanAdvice(elsewhere)).toBe(ADVICE);
   // One try, no code, and no other way to the computer.
   expect(net.log.splice(0)).toEqual(["dial", "pin", "close"]);
   expect(mine.joined() === null).toBe(true);
 
   net.impostor = null;
   expect(await mine.scan(link)).toBe("joined");
-  expect(net.log).toEqual(["dial", "pin", "code", "close", "connect"]);
+  expect(net.log).toEqual(["dial", "pin", "code", "close", "connect", "settle"]);
   const { code, pin } = parseEnrollLink(link)!;
   const told = JSON.stringify(net.seen);
   expect([link, code, pin].some((secret) => told.includes(secret))).toBe(false);
@@ -524,6 +559,21 @@ it("#638: a replaced code, a cancel on either end, a lost connection and a resta
   }
 });
 
+it("#638: a request that ended before the computer heard of it never opens there", async () => {
+  const { net, computer, phone } = setup();
+  const mac = computer("mac");
+  const mine = phone("mine");
+  net.holding = true;
+  const ask = mine.ask();
+  mine.cancel();
+  // The service brings the two notices in the other order.
+  net.held.reverse();
+  net.release();
+  net.notify(ask);
+  expect(mac.shows(ask)).toBe(false);
+  expect(await mine.scan(mac.show(mine.ask()))).toBe("joined");
+});
+
 it("#638: a cancellation that arrives after the code was used takes the pairing back", async () => {
   // The computer said yes, but the phone cancelled before hearing it.
   {
@@ -571,36 +621,92 @@ it("#638: a cancellation that arrives after the code was used takes the pairing 
     const ask = mine.ask();
     expect(await mine.scan(mac.show(ask))).toBe("joined");
     expect(mine.worksOn(mac)).toBe(true);
-    mac.engine.ended(ask.id, "cancelled");
+    mac.engine.ended(ask.id);
     expect(mine.worksOn(mac)).toBe(true);
   }
 });
 
 it("#638: a scan needs a fresh connection to the pinned computer before reporting success", async () => {
-  for (const finish of ["connected", "wrong-pin", "lost", "cancelled", "late"]) {
+  for (const finish of ["connected", "wrong-pin", "lost", "cancelled", "signed-out", "late"]) {
     const { clock, net, computer, phone } = setup();
+    const mac = computer("mac");
+    const mine = phone("mine");
+    const ask = mine.ask();
+    clock.advance(REQUEST_MS - 1);
+    net.device = Promise.withResolvers<void>();
+    const scan = mine.scan(mac.show(ask));
+    await settle();
+    // The computer has accepted the connection. The phone hasn't heard, and has joined nothing.
+    expect(net.log).toEqual(["dial", "pin", "code", "close", "connect"]);
+    expect(mine.joined() === null).toBe(true);
+    // What the phone tells the service from here on arrives after everything else.
+    net.holding = true;
+    if (finish === "wrong-pin") net.devicePin = pinFor("different");
+    if (finish === "cancelled") mine.cancel();
+    if (finish === "signed-out") mine.account = null;
+    if (finish === "late") clock.jump(1);
+    if (finish === "lost") net.device.reject(new Error("Connection lost."));
+    else net.device.resolve();
+    const result = await scan;
+    const joined = finish === "connected";
+    const failed = finish === "lost" || finish === "wrong-pin";
+    expect(result).toBe(joined ? "joined" : failed ? "refused" : "over");
+    expect(scanAdvice(result)).toBe(failed ? ADVICE : null);
+    expect(mine.joined() !== null).toBe(joined);
+    expect(net.log.includes("settle")).toBe(joined);
+    net.release();
+    expect(mac.works(ask.key)).toBe(joined);
+  }
+});
+
+it("#638: once the phone settles, only the computer's answer says whether it was added", async () => {
+  // Cancel comes too late to undo it, and doesn't pretend to.
+  {
+    const { net, computer, phone } = setup();
+    const mac = computer("mac");
+    const mine = phone("mine");
+    const ask = mine.ask();
+    net.kept = Promise.withResolvers<void>();
+    const scan = mine.scan(mac.show(ask));
+    await settle();
+    expect(net.log.at(-1)).toBe("settle");
+    mine.cancel();
+    net.kept.resolve();
+    expect(await scan).toBe("joined");
+    expect(mine.worksOn(mac)).toBe(true);
+  }
+  // Without an answer the computer may have kept it, so the phone says where to look, even when
+  // the request's time ran out meanwhile.
+  {
+    const { clock, net, computer, phone } = setup();
+    const mac = computer("mac");
+    const mine = phone("mine");
+    const ask = mine.ask();
+    net.kept = Promise.withResolvers<void>();
+    const scan = mine.scan(mac.show(ask));
+    await settle();
+    clock.jump(REQUEST_MS);
+    net.kept.reject(new Error("Connection lost."));
+    const result = await scan;
+    expect(result).toBe("refused");
+    expect(scanAdvice(result)).toBe(ADVICE);
+    expect(mine.joined() === null).toBe(true);
+    expect(mac.works(ask.key)).toBe(true);
+  }
+  // A cancellation at the computer that comes first wins.
+  {
+    const { net, computer, phone } = setup();
     const mac = computer("mac");
     const mine = phone("mine");
     const ask = mine.ask();
     net.device = Promise.withResolvers<void>();
     const scan = mine.scan(mac.show(ask));
     await settle();
-    expect(net.log).toEqual(["dial", "pin", "code", "close", "connect"]);
-    expect(mine.joined() === null).toBe(true);
-    if (finish === "wrong-pin") net.devicePin = pinFor("different");
-    if (finish === "cancelled") mine.cancel();
-    if (finish === "late") clock.jump(REQUEST_MS);
-    if (finish === "lost") net.device.reject(new Error("Connection lost."));
-    else net.device.resolve();
-    const result = await scan;
-    expect(result === "joined").toBe(finish === "connected");
-    expect(mine.joined() !== null).toBe(finish === "connected");
-    expect(mac.works(ask.key)).toBe(finish === "connected");
-    if (finish === "lost" || finish === "wrong-pin") {
-      expect(scanAdvice(result)).toBe(
-        "This iPhone wasn't added. On your Mac, look in Paired devices and remove any phone you don't know. Then show a new code.",
-      );
-    }
+    mac.engine.cancel(ask.id);
+    net.device.resolve();
+    expect(await scan).toBe("refused");
+    expect(net.log.at(-1)).toBe("settle");
+    expect(mac.works(ask.key)).toBe(false);
   }
   expect(scanAdvice("joined")).toBeNull();
   expect(scanAdvice("over")).toBeNull();
