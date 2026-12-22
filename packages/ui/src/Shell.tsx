@@ -91,7 +91,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
-import { awayMachine, seenWords, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { awayMachine, seenWords, workPlace, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
@@ -2563,7 +2563,8 @@ export function Shell({
                   tab={
                     state.connection.engine &&
                     workTab === "computer" &&
-                    !availableScreen(state.connection, bot)
+                    !availableScreen(state.connection, bot) &&
+                    !workPlace(bot, state.workMachines, state.connection)
                       ? "details"
                       : workTab
                   }

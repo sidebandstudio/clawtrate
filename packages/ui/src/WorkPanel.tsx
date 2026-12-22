@@ -26,13 +26,14 @@ import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
+import { workPlace } from "./bots/works-on-words.ts";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
-import { MacComputer } from "./work/MacComputer.tsx";
+import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
@@ -195,6 +196,7 @@ export const WorkPanel = memo(function WorkPanel({
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
   const discovery = useClawtrateSelector((s) => s.discovery);
+  const workMachines = useClawtrateSelector((s) => s.workMachines);
   const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
   const notifyScope = notifyTarget && taskIdentity(notifyTarget);
   if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
@@ -299,6 +301,8 @@ export const WorkPanel = memo(function WorkPanel({
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
   const screen = availableScreen(connection, bot);
+  // On the engine, the Computer tab is there while it can say where the bot works or show a screen.
+  const place = workPlace(bot, workMachines, connection);
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
@@ -451,9 +455,10 @@ export const WorkPanel = memo(function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter((each) => !engine || screen || each.id !== "computer").map(
-              (each) =>
-                each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+            tabs={WORK_TABS.filter(
+              (each) => !engine || screen || place || each.id !== "computer",
+            ).map((each) =>
+              each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
             )}
             selected={tab}
             onSelect={onTab}
@@ -540,7 +545,7 @@ export const WorkPanel = memo(function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {(!engine || screen) && (
+        {(!engine || screen || place) && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
@@ -548,6 +553,7 @@ export const WorkPanel = memo(function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
+            {place && <ComputerPlace place={place} />}
             {screen && task && online && connection.gatewayId ? (
               tab === "computer" && (
                 <MacComputer
@@ -577,7 +583,7 @@ export const WorkPanel = memo(function WorkPanel({
                   ? `Not connected. ${atStart(screen)} shows here once Clawtrate connects again.`
                   : `Reconnecting… ${atStart(screen)} shows here once Clawtrate is back.`}
               </p>
-            ) : task && bot && !screen ? (
+            ) : task && bot && !engine ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}
@@ -595,9 +601,9 @@ export const WorkPanel = memo(function WorkPanel({
                 onShowQuestion={onShowQuestion}
                 onRequestAccess={onRequestAccess}
               />
-            ) : (
+            ) : screen || !engine ? (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
-            )}
+            ) : null}
           </div>
         )}
         <div

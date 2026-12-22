@@ -1,6 +1,6 @@
-// What only a gateway answers is not drawn on the engine: a task's Work pane has no Computer tab,
-// and the rail's connection menu says nothing of OpenClaw. A bot is copied, exported and imported
-// from the same four places as on a gateway.
+// What only a gateway answers is not drawn on the engine: a task's Computer tab says only where its
+// bot works, and the rail's connection menu says nothing of OpenClaw. A bot is copied, exported and
+// imported from the same four places as on a gateway.
 
 import { expect, test, type Locator } from "@playwright/test";
 import { seedBot } from "./seed.ts";
@@ -8,7 +8,9 @@ import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
-test("a task on the engine has no Computer tab and no gateway menu item", async ({ page }) => {
+test("#4316: a task on the engine has a Computer tab that names where its bot works, and no gateway menu item", async ({
+  page,
+}) => {
   await seedBot(URL, "Iris");
   await page.goto(URL);
   await page
@@ -21,8 +23,9 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Details"]);
-  await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
+  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Details", "Computer"]);
+  await tabs.getByRole("tab", { name: "Computer" }).click();
+  await expect(pane.getByTestId("computer-place")).toHaveText(/^This (Mac|PC|computer)Connected$/);
 
   // The computer the engine runs on, and that it runs: no address.
   const connection = page.locator(".rail-footer .gateway-pill");
