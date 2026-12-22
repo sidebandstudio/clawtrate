@@ -9,6 +9,7 @@ import { asksForPassword } from "../../src/main/mac-install.ts";
 import {
   IDLE_INSTALL_AFTER_MS,
   idleInstallHold,
+  idleInstallQuit,
   type IdleFacts,
 } from "../../src/main/update/idle-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
@@ -34,6 +35,15 @@ function engine(tasks: Task[] = [], extra: Partial<NonNullable<IdleFacts["engine
   } as unknown as NonNullable<IdleFacts["engine"]>;
 }
 
+/** An approval that holds a run still going. */
+const live = {
+  requestId: "turn-2:a1",
+  kind: "approval" as const,
+  prompt: "Run it?",
+  createdAt: 1,
+  live: true as const,
+};
+
 /** Every condition holding: a question left by a run that has ended holds nothing. */
 const idle = (): IdleFacts => ({
   away: true,
@@ -56,13 +66,15 @@ describe("#4317: the decision", () => {
     expect(idleInstallHold({ ...idle(), engine: null, devices: [] })).toBeNull();
   });
 
-  const live = {
-    requestId: "turn-2:a1",
-    kind: "approval" as const,
-    prompt: "Run it?",
-    createdAt: 1,
-    live: true as const,
-  };
+  it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
+    const quit = (...tasks: Task[]) => idleInstallQuit(engine(tasks));
+    expect(quit(task("running"))).toBe("keep");
+    expect(quit(task("waiting", { waitingFor: "approval", asking: live }))).toBe("keep");
+    expect(idleInstallQuit(idle().engine)).toBeUndefined();
+    expect(quit(task("idle"))).toBeUndefined();
+    expect(idleInstallQuit(null)).toBeUndefined();
+  });
+
   it.each<[string, Partial<IdleFacts>, string]>([
     ["the screen is not locked and no screensaver is on", { away: false }, "awake"],
     [
@@ -336,6 +348,26 @@ describe("#4317: the update service", () => {
     // Asked as the restart begins, and again once macOS has the update: a bot started meanwhile.
     working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
     await service.installIfIdle(async () => true, working);
+    expect(handed).toEqual(["defer"]);
+    expect(service.get().state.kind).toBe("handed-to-system");
+  });
+
+  it("#4510: a run that starts waiting for an approval after the last look keeps the app open, and the update goes in at the next quit", async () => {
+    const { installer, handed } = macStandIn();
+    const service = await waiting(installer);
+    const facts = idle();
+    let looked = 0;
+    await service.installIfIdle(
+      async () => {
+        const holds = idleInstallHold(facts) === null;
+        // The run begins, and waits, once the second look is over.
+        if (++looked === 2)
+          facts.engine = engine([task("waiting", { waitingFor: "approval", asking: live })]);
+        return holds;
+      },
+      () => idleInstallQuit(facts.engine),
+    );
+    expect(looked).toBe(2);
     expect(handed).toEqual(["defer"]);
     expect(service.get().state.kind).toBe("handed-to-system");
   });
