@@ -135,6 +135,10 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
+  // The skills bots share: the list, one skill's files and text, and who changed or switched it.
+  "library.skills": "read",
+  "library.skill": "read",
+  "library.history": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
   "subscription.removal": "manage",
 };
@@ -185,6 +189,14 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.skill.remove": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
+  // A skill shared and switched on for bots, edited, renamed, switched, deleted or brought back: what
+  // changes a bot's own skills needs.
+  "library.share": "manage",
+  "library.edit": "manage",
+  "library.rename": "manage",
+  "library.switch": "manage",
+  "library.delete": "manage",
+  "library.restore": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
   "bot.setting.undo": "manage",
   "task.name.again": "operate",

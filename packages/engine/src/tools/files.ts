@@ -57,13 +57,15 @@ export interface FileStoreOptions {
    * such file.
    */
   log?: (line: string) => void;
+  /** The folder in the home the store keeps its files in: `files` unless said. */
+  under?: string;
 }
 
 export function createFileStore(
   home: string,
-  { platform = process.platform, log }: FileStoreOptions = {},
+  { platform = process.platform, log, under = "files" }: FileStoreOptions = {},
 ): FileStore {
-  const folder = join(home, "files");
+  const folder = join(home, under);
   /**
    * Removes the file at `path`, never through a link: a link goes itself, and a read-only file goes
    * too. On Windows it is unlinked, which says `EBUSY` for a file another program holds open and

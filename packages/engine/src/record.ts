@@ -13,6 +13,7 @@ import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
+import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { shellImport } from "./import/record.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
@@ -265,6 +266,11 @@ export class EngineRecord {
   /** Who saved each memory item and when, which no command or event touches either. */
   memoryRows(): MemoryRows {
     return memoryRows(this.#db);
+  }
+
+  /** The shared skills' record (`library/rows.ts`). */
+  libraryRows(): LibraryRows {
+    return libraryRows(this.#db);
   }
 
   /** Whether a turn is running or queued: what an engine's restart would stop. */

@@ -69,6 +69,7 @@ import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
 import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
+import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, type KeptWork } from "./keep-work.ts";
@@ -464,6 +465,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tools: ToolEndpoint | undefined;
   let taskFiles: TaskFiles | undefined;
   let uploads: Uploads | undefined;
+  let library: Library | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
   let control: ControlSocket | undefined;
@@ -515,6 +517,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
       uploads?.close();
+      library?.close();
       taskFiles?.close();
       tunnel?.close();
       const lanClosed = lan?.close();
@@ -703,6 +706,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       clock,
     });
+    // The skills bots share, their bytes in a store of their own in the home.
+    library = createLibrary({
+      record,
+      botsRoot,
+      store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
+      now: clock.now,
+    });
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
@@ -818,6 +828,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           preview: async (taskId, title) => runner?.preview(taskId, title),
         }),
         ...taskFileReaders({ record, botsRoot }),
+        ...library.readers,
         ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
@@ -826,6 +837,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: {
         ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
+        ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
         ...tools.computer,

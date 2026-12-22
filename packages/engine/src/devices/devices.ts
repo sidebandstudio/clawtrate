@@ -7,6 +7,7 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
+import type { From } from "../turns/speaker.ts";
 import {
   isDeviceName,
   type DeviceSummary,
@@ -666,6 +667,8 @@ export interface Caller {
   /** Whether its device session has ended since the call came, for a call that was held. */
   removed?: () => boolean;
   host: string;
+  /** What the connection that asks is allowed, and whether it is the original owner's own. */
+  from?: From;
 }
 
 type Answered = ReturnType<DirectRequest>;

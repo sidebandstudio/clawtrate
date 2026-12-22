@@ -1,0 +1,509 @@
+// The record of the skills bots share: what `library.*` keeps, refuses and cleans, and that nothing
+// of it reaches a bot's folder yet.
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createBot } from "../src/bots/index.ts";
+import type * as Files from "../src/bots/files.ts";
+import { SKILL_NAME_REFUSED } from "../src/bots/skill-edits.ts";
+import type { Caller } from "../src/devices/devices.ts";
+import {
+  createLibrary,
+  LIBRARY_BOT_ELSEWHERE,
+  LIBRARY_DISK_FULL,
+  LIBRARY_SKILL_TOO_LARGE,
+  LIBRARY_UNREADABLE,
+} from "../src/library/library.ts";
+import {
+  LIBRARY_BYTES_MAX,
+  LIBRARY_FULL,
+  LIBRARY_KEEP_MS,
+  LIBRARY_NO_ROOM,
+  LIBRARY_SKILLS_MAX,
+  LIBRARY_STALE,
+  LIBRARY_TEXT_GONE,
+  libraryNameBack,
+  libraryNameTaken,
+  SKILL_DELETED,
+} from "../src/library/rows.ts";
+import { openForStart } from "../src/record-switch.ts";
+import { LIBRARY_MIGRATION, migrateTo, openDatabase, RecordTooNewError } from "../src/schema.ts";
+import { PROJECTORS } from "../src/state.ts";
+import { createFileStore, type FileStore } from "../src/tools/files.ts";
+import type { StoredEvent } from "../src/types.ts";
+import { callScope, readScope } from "../src/wire/scopes.ts";
+import { testRecord } from "./helpers.ts";
+import { owner, serve } from "./socket.ts";
+
+/** A file the next steady read of a skill's file finds changed, when a test says so. */
+const reading = vi.hoisted(() => ({ changes: undefined as string | undefined }));
+vi.mock("../src/bots/files.ts", async (original) => {
+  const real = await original<typeof Files>();
+  const readSteadyBytes: typeof real.readSteadyBytes = (folders, name, max) => {
+    if (name === reading.changes) throw new real.BotError("changed", "changed", name);
+    return real.readSteadyBytes(folders, name, max);
+  };
+  return { ...real, readSteadyBytes };
+});
+
+const OWNER: Caller = { deviceId: undefined, host: "", from: { allowed: "owner", owner: true } };
+const DAY = 24 * 60 * 60 * 1000;
+const SKILL = "---\nname: tide\ndescription: Reads the tide table.\n---\n\nRead it.\n";
+
+type Answer = { value: unknown } | { refused: string };
+const valueOf = <T = Record<string, unknown>>(answer: Answer): T => {
+  if ("refused" in answer) throw new Error(`refused: ${answer.refused}`);
+  return answer.value as T;
+};
+
+/** Every file under `folder`, by path, each with its size. */
+function listing(folder: string): Record<string, number> {
+  const seen: Record<string, number> = {};
+  const visit = (path: string, below: string) => {
+    for (const name of readdirSync(path)) {
+      const at = join(path, name);
+      const stat = statSync(at);
+      if (stat.isDirectory()) visit(at, `${below}${name}/`);
+      else seen[`${below}${name}`] = stat.size;
+    }
+  };
+  visit(folder, "");
+  return seen;
+}
+
+/** A record with bots `bot-1`, whose folder is made, and `bot-2`, and a library over it. */
+function setUp(wrap: (store: FileStore) => FileStore = (store) => store) {
+  const home = tempDir("library-");
+  const path = join(home, "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => {
+    if (db.isOpen) db.close();
+  });
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+    VALUES ('bot-2', 'Two', 'null', 'codex', 'full', 0, 'ready')`);
+  const botsRoot = join(home, "bots");
+  mkdirSync(botsRoot);
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  const folder = join(botsRoot, "bot-1");
+  const put = (file: string, content: string | Uint8Array, mode = 0o644) => {
+    mkdirSync(join(folder, file, ".."), { recursive: true });
+    writeFileSync(join(folder, file), content);
+    chmodSync(join(folder, file), mode);
+  };
+  const clock = { now: 1_000_000 };
+  const store = wrap(createFileStore(home, { under: "library" }));
+  const library = createLibrary({ record, botsRoot, store, now: () => clock.now });
+  onTestFinished(() => library.close());
+  const call = (kind: string, payload: Record<string, unknown>, caller: Caller = OWNER) =>
+    library.callers[kind]!(payload, undefined, caller);
+  const read = (kind: string, payload: Record<string, unknown>) => library.readers[kind]!(payload);
+  const share = (name: string, botIds: string[] = ["bot-1"], text = "Do it.\n") =>
+    valueOf<{ skillId: string; versionId: string }>(
+      call("library.share", { name, description: `About ${name}.`, text, botIds }),
+    );
+  return { home, path, db, record, botsRoot, folder, put, clock, library, call, read, share };
+}
+
+describe("shared skills", () => {
+  it("#4321: one call shares a bot's own skill, every file and its run mark, and switches it on for the bots named", () => {
+    const { folder, put, call, read, db } = setUp();
+    put("skills/tide/SKILL.md", SKILL);
+    put("skills/tide/check.py", "print(1)\n", 0o755);
+    put("skills/tide/data/table.txt", "high 06:00\n");
+    const before = listing(folder);
+
+    const { skillId, versionId } = valueOf<{ skillId: string; versionId: string }>(
+      call("library.share", { botId: "bot-1", name: "tide", botIds: ["bot-2"] }),
+    );
+    const shared = valueOf(read("library.skill", { skillId }));
+    expect(shared).toMatchObject({ name: "tide", versionId, current: true, deleted: false });
+    expect(shared.on).toEqual(["bot-1", "bot-2"]);
+    expect(shared.text).toBe(SKILL);
+    expect(shared.files).toEqual([
+      { path: "SKILL.md", size: SKILL.length, executable: false },
+      { path: "check.py", size: 9, executable: true },
+      { path: "data/table.txt", size: 11, executable: false },
+    ]);
+    // Nothing reaches a bot's folder: the one it came from is as it was.
+    expect(listing(folder)).toEqual(before);
+    // It holds that version already, and says so.
+    expect(db.prepare("SELECT bot_id, version_id FROM library_copies").all()).toEqual([
+      { bot_id: "bot-1", version_id: versionId },
+    ]);
+    const { entries } = valueOf<{ entries: Record<string, unknown>[] }>(
+      read("library.history", { skillId }),
+    );
+    expect(entries).toEqual([
+      expect.objectContaining({ change: "on", botId: "bot-2", owner: true, allowed: "owner" }),
+      expect.objectContaining({ change: "on", botId: "bot-1", owner: true, allowed: "owner" }),
+      expect.objectContaining({ change: "shared", fromBotId: "bot-1", textKept: true }),
+    ]);
+  });
+
+  it("#4321: a skill written for the library is shared and switched on in the same call", () => {
+    const { share, read } = setUp();
+    const { skillId } = share("notes", ["bot-1", "bot-2"]);
+    const { skills } = valueOf<{ skills: Record<string, unknown>[] }>(read("library.skills", {}));
+    expect(skills).toEqual([
+      expect.objectContaining({ id: skillId, name: "notes", description: "About notes." }),
+    ]);
+    expect(skills[0]!.on).toEqual(["bot-1", "bot-2"]);
+  });
+
+  it("#4321: an edit makes a new version, and a second edit from the same version is refused", () => {
+    const { share, call, read } = setUp();
+    const { skillId, versionId } = share("notes");
+    const first = valueOf<{ versionId: string }>(
+      call("library.edit", { skillId, versionId, text: "First.\n" }),
+    );
+    expect(call("library.edit", { skillId, versionId, text: "Second.\n" })).toEqual({
+      refused: LIBRARY_STALE,
+    });
+    const now = valueOf(read("library.skill", { skillId }));
+    expect(now).toMatchObject({ versionId: first.versionId, text: "First.\n" });
+    // The version before keeps its text.
+    expect(valueOf(read("library.skill", { skillId, versionId }))).toMatchObject({
+      current: false,
+      text: expect.stringContaining("Do it."),
+    });
+  });
+
+  it("#4321: a name another skill has in any case is refused, and a rename sets SKILL.md's name", () => {
+    const { share, call, read } = setUp();
+    const { skillId, versionId } = share("tide");
+    expect(call("library.share", { name: "Tide", description: "x", text: "x" })).toEqual({
+      refused: libraryNameTaken("Tide"),
+    });
+    expect(call("library.share", { name: "../tide", description: "x", text: "x" })).toEqual({
+      refused: SKILL_NAME_REFUSED,
+    });
+    const { skillId: other } = share("notes");
+    const { versionId: notes } = valueOf<{ versionId: string }>(
+      read("library.skill", { skillId: other }),
+    );
+    expect(call("library.rename", { skillId: other, versionId: notes, name: "TIDE" })).toEqual({
+      refused: libraryNameTaken("TIDE"),
+    });
+    valueOf(call("library.rename", { skillId, versionId, name: "tides" }));
+    expect(valueOf(read("library.skill", { skillId }))).toMatchObject({
+      name: "tides",
+      text: expect.stringMatching(/^---\nname: tides\n/),
+    });
+  });
+
+  it("#4321: switching a skill off for one bot leaves it on for the other, each switch kept with who and when", () => {
+    const { share, call, read, clock } = setUp();
+    const { skillId } = share("notes", ["bot-1", "bot-2"]);
+    clock.now += 5;
+    const manager: Caller = { ...OWNER, from: { allowed: "manage", owner: false } };
+    valueOf(call("library.switch", { skillId, botId: "bot-1", on: false }, manager));
+    expect(valueOf(read("library.skill", { skillId })).on).toEqual(["bot-2"]);
+    const { entries } = valueOf<{ entries: Record<string, unknown>[] }>(
+      read("library.history", { skillId }),
+    );
+    expect(entries[0]).toEqual({
+      sequence: 4,
+      change: "off",
+      botId: "bot-1",
+      allowed: "manage",
+      at: clock.now,
+    });
+  });
+
+  it("#4321: a bot on another computer or one not ready can't be switched on", () => {
+    const { share, call, db } = setUp();
+    const { skillId } = share("notes", []);
+    db.exec("UPDATE bots SET works_on = 'machine-1' WHERE id = 'bot-2'");
+    expect(call("library.switch", { skillId, botId: "bot-2", on: true })).toEqual({
+      refused: LIBRARY_BOT_ELSEWHERE,
+    });
+    expect(call("library.switch", { skillId, botId: "bot-9", on: true })).toEqual({
+      refused: "No such bot.",
+    });
+  });
+
+  it("#4321: delete takes a skill off every bot into a list of its own, and restore brings it back with its switches", () => {
+    const { share, call, read } = setUp();
+    const { skillId } = share("notes", ["bot-1", "bot-2"]);
+    valueOf(call("library.delete", { skillId }));
+    const listed = (deleted: boolean) =>
+      valueOf<{ skills: Record<string, unknown>[] }>(read("library.skills", { deleted })).skills;
+    expect(listed(false)).toEqual([]);
+    expect(listed(true)).toEqual([expect.objectContaining({ id: skillId, on: [] })]);
+    expect(call("library.switch", { skillId, botId: "bot-1", on: true })).toEqual({
+      refused: SKILL_DELETED,
+    });
+    // Its name is free while it is deleted; bringing it back then waits for that one to go.
+    const { skillId: other } = share("notes");
+    expect(call("library.restore", { skillId })).toEqual({ refused: libraryNameBack("notes") });
+    valueOf(call("library.delete", { skillId: other }));
+    valueOf(call("library.restore", { skillId }));
+    expect(listed(false)).toEqual([
+      expect.objectContaining({ id: skillId, on: ["bot-1", "bot-2"] }),
+    ]);
+  });
+
+  it("#4321: a skill past 100 files or 8 MB is refused in words, and so is the 201st skill", () => {
+    const { put, call, share } = setUp();
+    put("skills/many/SKILL.md", SKILL);
+    for (let n = 1; n <= 100; n++) put(`skills/many/f${n}.txt`, "x");
+    expect(call("library.share", { botId: "bot-1", name: "many" })).toEqual({
+      refused: LIBRARY_SKILL_TOO_LARGE,
+    });
+    put("skills/large/SKILL.md", SKILL);
+    put("skills/large/big.bin", new Uint8Array(8 * 1024 * 1024));
+    expect(call("library.share", { botId: "bot-1", name: "large" })).toEqual({
+      refused: LIBRARY_SKILL_TOO_LARGE,
+    });
+    for (let n = 1; n <= LIBRARY_SKILLS_MAX; n++) share(`s${n}`, []);
+    expect(call("library.share", { name: "one-more", description: "x", text: "x" })).toEqual({
+      refused: LIBRARY_FULL,
+    });
+  });
+
+  it("#4321: the text of a version nothing uses goes 30 days on, a deleted skill's too; name, who and when stay", () => {
+    const { share, call, read, clock, library, home } = setUp();
+    const { skillId, versionId } = share("notes", [], "Old.\n");
+    clock.now += DAY;
+    valueOf(call("library.edit", { skillId, versionId, text: "New.\n" }));
+    const old = () => valueOf(read("library.skill", { skillId, versionId }));
+    const before = readdirSync(join(home, "library")).length;
+    clock.now += LIBRARY_KEEP_MS - 1;
+    library.clean();
+    expect(old().text).toContain("Old.");
+    clock.now += 1;
+    library.clean();
+    expect(old()).toMatchObject({ name: "notes", files: [], text: null });
+    expect(readdirSync(join(home, "library"))).toHaveLength(before - 1);
+    const kept = valueOf<{ entries: Record<string, unknown>[] }>(
+      read("library.history", { skillId }),
+    );
+    expect(kept.entries.at(-1)).toMatchObject({ change: "made", textKept: false, owner: true });
+
+    // Deleted, its text goes 30 days on, and it can't be brought back; its name stays listed.
+    valueOf(call("library.delete", { skillId }));
+    clock.now += LIBRARY_KEEP_MS;
+    library.clean();
+    expect(call("library.restore", { skillId })).toEqual({ refused: LIBRARY_TEXT_GONE });
+    expect(
+      valueOf<{ skills: unknown[] }>(read("library.skills", { deleted: true })).skills,
+    ).toEqual([expect.objectContaining({ name: "notes", files: [] })]);
+    expect(readdirSync(join(home, "library"))).toEqual([]);
+  });
+
+  it("#4321: a version still in a bot's folder keeps its text past 30 days", () => {
+    const { put, call, read, clock, library } = setUp();
+    put("skills/tide/SKILL.md", SKILL);
+    const { skillId, versionId } = valueOf<{ skillId: string; versionId: string }>(
+      call("library.share", { botId: "bot-1", name: "tide" }),
+    );
+    valueOf(call("library.edit", { skillId, versionId, text: "New.\n" }));
+    clock.now += 2 * LIBRARY_KEEP_MS;
+    library.clean();
+    expect(valueOf(read("library.skill", { skillId, versionId })).text).toBe(SKILL);
+  });
+
+  it("#4321: at 1 GB the oldest unused text goes first, and a skill that still doesn't fit isn't shared", () => {
+    const { share, call, read, db, clock } = setUp();
+    const { skillId: a, versionId: a1 } = share("a", [], "A one.\n");
+    const { skillId: b, versionId: b1 } = share("b", [], "B one.\n");
+    const a2 = valueOf<{ versionId: string }>(
+      call("library.edit", { skillId: a, versionId: a1, text: "A two.\n" }),
+    ).versionId;
+    clock.now += 1;
+    valueOf(call("library.edit", { skillId: b, versionId: b1, text: "B two.\n" }));
+    // The old versions stand for most of the 1 GB, the older one for most of it.
+    const big = (version: string, size: number, hash: string) =>
+      db
+        .prepare("UPDATE library_files SET size = ?, hash = ? WHERE version_id = ?")
+        .run(size, hash, version);
+    big(a1, LIBRARY_BYTES_MAX / 2, "a".repeat(64));
+    big(b1, LIBRARY_BYTES_MAX / 2 - 20, "b".repeat(64));
+    share("c", [], "C.\n");
+    const kept = (skillId: string, versionId: string) =>
+      (valueOf(read("library.skill", { skillId, versionId })).files as unknown[]).length > 0;
+    expect(kept(a, a1)).toBe(false);
+    expect(kept(b, b1)).toBe(true);
+    // Only what is current is left once that goes too, and a skill past that isn't shared.
+    big(a2, LIBRARY_BYTES_MAX - 10, "c".repeat(64));
+    expect(call("library.share", { name: "d", description: "x", text: "D.\n" })).toEqual({
+      refused: LIBRARY_NO_ROOM,
+    });
+    // What was cleaned for it stays, as the refused share does not.
+    expect(kept(b, b1)).toBe(true);
+    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toHaveLength(3);
+  });
+
+  it("#4321: a bot whose id is used again gets none of the earlier bot's switches or history", () => {
+    const { put, call, read, db } = setUp();
+    put("skills/tide/SKILL.md", SKILL);
+    const { skillId } = valueOf<{ skillId: string }>(
+      call("library.share", { botId: "bot-1", name: "tide", botIds: ["bot-2"] }),
+    );
+    const event = { kind: "bot.purged", payload: { botId: "bot-1" }, occurredAt: 5 };
+    db.exec("BEGIN");
+    PROJECTORS["bot.purged"]!(db, event as unknown as StoredEvent);
+    db.exec("COMMIT");
+    db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('bot-1', 'New', 'null', 'codex', 'full', 9, 'ready')`);
+    expect(valueOf(read("library.skill", { skillId })).on).toEqual(["bot-2"]);
+    const { entries } = valueOf<{ entries: Record<string, unknown>[] }>(
+      read("library.history", { skillId }),
+    );
+    expect(entries.map((entry) => entry.botId ?? entry.fromBotId ?? null)).toEqual([
+      "bot-2",
+      null,
+      null,
+    ]);
+    expect(db.prepare("SELECT * FROM library_copies").all()).toEqual([]);
+  });
+
+  it("#4321: a crash between the bytes and the record leaves nothing to see, and the next cleaning takes the bytes", () => {
+    const { home, record, botsRoot, read } = setUp();
+    // What a share stopped after its bytes left: one stored file, one half written.
+    mkdirSync(join(home, "library"));
+    writeFileSync(join(home, "library", "f".repeat(64)), "left\n");
+    writeFileSync(join(home, "library", `.${"e".repeat(64)}.tmp`), "half");
+    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toEqual([]);
+    const next = createLibrary({
+      record,
+      botsRoot,
+      store: createFileStore(home, { under: "library" }),
+      now: () => 1,
+    });
+    next.close();
+    expect(readdirSync(join(home, "library"))).toEqual([]);
+  });
+
+  it("#4321: a cleaning while a share or an edit stores its bytes leaves them, and the change is kept whole", () => {
+    const ref: { clean?: () => void } = {};
+    const { put, call, read, library, home } = setUp((store) => ({
+      ...store,
+      hold(bytes) {
+        const hash = store.hold(bytes);
+        ref.clean?.();
+        return hash;
+      },
+    }));
+    ref.clean = () => library.clean();
+    // The second file's bytes are stored after the first's: a cleaning then leaves the first.
+    put("skills/tide/SKILL.md", SKILL);
+    put("skills/tide/check.py", "print(1)\n", 0o755);
+    const { skillId, versionId } = valueOf<{ skillId: string; versionId: string }>(
+      call("library.share", { botId: "bot-1", name: "tide" }),
+    );
+    expect(valueOf(read("library.skill", { skillId })).text).toBe(SKILL);
+    const { versionId: next } = valueOf<{ versionId: string }>(
+      call("library.edit", { skillId, versionId, text: "Edited.\n" }),
+    );
+    expect(valueOf(read("library.skill", { skillId }))).toMatchObject({
+      versionId: next,
+      text: "Edited.\n",
+    });
+    expect(readdirSync(join(home, "library"))).toHaveLength(3);
+  });
+
+  it("#4321: a full disk refuses the change in words and records nothing", () => {
+    const full = { on: false };
+    const { share, call, read } = setUp((store) => ({
+      ...store,
+      hold(bytes) {
+        if (full.on) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+        return store.hold(bytes);
+      },
+    }));
+    const { skillId, versionId } = share("notes");
+    full.on = true;
+    expect(call("library.edit", { skillId, versionId, text: "Edited.\n" })).toEqual({
+      refused: LIBRARY_DISK_FULL,
+    });
+    expect(call("library.share", { name: "more", description: "x", text: "x" })).toEqual({
+      refused: LIBRARY_DISK_FULL,
+    });
+    expect(valueOf(read("library.skill", { skillId })).versionId).toBe(versionId);
+    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toHaveLength(1);
+  });
+
+  it("#4321: a file that changed as it was read refuses the share, and nothing is kept", () => {
+    const { put, call, read, home } = setUp();
+    put("skills/tide/SKILL.md", SKILL);
+    put("skills/tide/check.py", "print(1)\n");
+    reading.changes = "check.py";
+    onTestFinished(() => (reading.changes = undefined));
+    expect(call("library.share", { botId: "bot-1", name: "tide" })).toEqual({
+      refused: LIBRARY_UNREADABLE,
+    });
+    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toEqual([]);
+    expect(existsSync(join(home, "library"))).toBe(false);
+  });
+
+  it("#4321: the library's calls need what changing a bot's own skill needs, and its reads what reading one needs", async () => {
+    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore"]) {
+      expect(callScope(`library.${kind}`)).toBe(callScope("bot.skill.add"));
+    }
+    for (const kind of ["skills", "skill", "history"]) {
+      expect(readScope(`library.${kind}`)).toBe(readScope("bot.skill"));
+    }
+    // Who asks is the connection's, whatever the payload says.
+    const { record, library } = setUp();
+    const server = await serve(record, { readers: library.readers, callers: library.callers });
+    const peer = await owner(server.port);
+    const payload = { name: "notes", description: "x", text: "x", from: { allowed: "operate" } };
+    peer.send({ t: "call", id: "share", kind: "library.share", payload });
+    const shared = (await peer.next()) as { value: { skillId: string } };
+    peer.send({ t: "read", id: "history", kind: "library.history", payload: shared.value });
+    expect(await peer.next()).toMatchObject({
+      ok: true,
+      value: { entries: [{ change: "made", owner: true, allowed: "owner" }] },
+    });
+  });
+});
+
+describe("the shared skills' migration", () => {
+  it("#4321: a record from before gains the shared skills' tables and keeps its rows", () => {
+    const path = join(tempDir("library-migration-"), "record.sqlite");
+    const old = new DatabaseSync(path);
+    migrateTo(old, LIBRARY_MIGRATION - 1);
+    old.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('bot-1', 'Bot', 'null', 'codex', 'full', 0, 'ready')`);
+    const before = old.prepare("SELECT * FROM bots").all();
+    old.close();
+    const db = openDatabase(path);
+    onTestFinished(() => db.close());
+    expect(db.prepare("SELECT * FROM bots").all()).toEqual(before);
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'library_%'")
+      .all()
+      .map((row) => row.name);
+    expect(tables.sort()).toEqual([
+      "library_copies",
+      "library_files",
+      "library_skills",
+      "library_switches",
+      "library_versions",
+    ]);
+  });
+
+  it("#4321: an engine from before refuses a record with shared skills and leaves it as it was", () => {
+    const { home, share, record, db } = setUp();
+    share("notes");
+    db.close();
+    record.close();
+    const rows = () => {
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      try {
+        return db.prepare("SELECT * FROM library_versions").all();
+      } finally {
+        db.close();
+      }
+    };
+    const kept = rows();
+    expect(() =>
+      openForStart(home, { version: "1.0.0", now: 1, reads: LIBRARY_MIGRATION - 1 }),
+    ).toThrow(RecordTooNewError);
+    expect(rows()).toEqual(kept);
+  });
+});
