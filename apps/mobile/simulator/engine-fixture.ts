@@ -370,7 +370,7 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ENGINE_RULER,
     [
       [
-        { type: "tools", tools: ENGINE_RULER_TOOLS },
+        { type: "tools", tools: ENGINE_RULER_TOOLS, unheld: [] },
         { type: "use", id: "send", tool: "mcp__mail__send", input: { to: "a@example.invalid" } },
         say(ENGINE_RULER_TRIED),
       ],
