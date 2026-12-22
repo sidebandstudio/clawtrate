@@ -877,6 +877,9 @@ export function Composer({
         const replies = quoted.quotes.flatMap(({ reply, text, cut }) =>
           reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
         );
+        // Behind the last one, its linked tasks leave the field now, with its words.
+        const links = before ? linkedBody(token, words, taken.length > 0) : null;
+        if (links) held.linked(links.keys, links.body);
         // The files leave the draft with the words, and come back with them if refused.
         const { messageId } = await attached.send(where, async (attachmentIds) => {
           // Behind the last one: only once it went, and only to wait, never into its turn.
@@ -890,7 +893,7 @@ export function Composer({
             ? { mode: "queue" as const }
             : sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
-          const { body, keys } = linkedBody(token, words, attachmentIds.length > 0);
+          const { body, keys } = links ?? linkedBody(token, words, attachmentIds.length > 0);
           held.linked(keys, body);
           return send({
             type: "sendMessage",
@@ -1191,8 +1194,11 @@ export function Composer({
     if (choice === "new-task") return void startNewTask();
     if (choice === "send") return submit({ mode: "send", chosen: null, run: run?.id ?? null });
     if (sent) {
-      const mode = choice === "hold" || sent.run === null ? null : { run: sent.run, mode: choice };
-      return submit({ mode: choice, chosen: mode, run: sent.run });
+      const chosen =
+        choice === "hold" || sent.run === null ? null : { run: sent.run, mode: choice };
+      // While a question holds Send, Send when it's done goes as held does, chosen to wait.
+      const mode = choice === "queue" && view.mode === "hold" ? "hold" : choice;
+      return submit({ mode, chosen, run: sent.run });
     }
     if ((choice === "steer" || choice === "queue") && run)
       setChosenMode({ run: run.id, mode: choice });

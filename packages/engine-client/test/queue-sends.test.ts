@@ -3,11 +3,18 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import { initialState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
-/** A task whose first turn runs until `release`, its agent able to take a message meanwhile. */
+/**
+ * A task whose first turn runs until `release`, its agent able to take a message meanwhile. While
+ * `is.lost` is set, the engine's answer to a message never arrives; with `is.older`, its welcome
+ * doesn't say it takes `queue`.
+ */
 async function working(older = false) {
+  const is = { lost: false, older };
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   const turns: ScriptStep[][] = [[{ type: "pause", ms: 1 }], [], [], []];
@@ -15,8 +22,9 @@ async function working(older = false) {
     agent: { clock: { sleep: () => held }, capabilities: { canSteer: true } },
   });
   const me = await peer(address, {
+    withhold: (frame) => is.lost && frame.kind === "message.send",
     reshape(frame) {
-      if (older && frame.t === "welcome") delete frame.queueSends;
+      if (is.older && frame.t === "welcome") delete frame.queueSends;
     },
   });
   const botId = await bot(me);
@@ -25,7 +33,7 @@ async function working(older = false) {
   await until(me.client, () => me.client.record(key)?.turns[0]?.status === "running");
   const send = (text: string, mode: "auto" | "queue") =>
     me.apply({ type: "sendMessage", key, text, mode, attachmentIds: [] });
-  return { me, key, agent, release, send };
+  return { me, key, agent, release, send, is };
 }
 
 const sends = (me: Peer) =>
@@ -65,6 +73,28 @@ describe("#4635: a message sent to wait for the running turn", () => {
     expect(me.client.state.connection.queueSends).toBe(false);
     await send("Then the beds", "queue");
     expect(sends(me).at(-1)).not.toHaveProperty("queue");
+    release();
+  });
+
+  it("#4635: a message asked to wait is never sent again to an engine put back to one that would steer it", async () => {
+    const { me, key, agent, release, send, is } = await working();
+    const before = sends(me).length;
+    is.lost = true;
+    const going = send("Then the beds", "queue").then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+    await expect.poll(() => sends(me).length).toBe(before + 1);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    is.older = true;
+    is.lost = false;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await going).toBeInstanceOf(OutcomeUnknownError);
+    expect(sends(me)).toHaveLength(before + 1);
+    await until(me.client, (state) => state.connection.status === "connected");
+    expect(me.client.record(key)!.turns.map((turn) => turn.status)).toEqual(["running"]);
+    expect(agent.steered).toEqual([]);
     release();
   });
 
