@@ -1039,6 +1039,7 @@ export async function withOtherComputer(
           own,
         ),
         ownName: ownName(remote.kept),
+        ...(isHere(remote.kept) && { thisMac: true as const }),
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),
         ...(gone && remote.kept.replaced && { replaced: true as const }),

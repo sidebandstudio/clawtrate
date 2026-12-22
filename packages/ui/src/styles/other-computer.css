@@ -499,6 +499,11 @@ div.other-added p {
     /* Lines filled to the end, so a long name's last characters, which tell it apart, still fit. */
     word-break: break-all;
   }
+
+  /* This computer's name is words, as "This Mac, while Clawtrate is open": broken between them. */
+  .mh-row[data-machine="here"] .settings-card-title {
+    word-break: normal;
+  }
 }
 
 .mh-tag {

@@ -640,6 +640,14 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return saved;
     });
 
+  /** Takes `gone` out of the list, before it is handed: whether that was written. */
+  const drop = (gone: KeptComputer[]) =>
+    inTurn(async () => {
+      const ids = new Set(gone.map(({ device }) => device.id));
+      const all = listOf(await store.load());
+      return store.save(listed(all.filter(({ device }) => !ids.has(device.id))));
+    }).catch(() => false);
+
   /** The person added this engine (`live`), with a setup link or by another address. */
   const listedAgain = (live: KeptComputer[]) => {
     const here = live.some((kept) => isLoopback(kept.host));
@@ -799,7 +807,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
       status.engine =
-        known === null
+        // The app open on it knows it is there, though it never said which it is.
+        known === null && !on
           ? { state: "none" }
           : found.folder
             ? {
@@ -851,13 +860,22 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         ? here.find(({ device }) => device.id === mark!.device)
         : undefined;
       const inList = here.filter((kept) => kept !== without);
-      if (inList.length > 0 && markHere(id)) {
-        // This Mac was listed since, with a setup link: nothing is kept out of the list any more.
+      // This Mac was listed since, with a setup link: nothing is kept out of the list any more,
+      // once the list says so. Until then the choice stays, and so does the session it kept.
+      const out =
+        inList.length > 0 &&
+        markHere(id) &&
+        (without === undefined || (await keep(null, without).catch(() => false)));
+      if (out) {
         forgetWithout();
-        if (without !== undefined && (await keep(null, without).catch(() => false)))
-          void letGoOf(without);
+        if (without !== undefined) void letGoOf(without);
       }
-      session = inList[0] ?? without ?? null;
+      session = (out || !markHere(id) ? inList[0] : undefined) ?? without ?? null;
+      // One engine is one computer, whatever address it was added by: the others there go.
+      const extra =
+        session === null || session === without ? [] : live.filter((kept) => kept !== session);
+      if (!handed && extra.length > 0 && (await drop(extra)))
+        for (const kept of extra) void letGoOf(kept);
       // One another engine's answer ended says nothing of a removal at this one.
       if (session === null && (live.length > 0 || its.some((kept) => kept.replaced)))
         return void (status.offer = "added-elsewhere");
@@ -975,8 +993,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       state.engineWork?.move?.state !== "moving"
     );
   };
-  const restarted = ({ restart }: ThisMacHooks): Done =>
-    restart() === "working" ? "working" : "done";
+  /** Clawtrate was asked to restart, and does. */
+  let restarting = false;
+  const restarted = ({ restart }: ThisMacHooks): Done => {
+    const said = restart();
+    if (said === "restarting") restarting = true;
+    return said === "working" ? "working" : "done";
+  };
   /**
    * Lets go of a session of this app's there: the device asks for its own removal, and for that of
    * the earlier sessions it was still to end, as the list's Remove does.
@@ -987,7 +1010,15 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       open: (url) => open(url, kept),
       reconnect: false,
     });
-    void client.connect({ url: engineUrl(kept.host) });
+    // One the app's own code made is for this Mac at any port; a typed code's, for its address.
+    const now = status.engine;
+    const ours =
+      kept.engineId !== undefined && notes.read(kept.engineId)?.device === kept.device.id;
+    const host =
+      ours && now.state === "open" && now.engineId === kept.engineId
+        ? `127.0.0.1:${now.port}`
+        : kept.host;
+    void client.connect({ url: engineUrl(host) });
     return revokeDevice(client, [...(kept.toEnd ?? []), kept.device.id], REVOKE_WAIT_MS);
   };
   const forgetWithout = () => {
@@ -1072,6 +1103,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         const joins = on ? undefined : async (found: Open) => void (joinable = found);
         await inLook(() => looked(joins).finally(tell));
         if (on) return (void (await kick?.()), "done");
+        // A session made once the list was handed is in no list: it is listed as a join would be.
+        const now = status.engine;
+        const unlisted = held !== null && mark === null && !restarting;
+        if (joinable === null && unlisted && status.offer === null)
+          if (now.state === "open") joinable = now;
         if (joinable === null) return "done";
         // The next start joins it by itself.
         if (ownEmpty(given)) return restarted(given);
@@ -1145,7 +1181,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const late = new Promise<void>(
     (resolve) => (expire = setTimeout(resolve, options.startMs ?? START_MS)),
   );
-  const first = step().finally(searched.resolve);
+  let firstLooked = false;
+  const first = step().finally(() => {
+    firstLooked = true;
+    searched.resolve();
+  });
   await Promise.race([first, late]);
 
   handed = true;
@@ -1174,7 +1214,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   // The app's own engine starts when it holds something, when there is no other, when joining the
   // other is the person's to choose, and when the other may be in the list already. A session still
   // being made is then kept, and the app lists it from its next start.
-  if (!empty || status.engine.state === "none" || status.offer !== null || unsure) {
+  // The person opened without it once: not until the look says whether that was this engine.
+  const choosing = mark !== null && !firstLooked;
+  if (!empty || status.engine.state === "none" || status.offer !== null || unsure || choosing) {
     clearTimeout(expire);
     return made(null);
   }

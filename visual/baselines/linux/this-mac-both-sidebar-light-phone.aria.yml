@@ -1,0 +1,47 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats, This Mac, while Clawtrate is open" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations, This Mac, while Clawtrate is open": Otto home server operations This Mac, while Clawtrate is open
+          - button "More for Otto, This Mac, while Clawtrate is open"
+          - button "New task with Otto, This Mac, while Clawtrate is open"
+          - list "Otto's tasks, This Mac, while Clawtrate is open":
+            - listitem:
+              - button "Main, This Mac, while Clawtrate is open": Main
+              - button "More for Main, This Mac, while Clawtrate is open"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working, This Mac, while Clawtrate is open": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again, This Mac, while Clawtrate is open" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again, This Mac, while Clawtrate is open"
+            - listitem:
+              - button "Disk almost full on the media box, This Mac, while Clawtrate is open": Disk almost full on the media box
+              - button "Settle Disk almost full on the media box, This Mac, while Clawtrate is open"
+              - button "More for Disk almost full on the media box, This Mac, while Clawtrate is open"
+            - listitem:
+              - button "Weekly backup check, unread, This Mac, while Clawtrate is open": Weekly backup check
+              - button "Settle Weekly backup check, This Mac, while Clawtrate is open"
+              - button "More for Weekly backup check, This Mac, while Clawtrate is open"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Pip's chats, This Mac"
+          - button "Pip, a run failed, 4 tasks, unread, planning, This Mac": Pip planning This Mac
+          - button "More for Pip, This Mac"
+          - button "New task with Pip, This Mac"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- status

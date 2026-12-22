@@ -1,0 +1,15 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - text: Clawtrate also runs in the background on this Mac
+  - button "Connect"
+  - button "This MacYour bots Your bots live here"
+  - text: Running
+  - button "Add a computer To run your bots, or over SSH"
+  - button "Phones and other apps Connect a phone to this Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

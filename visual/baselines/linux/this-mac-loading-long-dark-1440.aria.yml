@@ -1,0 +1,20 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, still connecting to this Mac."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Loading your bots" [level=2]
+  - paragraph: They're starting on this Mac.
+- button "Open without them"
+- status

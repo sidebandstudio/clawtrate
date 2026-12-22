@@ -392,6 +392,13 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /**
+   * This Mac's background engine (#4124): its row's grey line, and what Remove says of it, which
+   * takes it from this app, not from this Mac.
+   */
+  keepsWorking: "Bots here keep working after you quit Clawtrate",
+  thisApp: "this app",
+  removeThisMacLine: "Its bots keep working. This app stops showing them and notifying you.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */

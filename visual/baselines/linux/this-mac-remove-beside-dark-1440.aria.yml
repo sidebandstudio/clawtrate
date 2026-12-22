@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac":
+  - button "Back to Computers"
+  - heading "This Mac" [level=3]
+  - text: Connected
+  - button "Switch to This Mac": Switch
+  - text: Name This Mac
+  - button "Rename This Mac": Rename
+  - button "Remove This Mac from this app…"
+  - alertdialog "Remove This Mac from this app?":
+    - heading "Remove This Mac from this app?" [level=2]
+    - paragraph: Its bots keep working. This app stops showing them and notifying you.
+    - button "Cancel"
+    - button "Remove"
+  - status
+- status

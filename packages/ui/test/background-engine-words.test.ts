@@ -8,6 +8,8 @@ import {
   botsOnScreen,
   isBareOffer,
 } from "../src/background-engine.ts";
+import { stripFor } from "../src/StatusStrip.tsx";
+import { initialState } from "@clawtrate/core";
 
 const APP = "1.5.0";
 const at = (engine: BackgroundEngine | undefined, read = false, listed = false) =>
@@ -244,5 +246,39 @@ describe("what the foot says of this Mac's background engine", () => {
       false,
     );
     expect(ended({ state: "open", offer: "device-removed", app: "beside" })).toBe(false);
+  });
+});
+
+describe("the strip over a chat of this Mac's background bots", () => {
+  const over = (backgroundEngine: BackgroundEngine | undefined) => ({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "reconnecting" as const,
+      engine: true as const,
+      computer: "this Mac",
+      ...(backgroundEngine && { backgroundEngine }),
+    },
+  });
+
+  it("#4124: when they stop on screen it says they aren't running, with Try again, and never Restart engine", () => {
+    const stopped = over({ state: "stopped", service: true, launcher: true, app: "on" });
+    for (const stage of ["opening", "slow", "unreached"] as const)
+      expect(stripFor(stopped, "dropped", null, stage)).toEqual({
+        tone: "danger",
+        text: "Your bots on this Mac aren't running",
+        more: null,
+        action: "tryAgain",
+        countdown: false,
+      });
+    for (const state of ["no-answer", "starting", "open"] as const)
+      expect(stripFor(over({ state, app: "on" }), "dropped", null, "unreached")?.action).not.toBe(
+        "restart",
+      );
+    // The app's own engine keeps its restart.
+    expect(stripFor(over(undefined), "dropped", null, "unreached")?.action).toBe("restart");
+    expect(
+      stripFor(over({ state: "stopped", app: "beside" }), "dropped", null, "unreached")?.action,
+    ).toBe("restart");
   });
 });

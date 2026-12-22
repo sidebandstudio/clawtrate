@@ -1746,6 +1746,8 @@ export type BotHome = {
   /** The name the person gave it here, while they have one for it. */
   called?: string;
   kind?: "here" | "code" | "ssh";
+  /** This Mac's background engine, listed beside the app's own (#4124). */
+  thisMac?: true;
   current: boolean;
   connected: boolean;
   /**
