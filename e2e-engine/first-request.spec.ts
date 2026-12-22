@@ -1169,12 +1169,14 @@ test("#3734: a refused first request stays offered to its bot after another bot 
 /**
  * The window's bridge with the first Create's answer, the bot made, held back until `release()`.
  * `ids`: each Create's name and the id it went under. `asks`: each first request as the page sent
- * it, the first of them refused with `refuseAsk`.
+ * it, the first of them refused with `refuseAsk`. From `holdList()` until `releaseList()` the
+ * window hears of no change on the engine, so a bot made meanwhile isn't listed.
  */
 async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   const ids: { name: string; id: string | undefined }[] = [];
   const asks: string[] = [];
   let release: (() => void) | undefined;
+  let changes: (() => void)[] | null = null;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
     const creates = new Set<string>();
@@ -1204,10 +1206,22 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
         release = () => ws.send(message);
         return;
       }
+      if (answered.type !== "result" && changes) return void changes.push(() => ws.send(message));
       ws.send(message);
     });
   });
-  return { ids, asks, held: () => release !== undefined, release: () => release!() };
+  return {
+    ids,
+    asks,
+    held: () => release !== undefined,
+    release: () => release!(),
+    holdList: () => void (changes = []),
+    releaseList: () => {
+      const held = changes ?? [];
+      changes = null;
+      for (const send of held) send();
+    },
+  };
 }
 
 /**
@@ -1536,35 +1550,45 @@ test("#3932: New bot closed while a plain Create waits: nothing is sent, and the
   }
 });
 
-test("#3932: New bot closed while its Create waits and opened again before the answer finishes that Create: one bot, its chat open, its request sent once", async ({
-  page,
-}) => {
-  const engine = await startAccountsEngine({ claude: true, codex: true });
-  try {
-    // The Create reaches the engine only once released, so New bot opens again before any answer.
-    const creates = await routeCreates(page, (turn) => ({ as: turn === 1 ? "held" : "go" }));
-    const url = await engine.openAsOwner(page);
-    await makeBot(url, "Ostrel");
-    const dialog = await toRunsOn(page, "Tamsin");
-    await request(page).fill(ASKED);
-    await dialog.getByTestId("create").click();
-    await expect.poll(() => creates.ids.length).toBe(1);
-    await closeWhileCreating(dialog);
-    await page.keyboard.press("ControlOrMeta+n");
-    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(unconfirmedWords("Tamsin"));
+for (const first of ["answer", "list"] as const)
+  test(`#3932: New bot closed while its Create waits and opened again finishes that Create when ${first === "answer" ? "its answer comes before the bot is listed" : "the bot is listed before its answer comes"}: one bot, its chat open, its request sent once`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const answers = await holdFirstAnswer(page);
+      const url = await engine.openAsOwner(page);
+      await makeBot(url, "Ostrel");
+      const dialog = await toRunsOn(page, "Tamsin");
+      await request(page).fill(ASKED);
+      answers.holdList();
+      await dialog.getByTestId("create").click();
+      const botId = await madeOnClaude(engine, "Tamsin");
+      await expect.poll(answers.held).toBe(true);
+      await closeWhileCreating(dialog);
+      await page.keyboard.press("ControlOrMeta+n");
+      await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(unconfirmedWords("Tamsin"));
+      await expect(listed(page, "Tamsin")).toHaveCount(0);
+      expect(answers.ids).toHaveLength(1);
 
-    creates.release();
-    await expect(dialog).toHaveCount(0);
-    const botId = await madeOnClaude(engine, "Tamsin");
-    await inItsChat(page, "Tamsin");
-    await chatHolds(page, engine, botId, ASKED);
-    expect(new Set(creates.ids).size).toBe(1);
-    await engine.close();
-    recordHolds(engine, "Tamsin", botId, ASKED);
-  } finally {
-    await engine.remove();
-  }
-});
+      // Either one alone finishes it, by the same Create sent again under its id.
+      if (first === "answer") answers.release();
+      else answers.releaseList();
+      await expect(dialog).toHaveCount(0);
+      expect(answers.ids).toHaveLength(2);
+      expect(answers.ids[1]).toEqual(answers.ids[0]);
+      if (first === "answer") answers.releaseList();
+      else answers.release();
+
+      await inItsChat(page, "Tamsin");
+      await chatHolds(page, engine, botId, ASKED);
+      expect(answers.ids).toHaveLength(2);
+      await engine.close();
+      recordHolds(engine, "Tamsin", botId, ASKED);
+    } finally {
+      await engine.remove();
+    }
+  });
 
 test("#3932: first setup closed while its starters are added still sends the first bot its request, once", async ({
   page,
