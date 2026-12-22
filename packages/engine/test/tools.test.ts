@@ -89,6 +89,7 @@ import {
   PROGRESS_MS,
 } from "../src/tools/server.ts";
 import { asksFirst, DECLINED } from "../src/tools/asking.ts";
+import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { standInMac } from "./stand-in-mac.ts";
@@ -5654,5 +5655,173 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
       text: "Your name is now Pip.",
       error: false,
     });
+  });
+});
+
+describe("#4320: a rule set while the Mac's card waits", () => {
+  it.each(["with the app installed", "with no app to check"] as const)(
+    "#4320: a rule set while the Mac's card waits holds for its Allow from either device: no picture, no input, and the card closes (%s)",
+    async (kind) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: "picture",
+        width: 160,
+        height: 90,
+        png: PNG.toString("base64"),
+      }));
+      const installed = kind === "with the app installed";
+      const install = vi.fn();
+      const e = await engine({
+        computerHost: {
+          ...(installed && { installation: { inspect: async () => "ready" as const, install } }),
+          perform,
+          close: vi.fn(),
+        },
+      });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "screenshot" });
+      const { turnId, requestId } = (await asked).payload;
+      e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__computer"] } });
+      const allow = () =>
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } }).events
+          .length;
+      expect(allow()).toBeGreaterThan(0);
+      expect(await pending).toEqual({ text: COMPUTER_RULED_OUT, error: true });
+      // Allow from another device changes nothing.
+      expect(allow()).toBe(0);
+      expect(e.record.view((s) => s.request(String(turnId), String(requestId)))?.status).toBe(
+        "closed",
+      );
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+      expect(perform.mock.calls.map(([action]) => action.action)).toEqual(
+        installed ? [] : ["check"],
+      );
+      expect(install).not.toHaveBeenCalled();
+      const rows = e.record
+        .snapshot(taskId)
+        .messages.filter((message) => message.role === "system")
+        .map((message) => message.text);
+      expect(rows).toEqual([
+        "Blocked: using clawtrate's computer — rule: no mcp__clawtrate__computer",
+      ]);
+      // Read again from the record, as after a reload.
+      const kept = testRecord(e.path)
+        .snapshot(taskId)
+        .requests.find((each) => each.id === requestId);
+      expect(kept?.status).toBe("closed");
+    },
+  );
+
+  it("#4320: Skip stays the person's own answer when a rule came while the Mac's card waited", async () => {
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "ready" }));
+    const e = await engine({
+      computerHost: {
+        installation: { inspect: async () => "ready" as const, install: vi.fn() },
+        perform,
+        close: vi.fn(),
+      },
+    });
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await asked).payload;
+    e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__computer"] } });
+    const { receipt } = e.commit("request.skip", { turnId, requestId });
+    expect(receipt.status).toBe("accepted");
+    expect(await pending).toEqual({ text: "Computer use stopped.", error: true });
+    expect(e.record.snapshot(taskId).messages.filter(({ role }) => role === "system")).toEqual([]);
+    expect(e.record.view((s) => s.request(String(turnId), String(requestId)))?.status).toBe(
+      "skipped",
+    );
+    expect(perform).not.toHaveBeenCalled();
+  });
+
+  it("#4320: a rule set after Allow, before the app is installed, holds: nothing is installed or granted", async () => {
+    const checking = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<void>();
+    let checks = 0;
+    const install = vi.fn(async () => {});
+    const inspect = async () => {
+      if (++checks === 2) {
+        checking.resolve();
+        await checked.promise;
+      }
+      return "missing" as const;
+    };
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "ready" }));
+    const e = await engine({
+      computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+    });
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await asked).payload;
+    const { receipt } = e.commit("request.answer", {
+      turnId,
+      requestId,
+      installClawtrate: true,
+      answer: { optionId: "allow_once" },
+    });
+    expect(receipt.status).toBe("accepted");
+    await checking.promise;
+    e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__computer"] } });
+    checked.resolve();
+    expect(await pending).toEqual({ text: COMPUTER_RULED_OUT, error: true });
+    expect(install).not.toHaveBeenCalled();
+    expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+  });
+
+  it("#4320: a rule set after Allow, while the app is checked, holds: no picture, nothing granted, and the card closes", async () => {
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "ready" }));
+    const checking = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<void>();
+    let checks = 0;
+    const inspect = async () => {
+      // The second look comes after Allow.
+      if (++checks === 2) {
+        checking.resolve();
+        await checked.promise;
+      }
+      return "ready" as const;
+    };
+    const e = await engine({
+      computerHost: { installation: { inspect, install: vi.fn() }, perform, close: vi.fn() },
+    });
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await asked).payload;
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+    await checking.promise;
+    e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__computer"] } });
+    checked.resolve();
+    expect(await pending).toEqual({ text: COMPUTER_RULED_OUT, error: true });
+    expect(e.record.view((s) => s.request(String(turnId), String(requestId)))?.status).toBe(
+      "closed",
+    );
+    expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+    expect(perform).not.toHaveBeenCalled();
+  });
+
+  it("#4320: a rule set while the person turns Accessibility on holds: the action the bot asked for isn't done", async () => {
+    let state: "accessibility" | "ready" = "accessibility";
+    const perform = vi.fn<ComputerHost["perform"]>(async (action) =>
+      action.action === "check" ? { status: state } : { status: "accessibility" },
+    );
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const { token } = await e.working();
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "screenshot" });
+    await asked;
+    e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__computer"] } });
+    state = "ready";
+    expect(await pending).toEqual({ text: COMPUTER_RULED_OUT, error: true });
+    expect(perform.mock.calls.filter(([action]) => action.action === "screenshot")).toHaveLength(1);
   });
 });

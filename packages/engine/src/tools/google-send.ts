@@ -11,6 +11,7 @@
 // down, before the limit is given that answer, with no card and no row in the history, unless the
 // person has spoken in a later run since: that asks afresh.
 import { randomUUID } from "node:crypto";
+import type { RequestAnswer } from "@clawtrate/agents";
 import { z } from "zod";
 import type { GoogleUse } from "../connections/accounts.ts";
 import { GoogleRefused, mailMessage, MAX_ADDRESSES } from "../connections/google-api.ts";
@@ -25,11 +26,15 @@ import {
   defineTool,
   madeBefore,
   refuse,
+  RuledOut,
   runningTurn,
   ToolRefusal,
   unlessSpoken,
   type ToolContext,
 } from "./tool.ts";
+
+/** What the bot is told when its rules refuse an email once its card was answered. */
+export const RULED_OUT = "Not sent. A rule set while this waited doesn't allow it.";
 
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
@@ -374,17 +379,26 @@ export function sendGmail(use: GoogleUse) {
         others.add(replace);
         waiting.set(taskId, others);
         let opened = false;
-        const answer = await context
-          .awaitAnswer(
-            turnId,
-            requestId,
-            () => (opened = context.commit("turn.request", request).events.length > 0),
-            AbortSignal.any([signal, replaced.signal, closed.signal]),
-          )
-          .finally(() => {
-            others.delete(replace);
-            if (others.size === 0 && waiting.get(taskId) === others) waiting.delete(taskId);
-          });
+        let answer: RequestAnswer | undefined;
+        try {
+          answer = await context
+            .awaitAnswer(
+              turnId,
+              requestId,
+              () => (opened = context.commit("turn.request", request).events.length > 0),
+              AbortSignal.any([signal, replaced.signal, closed.signal]),
+            )
+            .finally(() => {
+              others.delete(replace);
+              if (others.size === 0 && waiting.get(taskId) === others) waiting.delete(taskId);
+            });
+        } catch (error) {
+          if (!(error instanceof RuledOut)) throw error;
+          // The bot's rules refuse it now: nothing reaches Google.
+          mark("refused");
+          log("blocked");
+          return refuse(RULED_OUT);
+        }
         if (closed.signal.aborted) {
           if (closed.signal.reason === "off") {
             log("blocked");
@@ -455,6 +469,11 @@ export function sendGmail(use: GoogleUse) {
           mark("not-sent");
           log("failed");
           return refuse(halted);
+        }
+        if (context.ruledOut?.()) {
+          mark("refused");
+          log("blocked");
+          return refuse(RULED_OUT);
         }
         const last = grantNow(since);
         if (last !== "ask") {

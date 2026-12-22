@@ -390,6 +390,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
   // A person can answer before an installation or a final Mac check fails.
   // Use the recorded choice to grant access and confirm that same card atomically.
+  // Not verified, a card with no check of its own closes too: the bot's rules refused its call.
   "computer.confirm"(state, { payload }) {
     const { turnId, requestId, verified } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
@@ -398,7 +399,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (
       request?.status !== "answered" ||
       action?.computer !== "consent" ||
-      action.macAccess !== "checking"
+      (action.macAccess !== "checking" && (verified === true || action.macAccess === "granted"))
     )
       return NONE;
     const { taskId } = request;

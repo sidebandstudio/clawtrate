@@ -42,10 +42,11 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools } from "./google.ts";
+import { googleTools, ruledOutAccess } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
+import { DECLINE } from "../turns/commands.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
@@ -70,6 +71,7 @@ import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
+  RuledOut,
   SESSION_ENDED,
   ToolRefusal,
   type Tool,
@@ -547,14 +549,49 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   /**
    * Refuses a call of `tool` that the bot's own rules deny, as they are now, with a row in the
    * task's chat that says what was blocked and by which rule, as for a call its program refuses.
+   * `input`, of a call that hasn't begun: one that names a connected account is a row in that
+   * account's access history too. A call that has begun keeps its own row there.
    */
-  const heldToRules = ({ botId, taskId }: Grant, tool: string): void => {
+  const heldToRules = ({ botId, taskId }: Grant, tool: string, input?: unknown): void => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
     const rule = denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__${tool}`);
     if (rule === undefined) return;
     const what = deniedWords(rule);
     commit("turn.notice", { taskId, blocked: what, rule: denyRule(rule) });
+    if (input !== undefined) ruledOutAccess(record, botId, tool, input);
     throw new ToolRefusal(refusalText(what));
+  };
+
+  /**
+   * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules are
+   * checked again, as one may have come while the card waited, and a call they refuse then gets
+   * `RuledOut` in place of the answer. A no stays the person's own. `ruledOut` asks the same again
+   * later in the call.
+   */
+  const answeredUnderRules = (
+    grant: Grant,
+    tool: string,
+    context: ToolContext,
+  ): Required<Pick<ToolContext, "awaitAnswer" | "ruledOut">> => {
+    const refused = (): string | undefined => {
+      try {
+        heldToRules(grant, tool);
+        return undefined;
+      } catch (error) {
+        if (error instanceof ToolRefusal) return error.message;
+        throw error;
+      }
+    };
+    return {
+      ruledOut: () => refused() !== undefined,
+      async awaitAnswer(...args) {
+        const answer = await context.awaitAnswer(...args);
+        const yes = answer !== undefined && "optionId" in answer && answer.optionId !== DECLINE;
+        const why = yes ? refused() : undefined;
+        if (why !== undefined) throw new RuledOut(why);
+        return answer;
+      },
+    };
   };
 
   /** Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings. */
@@ -631,12 +668,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             }
           }
           // Whatever program made the call, and whether or not it asks first.
-          heldToRules(grant, tool.name);
+          heldToRules(grant, tool.name, input);
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
           const call = {
             ...context,
             ...(turnId === undefined ? {} : { turnId }),
+            ...(tool.ownCard && answeredUnderRules(grant, tool.name, context)),
             ...(claim === undefined
               ? {}
               : {
@@ -659,7 +697,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && asking && asksFirst(tool, count)) {
               const held = () => {
                 notHandedOff();
-                heldToRules(grant, tool.name);
+                heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
               await askPerson(tool, input, call, held);

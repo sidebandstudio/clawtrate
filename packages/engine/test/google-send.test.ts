@@ -29,7 +29,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
-import { sendGmail } from "../src/tools/google-send.ts";
+import { RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import type { AgentRequest, MailSend } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
@@ -69,6 +69,8 @@ async function setup(
     started?: boolean;
     away?: "connection.connect" | "connection.finish";
     host?: string;
+    /** What the bot's turns play; each waits for the test and says "Done" when not given. */
+    turns?: ScriptStep[][];
   } = {},
 ) {
   const remote = await googleServer();
@@ -84,7 +86,7 @@ async function setup(
   clock.advance(10_000);
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
-    turns: Array.from({ length: 10 }, () => HOLD),
+    turns: options.turns ?? Array.from({ length: 10 }, () => HOLD),
     clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
   });
   const accounts = googleAccounts(record, { ...remote.google, groups: ["mail"] });
@@ -203,15 +205,14 @@ async function setup(
       }),
     );
     onTestFinished(() => mcp.close());
-    const call = async (args: Frame) => {
-      const result = await mcp.callTool({
-        name: "send_gmail",
-        arguments: { account: DESK, ...args },
-      });
+    /** A call of the engine's tool `name` on the account. */
+    const use = async (name: string, args: Frame) => {
+      const result = await mcp.callTool({ name, arguments: { account: DESK, ...args } });
       const text = (result.content as { text: string }[])[0]?.text ?? "";
       return { text, error: result.isError === true };
     };
-    return { taskId, call, leave: () => mcp.close() };
+    const call = (args: Frame) => use("send_gmail", args);
+    return { taskId, call, use, leave: () => mcp.close() };
   };
 
   /**
@@ -2723,4 +2724,173 @@ it("#3617: once someone else's words are in the turn, a sentence starts with “
   answered.resolve();
   await confirmed;
   expect(s.fake.sent).toHaveLength(0);
+});
+
+const SEND_RULE = "mcp__clawtrate__send_gmail";
+const SEND_BLOCKED = "Blocked: using clawtrate's send_gmail — rule: no mcp__clawtrate__send_gmail";
+
+/** Gives Ada the rules `deny`. */
+const ruled = (s: Awaited<ReturnType<typeof setup>>, deny: string[]) =>
+  expect(s.commit("bot.update", { botId: "ada", rules: { deny } }).receipt.status).toBe("accepted");
+/** The rows a task's chat has of calls the rules blocked. */
+const blockedIn = (s: Awaited<ReturnType<typeof setup>>, taskId: string) =>
+  s.record
+    .snapshot(taskId)
+    .messages.filter((message) => message.role === "system")
+    .map((message) => message.text);
+
+it("#4320: a rule set while an email waits holds for its Send from either device: nothing goes, the card ends as not sent, and the access log keeps the refusal", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    subject: "Harbour supper",
+    body: "lighthouse-key",
+  });
+  const request = await opened;
+  ruled(s, [SEND_RULE]);
+  // The owner's two devices press Send together: one answer is taken.
+  const results = await Promise.all([s.send(request), phone.approve(request)]);
+  expect(results.filter((frame) => frame.ok)).toHaveLength(1);
+  expect(await reply).toEqual({ text: RULED_OUT, error: true });
+  const requestId = String(request.payload.requestId);
+  expect(s.mailOf(taskId, requestId)?.state).toBe("refused");
+  // Another Send changes nothing.
+  expect(await phone.approve(request)).toMatchObject({ ok: false });
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(blockedIn(s, taskId)).toEqual([SEND_BLOCKED]);
+  expect(s.record.pendingMail.size).toBe(0);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+  // Read again from the record, as after a reload.
+  const kept = testRecord(s.path)
+    .snapshot(taskId)
+    .requests.find((each) => each.id === requestId);
+  expect(kept).toMatchObject({ status: "answered", action: { mail: { state: "refused" } } });
+});
+
+it("#4320: Don't send stays the person's own answer when a rule came while the email waited", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  ruled(s, [SEND_RULE]);
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: "The person chose not to send this email. Nothing was sent.",
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  expect(s.history()).toEqual([{ capability: "send", outcome: "denied", count: 0 }]);
+  expect(blockedIn(s, taskId)).toEqual([]);
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4320: a rule set after Send, while the sign-in is read, holds: nothing goes, the card ends as not sent, and the access log keeps the refusal", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  s.grant("ask");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  await s.send(request);
+  await signIn.reading;
+  ruled(s, [SEND_RULE]);
+  signIn.release();
+  expect(await reply).toEqual({ text: RULED_OUT, error: true });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(blockedIn(s, taskId)).toEqual([SEND_BLOCKED]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4320: a call of a Google tool the bot's rules refuse is a row in that account's access history, with the account, the bot and the kind of call only", async () => {
+  const s = await setup();
+  s.grant("ask");
+  s.grant("allow", "read");
+  ruled(s, ["mcp__clawtrate"]);
+  const { taskId, call, use } = await s.working();
+  expect(
+    await call({ to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" }),
+  ).toEqual({ text: "Not allowed for this bot: using clawtrate.", error: true });
+  expect((await use("read_gmail", { query: "lighthouse-key" })).error).toBe(true);
+  // A call that names no connected account has no history to go in.
+  expect((await call({ ...note, account: "nobody@example.com" })).error).toBe(true);
+  expect(s.record.snapshot(taskId).requests).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+  const read = s.record.readers()["connection.log"]!({ connectionId: s.desk }) as {
+    value: { entries: object[] };
+  };
+  const row = (capability: string) => ({
+    id: expect.any(Number),
+    connectionId: s.desk,
+    at: expect.any(Number),
+    botId: "ada",
+    botSequence: expect.any(Number),
+    agent: "codex",
+    capability,
+    outcome: "blocked",
+    count: 0,
+    itemIds: [],
+  });
+  expect(read.value.entries).toEqual([row("read"), row("send")]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+});
+
+it("#4320: a Google call the bot's program refuses before it reaches the engine is a row in that account's access history too", async () => {
+  const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
+  const s = await setup({
+    turns: [
+      [
+        { type: "use", id: "send", tool: SEND_RULE, input: { account: DESK, ...email } },
+        // Reported again, as a program may: one call, one row.
+        { type: "use", id: "send", tool: SEND_RULE, input: { account: DESK, ...email } },
+        { type: "use", id: "none", tool: SEND_RULE, input: { account: "nobody@example.com" } },
+        { type: "say", pieces: ["Done"] },
+      ],
+    ],
+  });
+  s.grant("ask");
+  ruled(s, [SEND_RULE]);
+  const { taskId } = await s.working();
+  await vi.waitFor(() => expect(s.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+  expect(blockedIn(s, taskId)).toEqual([SEND_BLOCKED, SEND_BLOCKED]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toEqual([]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+});
+
+it("#4320: after a restart, an email that waited when a rule came takes no Send, and the bot's next call is refused before any card", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const { taskId, call } = await s.working();
+  // The process that asked ends with its card up: its call never hears an answer.
+  const left = s.direct(taskId, note);
+  ruled(s, [SEND_RULE]);
+  expect(s.commit("mail.restarted", {}).receipt.status).toBe("accepted");
+  const { turnId, requestId } = left;
+  const mail = s.mailOf(taskId, requestId)!;
+  expect(await s.send({ payload: { turnId, requestId, action: { mail } } } as never)).toMatchObject(
+    { ok: false },
+  );
+  expect(await call(note)).toEqual({
+    text: "Not allowed for this bot: using clawtrate's send_gmail.",
+    error: true,
+  });
+  expect(s.record.snapshot(taskId).requests.map((each) => each.id)).toEqual([requestId]);
+  expect(s.history().at(-1)).toEqual({ capability: "send", outcome: "blocked", count: 0 });
+  expect(s.fake.sent).toEqual([]);
 });

@@ -14,10 +14,12 @@ import {
   type ComputerHost,
   type ComputerResult,
 } from "../computer.ts";
-import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
+/** What the bot is told when its rules refuse computer use once its card was answered. */
+export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
 /** The session guide and the tool listing must give the same fallback rule. */
 export const COMPUTER_RULES =
@@ -137,6 +139,12 @@ async function ask(
   const card = openCard(context, request, signal);
   const answer = await context
     .awaitAnswer(turnId, request.requestId, card.open, signal)
+    .catch((error: unknown) => {
+      if (!(error instanceof RuledOut)) throw error;
+      // The bot's rules refuse it now: the card closes with its answer, and nothing is granted.
+      context.commit("computer.confirm", { turnId, requestId: request.requestId, verified: false });
+      return refuse(RULED_OUT);
+    })
     .finally(() => card.finish());
   if (signal.aborted || !answer) return false;
   if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
@@ -173,6 +181,7 @@ async function confirmApp(
   signal: AbortSignal,
   stop: AbortController,
   words: ComputerWords,
+  ruledOut: () => boolean,
 ) {
   // Recheck after any wait. The Mac may have locked, the app may have changed,
   // or a viewer may have used the previous launch while the card was open.
@@ -181,6 +190,7 @@ async function confirmApp(
     stop.abort();
     return refuse(words.noHost);
   }
+  if (ruledOut()) return refuse(RULED_OUT);
   try {
     await installation.install(signal);
   } catch {
@@ -373,8 +383,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           }
           if (installation) {
             let verified = false;
+            const ruledOut = () => context.ruledOut?.() === true;
             try {
-              await confirmApp(installation, !!missingApp, signal, run.stop, words);
+              await confirmApp(installation, !!missingApp, signal, run.stop, words, ruledOut);
+              if (ruledOut()) return refuse(RULED_OUT);
               verified = !signal.aborted;
             } finally {
               // Settle the card and the grant together, even when verification failed.
@@ -430,6 +442,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
               return refuse("Control returned. Take a fresh screenshot before continuing.");
             }
+            // A rule can come while the person sets the Mac up, or holds it.
+            if (context.ruledOut?.()) return refuse(RULED_OUT);
             const sent: Promise<ComputerResult> = (dispatch = prepare
               ? prepare(signal)
               : host.perform(action, signal));

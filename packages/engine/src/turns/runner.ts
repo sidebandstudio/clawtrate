@@ -11,6 +11,7 @@ import {
   isAboutServer,
   RulesNotHeldError,
   SignInNeededError,
+  TOOL_SERVER_NAME,
   unenforced,
   type AgentAdapter,
   type AgentCapabilities,
@@ -60,6 +61,7 @@ import {
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
+import { ruledOutAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
@@ -123,6 +125,8 @@ export const TURN_LIMIT_CHECK_MS = 5000;
 export const STREAM_WRITE_MS = 2000;
 /** A handoff is already committed. Give the program this long to identify its completed call. */
 const HANDOFF_RECEIPT_MS = 2000;
+/** How a program names a tool of the engine's own server, before the tool's own name. */
+const ENGINE_TOOLS = `mcp__${TOOL_SERVER_NAME}__`;
 /** A task's line when its agent's conversation could not go on and nothing could be carried over. */
 export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
@@ -1834,11 +1838,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         // A call the bot's rules refused is a row in the chat: what, and the rule. Once an item.
         if (event.blocked !== undefined && status === "failed") {
-          commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
+          const noted = commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
             taskId: turn.taskId,
             blocked: event.blocked.what,
             rule: event.blocked.rule,
           });
+          // One of the engine's own tools, refused before it reached the engine: a call that names
+          // a connected account is a row in that account's access history too, once however often
+          // it is reported. A bot on another machine is offered no such tool, so nothing its
+          // machine says is kept there.
+          if (
+            noted?.committed === true &&
+            held.machine === undefined &&
+            held.shadowed !== true &&
+            kind === "tool_call" &&
+            event.title.startsWith(ENGINE_TOOLS)
+          )
+            ruledOutAccess(record, held.botId, event.title.slice(ENGINE_TOOLS.length), event.input);
         }
         if (turn.delegated) handedOff(turn);
         return;
