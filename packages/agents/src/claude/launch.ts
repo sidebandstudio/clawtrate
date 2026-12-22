@@ -267,7 +267,7 @@ export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
-  /** The hook before each tool is used; installed only when asking or for a bot with rules. */
+  /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
@@ -314,7 +314,9 @@ export function queryOptions(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" || input.rules !== undefined ? callbacks.beforeTool : undefined,
+      permissionMode === "default" || input.rules !== undefined || input.workSettings !== undefined
+        ? callbacks.beforeTool
+        : undefined,
       callbacks.ticketTool,
     ),
     stderr: callbacks.stderr,

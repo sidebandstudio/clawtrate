@@ -4,7 +4,12 @@
 import { isAbsolute } from "node:path";
 import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
-import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
+import {
+  fromFolder,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  type OwnSettings,
+} from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
@@ -108,11 +113,17 @@ export function ownSettingsRefusal(
   changed: (itemId: string) => readonly string[] | undefined,
 ): unknown {
   const declined = { decision: DECLINE };
-  const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
-  const listed = (paths: readonly string[]) =>
-    paths.some((path) => own.path(fromFolder(folder, path)));
-  const named = (command: string, cwd: string | null | undefined) =>
-    own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
+  const denied = {
+    decision: { denied: { rejection: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL } },
+  };
+  const listed = (paths: readonly string[]) => paths.some((path) => own.path(path, folder));
+  const named = (command: string, cwd: string | null | undefined) => {
+    const found = own.command(
+      command,
+      cwd === null || cwd === undefined ? [folder] : [folder, cwd],
+    );
+    return found === "named" || (own.working && found === "unchecked");
+  };
   switch (method) {
     case "item/fileChange/requestApproval": {
       const { itemId } = params as FileChangeRequestApprovalParams;

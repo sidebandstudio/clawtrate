@@ -4,7 +4,15 @@
 // scripted agent.
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -75,6 +83,7 @@ import {
   JOINED_FILE,
   joinHome,
   ASKED_TOO_MUCH,
+  CHANGES_WORK,
   LIMIT_LOWERED,
   OPEN_WAIT_MS,
   MAX_SESSIONS,
@@ -84,6 +93,7 @@ import {
   startWork,
   SWITCH_OFF,
   TOO_MANY_SESSIONS,
+  WORK_FILE,
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
@@ -3622,6 +3632,88 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(at.heard.slice(before)).toEqual([
       { kind: "event", sid: "s1", event: { type: "session", status: "closed" } },
     ]);
+  });
+
+  it.each([
+    { kind: "file_change", paths: ["../../../work.json"] },
+    { kind: "file_change", paths: ["notes", "settings-link"] },
+    { kind: "file_change", paths: ["second-name"] },
+    { kind: "file_change", paths: ["cut…path"] },
+    { kind: "file_change" },
+    { kind: "command", command: "cat > ../../../work.json" },
+    { kind: "access" },
+  ] as const)(
+    "#4484: the home cannot approve a change to this computer's work settings, %j",
+    async (action) => {
+      const agent = scripted([
+        { type: "ask", id: "a1", kind: "approval", prompt: "Change this?", action },
+      ]);
+      const session = await agent.openSession();
+      const respond = vi.spyOn(session, "respond");
+      vi.spyOn(agent, "openSession").mockResolvedValueOnce(session);
+      const at = await machineAndFakeHome(agent);
+      setWork(at.work, { limit: "ask" });
+      expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+      const folder = join(at.work, "bots", FAKE_ENGINE, "pip");
+      const settings = join(at.work, WORK_FILE);
+      symlinkSync(settings, join(folder, "settings-link"));
+      linkSync(settings, join(folder, "second-name"));
+      expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+        ok: true,
+      });
+      const allowed = await at.call("s1", "respond", {
+        requestId: "a1",
+        answer: { optionId: "allow" },
+      });
+      expect(allowed).toMatchObject({ ok: false });
+      expect(respond).not.toHaveBeenCalled();
+      expect(at.heard).toContainEqual({
+        kind: "event",
+        sid: "s1",
+        event: {
+          type: "turn_ended",
+          turnId: "t1",
+          outcome: "failed",
+          failure: { kind: "other", message: CHANGES_WORK },
+        },
+      });
+      expect(at.heard).not.toContainEqual(
+        expect.objectContaining({ event: expect.objectContaining({ type: "request" }) }),
+      );
+      expect(readWork(at.work).limit).toBe("ask");
+    },
+  );
+
+  it("#4484: checks again when the home approves, even for a bot's own file with the same name", async () => {
+    const edit = {
+      type: "ask",
+      kind: "approval",
+      prompt: "Write this file?",
+      action: { kind: "file_change", paths: [WORK_FILE] },
+    } as const;
+    const agent = scripted([
+      { ...edit, id: "a1" },
+      { ...edit, id: "a2" },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    setWork(at.work, { limit: "auto-edit" });
+    expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+    const allow = (requestId: string) =>
+      at.call("s1", "respond", { requestId, answer: { optionId: "allow" } });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    expect(await allow("a1")).toMatchObject({ ok: true });
+    await settle(() =>
+      expect(at.heard).toContainEqual(
+        expect.objectContaining({
+          event: expect.objectContaining({ type: "request", id: "a2", status: "open" }),
+        }),
+      ),
+    );
+    symlinkSync(join(at.work, WORK_FILE), join(agent.opened[0]!.cwd, WORK_FILE));
+    expect(await allow("a2")).toMatchObject({ ok: false });
+    expect(readWork(at.work).limit).toBe("auto-edit");
   });
 
   it("#2531: a session opened past the limit its person then lowers runs no more turns", async () => {

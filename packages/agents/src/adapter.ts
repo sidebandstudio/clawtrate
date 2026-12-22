@@ -2,6 +2,7 @@
 // never asks which agent it is.
 
 import type { Blocked, BotRules } from "./rules.ts";
+import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
@@ -74,6 +75,8 @@ export interface OpenSessionInput {
    * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
+  /** A working computer's own settings, checked before a request is shortened for display. */
+  readonly workSettings?: OwnSettings;
   /**
    * The folder of the files handed to this task's turns, which the agent reads without asking in
    * every mode: a plain file below it, reached with no link on the way. Nothing wider.

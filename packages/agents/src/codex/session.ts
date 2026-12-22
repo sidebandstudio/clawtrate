@@ -37,7 +37,13 @@ import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
-import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
+import {
+  APPROVE_TOOL_CALL,
+  type CodexAsk,
+  describeAsk,
+  engineToolCall,
+  ownSettingsRefusal,
+} from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
 import {
@@ -127,7 +133,9 @@ export class CodexSession implements AgentSession {
     this.#process = process;
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#own = input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined;
+    this.#own =
+      input.workSettings ??
+      (input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined);
     this.#engine = engineServer(input);
     this.#ownServers = ownServers;
     // A server the rules turn off is not named, and stays one a rule can name.
@@ -572,16 +580,20 @@ export class CodexSession implements AgentSession {
     // being stopped, so it is declined at once.
     if (!turn || turn.stopping || elsewhere || helper)
       return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
-    // In ask, a change to the bot's own settings files is refused before the person sees it.
-    const refused =
+    // The machine's settings and, in ask, the bot's own files are protected before a card appears.
+    const refusal = () =>
       own === undefined
         ? undefined
         : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
+    const refused = refusal();
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     // In ask, the engine's own tools that reach only the person or the bot run with no card, and so
     // does each one the engine asks about itself, as the call comes to it; else a turn's tasks of
     // its own past the first ask.
-    const call = own === undefined ? undefined : engineToolCall(method, params, engine?.name);
+    const call =
+      this.#input.permissionMode === "ask"
+        ? engineToolCall(method, params, engine?.name)
+        : undefined;
     const count =
       call !== undefined && OWN_TASK_TOOLS.has(call.tool) ? ++turn.startedTasks : undefined;
     if (
@@ -591,7 +603,11 @@ export class CodexSession implements AgentSession {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#rpc.respond(rpcId, result);
     }
-    for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
+    // A card can omit a move's destination or shorten a path. Check the original again at reply.
+    const pending: CodexAsk = this.#input.workSettings
+      ? { ...ask, reply: (answers) => refusal() ?? ask.reply(answers) }
+      : ask;
+    for (const event of this.#asks.add(rpcId, pending, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {

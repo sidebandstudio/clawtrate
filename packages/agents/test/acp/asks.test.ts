@@ -3,12 +3,12 @@
 // dropped. Scripted only.
 
 import { describe, expect, it } from "vitest";
-import type { RequestAnswer } from "../../src/index.ts";
+import { OwnSettings, type RequestAnswer } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { openCodeQuestions, OPENCODE } from "../../src/acp/opencode.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
-async function turn(beforeActing = () => {}) {
+async function turn(beforeActing = () => {}, workSettings?: OwnSettings) {
   const acp = new ScriptedAcp();
   const adapter = new AcpAdapter({
     agent: OPENCODE,
@@ -18,6 +18,7 @@ async function turn(beforeActing = () => {}) {
   });
   const session = await adapter.openSession({
     beforeActing,
+    ...(workSettings && { workSettings }),
     cwd: "/work",
     instructions: "",
     env: {},
@@ -39,6 +40,17 @@ const PERMISSION = {
 };
 
 describe("a permission request", () => {
+  it("#4484: a remote permission naming only a title cannot grant access to the computer", async () => {
+    const { acp, session, heard } = await turn(undefined, new OwnSettings("/work"));
+    const reply = await acp.ask("session/request_permission", PERMISSION, 7);
+    expect(reply.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(heard.of("request")).toEqual([]);
+    expect(heard.of("notice")).toMatchObject([
+      { notice: { kind: "warning", text: expect.stringContaining("couldn't check") } },
+    ]);
+    await session.close();
+  });
+
   it("#2531: ACP sends no approval after switch-off", async () => {
     let off = false;
     const { acp, session } = await turn(() => {

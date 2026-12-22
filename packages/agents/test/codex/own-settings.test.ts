@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -6,7 +6,12 @@ import type { Recording } from "../../src/index.ts";
 import { notificationEffect } from "../../src/codex/notifications.ts";
 import { describeAsk, ownSettingsRefusal } from "../../src/codex/requests.ts";
 import { newTurn } from "../../src/codex/turn.ts";
-import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
+import {
+  COMMAND_MAX_CHARS,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  OwnSettings,
+} from "../../src/settings-files.ts";
 import { loadRecording } from "../recordings.ts";
 import { closed, ended, playCodex, recordedText } from "./replay.ts";
 
@@ -53,6 +58,78 @@ function retargeted(
 }
 
 describe("in ask, the Codex adapter", () => {
+  it("#4484: only the working computer declines a command too long to check locally", () => {
+    const folder = botFolder();
+    const work = new OwnSettings(folder, undefined, [join(folder, "..", "work.json")]);
+    const command = "x".repeat(COMMAND_MAX_CHARS + 1);
+    const refusal = (own: OwnSettings) =>
+      ownSettingsRefusal(
+        "item/commandExecution/requestApproval",
+        { command, cwd: join(folder, "..") },
+        own,
+        folder,
+        () => undefined,
+      );
+    expect(refusal(work)).toEqual({ decision: "decline" });
+    expect(refusal(new OwnSettings(folder))).toBeUndefined();
+  });
+
+  it("#4484: declines a change to the working computer's settings before sending any request", async () => {
+    const folder = botFolder();
+    const file = join(folder, "..", "work.json");
+    const play = playCodex(
+      retargeted("file_change_declined", folder, [["<workspace>/notes.txt", file]], "decline"),
+    );
+    const session = await play.open({
+      cwd: folder,
+      permissionMode: "ask",
+      workSettings: new OwnSettings(folder, undefined, [file]),
+    });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    expect(play.events.of("request")).toEqual([]);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("#4484: rechecks the original destination when the home approves a move", async () => {
+    const folder = botFolder();
+    const file = join(folder, "..", "work.json");
+    const destination = join(folder, "copy.json");
+    writeFileSync(file, "{}");
+    const play = playCodex(
+      retargeted(
+        "file_change_declined",
+        folder,
+        [],
+        { decision: { denied: { rejection: WORK_SETTINGS_REFUSAL } } },
+        {
+          method: "applyPatchApproval",
+          params: {
+            conversationId: "t",
+            callId: "move",
+            fileChanges: {
+              "source.json": { type: "update", unified_diff: "", move_path: destination },
+            },
+          },
+        },
+      ),
+    );
+    const session = await play.open({
+      cwd: folder,
+      permissionMode: "ask",
+      workSettings: new OwnSettings(folder, undefined, [file]),
+    });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = await play.events.until((event) => event.type === "request");
+    if (request.type !== "request") throw new Error("Expected a move request.");
+    symlinkSync(file, destination);
+    await session.respond({ requestId: request.id, answer: { optionId: "approved" } });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
   it("declines a file change to the bot's own settings file without a request", async () => {
     const folder = botFolder();
     const recording = retargeted(

@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
-import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL } from "../../src/settings-files.ts";
+import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -423,6 +423,48 @@ describe("the hook before each tool is used, when asking", () => {
     },
   };
   const EDITS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+  it("#4484: even auto-edit refuses the working computer's settings before an edit can run", async () => {
+    const at = folder();
+    const home = join(at, "..");
+    const file = join(home, "work.json");
+    const settings = new OwnSettings(at, undefined, [home, file, join(home, "example.cfg")], home);
+    const asks = new Asks(() => {}, false, undefined, at, undefined, undefined, settings);
+    for (const [tool, input] of [
+      ["Edit", { file_path: file }],
+      ["Write", { file_path: "~/work.json" }],
+      ["Bash", { command: "echo x > $HOME/work.json" }],
+      ["Bash", { command: "cd .. && cat example.cfg" }],
+      ["Bash", { command: "pushd ..; cat EXAMPLE.CFG" }],
+      ["Bash", { command: "cat $PWD/../example.cfg" }],
+      ["Bash", { command: "cat ../example.cf?" }],
+      ["Bash", { command: "cat ../{example,sample}.cfg" }],
+    ] as const) {
+      expect(await asks.beforeTool("t", hookInput(at, tool, input))).toMatchObject({
+        hookSpecificOutput: { permissionDecision: "deny" },
+      });
+    }
+    expect(await asks.beforeTool("t", hookInput(at, "Write", { file_path: "work.json" }))).toEqual(
+      {},
+    );
+    expect(await asks.beforeTool("t", hookInput(at, "Bash", { command: "cat work.json" }))).toEqual(
+      {},
+    );
+  });
+
+  it("#4484: rechecks a relative edit in the tool's own folder when the answer comes", async () => {
+    const at = folder();
+    const cwd = join(at, ".claude");
+    const file = join(at, "..", "work.json");
+    const settings = new OwnSettings(at, undefined, [file]);
+    const asks = new Asks(() => {}, true, undefined, at, undefined, undefined, settings);
+    const edit = { file_path: "notes" };
+    expect(await asks.beforeTool("t", hookInput(cwd, "Edit", edit))).toEqual({});
+    const pending = asks.decide("t", "Edit", edit, options(1));
+    symlinkSync(file, join(cwd, "notes"));
+    asks.answer("tool-1", { optionId: "allow_once" });
+    expect(await pending).toMatchObject({ behavior: "deny" });
+  });
 
   /**
    * A stand-in for how Claude Code decides a tool call: the hook first, then the session's rules

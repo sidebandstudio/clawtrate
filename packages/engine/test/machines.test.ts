@@ -956,8 +956,10 @@ describe("what the machine keeps for itself", () => {
         instructions: "Helps.",
         env: { PATH: "/usr/bin", HOME: "/machine/own" },
         beforeActing: expect.any(Function),
+        workSettings: expect.objectContaining({ folder: cwd }),
       },
     ]);
+    expect(agent.opened[0]!.workSettings!.path(join(work, "work.json"))).toBe(true);
     expect(statSync(cwd).isDirectory()).toBe(true);
     for (const other of ["../pip", "pip/files", "", "Pip", "con"]) {
       await expect(running.open({ ...asked, botId: other })).rejects.toThrow(
