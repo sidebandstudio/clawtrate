@@ -8,7 +8,10 @@ on:
     - cron: "17 6 * * *"
   # A draft runs only the quick jobs until it is marked ready or gets the `full checks` label.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # full-checks.yml, when a draft gets that label. A label must not start this workflow itself:
+  # GitHub reads `check` from its newest run, so any other label would block a passing pull request.
+  workflow_call:
   merge_group:
   workflow_dispatch:
     inputs:
@@ -31,17 +34,15 @@ permissions:
   contents: read
 
 # A new push to a pull request cancels that pull request's older run. Runs on main each get a group
-# of their own, so every commit on main keeps its result. So does a label other than `full checks`,
-# which runs nothing and must not cancel the pull request's run.
+# of their own, so every commit on main keeps its result.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # .github/scripts/ci-plan.ts chooses jobs from the event and the changed files.
   # `pnpm ci:plan` shows a branch's plan. `check` holds each job's result to it.
   changes:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full checks'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -676,7 +677,7 @@ jobs:
   # A draft's quick run reports under another name, so the required `check` stays missing. A skipped
   # job would not do: GitHub counts a skipped required check as passed.
   check:
-    name: ${{ (needs.changes.result == 'skipped' || needs.changes.outputs.quick == 'true') && 'quick checks' || 'check' }}
+    name: ${{ needs.changes.outputs.quick == 'true' && 'quick checks' || 'check' }}
     needs:
       [
         changes,
@@ -693,7 +694,7 @@ jobs:
         windows-package,
         keychain,
       ]
-    if: always() && needs.changes.result != 'skipped'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
