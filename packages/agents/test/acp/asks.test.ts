@@ -104,6 +104,22 @@ describe("a permission request", () => {
     expect(other).not.toHaveProperty("itemId");
   });
 
+  it("#4315: OpenCode's own Always allow is not offered, and is no answer", async () => {
+    const { acp, session, heard } = await turn();
+    const always = { optionId: "always", name: "Always allow", kind: "allow_always" };
+    const options = [PERMISSION.options[0], always, PERMISSION.options[1]];
+    void acp.ask("session/request_permission", { ...PERMISSION, options }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { options: [{ id: "once" }, { id: "reject" }], status: "open" },
+    ]);
+    await expect(
+      session.respond({ requestId: "acp:7", answer: { optionId: "always" } }),
+    ).rejects.toThrow("does not take that answer");
+    expect(acp.answered(7)).toBe(false);
+    await session.close();
+  });
+
   it("refused: the call fails, the turn goes on and finishes", async () => {
     const { acp, session, heard, prompt } = await turn();
     acp.update({

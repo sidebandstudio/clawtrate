@@ -4,7 +4,7 @@
 // (`packages/agents/src/rules.ts`), which an app does not import.
 import {
   fileName,
-  toolWords,
+  toolUse,
   type AllowedAction,
   type Bot,
   type BotRulesChange,
@@ -250,8 +250,13 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string) =>
-  `You answered Always allow for these. Remove one and ${name} asks again.`;
+export const allowedLead = (name: string, asks = true) =>
+  `You answered Always allow for these. ${asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
+/** Said once one is removed. */
+export const allowedRemoved = (name: string, asks: boolean) =>
+  asks ? `${name} asks again next time` : `Removed. ${neverAsks(name)}`;
+/** A bot with Ask before changes off, whatever is on its list. */
+const neverAsks = (name: string) => `${name} never asks: Ask before changes is off.`;
 
 /** Characters of a command a sentence names; Details and Rules show the whole. */
 const SAID_COMMAND_CHARS = 60;
@@ -259,18 +264,66 @@ const SAID_COMMAND_CHARS = 60;
 /** What an allowed action has the bot do, after its name: "runs git status", "changes notes.md". */
 export function allowedDoes(action: AllowedAction): string {
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
-  if (action.kind === "tool") return `uses ${toolWords(action.tool)}`;
+  if (action.kind === "tool") return toolUse(action.tool).does;
   const [line = ""] = action.command.split("\n");
   const cut = line.length > SAID_COMMAND_CHARS || line !== action.command;
   return `runs ${cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line}`;
 }
 
-/** An allowed action as Rules lists it: "Run a command" over its text, "Change notes.md" over its path. */
+/** How far a tool allowed for good goes, under its row's title. */
+const TOOL_REACH: Readonly<Record<string, string>> = {
+  WebSearch: "Every search.",
+  WebFetch: "Every site.",
+};
+
+/**
+ * An allowed action as Rules lists it: "Run a command" over its text, "Change notes.md" over its
+ * path, "Search the web" over how far that goes.
+ */
 export function allowedRow(action: AllowedAction): { title: string; detail: string } {
   if (action.kind === "command") return { title: "Run a command", detail: action.command };
   if (action.kind === "file_change")
     return { title: `Change ${fileName(action.path)}`, detail: action.path };
-  return { title: `Use ${toolWords(action.tool)}`, detail: action.tool };
+  const { always } = toolUse(action.tool);
+  return {
+    title: `${always.charAt(0).toUpperCase()}${always.slice(1)}`,
+    detail: Object.hasOwn(TOOL_REACH, action.tool) ? TOOL_REACH[action.tool]! : "Every use of it.",
+  };
+}
+
+/** Settings › Allowed without asking, over every bot's: with several computers, of which one. */
+export const allowedPageLead = (computer: string | undefined): string =>
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow. Remove one and that bot asks again.`;
+export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
+
+/** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */
+export const keptAlwaysLine = (agent: string, name: string): string =>
+  `${programOf(agent)} may also keep things you always allowed ${name} in an older Clawtrate. They aren't listed here.`;
+
+/** The row of a bot that may use the computer it is on: "Use this Mac". */
+export const macRowTitle = (computer: string): string => `Use ${computer}`;
+
+/**
+ * The line for bots with Ask before changes off, whose names a screen draws as links: how many are
+ * named, what stands before each, and what follows the last. "Pip and Otto never ask: Ask before
+ * changes is off for them."
+ */
+export function neverAskWords(names: readonly string[]): {
+  named: number;
+  between: string[];
+  after: string;
+} {
+  if (names.length === 1)
+    return { named: 1, between: [""], after: " never asks: Ask before changes is off." };
+  const named = names.length > 3 ? 2 : names.length;
+  const more = names.length - named;
+  return {
+    named,
+    between: names
+      .slice(0, named)
+      .map((_, at) => (at === 0 ? "" : at === names.length - 1 ? " and " : ", ")),
+    after: `${more > 0 ? ` and ${more} more` : ""} never ask: Ask before changes is off for them.`,
+  };
 }
 
 /** The chat's line after "Always allow". */

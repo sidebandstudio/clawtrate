@@ -1,0 +1,26 @@
+- status
+- region "Allowed without asking":
+  - button "Back to settings"
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow. Remove one and that bot asks again.
+  - heading "Otto" [level=4]
+  - list "Otto":
+    - listitem:
+      - text: Use this Mac
+      - 'button "Remove from Otto: Use this Mac"': Remove
+    - listitem:
+      - text: Run a command git status Nov 8
+      - 'button "Remove from Otto: Run a command: git status"': Remove
+    - listitem:
+      - text: Change notes.md /bots/otto/notes.md Oct 12, 2025
+      - 'button "Remove from Otto: Change notes.md: /bots/otto/notes.md"': Remove
+  - heading "Pip" [level=4]
+  - list "Pip":
+    - listitem:
+      - text: Search the web Every search. Nov 15
+      - 'button "Remove from Pip: Search the web: Every search."': Remove
+    - listitem:
+      - text: Open web pages Every site. Earlier
+      - 'button "Remove from Pip: Open web pages: Every site."': Remove
+  - status
+- status

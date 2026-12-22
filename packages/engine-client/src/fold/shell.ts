@@ -71,6 +71,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
         },
       }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
+    ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
+    ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),

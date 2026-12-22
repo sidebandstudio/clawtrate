@@ -1825,6 +1825,17 @@ export interface ShellBot {
    */
   allowed?: AllowedAction[];
   /**
+   * With `allowed`: when each was allowed, in the same order; null where the record can't say. Beside
+   * them, not in them, as an app sends an action back whole to take it away.
+   */
+  allowedAt?: (number | null)[];
+  /**
+   * The agent programs (`claude`) told "always" themselves for this bot, by an app from
+   * before the engine kept the list. They may still go by it; `allowed` doesn't say what. Absent
+   * for none, and from an older engine.
+   */
+  keptAlways?: string[];
+  /**
    * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
    * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes and a
    * rule can hold. There only once a session of its agent now said them.

@@ -158,14 +158,14 @@
     - paragraph: You answered Always allow for these. Remove one and Otto asks again.
     - list "Allowed without asking":
       - listitem:
-        - text: Run a command git status
+        - text: Run a command git status Nov 8
         - 'button "Remove Run a command: git status"': Remove
       - listitem:
-        - text: Change plan.md notes/plan.md
+        - text: Change plan.md notes/plan.md Oct 12, 2025
         - 'button "Remove Change plan.md: notes/plan.md"': Remove
       - listitem:
-        - text: Use course's read page mcp__course__read_page
-        - 'button "Remove Use course''s read page: mcp__course__read_page"': Remove
+        - text: Search the web Every search. Earlier
+        - 'button "Remove Search the web: Every search."': Remove
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]
