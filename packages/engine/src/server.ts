@@ -402,8 +402,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
-    "devices.list": () => ({ value: devices.list(deviceConnected) }),
-    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "devices.list": async (_payload: Payload, _signal: AbortSignal, caller?: Caller) => ({
+      value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
+    }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
@@ -936,7 +938,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
   // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
-  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  const machinesNow = devices.list(() => false, "machines").map(({ id }) => id);
   for (const machineId of record.machinesWorkedOn()) {
     if (!machinesNow.includes(machineId)) machineGone(machineId);
   }
@@ -1096,7 +1098,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
-        const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
+        // A Host header alone cannot make an externally bound listener local. Neither the
+        // device-only listener nor a paired session on loopback can act for the owner.
+        const localOwner =
+          deviceId === undefined &&
+          scopes.includes("owner") &&
+          !connection.deviceHost &&
+          loopbackOnly &&
+          loopback.includes(connection.host);
+        const caller: Caller = {
+          deviceId,
+          host: connection.host,
+          ...(localOwner && { localOwner: true }),
+          ...(deviceName && { deviceName }),
+        };
         const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
@@ -1315,6 +1330,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
+  const loopbackOnly = address.address === "127.0.0.1" || address.address === "::1";
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
   // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
   // to that name and port as well as to the allowed hosts.

@@ -81,6 +81,7 @@ interface Session {
   /** The last use this process saw, which may be later. */
   lastUse: number;
   claimed: boolean;
+  ownerDevice: boolean;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
   pushChoices: PushChoices | null;
@@ -146,6 +147,8 @@ export interface Devices {
   machineEnded(token: string): string | undefined;
   name(id: string): string | undefined;
   rename(id: string, name: string): boolean;
+  /** Mark or unmark a live device pairing without changing its scopes or extending its life. */
+  setOwnerDevice(id: string, ownerDevice: boolean): boolean;
   /**
    * Keeps `address` (or none) as the live session's push address, with what the device chose
    * about its notifications and the key for its briefs; false for no such session.
@@ -161,8 +164,11 @@ export interface Devices {
   }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
-  /** The devices' sessions, or with `machines` the machines'. */
-  list(connected: (id: string) => boolean, machines?: boolean): DeviceSummary[];
+  /** Only the local owner sees which devices they marked. Machines are listed separately. */
+  list(
+    connected: (id: string) => boolean,
+    view?: "devices" | "owner" | "machines",
+  ): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
   /** How many times sharing has been turned off: a code asked for before the last is never made. */
@@ -330,6 +336,7 @@ export function createDevices(options: DevicesOptions): Devices {
         lastSeenAt: at,
         lastUse: at,
         claimed: false,
+        ownerDevice: false,
         pushAddress: null,
         pushChoices: null,
         pushKey: null,
@@ -379,6 +386,12 @@ export function createDevices(options: DevicesOptions): Devices {
       rows.rename(id, name);
       return true;
     },
+    setOwnerDevice(id, ownerDevice) {
+      const session = live().find((each) => each.id === id && !isMachine(each));
+      if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
+      session.ownerDevice = ownerDevice;
+      return true;
+    },
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
@@ -408,15 +421,16 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, machines = false) =>
+    list: (connected, view = "devices") =>
       live()
-        .filter((session) => isMachine(session) === machines)
+        .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
           id: session.id,
           name: session.name,
           createdAt: session.createdAt,
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
+          ...(view === "owner" && session.ownerDevice && { ownerDevice: true as const }),
         })),
     offs: () => offs,
     off() {
@@ -442,6 +456,8 @@ export function createDevices(options: DevicesOptions): Devices {
 /** Who sent a call: a device session's id, or none for the owner, and the host it came in by. */
 export interface Caller {
   deviceId: string | undefined;
+  /** The owner credential on the engine's loopback listener, determined by the server. */
+  localOwner?: true;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   host: string;
@@ -568,6 +584,20 @@ export function deviceCalls(
       const id = deviceId(payload);
       if (!isDeviceName(payload.name)) return { refused: "That name can't be used." };
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "device.owner.set"(payload, caller) {
+      if (!caller.localOwner || caller.deviceId !== undefined) return { refused: "not allowed" };
+      const id = deviceId(payload);
+      if (
+        typeof payload.ownerDevice !== "boolean" ||
+        Object.keys(payload).some((key) => key !== "deviceId" && key !== "ownerDevice")
+      ) {
+        return { refused: "Choose whether this is your device." };
+      }
+      if (id === undefined || !devices.setOwnerDevice(id, payload.ownerDevice)) {
+        return { refused: NO_SUCH_DEVICE };
+      }
       return { value: null };
     },
     // A device's own push address and its choices, which replace those it gave before: only the

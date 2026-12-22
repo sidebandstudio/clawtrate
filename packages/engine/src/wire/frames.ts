@@ -2301,6 +2301,8 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+  /** Only the owner on the engine's own computer sees which pairings they marked. */
+  ownerDevice?: true;
 }
 
 /**
