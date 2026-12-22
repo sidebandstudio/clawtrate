@@ -195,6 +195,8 @@ export interface EngineServerOptions {
   machines?: MachineHub;
   /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
   waitForYes?: WaitForYes;
+  /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
+  administratorCommand?: string;
 }
 
 type Answered =
@@ -220,8 +222,16 @@ export interface EngineServer {
 
 /** What the person at this computer may do without a socket of the server's own. */
 export interface ServerOwner {
-  /** Answered when its work ends; `signal` aborts when whoever asked has gone. */
-  call(kind: OwnerCall, payload: Payload, signal: AbortSignal): Promise<Answered>;
+  /**
+   * Answered when its work ends; `signal` aborts when whoever asked has gone. A code is for the
+   * control socket, unless `byAdministrator` says the computer's administrator asked for it.
+   */
+  call(
+    kind: OwnerCall,
+    payload: Payload,
+    signal: AbortSignal,
+    byAdministrator?: boolean,
+  ): Promise<Answered>;
   sharing(): Sharing;
   /** The tunnel as last looked at; undefined for an engine without one. */
   tunnel(): ShellTunnel | undefined;
@@ -1093,7 +1103,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if ("refused" in redeemed) return refuse(connection, redeemed.refused);
       if ("session" in redeemed) return letIn(redeemed.session);
       connection.waiting = redeemed.waiting.id;
-      return send(connection, { t: "join.waiting", expiresAt: redeemed.waiting.expiresAt });
+      const { administratorCommand: command } = options;
+      return send(connection, {
+        t: "join.waiting",
+        expiresAt: redeemed.waiting.expiresAt,
+        ...(command !== undefined && { command }),
+      });
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost
@@ -1823,9 +1838,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return lastError;
     },
     owner: {
-      async call(kind, payload, signal) {
+      async call(kind, payload, signal, byAdministrator = false) {
         if (Object.hasOwn(deviceCallTable, kind)) {
-          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, door: true });
+          const door = byAdministrator ? {} : { door: true as const };
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, ...door });
         }
         const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
         return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);

@@ -12,6 +12,7 @@ import {
   type ControlRequest,
 } from "./control-client.ts";
 import type { ServerOwner } from "./server.ts";
+import { administratorProofs, type ProofPlace } from "./administrator.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
@@ -49,6 +50,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "tunnel-on": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
+  challenge: CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
@@ -94,6 +96,7 @@ export async function answerControl(
   line: string,
   signal: AbortSignal,
   clock: ControlOptions["clock"],
+  proofs?: ReturnType<typeof administratorProofs>,
 ): Promise<ControlAnswer> {
   let request: unknown;
   try {
@@ -112,11 +115,20 @@ export async function answerControl(
       : { ok: false, reason: "starting" };
   }
   const owner = engine.owner;
-  const lanAsked = rest.lan === true && rest.host === undefined;
-  if (kind === "code" && keys.every((key) => key === "host" || key === "lan")) {
-    if (rest.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
-    let payload = rest;
-    if (rest.host === undefined && !lanAsked) {
+  if (kind === "challenge" && keys.length === 0 && proofs !== undefined) {
+    return { ok: true, challenge: proofs.challenge() };
+  }
+  const { admin, ...asked } = rest;
+  const lanAsked = asked.lan === true && asked.host === undefined;
+  if (kind === "code" && keys.every((key) => key === "host" || key === "lan" || key === "admin")) {
+    if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
+    // A code the administrator asked for, shown by `pair` run with `sudo`, never waits for a yes.
+    const byAdministrator = admin !== undefined;
+    if (byAdministrator && proofs?.proven(admin) !== true) {
+      return { ok: false, reason: "not-administrator" };
+    }
+    let payload = asked;
+    if (asked.host === undefined && !lanAsked) {
       // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
       // local network while it listens there. A code no device could reach is never made.
       let cancel = (): void => {};
@@ -134,7 +146,7 @@ export async function answerControl(
     }
     // A caller gone while the host was looked for is made no code.
     if (signal.aborted) return { ok: false, reason: "gone" };
-    const answered = await owner.call("device.code.create", payload, signal);
+    const answered = await owner.call("device.code.create", payload, signal, byAdministrator);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     const { code, codeId, expiresAt, host, pin } = answered.value as Record<string, unknown>;
     // The engine's own port and id with the code, so a caller knows which engine made it.
@@ -224,6 +236,8 @@ export function finishConnection(
 export interface ControlOptions {
   clock: { after(ms: number, fn: () => void): () => void };
   platform: NodeJS.Platform;
+  /** Where the administrator's proof is read; root's /tmp, but for tests. */
+  proof?: ProofPlace;
 }
 
 /**
@@ -233,8 +247,9 @@ export interface ControlOptions {
 export async function startControlSocket(
   home: string,
   engine: ControlEngine,
-  { clock, platform }: ControlOptions,
+  { clock, platform, proof }: ControlOptions,
 ): Promise<ControlSocket> {
+  const proofs = administratorProofs(clock, proof);
   const path = controlPath(home);
   checkControlPath(path, platform);
   const found = socketAt(path);
@@ -286,7 +301,9 @@ export async function startControlSocket(
     };
     const take = (): void =>
       // A record that could not answer (it was closed) is answered as failed.
-      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock));
+      answer(
+        answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock, proofs),
+      );
     socket.on("data", (chunk: Buffer) => {
       if (asked) return;
       const end = chunk.indexOf(0x0a);
