@@ -20,6 +20,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { MAX_TOOL_RESULT_CHARS } from "../src/tools/limits.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
@@ -69,11 +70,14 @@ async function engine() {
   const endpoint = createToolEndpoint({ record, botsRoot: root, home: tempDir("home-"), clock });
   onTestFinished(() => endpoint.close());
   let given: ReturnType<typeof endpoint.grant>;
+  /** Each task's tool grant, as its latest turn was given it. */
+  const granted = new Map<string, ReturnType<typeof endpoint.grant>>();
   const tools = {
     ...endpoint,
     handle: endpoint.handle.bind(endpoint),
     grant(botId: string, taskId: string) {
       given = endpoint.grant(botId, taskId);
+      granted.set(taskId, given);
       return given;
     },
   };
@@ -102,21 +106,27 @@ async function engine() {
   const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
   commit("message.send", { taskId, text: "Look after my routines" });
   await began;
-  const mcp = new Client({ name: "test", version: "1" });
   const url = new URL(`http://127.0.0.1:${server.port}/mcp`);
-  const headers = { Authorization: `Bearer ${given?.toolServer.bearerToken}` };
-  await mcp.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
-  onTestFinished(() => mcp.close());
-  const call = async (name: string, args: Frame) => {
-    try {
-      const result = await mcp.callTool({ name, arguments: args });
-      const text = (result.content as { text: string }[])[0]?.text ?? "";
-      return { text, error: result.isError === true };
-    } catch (error) {
-      // Input that is not of the tool's kinds is refused before the tool runs.
-      return { text: error instanceof Error ? error.message : String(error), error: true };
-    }
+  /** A tool call as the agent of the turn holding `bearer` makes one. */
+  const caller = async (bearer: string | undefined) => {
+    const mcp = new Client({ name: "test", version: "1" });
+    const headers = { Authorization: `Bearer ${bearer}` };
+    await mcp.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+    onTestFinished(() => mcp.close());
+    return async (name: string, args: Frame) => {
+      try {
+        const result = await mcp.callTool({ name, arguments: args });
+        const text = (result.content as { text: string }[])[0]?.text ?? "";
+        return { text, error: result.isError === true };
+      } catch (error) {
+        // Input that is not of the tool's kinds is refused before the tool runs.
+        return { text: error instanceof Error ? error.message : String(error), error: true };
+      }
+    };
   };
+  const call = await caller(given?.toolServer.bearerToken);
+  /** Calls from the turn running in `inTask`, such as a routine's run. */
+  const callIn = (inTask: string) => caller(granted.get(inTask)?.toolServer.bearerToken);
   /** A routine a person made for `botId`, on, as the Routines page makes one. */
   const routine = (fields: Frame = {}, botId = "ada") =>
     String(
@@ -133,8 +143,9 @@ async function engine() {
   const lines = () =>
     record
       .snapshot(taskId)
-      .messages.filter((message) => message.line?.kind === "routine-changed")
-      .map((message) => ({ id: message.id, text: message.text, line: message.line! }));
+      .messages.flatMap(({ id, text, line }) =>
+        line?.kind === "routine-changed" ? [{ id, text, line }] : [],
+      );
   /** Undo on a line, as the app sends it. */
   const undo = (messageId: string) => {
     const result = commit("checkin.line.undo", { messageId });
@@ -153,6 +164,7 @@ async function engine() {
     clock,
     commit,
     call,
+    callIn,
     routine,
     checkIn,
     lines,
@@ -210,6 +222,8 @@ describe("a bot's tools for its own routines", () => {
           message: "Plan the week.",
         },
       ],
+      left_out: 0,
+      next: null,
     });
     expect(JSON.parse(listed.text).routines[0].runs.days).toHaveLength(7);
     // It reads; nothing is written, and the task has no line.
@@ -585,5 +599,338 @@ describe("a bot's tools for its own routines", () => {
     expect(TOOLS_RULES).toContain(
       "after one, say what the tool read back: when the routine runs next, or that it is paused.",
     );
+  });
+});
+
+/** Monday 21 December 2026, 13:00 in Berlin: when NOON is there. */
+const BERLIN_1300 = "2026-12-21 13:00 (Europe/Berlin)";
+const BRIEF = {
+  purpose: "brief",
+  reads: [{ kind: "tasks" }],
+  deliver: { chat: true, phone: false },
+  target: "one-task",
+};
+
+/** A character with nine marks on it: one character of a name or a message, ten units long. */
+const marked = (base: string) => `${base}${"\u0301".repeat(9)}`;
+
+/** Runs `id` now, as Run now does, and gives the task its run's turn began in. */
+async function runNow(e: Awaited<ReturnType<typeof engine>>, id: string) {
+  const began = until(
+    e.record,
+    (event) => event.kind === "turn.began" && event.taskId !== e.taskId,
+  );
+  expect(e.commit("checkin.run", { checkInId: id }).receipt.status).toBe("accepted");
+  return String((await began).taskId);
+}
+
+describe("a bot's changes to its routines, said clearly (#4168)", () => {
+  it("#4168: Undo of a removal refused for the bot's full tenth place says to delete one, keeps its kind, and works once one is deleted", async () => {
+    const e = await engine();
+    // Ten routines Ada scheduled itself, the most it may hold.
+    const made = Array.from({ length: 10 }, (_, n) =>
+      String(
+        e.commit("checkin.schedule", {
+          botId: "ada",
+          taskId: e.taskId,
+          text: `Check gauge ${n}.`,
+          schedule: DAILY_8,
+          target: "one-task",
+        }).receipt.made[0],
+      ),
+    );
+    await e.call("remove_routine", { routine_id: made[0] });
+    // Its tenth place filled again, by one it set up since.
+    e.commit("checkin.schedule", {
+      botId: "ada",
+      taskId: e.taskId,
+      text: "Check the new gauge.",
+      schedule: DAILY_8,
+      target: "one-task",
+    });
+    const removal = e.lines().find((line) => line.line.change === "removed")!;
+    const refused = e.commit("checkin.line.undo", { messageId: removal.id }).receipt;
+    expect(refused).toMatchObject({
+      status: "refused",
+      error:
+        "Ada has already set up 10 routines, the most it can. Delete one of them, and Undo works " +
+        "again. A removed routine can be put back for an hour.",
+      refusedKind: "undo-blocked",
+    });
+    expect(e.checkIn(made[0]!)).toBeUndefined();
+
+    // Once the person deletes one of them, Undo puts the routine back.
+    e.commit("checkin.remove", { checkInId: made[1] });
+    expect(e.undo(removal.id)).toBe("undone");
+    expect(e.checkIn(made[0]!)).toMatchObject({ text: "Check gauge 0." });
+  });
+
+  it("#4168: Undo of a brief's removal refused for a new brief in its chat names that one, and works once it is deleted", async () => {
+    const e = await engine();
+    const brief = e.routine({ ...BRIEF, name: "Weekday brief", taskId: e.taskId });
+    await e.call("remove_routine", { routine_id: brief });
+    const other = e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId });
+    const [removal] = e.lines();
+    const refused = e.commit("checkin.line.undo", { messageId: removal!.id }).receipt;
+    expect(refused).toMatchObject({
+      status: "refused",
+      error:
+        "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that " +
+        "one, and Undo works again. A removed routine can be put back for an hour.",
+      refusedKind: "undo-blocked",
+    });
+    // The Routines page's own Undo of a delete keeps its words.
+    expect(e.commit("checkin.restore", { checkInId: brief }).receipt).toMatchObject({
+      error: "That chat already has a brief routine.",
+      refusedKind: null,
+    });
+
+    e.commit("checkin.remove", { checkInId: other });
+    expect(e.undo(removal!.id)).toBe("undone");
+    expect(e.checkIn(brief)).toMatchObject({ name: "Weekday brief", taskId: e.taskId });
+  });
+
+  it("#4168: with the bot's places full and another brief in the chat, Undo names the brief only when deleting it alone lets it work", async () => {
+    for (const byBot of [true, false]) {
+      const e = await engine();
+      /** One Ada scheduled itself, to this chat, which the person made a brief when `brief`. */
+      const scheduled = (text: string, brief = false) => {
+        const { receipt } = e.commit("checkin.schedule", {
+          botId: "ada",
+          taskId: e.taskId,
+          text,
+          schedule: DAILY_8,
+          target: "one-task",
+          name: text,
+        });
+        const id = String(receipt.made[0]);
+        if (brief) {
+          const { purpose, reads, deliver } = BRIEF;
+          const made = e.commit("checkin.update", { checkInId: id, purpose, reads, deliver });
+          expect(made.receipt).toMatchObject({ status: "accepted" });
+        }
+        return id;
+      };
+      const first = scheduled("Morning brief", true);
+      for (let n = 1; n < 10; n++) scheduled(`Gauge ${n}`);
+      await e.call("remove_routine", { routine_id: first });
+      const removal = e.lines().find((line) => line.line.change === "removed")!;
+      // Its place filled again, and its chat with another brief: Ada's own, or the person's.
+      const other = byBot
+        ? scheduled("Evening brief", true)
+        : (scheduled("Gauge 10"), e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId }));
+      const undo = () => e.commit("checkin.line.undo", { messageId: removal.id }).receipt;
+      if (byBot) {
+        expect(undo()).toMatchObject({
+          error:
+            "The chat its briefs go to has another brief routine now, “Evening brief”. Delete " +
+            "that one, and Undo works again. A removed routine can be put back for an hour.",
+          refusedKind: "undo-blocked",
+        });
+        e.commit("checkin.remove", { checkInId: other });
+        expect(e.undo(removal.id)).toBe("undone");
+      } else {
+        // Two deletions, not one: main's words, with nothing to delete named, and no Undo kept.
+        expect(undo()).toMatchObject({
+          error: "Ada has already set up 10 routines, the most it can.",
+          refusedKind: null,
+        });
+      }
+      // The Routines page keeps its order and words.
+      if (!byBot) {
+        expect(e.commit("checkin.restore", { checkInId: first }).receipt).toMatchObject({
+          error: "Ada has already set up 10 routines, the most it can.",
+          refusedKind: null,
+        });
+      }
+    }
+  });
+
+  it("#4168: past the hour, Undo of a removal says only that it can't be put back, whatever is in its way", async () => {
+    const e = await engine();
+    const brief = e.routine({ ...BRIEF, name: "Weekday brief", taskId: e.taskId });
+    await e.call("remove_routine", { routine_id: brief });
+    e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId });
+    e.clock.jump(HOUR);
+    const refused = e.commit("checkin.line.undo", { messageId: e.lines()[0]!.id }).receipt;
+    expect(refused).toMatchObject({
+      error: "That routine can't be put back.",
+      refusedKind: null,
+    });
+  });
+
+  it("#4168: a change of schedule that changes its kind says so in its line: from once, a set interval or a custom schedule to set days", async () => {
+    const e = await engine();
+    const cases = [
+      ["Once", { kind: "once", at: NOON + 2 * HOUR }, "once"],
+      ["Interval", { kind: "every", ms: 30 * 60_000, anchor: NOON }, "at a set interval"],
+      [
+        "Custom",
+        { kind: "cron", expression: "*/30 9-17 * * 1-5", timeZone: "Europe/Berlin" },
+        "on a custom schedule",
+      ],
+    ] as const;
+    const from = { once: "once", every: "every", cron: "cron" } as const;
+    for (const [name, schedule, words] of cases) {
+      const id = e.routine({ name, schedule });
+      const answer = await e.call("change_routine_schedule", {
+        routine_id: id,
+        days: ["monday", "wednesday"],
+        time: "09:15",
+        time_zone: "Europe/Berlin",
+      });
+      expect(answer.error, name).toBe(false);
+      const said = e.lines().at(-1)!;
+      expect(said.text).toBe(
+        `Ada changed when the routine "${name}" runs: now on set days each week, instead of ${words}.`,
+      );
+      expect(said.line).toMatchObject({
+        change: "schedule",
+        kinds: { from: from[schedule.kind], to: "days" },
+      });
+    }
+    // Undo puts back the kind it had: the one-off runs once, at its time.
+    expect(e.undo(e.lines()[0]!.id)).toBe("undone");
+    expect(e.checkIn(e.lines()[0]!.line.checkInId)?.schedule).toEqual({
+      kind: "once",
+      at: NOON + 2 * HOUR,
+    });
+  });
+
+  it("#4168: a change of times within one kind keeps today's words, with no kinds on its line", async () => {
+    const e = await engine();
+    const id = e.routine();
+    await e.call("change_routine_schedule", {
+      routine_id: id,
+      days: ["saturday", "sunday"],
+      time: "10:00",
+      time_zone: "Europe/London",
+    });
+    const [said] = e.lines();
+    expect(said?.text).toBe('Ada changed when the routine "Morning tide" runs.');
+    expect(said?.line).not.toHaveProperty("kinds");
+  });
+
+  it("#4168: list_routines gives whole entries only, says how many it left out, and lists the rest after the id it gives", async () => {
+    const e = await engine();
+    // Each name and message long enough to be cut, so not all ninety fit under the result limit,
+    // and the rest do.
+    const ids = Array.from({ length: 90 }, (_, n) => {
+      e.clock.jump(1000);
+      return e.routine({
+        name: `Gauge ${n} ${marked("g").repeat(60)}`,
+        text: marked("a").repeat(200),
+      });
+    });
+    const first = await e.call("list_routines", {});
+    expect(first.error).toBe(false);
+    expect(first.text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+    const page = JSON.parse(first.text) as {
+      routines: { id: string }[];
+      left_out: number;
+      next: string | null;
+    };
+    const given = page.routines.map((each) => each.id);
+    expect(given.length).toBeGreaterThan(0);
+    expect(given.length).toBeLessThan(ids.length);
+    expect(given).toEqual(ids.slice(0, given.length));
+    expect(page.left_out).toBe(ids.length - given.length);
+    expect(page.next).toBe(given.at(-1));
+
+    // The rest, after the last one given, even once that one is removed.
+    e.commit("checkin.remove", { checkInId: page.next });
+    const rest = JSON.parse((await e.call("list_routines", { after: page.next })).text);
+    expect(rest.routines.map((each: { id: string }) => each.id)).toEqual(ids.slice(given.length));
+    expect(rest).toMatchObject({ left_out: 0, next: null });
+
+    // Only an id of the bot's own routines.
+    const bos = e.routine({ name: "Bo's own" }, "bo");
+    for (const after of [bos, "nowhere"]) {
+      expect(await e.call("list_routines", { after })).toEqual({
+        text:
+          "after is the id of a routine of yours that list_routines gave. Leave it out to list " +
+          "them from the start.",
+        error: true,
+      });
+    }
+  });
+
+  it("#4168: one routine at its longest is listed whole, its name and the start of its message cut with an ellipsis", async () => {
+    const e = await engine();
+    const id = e.routine({
+      name: marked("e").repeat(80),
+      text: marked("a").repeat(400),
+      schedule: {
+        kind: "cron",
+        expression: "0,15,30,45 0-23 1-31 1-12 0-6",
+        timeZone: "America/Argentina/Buenos_Aires",
+      },
+    });
+    const listed = await e.call("list_routines", {});
+    expect(listed.error).toBe(false);
+    const [entry] = JSON.parse(listed.text).routines as {
+      id: string;
+      name: string;
+      message: string;
+    }[];
+    expect(entry?.id).toBe(id);
+    for (const text of [entry!.name, entry!.message]) {
+      expect(text.length).toBeLessThanOrEqual(500);
+      expect(text.endsWith("…")).toBe(true);
+    }
+    // The longest an entry can be: three cut texts at six JSON characters a unit, and the rest.
+    expect(JSON.stringify(entry).length).toBeLessThan(9300);
+  });
+
+  it("#4168: a person's routine its own run reschedules keeps the ten-minute minimum, and the person still sets it to run every minute", async () => {
+    const e = await engine();
+    const id = e.routine();
+    const run = await runNow(e, id);
+    const fromRun = await e.callIn(run);
+    const at = (time: string) => ({
+      routine_id: id,
+      days: ["monday"],
+      time,
+      time_zone: "Europe/Berlin",
+    });
+    expect(await fromRun("change_routine_schedule", at("13:05"))).toEqual({
+      text:
+        'That would run "Morning tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
+        `after its last run at ${BERLIN_1300}. A routine you change runs no sooner than 10 minutes ` +
+        "after its last run. The person can set a sooner time on the Routines page.",
+      error: true,
+    });
+    expect(e.checkIn(id)?.schedule).toEqual(DAILY_8);
+    expect(e.lines()).toEqual([]);
+    // From any task of the bot's, the same.
+    expect((await e.call("change_routine_schedule", at("13:09"))).error).toBe(true);
+    expect((await fromRun("change_routine_schedule", at("13:10"))).error).toBe(false);
+    expect(e.checkIn(id)?.nextRunAt).toBe(NOON + 10 * 60_000);
+
+    // The person's own setting is not held to it: every minute, from now.
+    const every = { kind: "every", ms: 60_000, anchor: NOON };
+    expect(e.commit("checkin.update", { checkInId: id, schedule: every }).receipt.status).toBe(
+      "accepted",
+    );
+    expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: NOON + 60_000 });
+  });
+
+  it("#4168: a check-in the bot schedules in a routine's run first runs no sooner than ten minutes after that run", async () => {
+    const e = await engine();
+    const run = await runNow(e, e.routine());
+    const fromRun = await e.callIn(run);
+    const sooner = { text: "Again.", at: "2026-12-21T12:01:00Z" };
+    expect(await fromRun("schedule_check_in", sooner)).toEqual({
+      text:
+        "That would run it first at 2026-12-21 12:01 (UTC), less than 10 minutes after the run " +
+        'of "Morning tide" that started this turn, at 2026-12-21 12:00 (UTC). A check-in you ' +
+        "schedule in a routine's run runs no sooner than 10 minutes after that run.",
+      error: true,
+    });
+    const later = { text: "Again.", at: "2026-12-21T12:10:00Z" };
+    expect((await fromRun("schedule_check_in", later)).error).toBe(false);
+    // In a turn the person started, the bot's own first run may be sooner.
+    const soon = { text: "Soon.", at: "2026-12-21T12:01:00Z" };
+    expect((await e.call("schedule_check_in", soon)).error).toBe(false);
   });
 });

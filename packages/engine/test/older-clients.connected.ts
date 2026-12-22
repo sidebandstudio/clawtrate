@@ -1412,6 +1412,92 @@ describe.each(ROWS)(
       expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4168: leaves out a routine line that names a change of its kind of schedule, in a snapshot and live, draws the rest as before, and reads a refused Undo's words", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "every", ms: 30 * 60_000, anchor: 0 };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      e.ok("message.send", { taskId, text: "Run my tides on Mondays" });
+      const { id } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+      const days = { kind: "cron", expression: "0 8 * * 1", timeZone: "Europe/Berlin" };
+      const changed = e.ok("checkin.bot.change", {
+        botId: "ada",
+        taskId,
+        checkInId: routine,
+        change: "schedule",
+        schedule: days,
+      });
+      e.ok("turn.end", { turnId: id, status: "finished" });
+      const sent = changed.events.find((event) => event.kind === "message.sent");
+      expect((sent?.payload as { line: unknown }).line).toMatchObject({
+        change: "schedule",
+        kinds: { from: "every", to: "days" },
+      });
+      const messages = () => e.record().snapshot(taskId).messages;
+      const rest = () =>
+        messages()
+          .filter((each) => each.line?.kind !== "routine-changed")
+          .map((each) => each.id);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(kept.history).toEqual(rest());
+
+      // Live: another change of kind, then an ordinary message, held once the line was sent.
+      const cron = { ...days, expression: "0 8 1 * *" };
+      const bot = { botId: "ada", taskId };
+      e.ok("checkin.bot.change", {
+        ...bot,
+        checkInId: routine,
+        change: "schedule",
+        schedule: cron,
+      });
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(live.history).toEqual(rest());
+
+      // A refusal with a kind this app doesn't know is read as any other: by its words.
+      const brief = (name: string) =>
+        String(
+          e.ok("checkin.create", {
+            botId: "ada",
+            name,
+            text: "Write the brief.",
+            schedule: days,
+            purpose: "brief",
+            reads: [{ kind: "tasks" }],
+            deliver: { chat: true, phone: false },
+            target: "one-task",
+            taskId,
+          }).receipt.made[0],
+        );
+      // Removed now by the server's clock, which the app's Undo is timed by: within its hour.
+      const removed = e.ok(
+        "checkin.bot.change",
+        { ...bot, checkInId: brief("Morning brief"), change: "removed" },
+        Date.now(),
+      );
+      brief("Evening brief");
+      const line = removed.events.find((event) => event.kind === "message.sent");
+      const messageId = String((line?.payload as { messageId: unknown }).messageId);
+      expect(await older.ask(`undo ${messageId}`)).toEqual({
+        error:
+          "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that " +
+          "one, and Undo works again. A removed routine can be put back for an hour.",
+      });
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
   },
 );
 

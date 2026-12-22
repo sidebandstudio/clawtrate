@@ -1023,6 +1023,10 @@ const engineLine = union<EngineLine, "kind">("kind")({
     name: NAME,
     change: ENUM,
     until: NUMBER,
+    kinds: object<NonNullable<Extract<EngineLine, { kind: "routine-changed" }>["kinds"]>>()({
+      from: ENUM,
+      to: ENUM,
+    }),
     undone: FLAG,
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({

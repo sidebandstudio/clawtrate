@@ -4,10 +4,21 @@
 // same commit. Undo is decided by the command that reverses it (`checkin.enable`, `.disable`,
 // `.update` or `.restore`), guarded by the change it undoes, and marks the line in the same commit.
 import type { Decider, Decision, NewEvent, Payload, StateView } from "../types.ts";
-import { ROUTINE_CHANGES, type RoutineChange, type TaskLine } from "../wire/frames.ts";
-import { CHECKIN_DECIDERS } from "./commands.ts";
-import type { Schedule } from "./schedule.ts";
-import { REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
+import {
+  ROUTINE_CHANGES,
+  type RoutineChange,
+  type RoutineScheduleKind,
+  type TaskLine,
+} from "../wire/frames.ts";
+import { CHECKIN_DECIDERS, clockTime, lineZone, restoreBlocked } from "./commands.ts";
+import {
+  BOT_MIN_EVERY_MS,
+  nextRun,
+  parseSchedule,
+  scheduleKind,
+  type Schedule,
+} from "./schedule.ts";
+import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
 
@@ -43,8 +54,26 @@ const UNDOES: Record<RoutineChange, string> = {
   removed: "checkin.restore",
 };
 
-/** What the line says to an agent and in a transcript, the routine's name in straight quotes. */
-export function routineLineText(bot: string, change: RoutineChange, name: string): string {
+/** A kind of schedule, as a line says a routine runs. */
+const KIND_WORDS: Record<RoutineScheduleKind, string> = {
+  once: "once",
+  every: "at a set interval",
+  days: "on set days each week",
+  cron: "on a custom schedule",
+};
+
+type Kinds = NonNullable<Line["kinds"]>;
+
+/**
+ * What the line says to an agent and in a transcript, the routine's name in straight quotes;
+ * `kinds` when a change of schedule changed its kind.
+ */
+export function routineLineText(
+  bot: string,
+  change: RoutineChange,
+  name: string,
+  kinds?: Kinds,
+): string {
   const routine = `the routine "${name}"`;
   switch (change) {
     case "paused":
@@ -52,7 +81,10 @@ export function routineLineText(bot: string, change: RoutineChange, name: string
     case "resumed":
       return `${bot} resumed ${routine}.`;
     case "schedule":
-      return `${bot} changed when ${routine} runs.`;
+      return kinds === undefined
+        ? `${bot} changed when ${routine} runs.`
+        : `${bot} changed when ${routine} runs: now ${KIND_WORDS[kinds.to]}, instead of ` +
+            `${KIND_WORDS[kinds.from]}.`;
     case "message":
       return `${bot} changed the message of ${routine}.`;
     case "removed":
@@ -61,6 +93,29 @@ export function routineLineText(bot: string, change: RoutineChange, name: string
 }
 
 const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Why the bot's new schedule for `checkIn` is refused: its next run would come less than the bot's
+ * minimum after the routine's last run, whoever made it. Undefined when it may.
+ */
+function tooSoon(state: StateView, checkIn: CheckIn, schedule: Schedule, at: number) {
+  const last = state.lastSentRun(checkIn.id)?.firedAt;
+  const next = nextRun(schedule, at);
+  if (last === undefined || next === null || next - last >= BOT_MIN_EVERY_MS) return undefined;
+  const zone = lineZone(schedule);
+  return (
+    `That would run "${checkIn.name}" at ${clockTime(next, zone)}, less than ` +
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run at ${clockTime(last, zone)}. A ` +
+    `routine you change runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes after its ` +
+    "last run. The person can set a sooner time on the Routines page."
+  );
+}
+
+/** The kinds a change of schedule moved between, when it changed the kind. */
+function kindsOf(before: Schedule, after: Schedule): Kinds | undefined {
+  const [from, to] = [scheduleKind(before), scheduleKind(after)];
+  return from === to ? undefined : { from, to };
+}
 
 /** The id of the change a Routines command's decision made, from its event. */
 function changeIdOf(events: readonly NewEvent[]): string | undefined {
@@ -144,6 +199,11 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined || checkIn.botId !== bot.id) return { refused: NOT_YOUR_ROUTINE };
     const asked = changeOf(checkIn, change, command.payload);
     if ("refused" in asked) return asked;
+    // A schedule that can't be read is refused by the Routines command, in its words.
+    const schedule = change === "schedule" ? parseSchedule(command.payload.schedule) : undefined;
+    const given = schedule === undefined || "refused" in schedule ? undefined : schedule;
+    const soon = given === undefined ? undefined : tooSoon(state, checkIn, given, command.at);
+    if (soon !== undefined) return { refused: soon };
     const made = CHECKIN_DECIDERS[MAKES[change]]!(
       state,
       { ...command, payload: asked.payload },
@@ -157,6 +217,7 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
       const kept = { checkInId: checkIn.id, changeId, before: asked.before };
       events.push({ kind: "checkin.undo.kept", payload: kept });
     }
+    const kinds = given === undefined ? undefined : kindsOf(checkIn.schedule, given);
     const line: Line = {
       kind: "routine-changed",
       botId: bot.id,
@@ -165,10 +226,11 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
       change,
       changeId,
       ...(change === "removed" ? { until: command.at + REMOVED_KEEP_MS } : {}),
+      ...(kinds === undefined ? {} : { kinds }),
       undone: false,
     };
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
-    const text = routineLineText(bot.name, change, checkIn.name);
+    const text = routineLineText(bot.name, change, checkIn.name, kinds);
     events.push({
       kind: "message.sent",
       taskId: task.id,
@@ -178,11 +240,42 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
   },
 };
 
+/**
+ * Why Undo of the removal `line` waits on the person, when deleting one routine made since lets it
+ * work: one of the bot's, whose places are full again, or the other brief for its chat. Says which,
+ * and how long a routine is kept; `undo-blocked`, so the line keeps its Undo. Undefined once the
+ * routine is no longer kept, when nothing is in the way, or when it would take two deletions: no
+ * one is told to delete a routine that doesn't bring this one back.
+ */
+function blockedUndo(state: StateView, line: Line, at: number): Decision | undefined {
+  const removed = state.removedCheckIn(line.checkInId);
+  const removedAt = state.removedAt(line.checkInId);
+  if (removed === undefined || removedAt === undefined) return undefined;
+  if (at >= removedAt + REMOVED_KEEP_MS) return undefined;
+  const { full, brief } = restoreBlocked(state, removed);
+  // One of the bot's own deleted leaves it a place, unless it holds more than it may.
+  const frees = state.botMadeCheckIns(removed.botId) <= MAX_BOT_CHECKINS;
+  const again = "and Undo works again. A removed routine can be put back for an hour.";
+  // The other brief, deleted, clears both when it is one of the bot's own.
+  if (brief !== undefined && (!full || (frees && brief.madeBy === "bot"))) {
+    const refused =
+      `The chat its briefs go to has another brief routine now, “${brief.name}”. Delete that ` +
+      `one, ${again}`;
+    return { refused, refusedKind: "undo-blocked" };
+  }
+  if (brief !== undefined || !full || !frees) return undefined;
+  const refused =
+    `${state.bot(removed.botId)?.name ?? "This bot"} has already set up ${MAX_BOT_CHECKINS} ` +
+    `routines, the most it can. Delete one of them, ${again}`;
+  return { refused, refusedKind: "undo-blocked" };
+}
+
 export const LINE_UNDO_DECIDERS: Record<string, Decider> = {
   /**
    * Undo on a bot's own `routine-changed` line, the message `messageId`: the Routines command that
    * reverses its change, guarded by it, and the line marked undone in the same commit. Refused once
-   * the routine has changed since, or the line is undone already.
+   * the routine has changed since, or the line is undone already; a removal, while something made
+   * since is in the way of putting it back (`blockedUndo`).
    */
   "checkin.line.undo"(state, command, newId): Decision {
     const { messageId } = command.payload;
@@ -193,11 +286,12 @@ export const LINE_UNDO_DECIDERS: Record<string, Decider> = {
     const payload = undoOf(state, line);
     if (payload === undefined) return { refused: NOTHING_TO_UNDO };
     const made = CHECKIN_DECIDERS[UNDOES[line.change]]!(state, { ...command, payload }, newId);
-    // A guarded edit of a routine changed or removed since says so in its own words.
+    // A guarded edit of a routine changed or removed since says so in its own words. A removal
+    // that something made since is in the way of says what to do next.
     if ("refused" in made) {
-      return made.refused === "the routine has changed since."
-        ? { refused: NOTHING_TO_UNDO }
-        : made;
+      if (made.refused === "the routine has changed since.") return { refused: NOTHING_TO_UNDO };
+      const blocked = line.change === "removed" ? blockedUndo(state, line, command.at) : undefined;
+      return blocked ?? made;
     }
     if (made.events.length === 0) return { refused: NOTHING_TO_UNDO };
     const undone = {

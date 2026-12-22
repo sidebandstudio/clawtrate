@@ -36,7 +36,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
 import {
   answeredByStanding,
   answerWords,
@@ -194,9 +194,16 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       };
     }
     case "routine-changed": {
-      const { checkInId, name, change, until, undone } = line;
+      const { checkInId, name, change, until, kinds, undone } = line;
       const kept = until === undefined ? {} : { until };
-      return { kind: line.kind, checkInId, messageId, name, change, ...kept, undone };
+      // Only kinds this build names: a newer engine's other kinds say the change as before.
+      const named =
+        kinds !== undefined &&
+        ROUTINE_SCHEDULE_KINDS.includes(kinds.from) &&
+        ROUTINE_SCHEDULE_KINDS.includes(kinds.to)
+          ? { kinds: { from: kinds.from, to: kinds.to } }
+          : {};
+      return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
     }
     default:
       return null;
