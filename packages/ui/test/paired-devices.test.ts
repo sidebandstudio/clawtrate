@@ -143,6 +143,8 @@ describe("where Paired devices is drawn", () => {
           onDetails: null,
           onRemove: () => {},
           onConnectAgain: () => {},
+          onInstall: () => {},
+          onTurnedAway: () => {},
           onClose: () => {},
           phoneAsk: 0,
           onPhoneAsked: () => {},

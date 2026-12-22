@@ -6,5 +6,5 @@
   - button "Paste a setup code"
   - button "Remove studio from This Mac…"
   - status: That code was for office, so office was added. studio still isn't connected.
-  - status
+  - status: Not connected
 - status

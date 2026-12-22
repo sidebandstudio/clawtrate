@@ -101,6 +101,8 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         onDetails: null,
         onRemove: () => {},
         onConnectAgain: () => {},
+        onInstall: () => {},
+        onTurnedAway: () => {},
         onClose: () => {},
         phoneAsk: 0,
         onPhoneAsked: () => {},
@@ -218,11 +220,24 @@ describe("a failed removal", () => {
       expect(failed(at)).toBe("Couldn't reach homelab to remove Clawtrate.");
   });
 
-  it("says it couldn't remove Clawtrate for every other at", () => {
-    for (const at of ["running", "service", "root", "home", "link", "program"])
+  it("says it couldn't remove Clawtrate, still there and running, before its service is off", () => {
+    for (const at of ["running", "service"])
       expect(failed(at)).toBe(
         "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
       );
+  });
+
+  it("#4227: one that stopped after its service was off says that part is done, never that bots keep running", () => {
+    for (const at of ["root", "home", "link", "program"])
+      expect(failed(at)).toBe(
+        "Clawtrate was stopped on homelab but couldn't be deleted. Bots there aren't running.",
+      );
+  });
+
+  it("#4227: one whose answer never came says it couldn't be confirmed", () => {
+    expect(removeFailed({ state: "unconfirmed" }, "homelab")).toBe(
+      "Couldn't confirm that homelab was removed.",
+    );
   });
 });
 
@@ -585,5 +600,71 @@ describe("#4082: removing any computer", () => {
     expect(sheet({ state: "remove-failed", at: "service" } as MachineResult)).toContain(
       "Only remove it from this Mac",
     );
+  });
+});
+
+describe("#4227: why Connect again failed, on that computer's page", () => {
+  /** homelab over SSH, its session there ended, with `change` in its entry; in use or not. */
+  const ended = (current: boolean, change: object): ConnectionState => {
+    const state = { name: "homelab", current, revoked: true, removal: null };
+    return {
+      ...(current ? onBox(ENDED) : base),
+      machine: {
+        kept: state,
+        list: [{ ...state, id: "home-homelab", target: "homelab", ...change }],
+        run: null,
+      },
+    };
+  };
+  const drawn = (current: boolean, change: object) => {
+    const connection = ended(current, change);
+    return page(
+      connection,
+      machinesOf(connection, []).find((each) => each.kind === "ssh")!,
+    );
+  };
+
+  it.each<[string, string, string | null, string]>([
+    ["unreachable", "Can't reach homelab.", "Check the name, and that homelab is on", "Try again"],
+    ["not-installed", "Clawtrate isn't installed on homelab any more.", null, "Install again"],
+    [
+      "not-running",
+      "Clawtrate isn't running on homelab.",
+      "Press Try again to start it",
+      "Try again",
+    ],
+    [
+      "no-session",
+      "Clawtrate isn't running on homelab.",
+      "It starts when you sign in",
+      "Try again",
+    ],
+    ["other-version", "homelab runs another version", "Update Clawtrate there, then", "Try again"],
+    [
+      "check-ended",
+      "Tailscale's check for homelab ended",
+      "Try again to get a new one.",
+      "Try again",
+    ],
+    ["connect-failed", "Couldn't connect this Mac to homelab.", "Press Try again.", "Try again"],
+  ])("#4227: %s, in use or not", (state, title, line, button) => {
+    for (const current of [false, true]) {
+      const html = drawn(current, { failed: { state } });
+      expect(html).toContain(`>${title}</small>`);
+      if (line !== null) expect(html).toContain(`<small>${line}`);
+      expect(html).toContain(`>${button}</button>`);
+      expect(html).not.toContain(">Connect again<");
+      expect(html).not.toContain("went unused for 30 days");
+    }
+  });
+
+  it("#4227: one a removal was started on before a relaunch offers Remove, and no Connect again", () => {
+    // Its session there may have ended first, or not.
+    for (const revoked of [true, false]) {
+      const html = drawn(false, { revoked, unfinished: true });
+      expect(html).toContain(">Not connected<");
+      expect(html).toContain(">Remove Clawtrate from homelab…<");
+      expect(html).not.toMatch(/>(Connect again|Retry|Try again|Switch)</);
+    }
   });
 });

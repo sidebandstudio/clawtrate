@@ -1,0 +1,29 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "box, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- region "box Your bots":
+  - button "Back to Computers"
+  - heading "box Your bots" [level=3]
+  - text: This Mac is no longer connected to box box runs another version Update Clawtrate there, then press Try again.
+  - button "Try again"
+  - button "Details"
+  - button "Remove Clawtrate from box…"
+  - status
+- status
