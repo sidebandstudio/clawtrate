@@ -57,6 +57,7 @@ import {
   readSteadyBytes,
   seeFolder,
   walk,
+  writeAt,
   writeFile,
   writeNewFile,
   type BotErrorCode,
@@ -904,7 +905,9 @@ export function readBotFileBytes(
 /**
  * Writes one of the bot's own files, from text or as bytes. `hash` is what the caller's read
  * returned: when the file changed since, the write is refused, so two editors never silently
- * overwrite each other. Returns the new hash.
+ * overwrite each other. `writing` runs once the new file is ready and before it takes the old one's
+ * place, with what `isBotFileWrite` knows it by, and stops the write by throwing. Returns the new
+ * hash: of text, the one a read gives, which leaves out a byte order mark at its start.
  */
 export function writeBotFile(
   root: string,
@@ -912,6 +915,7 @@ export function writeBotFile(
   name: string,
   text: string | Uint8Array,
   hash: string | null,
+  writing?: (write: string) => void,
 ): string {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
@@ -929,8 +933,24 @@ export function writeBotFile(
     const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
     // Checked again just before the rename. The agent can still write the file between that
     // check and the rename; closing that needs a lock the agent would also have to honour.
-    writeFile(folders, parts.at(-1) as string, text, unchanged);
-    return hashText(text);
+    writeFile(folders, parts.at(-1) as string, text, (write) => {
+      writing?.(write);
+      unchanged();
+    });
+    return hashText(typeof text === "string" ? text.replace(/^\ufeff/, "") : text);
+  });
+}
+
+/**
+ * Whether the bot's own file is still the very one the write `write` made (`writeBotFile`'s
+ * `writing`): not when the same text was written again since.
+ */
+export function isBotFileWrite(root: string, id: string, name: string, write: string): boolean {
+  return guard(label(id), () => {
+    const parts = ownFile(name);
+    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
+    if (folders === undefined) return false;
+    return writeAt(join(folders.at(-1)!.path, parts.at(-1) as string)) === write;
   });
 }
 

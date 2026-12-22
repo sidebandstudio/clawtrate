@@ -4,7 +4,7 @@
 // whose models it read again, which has nothing to undo; a change to its own job, instructions or
 // Ask before changes, with Undo; and a change to how hard it thinks or its fast mode turned off,
 // with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
-import { gatewayStamp, type EngineLine } from "@clawtrate/core";
+import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
@@ -106,7 +106,7 @@ export function SubscriptionLine({
  * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
  * off (#3873). Undo, while this connection may change bots, puts back what was there; once the
  * record says so, the line says what it did, on every device. A refusal is said after the line, and
- * Undo goes.
+ * Undo goes; it stays after a failure that may pass.
  */
 export function SettingLine({
   line,
@@ -139,6 +139,7 @@ export function SettingLine({
           setPressed({
             changeId,
             refused: error instanceof Error ? error.message : String(error),
+            again: refusedUndoUnfinished(error),
           }),
       );
   };

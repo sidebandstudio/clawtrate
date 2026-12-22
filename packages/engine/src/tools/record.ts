@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
@@ -122,17 +123,6 @@ function shortestGap(schedule: Schedule): number | undefined {
   // From the last minute of an hour to the first of the next, across midnight too.
   for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
   return gap === Infinity ? undefined : gap * 60_000;
-}
-
-/**
- * The run of a routine that started the turn running in `taskId`: the routine and when its run
- * sent its message. Undefined when anything else started that turn, or none runs.
- */
-function routineRunOf(state: StateView, taskId: string) {
-  const turn = state.runningTurn(taskId);
-  const message = turn === undefined ? undefined : state.message(turn.messageId);
-  const checkInId = message?.checkInId ?? null;
-  return checkInId === null ? undefined : { checkInId, at: message!.createdAt };
 }
 
 /** How a line says when a check-in runs. */
@@ -529,8 +519,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
    * A check-in the bot schedules for itself from a task of its own: made by the bot, on, going to
    * that task unless it asks for a new task each run, with a line in the task saying when it runs.
-   * An `every` counts from now. Held to the bot's own limits: how many, and how often; in a
-   * routine's run, its first run no sooner than that minimum after that run.
+   * An `every` counts from now. Held to the bot's own limits: how many, and how often; in work a
+   * routine's run led to, its first run no sooner than that minimum after that run.
    */
   "checkin.schedule"(state, command, newId) {
     const { botId, taskId, text, target } = command.payload;
@@ -567,20 +557,17 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
       };
     }
-    // In a routine's run, a check-in that would run soon after it is that routine running again:
-    // held to the same minimum from that run.
-    const ran = routineRunOf(state, task.id);
-    const soonest = ran === undefined ? null : nextRun(schedule, command.at);
-    if (ran !== undefined && soonest !== null && soonest - ran.at < BOT_MIN_EVERY_MS) {
-      const zone = lineZone(schedule);
-      const routine = state.checkIn(ran.checkInId)?.name;
-      const run = routine === undefined ? "a routine's run" : `the run of "${routine}"`;
-      const minutes = BOT_MIN_EVERY_MS / 60_000;
+    // In work a routine's run led to, a check-in that would run soon after it is that routine
+    // running again: held to the same minimum from that run.
+    const zone = lineZone(schedule);
+    const soonest = nextRun(schedule, command.at);
+    const soon = soonest === null ? undefined : soonAfterRun(state, bot.id, task.id, soonest, zone);
+    if (soonest !== null && soon !== undefined) {
       return {
         refused:
-          `That would run it first at ${clockTime(soonest, zone)}, less than ${minutes} minutes ` +
-          `after ${run} that started this turn, at ${clockTime(ran.at, zone)}. A check-in you ` +
-          `schedule in a routine's run runs no sooner than ${minutes} minutes after that run.`,
+          `That would run it first at ${clockTime(soonest, zone)}, ${soon.after}. A check-in you ` +
+          `schedule ${soon.within} runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes ` +
+          "after that run.",
       };
     }
     const body = words(text) ?? "";

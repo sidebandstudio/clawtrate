@@ -9,16 +9,21 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { asMessage } from "../src/bots/files.ts";
 import { createBot, readBotFile, writeBotFile } from "../src/bots/index.ts";
+import { SETTING_CHANGED_SINCE, undoSetting } from "../src/bots/own-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
+import type { EngineRecord } from "../src/record.ts";
+import { openDatabase } from "../src/schema.ts";
 import { setInstructions, setJob } from "../src/tools/own-settings.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
-import type { CommitResult } from "../src/types.ts";
+import type { Command, CommitResult } from "../src/types.ts";
+import { SETTING_UNDO_UNFINISHED } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -77,14 +82,25 @@ const tool = (id: string, name: string, input: Frame): ScriptStep => ({
  * An engine whose one bot, Ada, plays the script `plays` names for each message's text, in a task
  * named Chores. A session opened again (its files changed) still plays by the message. `opened`
  * keeps the mode each session was opened with; `capabilities` are the agent's own, for one the
- * engine can't hold to ask first.
+ * engine can't hold to ask first. `prepare` is given the engine's new record before it starts: the
+ * engine holds it alone from then on.
  */
 async function engineWith(
   plays: Record<string, ScriptStep[]>,
   permissions: "ask" | "full" = "ask",
   capabilities: Partial<AgentCapabilities> = {},
+  prepare?: (db: DatabaseSync) => void,
 ) {
   const home = join(tempDir("engine-own-settings-"), "home");
+  if (prepare !== undefined) {
+    mkdirSync(home);
+    const db = openDatabase(join(home, "record.sqlite"));
+    try {
+      prepare(db);
+    } finally {
+      db.close();
+    }
+  }
   const opened: (string | undefined)[] = [];
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -519,6 +535,7 @@ function direct() {
   const taskId = String(keep("task.create", { botId: "ada" }).events[0]?.taskId);
   const d = {
     root,
+    path,
     record,
     taskId,
     instead: undefined as ((kind: string, payload: Frame, keep: Keep) => CommitResult) | undefined,
@@ -552,6 +569,14 @@ function direct() {
         .messages.flatMap((message) =>
           message.line?.kind === "bot-setting-changed" ? [message.line] : [],
         ),
+    undo: (changeId: unknown, on: Pick<EngineRecord, "readers" | "commit"> = record) =>
+      undoSetting(on as EngineRecord, root, "ada", String(changeId), ++at),
+    /** The record, with `instead` in place of each commit of `kind`. */
+    failing: (kind: string, instead: (command: Command) => CommitResult) => ({
+      readers: () => record.readers(),
+      commit: (command: Command) =>
+        command.kind === kind ? instead(command) : record.commit(command),
+    }),
   };
   return d;
 }
@@ -629,5 +654,174 @@ describe("#4202: a bot's change to its own settings when saving fails", () => {
     d.context.botsRoot = d.root;
     expect(d.file("SOUL.md").text).toBe("Plans the garden.\n");
     expect(d.lines()).toHaveLength(2);
+  });
+});
+
+describe("#4239: Undo of a bot's own setting, and what the bot is told, when something fails", () => {
+  const unfinished = asMessage(SETTING_UNDO_UNFINISHED);
+  const changedSince = asMessage(SETTING_CHANGED_SINCE);
+
+  it("#4239: an Undo that stopped after it wrote the text is finished by Undo again, after a restart too", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    const stops = d.failing("bot.setting.undo", broken);
+
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const first = d.lines()[0]!;
+    expect(() => d.undo(first.changeId, stops)).toThrow(unfinished);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+    expect(d.lines()[0]).toMatchObject({ undone: false });
+    d.undo(first.changeId);
+    expect(d.lines()[0]).toMatchObject({ undone: true });
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+
+    // No file before: Undo leaves it empty, and an engine started since finishes from that.
+    rmSync(join(d.root, "ada", "SOUL.md"));
+    await d.run(setJob, { job: "Plans hikes." });
+    const second = d.lines()[1]!;
+    expect(() => d.undo(second.changeId, stops)).toThrow(unfinished);
+    expect(d.file("SOUL.md").text).toBe("");
+    d.record.close();
+    const restarted = testRecord(d.path, { newId: randomUUID });
+    onTestFinished(() => restarted.close());
+    d.undo(second.changeId, restarted);
+    expect(restarted.snapshot(d.taskId).messages.at(-1)?.line).toMatchObject({ undone: true });
+    expect(d.file("SOUL.md").text).toBe("");
+  });
+
+  it("#4239: an app is told by its kind that an Undo may work when pressed again, and it does", async () => {
+    // The record takes nothing that marks a change undone while the task is named Chores.
+    const e = await engineWith(
+      { "Water on Mondays": [tool("instructions", "set_instructions", { text: "# Mine\n" })] },
+      "ask",
+      {},
+      (db) =>
+        db.exec(`CREATE TRIGGER held BEFORE UPDATE ON setting_changes
+          WHEN NEW.undone = 1 AND EXISTS (SELECT 1 FROM tasks WHERE title = 'Chores')
+          BEGIN SELECT RAISE(ABORT, 'held'); END`),
+    );
+    const before = await e.file("AGENTS.md");
+    const [line] = lines(await e.turn("Water on Mondays"));
+    const { changeId } = line!.line as Frame;
+    expect(await e.undo(changeId)).toMatchObject({
+      ok: false,
+      reason: "the change couldn't be saved. Try again.",
+      kind: "undo-unfinished",
+    });
+    expect(await e.file("AGENTS.md")).toBe(before);
+
+    await send(e.peer, "command", "task.rename", { taskId: e.taskId, title: "Garden" });
+    expect(await e.undo(changeId)).toMatchObject({ ok: true });
+    const again = await e.undo(changeId);
+    expect(again).toMatchObject({ ok: false, reason: "There is nothing to undo." });
+    expect(again.kind).toBeUndefined();
+  });
+
+  it("#4239: after an Undo that stopped, the same text saved by anyone else doesn't count as that Undo's", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const { changeId } = d.lines()[0]!;
+    const stops = d.failing("bot.setting.undo", broken);
+    expect(() => d.undo(changeId, stops)).toThrow(unfinished);
+    writeBotFile(d.root, "ada", "AGENTS.md", instructions, d.file("AGENTS.md").hash);
+    expect(() => d.undo(changeId)).toThrow(changedSince);
+    expect(d.lines()[0]).toMatchObject({ undone: false });
+
+    // Another text is a newer change: it is left as it is.
+    writeBotFile(d.root, "ada", "AGENTS.md", "# Theirs\n", d.file("AGENTS.md").hash);
+    expect(() => d.undo(changeId)).toThrow(changedSince);
+    expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
+    expect(d.lines()[0]).toMatchObject({ undone: false });
+  });
+
+  it("#4239: a change and a change back are undone newest first, and the first is refused until then", async () => {
+    const d = direct();
+    const a = d.file("AGENTS.md").text;
+    const b = "# Mine\n";
+    await d.run(setInstructions, { text: b });
+    await d.run(setInstructions, { text: a });
+    const [first, second] = d.lines();
+    expect(() => d.undo(first!.changeId)).toThrow(changedSince);
+    expect(d.lines().map((line) => line.undone)).toEqual([false, false]);
+    d.undo(second!.changeId);
+    expect(d.file("AGENTS.md").text).toBe(b);
+    d.undo(first!.changeId);
+    expect(d.file("AGENTS.md").text).toBe(a);
+    expect(d.lines().map((line) => line.undone)).toEqual([true, true]);
+  });
+
+  it("#4239: an Undo that can't be kept writes nothing, and one that meets a newer edit leaves it", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const { changeId } = d.lines()[0]!;
+    expect(() => d.undo(changeId, d.failing("bot.setting.undoing", broken))).toThrow(unfinished);
+    expect(d.file("AGENTS.md").text).toBe("# Mine\n");
+
+    // The person saves while Undo is on its way: their text stays, and the reason says so.
+    const meets = d.failing("bot.setting.undoing", (command) => {
+      writeBotFile(d.root, "ada", "AGENTS.md", "# Theirs\n", d.file("AGENTS.md").hash);
+      return d.record.commit(command);
+    });
+    expect(() => d.undo(changeId, meets)).toThrow(changedSince);
+    expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
+
+    writeBotFile(d.root, "ada", "AGENTS.md", "# Mine\n", d.file("AGENTS.md").hash);
+    d.undo(changeId);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+    expect(d.lines()[0]).toMatchObject({ undone: true });
+  });
+
+  it("#4239: instructions that start with a byte order mark are saved as given, and undone", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    const saved = "Your instructions are saved: 1 line, as you gave them.";
+    expect(await d.run(setInstructions, { text: "\ufeff# Mine\n" })).toBe(saved);
+    d.undo(d.lines()[0]!.changeId);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+    expect(d.lines()[0]).toMatchObject({ undone: true });
+
+    // One not recorded is put back too.
+    d.instead = broken;
+    expect(await d.run(setInstructions, { text: "\ufeff# Mine\n" })).toEqual(NOT_SAVED);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+
+    // A file saved with the mark, as Settings saves what was typed: its hash is the one read back.
+    const { hash } = d.file("AGENTS.md");
+    const written = writeBotFile(d.root, "ada", "AGENTS.md", "\ufeff# Theirs\n", hash);
+    expect(d.file("AGENTS.md")).toEqual({ text: "# Theirs\n", hash: written });
+  });
+
+  it("#4239: when neither the change can be recorded nor the earlier text put back, the bot is told so and what the file holds", async () => {
+    const d = direct();
+    const elsewhere = join(d.root, "elsewhere");
+    /** Not recorded; then the next `times` looks for the bot's folder don't find it. */
+    const thenAway = (times: number) => () => {
+      let left = times;
+      Object.defineProperty(d.context, "botsRoot", {
+        configurable: true,
+        get: () => (left-- > 0 ? elsewhere : d.root),
+      });
+      return broken();
+    };
+
+    d.instead = thenAway(1);
+    expect(await d.run(setJob, { job: "Plans the garden." })).toEqual({
+      refused: "That change could not be recorded in the chat. Your job is now: Plans the garden.",
+    });
+    d.instead = thenAway(1);
+    expect(await d.run(setInstructions, { text: "# Mine\n" })).toEqual({
+      refused:
+        "That change could not be recorded in the chat. " +
+        "Your instructions are saved: 1 line, as you gave them.",
+    });
+    d.instead = thenAway(2);
+    expect(await d.run(setInstructions, { text: "# Again\n" })).toEqual({
+      refused:
+        "That change could not be recorded in the chat, and your settings could not be read to " +
+        "check what they hold now.",
+    });
+    expect(d.lines()).toEqual([]);
   });
 });
