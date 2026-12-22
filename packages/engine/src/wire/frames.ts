@@ -3041,6 +3041,12 @@ export type ServerFrame =
        */
       botEdits?: true;
       /**
+       * `message.send` takes `queue: true`: the message waits for a turn of its own even beside a
+       * running turn that takes one. An engine without it ignores `queue` and steers, so an app
+       * offers to queue beside such a turn only after this.
+       */
+      queueSends?: true;
+      /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the
        * command. What else such a message may carry is told inside, as `files: true` will be:

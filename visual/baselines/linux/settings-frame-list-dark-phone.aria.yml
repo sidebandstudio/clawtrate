@@ -18,6 +18,7 @@
     - group "Access":
       - heading "Access" [level=3]
       - button "Connections"
+      - button "Computer use"
       - button "Allowed without asking"
     - group "System":
       - heading "System" [level=3]
