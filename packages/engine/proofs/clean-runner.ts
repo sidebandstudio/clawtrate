@@ -22,10 +22,9 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   type Stats,
 } from "node:fs";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocket } from "ws";
@@ -51,6 +50,7 @@ import { realEngineOptions } from "../src/real.ts";
 import { SERVICE_LABEL, SERVICE_LOG, SYSTEMD_UNIT } from "../src/service.ts";
 import { startEngine, type Engine } from "../src/start.ts";
 import { ENGINE_PROTOCOL, type ShellAgent } from "../src/wire/frames.ts";
+import { notARunner } from "./hosted-runner.ts";
 
 /** The agents whose installer the engine runs, the ones this proof installs. */
 const AGENTS = ["codex", "claude"] as const;
@@ -987,18 +987,6 @@ async function service(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------
-
-/** Why this computer is not one the proof may run on; undefined on a GitHub-hosted runner. */
-function notARunner(): string | undefined {
-  const env = process.env;
-  if (env.GITHUB_ACTIONS !== "true") return "not GitHub Actions";
-  if (env.RUNNER_ENVIRONMENT !== "github-hosted") return "not a GitHub-hosted runner";
-  const user = userInfo().username;
-  if (user !== "runner") return "not the runner's own account";
-  const homes = platform === "darwin" ? "/Users" : "/home";
-  if (realpathSync(homedir()) !== join(homes, user)) return "not the runner's own home";
-  return undefined;
-}
 
 async function main(): Promise<void> {
   if (platform !== "darwin" && platform !== "linux") {

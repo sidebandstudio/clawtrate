@@ -5,6 +5,9 @@ name: engine-proofs
 # own sign-in, and the service (`packages/engine/proofs/clean-runner.ts`). The first step refuses
 # anywhere else, before anything is checked out, installed or run, and the script asks again. The
 # installers are fetched only by the engine's own install. Not required.
+#
+# Started by hand with `tool_waits`, it runs only `packages/engine/proofs/tool-waits.ts` instead:
+# how long each agent program keeps a call of a tool open, one case in each job.
 
 on:
   pull_request:
@@ -19,6 +22,11 @@ on:
       - "packages/engine/proofs/**"
       - ".github/workflows/engine-proofs.yml"
   workflow_dispatch:
+    inputs:
+      tool_waits:
+        description: "Measure how long each agent program keeps a tool call open, instead of the proofs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +37,7 @@ concurrency:
 
 jobs:
   proofs:
+    if: ${{ !inputs.tool_waits }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,3 +93,70 @@ jobs:
           XDG_RUNTIME_DIR="/run/user/$id" systemctl --user is-system-running || true
       - name: The proofs
         run: node packages/engine/proofs/clean-runner.ts
+
+  # Only when started by hand with `tool_waits`: pull requests and pushes never start it.
+  tool-waits:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.tool_waits }}
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [claude, codex, opencode]
+        case: [today, longer, stream]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      AGENT: ${{ matrix.agent }}
+      CASE: ${{ matrix.case }}
+      # Each program at an exact version, from its public package.
+      CLAUDE_PACKAGE: "@anthropic-ai/claude-code@2.1.354"
+      CODEX_PACKAGE: "@openai/codex@0.179.0"
+      OPENCODE_PACKAGE: "opencode-ai@1.19.6"
+    steps:
+      - name: Refuse anywhere but a GitHub-hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() { echo "refusing to run: $1" >&2; exit 1; }
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || refuse "not GitHub Actions"
+          [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || refuse "not a GitHub-hosted runner"
+          [ "$(id -un)" = "runner" ] || refuse "not the runner's own account"
+          [ "${RUNNER_OS:-}" = "Linux" ] || refuse "not a Linux runner"
+          [ "${HOME:-}" = "/home/$(id -un)" ] || refuse "not the runner's own home"
+          echo "A GitHub-hosted $RUNNER_OS runner."
+      # Downloaded code runs in this job: no git credential is left on the runner for it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # No cache: this job installs and runs a downloaded program, so nothing of it is saved.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: The program
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$AGENT" in
+            claude) package="$CLAUDE_PACKAGE" ;;
+            codex) package="$CODEX_PACKAGE" ;;
+            opencode) package="$OPENCODE_PACKAGE" ;;
+          esac
+          prefix="$RUNNER_TEMP/programs"
+          npm install --prefix "$prefix" --no-audit --no-fund --no-save "$package"
+          echo "TOOL_WAITS_BIN=$prefix/node_modules/.bin" >> "$GITHUB_ENV"
+      # From here the proof reaches only this runner itself: its processes run in a group that
+      # may send nothing but on the loopback interface.
+      - name: No network but this runner's own
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo groupadd --force no-network
+          sudo usermod -aG no-network runner
+          for table in iptables ip6tables; do
+            sudo "$table" -A OUTPUT -m owner --gid-owner no-network ! -o lo -j REJECT
+          done
+      - name: The wait
+        shell: bash
+        run: sg no-network -c 'node packages/engine/proofs/tool-waits.ts "$AGENT" "$CASE"'

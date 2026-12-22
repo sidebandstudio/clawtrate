@@ -222,6 +222,8 @@ Each check that holds prints a line starting `proved:`; a line starting `seen:` 
 
 What it cannot prove: anything on Windows (the workflow has no Windows runner, and the script prints that it does not prove that system and stops); an install on Linux; a finished sign-in, so no turn runs on a real program; and what a person's own computer has that a fresh runner does not.
 
+`packages/engine/proofs/tool-waits.ts` measures how long Claude Code, Codex and OpenCode keep a call of a tool open. It runs only when the workflow is started by hand with `tool_waits`, which runs it instead of the proofs above, one case in each job on `ubuntu-latest`. It makes the same refusal first (`proofs/hosted-runner.ts`). Each program is installed from its public package at the exact version the workflow names and started by its own adapter, in a new home with no account. Its model is a stand-in on `127.0.0.1` that asks for one tool once. The tool is on a tool server on `127.0.0.1` that speaks as the engine's does and holds the call for eleven minutes. After the install, the job's processes may send nothing but on the loopback interface. The cases are the program as its adapter starts it (`today`), with its own setting for a longer tool call (`longer`), and the tool server answering at once with an event stream and sending progress until the result (`stream`). Each job prints one line: the program and its version, the case, how long the call stayed open, who ended it, and what reached the model. A call cut early is a result; the job fails only when its case couldn't run.
+
 ## Run the engine
 
 ```sh
