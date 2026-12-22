@@ -229,6 +229,12 @@ export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
     .map((pattern) => ({ pattern, title: ruleTitle(pattern), detail: ruleDetail(pattern) }));
 }
 
+/** The rules as the screen shows them, sent with a change so only that change is made. */
+export const rulesSeen = (rules: Rules | undefined): BotRulesChange | null =>
+  rules === undefined
+    ? null
+    : { deny: rules.deny, ...(rules.writeOnly && { writeOnly: rules.writeOnly }) };
+
 /** The rules with `pattern` denied too. */
 export const withRule = (rules: Rules | undefined, pattern: string): BotRulesChange => ({
   deny: [...(rules?.deny ?? []), pattern],
