@@ -14,7 +14,14 @@ import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
 import type { MailSend, MailState } from "../wire/frames.ts";
+import { wordsMayUse } from "../turns/speaker.ts";
 import { defineTool, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
+
+/** What the bot is told in place of the account's address, when the words may not use it. */
+const THE_ACCOUNT = "the account";
+
+/** `address` to start a sentence: only "the account" takes a capital, never an address. */
+const leading = (address: string): string => (address === THE_ACCOUNT ? "The account" : address);
 
 /** Why the bot may not ask to send from an account now. */
 function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: string): string {
@@ -26,19 +33,35 @@ function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: s
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
-      return `${address} is not connected. The owner needs to reconnect it.`;
+      return `${leading(address)} is not connected. The owner needs to reconnect it.`;
     case "missing-scope":
-      return `${address} was connected without permission to send Gmail. The owner needs to reconnect it and allow that.`;
+      return `${leading(address)} was connected without permission to send Gmail. The owner needs to reconnect it and allow that.`;
     case "changed":
       return `The owner changed your permission to send Gmail from ${address} before the email went, so it was not sent.`;
   }
 }
 
-/** The accounts this bot may ask to send from, for a call that named none it knows. */
+/**
+ * Whether the words of the task's running turn, and those of the call's own turn when that is
+ * another, may use the account (`wordsMayUse`): a call can go on after its turn ended.
+ */
+export function wordsMay(context: ToolContext, connectionId: string): boolean {
+  return context.record.view((state) => {
+    const turns = new Set([state.runningTurn(context.taskId)?.id, context.turnId]);
+    const connector = state.connector(connectionId);
+    return [...turns].every((turnId) => wordsMayUse(state, turnId, connector));
+  });
+}
+
+/**
+ * The accounts this bot may ask to send from, for a call that named none it knows: none these words
+ * may not use.
+ */
 function askable(context: ToolContext): string {
   const { botId, record } = context;
   const addresses = (record.shell().connections ?? [])
     .filter((account) => record.view((s) => s.grantUse(account.id, botId, "send")) === "ask")
+    .filter((account) => wordsMay(context, account.id))
     .map((account) => account.address);
   return addresses.length
     ? `Name the Google account by its address. You may ask to send Gmail from: ${addresses.join(", ")}.`
@@ -177,12 +200,17 @@ export function sendGmail(use: GoogleUse) {
       let ending: { state: "not-sent" | "unconfirmed" } | { state: "sent"; receipt: string } = {
         state: "not-sent",
       };
-      const confirmed = `Sent the email from ${from}. Gmail confirmed it.`;
-      const unconfirmed = `Gmail did not confirm whether the email from ${from} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`;
+      // What the bot is told names the account only while the turn's words may use it: someone
+      // else's words may join while the card waits.
+      const named = () => (wordsMay(context, connectionId) ? from : THE_ACCOUNT);
+      const confirmed = () => `Sent the email from ${named()}. Gmail confirmed it.`;
+      const unconfirmed = () =>
+        `Gmail did not confirm whether the email from ${named()} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`;
       const moved =
         "The account's address changed after the person saw the email, so it was not sent. Ask again if it should still go.";
       const halted = "This was stopped before the email went, so it was not sent.";
-      const gone = `${from} is not connected any more, so this email was not sent.`;
+      const gone = () =>
+        `${leading(named())} is not connected any more, so this email was not sent.`;
       const turnedOff = () =>
         `Not sent. Sending was turned off for ${record.view((state) => state.bot(botId))?.name ?? "this bot"}.`;
       // Someone stopped it since the approval: the call ended, the turn or its task was stopped,
@@ -205,6 +233,13 @@ export function sendGmail(use: GoogleUse) {
       try {
         // Nothing reaches Google for an email that can't go, whatever the grant.
         const { mail, raw } = compose(from, input);
+        // Every word in the turn when the bot asks; words that join while the card waits are not
+        // judged again, as the person who connected the account decides on the card. Never names
+        // the account, as the words came from someone else.
+        if (!wordsMay(context, connectionId))
+          return refuse(
+            "Someone other than the person who connected this account spoke in this task, so you may not send Gmail from it here.",
+          );
         const why = grantNow();
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
@@ -261,7 +296,7 @@ export function sendGmail(use: GoogleUse) {
             return refuse(turnedOff());
           }
           log("denied");
-          return refuse(`The owner disconnected ${from}, so this email was not sent.`);
+          return refuse(`The owner disconnected ${named()}, so this email was not sent.`);
         }
         if (!opened) return refuse("This task has no turn running.");
         if (answer === undefined) {
@@ -289,9 +324,9 @@ export function sendGmail(use: GoogleUse) {
         const now = grantNow(since);
         if (now !== "ask") {
           mark("refused");
-          if (now === "disconnected") return refuse(gone);
+          if (now === "disconnected") return refuse(gone());
           if (now === "off") return refuse(turnedOff());
-          return refuse(refusal(now === "stale" ? "changed" : now, from));
+          return refuse(refusal(now === "stale" ? "changed" : now, named()));
         }
         if (renamed()) {
           mark("voided");
@@ -304,14 +339,14 @@ export function sendGmail(use: GoogleUse) {
         } catch {
           if (grantNow(since) === "disconnected") {
             mark("refused");
-            return refuse(gone);
+            return refuse(gone());
           }
           const halt = stopped();
           mark("not-sent");
           log("failed");
           if (halt) return refuse(halted);
           return refuse(
-            `Clawtrate couldn't use the sign-in for ${from}, so the email was not sent. Tell the owner if it keeps failing.`,
+            `Clawtrate couldn't use the sign-in for ${named()}, so the email was not sent. Tell the owner if it keeps failing.`,
           );
         }
         // From here to the request nothing is waited for, so nothing can come between these checks
@@ -330,7 +365,7 @@ export function sendGmail(use: GoogleUse) {
         if (last !== "ask") {
           mark("refused");
           if (last === "off") return refuse(turnedOff());
-          return refuse(last === "disconnected" ? gone : refusal("changed", from));
+          return refuse(last === "disconnected" ? gone() : refusal("changed", named()));
         }
         if (renamed()) {
           mark("voided");
@@ -349,16 +384,16 @@ export function sendGmail(use: GoogleUse) {
             settle(() => mark("not-sent"));
             log("failed");
             if (status === 401) await use.recheck(connectionId, signal, token).catch(() => {});
-            return refuse(`Gmail refused to send the email from ${from}, so it was not sent.`);
+            return refuse(`Gmail refused to send the email from ${named()}, so it was not sent.`);
           }
           settle(() => mark("unconfirmed"));
           log("failed");
-          return refuse(unconfirmed);
+          return refuse(unconfirmed());
         }
         ending = { state: "sent", receipt: sent };
         settle(() => mark("sent", sent));
         log("ok", 1);
-        return confirmed;
+        return confirmed();
       } catch (error) {
         // An approved email never stays sending, and one Gmail confirmed ends as sent. The record
         // refuses this for an email in any other state. One closing with the engine takes nothing
@@ -369,8 +404,8 @@ export function sendGmail(use: GoogleUse) {
         log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
         // Whatever failed here, the bot is told what became of the email, so it never sends again
         // one that went or may have.
-        if (sent) return confirmed;
-        if (ending.state === "unconfirmed") return refuse(unconfirmed);
+        if (sent) return confirmed();
+        if (ending.state === "unconfirmed") return refuse(unconfirmed());
         throw error;
       } finally {
         if (requestId) record.pendingMail.delete(requestId);

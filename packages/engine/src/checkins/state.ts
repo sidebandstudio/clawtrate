@@ -198,6 +198,8 @@ export interface CheckInView {
 export interface KeptUndo {
   changeId: string;
   before: { schedule?: Schedule; text?: string };
+  /** Who the replaced words were from, as an event keeps it; absent for one kept before that. */
+  speaker?: Payload;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -417,7 +419,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   "checkin.changed"(db, event) {
     setFields(db, idOf(event), event.payload.fields as Payload);
-    // A person's change makes the routine theirs from then on (`turns/speaker.ts`).
+    // Only a change of its words says who they are from now (`SENDER` in `turns/speaker.ts`).
     if (event.payload.speaker !== undefined) {
       db.prepare("UPDATE check_ins SET person_id = ?, allowed = ? WHERE id = ?").run(
         ...speakerColumns(db, event.payload.speaker),
@@ -438,9 +440,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   /** What a bot's own change replaced, for the Undo on its line: only the last is kept. */
   "checkin.undo.kept"(db, event) {
-    const { changeId, before } = event.payload;
+    const { changeId, before, speaker } = event.payload;
     db.prepare("UPDATE check_ins SET undo_json = ? WHERE id = ?").run(
-      JSON.stringify({ changeId, before }),
+      JSON.stringify({ changeId, before, ...(speaker !== undefined && { speaker }) }),
       idOf(event),
     );
   },

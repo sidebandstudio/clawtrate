@@ -14,7 +14,7 @@ import {
 } from "../connections/google-api.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { sendGmail } from "./google-send.ts";
+import { sendGmail, wordsMay } from "./google-send.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 type Ability = Extract<ConnectionCapability, "calendar-read" | "read" | "draft">;
@@ -36,9 +36,16 @@ const UNTRUSTED_DRAFT =
 
 const DAY_MS = 86_400_000;
 
+type Why =
+  | Exclude<GrantUse, "allow">
+  | "changed"
+  | "changed-after-draft"
+  | "someone-else"
+  | "someone-else-after-draft";
+
 class Blocked extends Error {
-  readonly why: Exclude<GrantUse, "allow"> | "changed" | "changed-after-draft";
-  constructor(why: Exclude<GrantUse, "allow"> | "changed" | "changed-after-draft") {
+  readonly why: Why;
+  constructor(why: Why) {
     super();
     this.why = why;
   }
@@ -64,14 +71,23 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
     case "changed-after-draft":
       return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
+    // These two never name the account: the words came from someone else.
+    case "someone-else":
+      return `Someone other than the person who connected this account spoke in this task, so you may not ${what} on it here.`;
+    case "someone-else-after-draft":
+      return `Someone other than the person who connected this account spoke in this task while this ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.`;
   }
 }
 
-/** The accounts this bot may use for `ability` now, for a call that named none it knows. */
+/**
+ * The accounts this bot may use for `ability` now, for a call that named none it knows: none these
+ * words may not use.
+ */
 function usable(context: ToolContext, ability: Ability): string {
   const { botId, record } = context;
   const addresses = (record.shell().connections ?? [])
     .filter((account) => record.view((s) => s.grantUse(account.id, botId, ability)) === "allow")
+    .filter((account) => wordsMay(context, account.id))
     .map((account) => account.address);
   return addresses.length
     ? `Name the Google account by its address. You may ${ABILITY[ability]} on: ${addresses.join(", ")}.`
@@ -106,6 +122,8 @@ async function using(
   // account was reconnected, while it ran is another grant, and this call gets nothing under it.
   const since = record.view((state) => state.grantSince(connectionId, botId, ability));
   const check = () => {
+    // Every word in the running turn, those that joined while this ran included, before the grant.
+    if (!wordsMay(context, connectionId)) throw new Blocked("someone-else");
     // A confirmed disconnect under way stops the account here, as its record does.
     if (use.stopping(connectionId)) throw new Blocked("disconnected");
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
@@ -151,6 +169,9 @@ async function using(
     let error = caught;
     // Whatever Google answered, a grant changed or removed while it did is what the bot hears. A
     // sign-in lost with a refused token keeps its own words, below.
+    // A Keychain that can't be read names the account: not to words that may not use it.
+    if (error instanceof KeychainUnavailable && !wordsMay(context, connectionId))
+      error = new Blocked("someone-else");
     if (!(error instanceof Blocked) && !(error instanceof KeychainUnavailable)) {
       const now = blockedNow();
       const token = error instanceof GoogleRefused && (error.status === -1 || error.status === 401);
@@ -160,7 +181,9 @@ async function using(
       error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
     if (error instanceof Blocked && ability === "draft" && sent !== undefined)
-      error = new Blocked("changed-after-draft");
+      error = new Blocked(
+        error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
+      );
     const blocked = error instanceof Blocked;
     finish({ outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] });
     if (error instanceof Blocked) return refuse(refusal(error.why, ability, named));
@@ -173,8 +196,11 @@ async function using(
     // The request itself is never sent again.
     // Only while the grant is the one this call began under, for the very token Google refused.
     const same = record.view((state) => state.grantSince(connectionId, botId, ability)) === since;
-    if (status === 401 && same && sent !== undefined)
+    if (status === 401 && same && sent !== undefined) {
       await use.recheck(connectionId, signal, sent).catch(() => {});
+      // Words can join while that is waited for, and each line below names the account.
+      if (!wordsMay(context, connectionId)) return refuse(refusal("someone-else", ability, named));
+    }
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability));
     if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);

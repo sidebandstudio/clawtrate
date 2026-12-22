@@ -172,6 +172,17 @@ export interface StateView
   /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
   speakerOf(id: string): Speaker;
   /**
+   * Who a turn's words are from, one for each: its own message, every person's message in the turns
+   * `turnIds`, given or still waiting, and the late replies given with it (`lateReplies`), each of
+   * those `late`. Reads only who each is from, never the task's messages themselves.
+   */
+  wordsOf(
+    turn: Pick<Turn, "taskId" | "messageId">,
+    turnIds: readonly string[],
+  ): (Speaker & { late: boolean })[];
+  /** The original owner's reference (`local_person`), or null before anything made it. */
+  ownerPerson(): string | null;
+  /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
    * undefined when none links it, or the task is archived or its bot removed.
