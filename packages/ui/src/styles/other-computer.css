@@ -21,8 +21,14 @@
 /* A card outside Settings keeps Settings' inset. */
 .other-sheet .settings-card,
 .other-screen .settings-card,
-.empty-way-in .settings-card {
+.empty-way-in .settings-card,
+.fr-page > .settings-card {
   padding: 0 16px;
+}
+
+/* On the first run's page, as far from the welcome as that page's parts are. */
+.fr-page > .settings-card {
+  margin-top: 22px;
 }
 
 /* A row of a card's actions: the way back first, the other at the row's end. */
@@ -227,6 +233,11 @@ div.other-added p {
 .other-screen-card {
   width: min(520px, 100%);
   animation: other-in 160ms ease-out;
+}
+
+/* Focus the cover gave its card's title shows no box, as on the sheets' titles. */
+.other-screen .settings-card-title:focus {
+  outline: none;
 }
 
 /* Loading the other machine's bots: three characters over a title and one line, centred. Each

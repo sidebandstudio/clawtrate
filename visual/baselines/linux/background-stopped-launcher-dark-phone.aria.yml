@@ -1,0 +1,22 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Your bots on this Mac aren't running" [level=2]
+    - paragraph: "To start them, run this in Terminal:"
+  - code: ~/.local/bin/clawtrate-engine service install
+  - button "Copy command"
+  - status
+  - button "Try again"
+  - button "Open without them"
+  - button "Routines"
+  - button "This Mac, not running."
+  - button "Settings"
+- status

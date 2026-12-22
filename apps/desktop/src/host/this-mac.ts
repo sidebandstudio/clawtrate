@@ -29,6 +29,8 @@ import {
 } from "@clawtrate/engine-client";
 import {
   askControlWithin,
+  launcherFile,
+  macServiceFile,
   NoAnswerError,
   UnreadableAnswerError,
   type ControlAnswer,
@@ -37,6 +39,7 @@ import {
 import { compareVersions, VERSION_PATTERN } from "@clawtrate/engine/version";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -80,8 +83,11 @@ export type HereEngine =
   | { state: "starting"; version: string | null }
   /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
   | { state: "held"; version: string | null; why: "failing" | "no-copy" | null }
-  /** The app joined one before, and nothing listens now: installed, but stopped. */
-  | { state: "stopped" }
+  /**
+   * The app joined one before, and nothing listens now: installed, but stopped. `service`, `launcher`:
+   * whether this Mac has the service that starts it at login, and the program's link on the `PATH`.
+   */
+  | { state: "stopped"; service: boolean; launcher: boolean }
   /** The app joined one before, and its folder is gone, or holds another engine now. */
   | { state: "gone" }
   /** Its answer lacks what this app needs, or it refuses this app's version of the protocol. */
@@ -326,6 +332,10 @@ function shownOf({ engine, offer }: HereStatus, on: boolean): BackgroundEngine |
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
   if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
   if (engine.state === "open") shown.sharing = engine.sharing;
+  if (engine.state === "stopped") {
+    shown.service = engine.service;
+    shown.launcher = engine.launcher;
+  }
   // Already listed by another address: nothing to offer.
   if (offer !== null && offer !== "added-elsewhere") shown.offer = offer;
   return shown;
@@ -395,6 +405,11 @@ const ask = (home: string, platform: NodeJS.Platform, waitMs: number, request: C
 export type ThisMacOptions = {
   /** The background engine's folder. There is no default: only a person's own launch names the real one. */
   home: string;
+  /**
+   * The person's home folder, where a stopped engine's service and program link are looked for:
+   * only whether each is there. No default, as `home`.
+   */
+  personHome: string;
   /** The app's own engine's folder. */
   own: string;
   /** Where the notes of the engines joined are kept. */
@@ -784,7 +799,16 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
       status.engine =
-        known === null ? { state: "none" } : { state: found.folder ? "stopped" : "gone" };
+        known === null
+          ? { state: "none" }
+          : found.folder
+            ? {
+                state: "stopped",
+                // Whether each file is there, and nothing more: neither is opened or run.
+                service: existsSync(macServiceFile(options.personHome)),
+                launcher: existsSync(launcherFile(options.personHome)),
+              }
+            : { state: "gone" };
     else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
       status.engine = { state: "gone" };
       return null;

@@ -16,11 +16,13 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
+import { connectionEnded } from "./background-engine.ts";
 import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -215,19 +217,28 @@ export function App({
     view !== null && state.connection.saved && view !== "ended" && view !== "mismatch"
       ? "bots"
       : view;
-  const screen = state.botHomes?.length
+  // This Mac's background bots, the app on them, while they can't be shown: their own cover, in
+  // place of the connection screen too, until they answer. Once on screen, they stay.
+  const backgroundRead = screenFor(state) === "shell" && !connectionEnded(state.connection);
+  const background = useBackgroundScreen(state, backgroundRead, info.version);
+  const backgroundCover = background === "cover";
+  const screen = background
     ? "shell"
-    : mismatch
-      ? "connect"
-      : onOther === "bots"
-        ? "shell"
-        : screenFor(state);
+    : state.botHomes?.length
+      ? "shell"
+      : mismatch
+        ? "connect"
+        : onOther === "bots"
+          ? "shell"
+          : screenFor(state);
   // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
   // another version: the connection screen says so instead. With the other computers' bots listed,
   // only one that let this one go has its card in the chat's place: no try brings its bots back.
-  const otherScreen = state.botHomes?.length
-    ? onOther === "ended"
-    : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  const otherScreen = backgroundCover
+    ? false
+    : state.botHomes?.length
+      ? onOther === "ended"
+      : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -336,21 +347,25 @@ export function App({
                 <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
                   <Shell
                     state={state}
-                    {...(otherScreen
-                      ? {
-                          cover: (
-                            <OtherComputerCover
-                              state={state}
-                              onOpenMachine={() => {
-                                openSettings("gateway");
-                                setOpenMachine(
-                                  state.connection.machine?.kept?.current === true ? "ssh" : "code",
-                                );
-                              }}
-                            />
-                          ),
-                        }
-                      : {})}
+                    {...(backgroundCover
+                      ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
+                      : otherScreen
+                        ? {
+                            cover: (
+                              <OtherComputerCover
+                                state={state}
+                                onOpenMachine={() => {
+                                  openSettings("gateway");
+                                  setOpenMachine(
+                                    state.connection.machine?.kept?.current === true
+                                      ? "ssh"
+                                      : "code",
+                                  );
+                                }}
+                              />
+                            ),
+                          }
+                        : {})}
                     info={info}
                     onUnreadCount={onUnreadCount}
                     railTop={railTop}

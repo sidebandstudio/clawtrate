@@ -31,6 +31,12 @@ export type BackgroundEngine = {
   why?: "failing" | "no-copy";
   /** Open: whether it lets devices in. */
   sharing?: boolean;
+  /**
+   * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
+   * agent), and the program's link on the person's `PATH`. Only that each file is there.
+   */
+  service?: boolean;
+  launcher?: boolean;
   /** Why the app doesn't join it by itself, and leaves that to the person. */
   offer?:
     | "device-removed"

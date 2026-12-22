@@ -19,6 +19,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -97,6 +98,8 @@ function mac() {
     own: join(run, "own"),
     notes: join(run, "notes"),
     kept: join(run, "kept"),
+    /** A made-up home folder of the person's, never the real one. */
+    person: join(run, "person"),
   };
 }
 type Mac = ReturnType<typeof mac>;
@@ -216,6 +219,7 @@ async function start(
   });
   const here = await openThisMac({
     home: at.home,
+    personHome: at.person,
     own: at.own,
     notes: at.notes,
     store: sealedComputerStore(at.kept, fakeBox()),
@@ -1360,7 +1364,7 @@ describe("each state the background engine can be in", () => {
     await close();
     const stopped = await start(at, { retryFirstMs: 60_000 });
     expect(stopped.here.status()).toEqual({
-      engine: { state: "stopped" },
+      engine: { state: "stopped", service: false, launcher: false },
       joined: true,
       offer: null,
     });
@@ -1371,6 +1375,45 @@ describe("each state the background engine can be in", () => {
     const gone = await start({ ...at, home: join(at.run, "x") }, { retryFirstMs: 60_000 });
     expect(gone.here.status()).toEqual({ engine: { state: "gone" }, joined: true, offer: null });
     expect(existsSync(at.own)).toBe(false);
+  });
+
+  it("#4124: a stopped engine says whether this Mac has its service and its program's link, and only that", async () => {
+    const at = mac();
+    const { close } = await background(at.home);
+    const first = await start(at);
+    await connected(first.client!);
+    await first.quit();
+    await close();
+    const service = join(at.person, "Library", "LaunchAgents", "dev.clawtrate.engine.plist");
+    const launcher = join(at.person, ".local", "bin", "clawtrate-engine");
+    const facts = async () => {
+      const again = await start(at, { retryFirstMs: 60_000 });
+      const shown = again.here.shown();
+      await again.quit();
+      return { service: shown?.service, launcher: shown?.launcher };
+    };
+    expect(await facts()).toEqual({ service: false, launcher: false });
+    // The two files, unreadable, so a look that opened either would fail.
+    mkdirSync(join(service, ".."), { recursive: true });
+    writeFileSync(service, "", { mode: 0o000 });
+    expect(await facts()).toEqual({ service: true, launcher: false });
+    mkdirSync(join(launcher, ".."), { recursive: true });
+    writeFileSync(launcher, "", { mode: 0o000 });
+    expect(await facts()).toEqual({ service: true, launcher: true });
+    rmSync(service);
+    expect(await facts()).toEqual({ service: false, launcher: true });
+    // A link to nowhere runs nothing, so it isn't there.
+    rmSync(launcher);
+    symlinkSync(join(at.person, "nowhere"), launcher);
+    expect(await facts()).toEqual({ service: false, launcher: false });
+    // Told only while it is stopped.
+    const open = await background(at.home);
+    const opened = await start(at);
+    await connected(opened.client!);
+    expect(opened.here.shown()).not.toHaveProperty("service");
+    expect(opened.here.shown()).not.toHaveProperty("launcher");
+    await opened.quit();
+    await open.close();
   });
 
   it("#4124: a start never waits longer than its limit, whatever the engine does", async () => {
@@ -1464,7 +1507,12 @@ describe("what the windows are told of this Mac's background engine", () => {
     await joined.quit();
     await first.close();
     const windows = await windowsOn(await start(at));
-    expect(told(windows.get())).toEqual({ state: "stopped", app: "on" });
+    expect(told(windows.get())).toEqual({
+      state: "stopped",
+      service: false,
+      launcher: false,
+      app: "on",
+    });
     const again = await background(at.home);
     await until(windows, (state) => told(state)?.state === "open");
     expect(told(windows.get())).toEqual({

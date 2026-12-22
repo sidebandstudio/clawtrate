@@ -200,6 +200,8 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   fullPairing: params.get("full") === "1",
   phone: params.get("phone"),
   other: params.get("other"),
+  background: params.get("background"),
+  backgroundAnswer: params.get("backgroundanswer"),
   engine: params.get("engine") === "on",
   gateway: params.get("gateway") === "on",
   briefs: params.get("briefs") === "on",
