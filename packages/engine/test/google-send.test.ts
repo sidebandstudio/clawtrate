@@ -7,7 +7,12 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
-import { connectedAccounts, ConnectionPerson, mailNotYours } from "../src/connections/record.ts";
+import {
+  connectedAccounts,
+  ConnectionPerson,
+  grantSet,
+  mailNotYours,
+} from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
@@ -53,18 +58,23 @@ const STUDIO = "studio";
 
 /**
  * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
- * may stand between the bot's tools and the account.
+ * may stand between the bot's tools and the account. The record decides a grant bare, unless
+ * `started`: then as the engine's start has it.
  */
 async function setup(
   options: {
     use?: (use: GoogleUse) => GoogleUse;
+    started?: boolean;
     away?: "connection.connect" | "connection.finish";
   } = {},
 ) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
-  const record = testRecord(path, { newId: randomUUID });
+  const record = testRecord(path, {
+    newId: randomUUID,
+    ...(options.started && { deciders: { "grant.set": grantSet(["mail"], () => false) } }),
+  });
   const root = tempDir("bots-");
   const home = tempDir("engine-home-");
   const clock = manualClock();
@@ -380,6 +390,10 @@ async function setup(
     worker,
   };
 }
+
+/** What a bot named Ada is told once the owner turned its sending off. */
+const SENDING_OFF = { text: "Not sent. Sending was turned off for Ada.", error: true };
+const CARD_CLOSED = "That question is no longer open.";
 
 const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
 
@@ -1262,17 +1276,14 @@ it("#4108: Send is Off or Ask, never Allow: Off refuses before Gmail, Off while 
   ).toThrow(/CHECK constraint failed/);
   db.close();
 
-  // Ask, then Off while the card waits: Send then sends nothing.
+  // Ask, then Off while the card waits: the card closes, takes no Send, and nothing goes.
   expect(s.grant("ask").status).toBe("accepted");
   const opened = s.asked(taskId);
   const reply = call(email);
   const request = await opened;
   expect(s.grant("off").status).toBe("accepted");
-  expect(await s.send(request)).toMatchObject({ ok: true });
-  expect(await reply).toEqual({
-    text: `The owner changed your permission to send Gmail from ${DESK} before the email went, so it was not sent.`,
-    error: true,
-  });
+  expect(await s.send(request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+  expect(await reply).toEqual(SENDING_OFF);
   expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
   expect(s.fake.sent).toEqual([]);
   expect(s.history()).toEqual([
@@ -1806,4 +1817,339 @@ it("#4018: a confirmed Disconnect is in the record before Google answers, so ano
   expect(await confirmed).toEqual({ outcome: "disconnected" });
   expect(s.fake.sent).toHaveLength(0);
   expect(s.record.pendingMail.size).toBe(0);
+});
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+/** The owner's own commands, as the app sends them on its socket; each must be taken. */
+function choices(s: Setup, peer: Peer = s.me) {
+  const run = async (kind: string, payload: Frame) => {
+    const id = `choice-${randomUUID()}`;
+    peer.send({ t: "command", id, kind, payload });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t === "result" && frame.id === id) return frame;
+    }
+  };
+  const taken = async (kind: string, payload: Frame) =>
+    expect(await run(kind, payload)).toMatchObject({ ok: true, committed: true });
+  const at = (botId: string, connectionId: string) => ({
+    connectionId,
+    botId,
+    reviewed: s.record.shell().sequence,
+  });
+  return {
+    set: (capability: string, mode: string, botId = "ada", connectionId = s.desk) =>
+      taken("grant.set", { ...at(botId, connectionId), capability, mode }),
+    remove: (botId = "ada", connectionId = s.desk) =>
+      taken("grant.remove", at(botId, connectionId)),
+  };
+}
+type Choices = ReturnType<typeof choices>;
+
+/** Each way the owner takes a bot's sending away. */
+const TURNED_OFF: [string, (own: Choices) => Promise<void>][] = [
+  ["Send turned off", (own) => own.set("send", "off")],
+  ["Draft turned off", (own) => own.set("draft", "off")],
+  ["the bot's grants removed", (own) => own.remove()],
+];
+
+/** A second ready bot. */
+async function brookOf(s: Setup) {
+  const made = s.commit("bot.create", { name: "Brook", job: "", agent: "codex" });
+  await s.worker.drain();
+  return made.receipt.made[0]!;
+}
+
+/** The bot asks to send in a task of its own; its open card and the call's answer. */
+async function opening(s: Setup, botId = "ada", args: Frame = note) {
+  const { taskId, call } = await s.working(botId);
+  const opened = s.asked(taskId);
+  const reply = call(args);
+  const request = await opened;
+  const state = () => s.mailOf(taskId, String(request.payload.requestId))?.state;
+  return { taskId, call, reply, request, state };
+}
+
+for (const [what, turnOff] of TURNED_OFF) {
+  it(`#4244: ${what} closes that bot's waiting email on that account at once and for good, and no other`, async () => {
+    const s = await setup();
+    const own = choices(s);
+    const brook = await brookOf(s);
+    const harbour = await another(s);
+    await own.set("draft", "allow");
+    await own.set("send", "ask");
+    await own.set("send", "ask", brook);
+    await own.set("send", "ask", "ada", harbour);
+    const card = await opening(s);
+    const others = [
+      await opening(s, brook),
+      await opening(s, "ada", { ...note, account: HARBOUR }),
+    ];
+
+    await turnOff(own);
+    expect(card.state()).toBe("refused");
+    expect(await card.reply).toEqual(SENDING_OFF);
+    expect(await s.send(card.request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+    // The choice and the closed card are one transaction.
+    const closed = s.record
+      .eventsAfter(0)
+      .filter((event) => event.payload.requestId === card.request.payload.requestId)
+      .at(-1)!;
+    expect(closed.payload).toMatchObject({
+      status: "dismissed",
+      action: { mail: { state: "refused" } },
+    });
+    const together = s.record
+      .eventsAfter(0)
+      .filter((event) => event.commandId === closed.commandId)
+      .map((event) => event.kind);
+    expect(together).toContain("grant.changed");
+    expect(others.map((each) => each.state())).toEqual(["waiting", "waiting"]);
+    expect(s.history().map((each) => each.outcome)).toEqual(["blocked", "pending"]);
+
+    // Access given back never revives the old request.
+    await own.set("draft", "allow");
+    await own.set("send", "ask");
+    expect(card.state()).toBe("refused");
+    expect(await s.send(card.request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+    expect(s.fake.sent).toEqual([]);
+
+    // A new request is a new card, and it goes, as do the ones left alone.
+    const opened = s.asked(card.taskId);
+    const reply = card.call({ ...note, subject: "Again" });
+    const request = await opened;
+    for (const each of [{ request, reply }, ...others]) {
+      expect(await s.send(each.request)).toMatchObject({ ok: true });
+      expect((await each.reply).error).toBe(false);
+    }
+    expect(s.fake.sent.map(subjectRead)).toEqual(["Again", "Hours", "Hours"]);
+    expect(s.history().map((each) => each.outcome)).toEqual(["blocked", "ok", "ok"]);
+    expect(s.history(harbour).map((each) => each.outcome)).toEqual(["ok"]);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+
+  it(`#4244: ${what} after Send and before Gmail stops the email, with one outcome`, async () => {
+    const signIn = heldSignIn("after");
+    const s = await setup({ use: signIn.use });
+    const own = choices(s);
+    await own.set("send", "ask");
+    const card = await opening(s);
+    expect(await s.send(card.request)).toMatchObject({ ok: true });
+    await signIn.reading;
+    await turnOff(own);
+    // Already answered, so the choice leaves its card to its own last check.
+    expect(card.state()).toBe("sending");
+    signIn.release();
+    expect(await card.reply).toEqual(SENDING_OFF);
+    expect(card.state()).toBe("refused");
+    expect(await s.send(card.request)).toMatchObject({ ok: false });
+    expect(s.fake.api).toEqual([]);
+    const states = s.record
+      .eventsAfter(0)
+      .filter((event) => event.payload.requestId === card.request.payload.requestId)
+      .map((event) => (event.payload.action as { mail?: MailSend } | undefined)?.mail?.state);
+    expect(states.filter((state) => state === "refused")).toHaveLength(1);
+    expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+
+  for (const [answer, state, outcome, gmail] of [
+    ["sends it", "sent", "ok", {}],
+    ["refuses it", "not-sent", "failed", { apiStatus: 400 }],
+    ["never answers", "unconfirmed", "failed", { dropSend: true }],
+  ] as const) {
+    it(`#4244: ${what} once Gmail has the email keeps what became of it when Gmail ${answer}`, async () => {
+      const s = await setup();
+      const own = choices(s);
+      await own.set("send", "ask");
+      const card = await opening(s);
+      const reached = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      s.fake.beforeApi = async () => {
+        reached.resolve();
+        await answered.promise;
+      };
+      Object.assign(s.fake, gmail);
+      expect(await s.send(card.request)).toMatchObject({ ok: true });
+      await reached.promise;
+      try {
+        await turnOff(own);
+        expect(card.state()).toBe("sending");
+      } finally {
+        answered.resolve();
+      }
+      expect((await card.reply).error).toBe(state !== "sent");
+      expect(card.state()).toBe(state);
+      expect(s.history()).toEqual([
+        { capability: "send", outcome, count: state === "sent" ? 1 : 0 },
+      ]);
+      expect(s.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
+    });
+  }
+}
+
+it("#4244: Send turned off and on again after an approval leaves that approval with nothing to send", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  const own = choices(s);
+  await own.set("send", "ask");
+  const card = await opening(s);
+  expect(await s.send(card.request)).toMatchObject({ ok: true });
+  await signIn.reading;
+  await own.set("send", "off");
+  await own.set("send", "ask");
+  signIn.release();
+  expect(await card.reply).toEqual({
+    text: `The owner changed your permission to send Gmail from ${DESK} before the email went, so it was not sent.`,
+    error: true,
+  });
+  expect(card.state()).toBe("refused");
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+});
+
+it("#4244: turning off reading, another bot's sending or another account's leaves a waiting email and an approved one alone", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  const own = choices(s);
+  const brook = await brookOf(s);
+  const harbour = await another(s);
+  await own.set("read", "allow");
+  await own.set("send", "ask");
+  await own.set("send", "ask", brook);
+  await own.set("send", "ask", "ada", harbour);
+  const others = async () => {
+    await own.set("read", "off");
+    await own.set("send", "off", brook);
+    await own.remove("ada", harbour);
+  };
+  const card = await opening(s);
+  await others();
+  expect(card.state()).toBe("waiting");
+  expect(await s.send(card.request)).toMatchObject({ ok: true });
+  await signIn.reading;
+  await own.set("read", "allow");
+  await own.set("send", "ask", brook);
+  await others();
+  signIn.release();
+  expect((await card.reply).error).toBe(false);
+  expect(card.state()).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+it("#4244: a Send and an Off pressed together on two sockets end one way", async () => {
+  const s = await setup();
+  await choices(s).set("send", "ask");
+  const card = await opening(s);
+  const other = choices(s, await owner(s.server.port));
+  const [pressed] = await Promise.all([s.send(card.request), other.set("send", "off")]);
+  const told = await card.reply;
+  const state = card.state();
+  expect(["sent", "refused"]).toContain(state);
+  expect(s.fake.sent).toHaveLength(state === "sent" ? 1 : 0);
+  expect(told.error).toBe(state !== "sent");
+  // A press refused because the card had closed never sent anything.
+  if (pressed.ok !== true) expect(state).toBe("refused");
+  expect(s.history()).toHaveLength(1);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4244: an account renamed while its email waits still closes that email when Send is turned off", async () => {
+  const s = await setup();
+  const own = choices(s);
+  await own.set("send", "ask");
+  const card = await opening(s);
+  await s.rename("quay@example.com");
+  await own.set("send", "off");
+  expect(await card.reply).toEqual(SENDING_OFF);
+  expect(card.state()).toBe("refused");
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4244: Ask for sending leaves drafts not allowed, and Allow for drafts leaves sending off", async () => {
+  const s = await setup();
+  const own = choices(s);
+  const held = () => s.record.shell().connections!.find((each) => each.id === s.desk)!.grants;
+  await own.set("send", "ask");
+  expect(held()).toEqual([
+    { botId: "ada", capability: "draft", mode: "ask" },
+    { botId: "ada", capability: "send", mode: "ask" },
+  ]);
+  const use = (capability: "draft" | "send") =>
+    s.record.view((state) => state.grantUse(s.desk, "ada", capability));
+  expect([use("draft"), use("send")]).toEqual(["ask", "ask"]);
+  await own.set("send", "off");
+  expect([use("draft"), use("send")]).toEqual(["ask", "off"]);
+  await own.set("draft", "allow");
+  expect([use("draft"), use("send")]).toEqual(["allow", "off"]);
+  // Ask for sending keeps the draft's own Allow.
+  await own.set("send", "ask");
+  expect([use("draft"), use("send")]).toEqual(["allow", "ask"]);
+});
+
+it("#4244: an account with no confirmed identity takes no Ask for sending, and still takes Off", async () => {
+  const s = await setup({ started: true });
+  // As a build from before the identity check recorded it.
+  const recorded = s.commit("connection.record", {
+    provider: "google",
+    address: "legacy@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly", "gmail.compose"],
+    connectedAt: 600,
+    connectedBy: new ConnectionPerson(),
+  });
+  expect(recorded.receipt.status).toBe("accepted");
+  const legacy = () =>
+    s.record.shell().connections!.find((each) => each.address === "legacy@example.com")!;
+  expect(legacy()).toMatchObject({ state: "connected", confirmed: false, grants: [] });
+  const choice = (mode: string) =>
+    s.commit("grant.set", {
+      connectionId: legacy().id,
+      botId: "ada",
+      capability: "send",
+      mode,
+      reviewed: s.record.shell().sequence,
+    }).receipt.status;
+  expect(choice("ask")).toBe("refused");
+  expect(choice("off")).toBe("accepted");
+  expect(choice("ask")).toBe("refused");
+  expect(legacy().grants).toEqual([]);
+});
+
+it("#4244: a change to the bot's setup leaves its Ask stale and off, a choice made before it is refused, and Ask again works", async () => {
+  const s = await setup();
+  const own = choices(s);
+  await own.set("send", "ask");
+  const { taskId } = await s.working();
+  const before = s.record.shell().sequence;
+  const waiting = s.direct(taskId, note);
+  // As the bot's own change of agent reports it.
+  const change = { botId: "ada", work: "change", ok: true, set: { agent: "claude" } };
+  expect(s.commit("bot.settle", change).receipt.status).toBe("accepted");
+  const send = () =>
+    s.record
+      .shell()
+      .connections!.find((each) => each.id === s.desk)!
+      .grants.find((each) => each.capability === "send");
+  expect(send()).toEqual({ botId: "ada", capability: "send", mode: "ask", stale: true });
+  const old = { connectionId: s.desk, botId: "ada", capability: "send", reviewed: before };
+  for (const mode of ["ask", "off"])
+    expect(s.commit("grant.set", { ...old, mode }).receipt).toMatchObject({
+      status: "refused",
+      error: "The bot or account has changed.",
+    });
+  const refused = await s.direct(taskId, note).reply;
+  expect(refused.error).toBe(true);
+  expect(refused.text).toContain("so it no longer applies");
+  // The card from before the change closes like any other.
+  await own.set("send", "off");
+  expect(await waiting.reply).toEqual(SENDING_OFF);
+  await own.set("send", "ask");
+  expect(send()).toEqual({ botId: "ada", capability: "send", mode: "ask" });
+  const again = s.direct(taskId, note);
+  again.approve();
+  again.learn();
+  expect((await again.reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
 });

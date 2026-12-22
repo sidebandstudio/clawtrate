@@ -18,6 +18,7 @@ import {
   isGoogleScope,
   type GoogleGroup,
   type GoogleScope,
+  type RequestAction,
   type ShellConnection,
 } from "../wire/frames.ts";
 import { googleProvider, NothingGranted, Revoked, validToken, type GoogleToken } from "./google.ts";
@@ -432,16 +433,14 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   }
 
   /** The email cards open on the account now, each still waiting for the person. */
-  function waitingMail(id: string) {
-    return [...record.pendingMail].filter(
-      ([requestId, mail]) =>
-        mail.connectionId === id &&
-        record.view((state) => {
-          const request = state.request(mail.turnId, requestId);
-          return request?.status === "open" && request.action?.mail?.state === "waiting";
-        }),
-    );
-  }
+  const waitingMail = (id: string) => record.view((state) => state.waitingMail(id));
+  // The record closed a card nobody answered, as a disconnect or the owner turning sending off
+  // does: its call is told once that is kept, and only its call.
+  const unsubscribe = record.subscribe(({ kind, payload }) => {
+    if (kind !== "request.changed" || payload.status !== "dismissed") return;
+    if ((payload.action as RequestAction | undefined)?.mail?.state === "refused")
+      record.pendingMail.get(String(payload.requestId))?.stop?.();
+  });
   const reviewedNow = (id: string, reviewed: unknown) =>
     typeof reviewed === "number" &&
     Number.isSafeInteger(reviewed) &&
@@ -494,11 +493,10 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     const email =
       waiting.length === 1
         ? record.view((state) => {
-            const [requestId, { turnId }] = waiting[0]!;
-            const request = state.request(turnId, requestId);
-            const task = request && state.task(request.taskId);
+            const request = waiting[0]!;
+            const task = state.task(request.taskId);
             const bot = task && state.bot(task.botId);
-            const subject = request?.action?.mail?.subject;
+            const subject = request.action?.mail?.subject;
             return bot && subject !== undefined ? { bot: bot.name, subject } : undefined;
           })
         : undefined;
@@ -544,10 +542,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     report(previous, { ...previous, state: "needs-reconnect" }, undefined, undefined, {
       revokePending: true,
       ...(waiting.length && {
-        closes: waiting.map(([requestId, { turnId }]) => ({ turnId, requestId })),
+        closes: waiting.map(({ turnId, id }) => ({ turnId, requestId: id })),
       }),
     });
-    for (const [, mail] of waiting) mail.stop?.();
   }
 
   /** The account, revocation done or given up on: no sign-in, no scopes, nothing pending. */
@@ -742,6 +739,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     stopping: (id: string) => stopping.has(id),
     async close() {
       closing.abort();
+      unsubscribe();
       if (pending) stop(pending);
       await busy?.catch(() => {});
       await Promise.all(renewing.values());
