@@ -1393,7 +1393,12 @@ describe.each(ROWS)(
       // Live: another change of kind, then an ordinary message, held once the line was sent.
       const cron = { ...days, expression: "0 8 1 * *" };
       const bot = { botId: "ada", taskId };
-      e.ok("checkin.bot.change", { ...bot, checkInId: routine, change: "schedule", schedule: cron });
+      e.ok("checkin.bot.change", {
+        ...bot,
+        checkInId: routine,
+        change: "schedule",
+        schedule: cron,
+      });
       e.ok("message.send", { taskId, text: "Thanks" });
       e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
       const live = await older.look((seen) => rest().every((each) => seen.history.includes(each)));

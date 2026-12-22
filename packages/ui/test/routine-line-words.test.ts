@@ -8,7 +8,6 @@ import { routineLineWords } from "../src/engine-lines.ts";
 
 type Line = Extract<EngineLine, { kind: "routine-changed" }>;
 const NOW = Date.UTC(2026, 11, 21, 12, 0);
-const HOUR = 60 * 60_000;
 const line = (fields: Partial<Line> = {}): Line => ({
   kind: "routine-changed",
   checkInId: "r1",

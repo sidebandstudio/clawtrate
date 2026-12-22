@@ -535,15 +535,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // In a routine's run, a check-in that would run soon after it is that routine running again:
     // held to the same minimum from that run.
     const ran = routineRunOf(state, task.id);
-    const first = ran === undefined ? null : nextRun(schedule, command.at);
-    if (ran !== undefined && first !== null && first - ran.at < BOT_MIN_EVERY_MS) {
+    const soonest = ran === undefined ? null : nextRun(schedule, command.at);
+    if (ran !== undefined && soonest !== null && soonest - ran.at < BOT_MIN_EVERY_MS) {
       const zone = lineZone(schedule);
       const routine = state.checkIn(ran.checkInId)?.name;
       const run = routine === undefined ? "a routine's run" : `the run of "${routine}"`;
       const minutes = BOT_MIN_EVERY_MS / 60_000;
       return {
         refused:
-          `That would run it first at ${clockTime(first, zone)}, less than ${minutes} minutes ` +
+          `That would run it first at ${clockTime(soonest, zone)}, less than ${minutes} minutes ` +
           `after ${run} that started this turn, at ${clockTime(ran.at, zone)}. A check-in you ` +
           `schedule in a routine's run runs no sooner than ${minutes} minutes after that run.`,
       };

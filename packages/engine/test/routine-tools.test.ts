@@ -717,8 +717,7 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       // Its place filled again, and its chat with another brief: Ada's own, or the person's.
       const other = byBot
         ? scheduled("Evening brief", true)
-        : (scheduled("Gauge 10"),
-          e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId }));
+        : (scheduled("Gauge 10"), e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId }));
       const undo = () => e.commit("checkin.line.undo", { messageId: removal.id }).receipt;
       if (byBot) {
         expect(undo()).toMatchObject({
