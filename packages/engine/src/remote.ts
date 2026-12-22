@@ -22,6 +22,7 @@ import type {
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
+import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
@@ -48,7 +49,17 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /**
+   * A person's: lets the machine, while linked, bring its own engine's bots here for
+   * `MOVE_ALLOW_MS` from now, and from each part it brings. False when it isn't linked.
+   */
+  allowMoves(machineId: string): boolean;
 }
+
+/** Why a turn for a machine, or a move from one, isn't taken while remote turns are off. */
+export const REMOTE_TURNS_OFF = "Running a bot on another computer isn't turned on yet.";
+/** How long a person's allowing a machine to bring bots lasts, from it and from each part since. */
+export const MOVE_ALLOW_MS = 15 * 60_000;
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
@@ -338,6 +349,8 @@ export interface MachineHubOptions {
    * sent them for its cards, and no others.
    */
   names(botId: string): readonly { id: string; name: string }[];
+  /** Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`. */
+  land?(machineId: string, body: Members, agents: readonly string[]): Promise<Payload>;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -348,6 +361,28 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const links = new Map<string, Link>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
+  /** Until when a person here lets each machine bring its bots. */
+  const movesAllowed = new Map<string, number>();
+
+  /** A part of a move the machine sends, landed only while a person here allows it. */
+  const move = async (machineId: string, link: Link, body: Members): Promise<void> => {
+    const { id } = body;
+    if (!isText(id)) return;
+    const answer = (reply: { value: Payload } | { reason: string }): void => {
+      if (!link.closed) link.send({ kind: "move.answer", id, ok: "value" in reply, ...reply });
+    };
+    const { land } = options;
+    if (land === undefined || (movesAllowed.get(machineId) ?? 0) < Date.now()) {
+      return answer({ reason: MOVE_NOT_ALLOWED });
+    }
+    movesAllowed.set(machineId, Date.now() + MOVE_ALLOW_MS);
+    try {
+      answer({ value: await land(machineId, body, Object.keys(link.agents)) });
+    } catch (error) {
+      // Only the move's own words reach the machine.
+      answer({ reason: error instanceof MoveRefused ? error.message : MOVE_NOT_TAKEN });
+    }
+  };
 
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
@@ -724,6 +759,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             }
             case "tool":
               return void tool(link, body);
+            case "move":
+              return void move(machineId, link, body);
           }
         },
         close() {
@@ -738,6 +775,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    allowMoves(machineId) {
+      if (links.get(machineId)?.ready !== true) return false;
+      movesAllowed.set(machineId, Date.now() + MOVE_ALLOW_MS);
+      return true;
+    },
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true) return undefined;

@@ -76,7 +76,7 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import { MACHINE_GONE, type MachineHub } from "../remote.ts";
+import { MACHINE_GONE, REMOTE_TURNS_OFF, type MachineHub } from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -1696,12 +1696,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const machine = queued?.worksOn;
     if (machine !== undefined) {
       if (!machines) {
-        return finish(
-          turn,
-          "failed",
-          { kind: "other" },
-          "Running a bot on another computer isn't turned on yet.",
-        );
+        return finish(turn, "failed", { kind: "other" }, REMOTE_TURNS_OFF);
       }
       if (!machines.linked(machine)) return;
     }
