@@ -243,8 +243,9 @@ export interface EngineClient extends HostClient {
   onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
   /**
    * Called with each `bot.purged` the engine sends: a bot deleted for good has gone, with where
-   * its folder went. It comes before the shell that no longer lists the bot, and only to a client
-   * that holds `manage`, while it is connected; what it returns stops that.
+   * its folder went, or a copy of a bot that failed has, with why. It comes before the shell that
+   * no longer lists the bot, and only to a client that holds `manage`, while it is connected; what
+   * it returns stops that.
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
@@ -645,8 +646,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return;
       }
       case "bot.purged": {
-        const { botId, folder } = frame;
-        const purged = { botId, ...(folder !== undefined && { folder }) };
+        const { botId, folder, copy } = frame;
+        const purged = {
+          botId,
+          ...(folder !== undefined && { folder }),
+          ...(copy !== undefined && { copy }),
+        };
         for (const listener of [...purgedListeners]) listener(purged);
         return;
       }

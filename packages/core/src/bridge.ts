@@ -1163,7 +1163,8 @@ export type BridgeCommand =
   /**
    * On the engine: undo a change the bot made to how hard it thinks or its fast mode, its
    * `run-setting-changed` line's `changeId`: what was there before is put back. Refused once the
-   * setting changed again, or for an effort its model no longer offers.
+   * setting changed again, even back to what this change set, or for an effort its model no
+   * longer offers.
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
