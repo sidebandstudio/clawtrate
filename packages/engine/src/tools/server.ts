@@ -41,7 +41,7 @@ import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
 import { googleTools } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
-import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { cutResult } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
@@ -532,10 +532,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           settled?.();
         }
         // What a tool returns holds words of people and other bots: none reads as the engine's mark.
-        text = guardMark(text);
-        if (text.length > MAX_TOOL_RESULT_CHARS) {
-          text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[The rest is left out.]`;
-        }
+        text = cutResult(guardMark(text));
         // A task it started is named apart from the text, as the engine made it: the adapter puts
         // it on this call's work item.
         const started =
