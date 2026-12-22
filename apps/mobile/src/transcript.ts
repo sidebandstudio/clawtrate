@@ -61,6 +61,7 @@ import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-wor
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
+import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import {
@@ -146,6 +147,13 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  | {
+      kind: "brief-proposal";
+      id: string;
+      line: Proposed;
+      bot: string;
+      messageId: string | undefined;
+    }
   /**
    * A bot's own line on the engine, one it made, its own rename, a skill it learned, its move of
    * a bot, or its change to its own settings, effort, fast mode or a routine, with its buttons
@@ -769,6 +777,17 @@ export function chatRows(
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
+    // A later proposal changes what an earlier item shows, so this row can't be cached by item alone.
+    if (item.engineLine?.kind === "brief-proposed") {
+      const line = item.engineLine;
+      const summary = proposalSummary(line, botName, transcript.items);
+      rows.push(
+        summary
+          ? { kind: "engine-line", id: item.id, before: summary.text, path: null, after: "" }
+          : { kind: "brief-proposal", id: item.id, line, bot: botName, messageId: item.messageId },
+      );
+      continue;
+    }
     const given = reply?.itemId === item.id ? reply.block : -1;
     const steps = item.blocks.flatMap((block) => {
       if (block.kind !== "tool-call") return [];

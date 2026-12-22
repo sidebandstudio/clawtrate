@@ -188,6 +188,49 @@ describe("the app on an engine", () => {
     await until((state) => state.transcripts[key]?.runs[1]?.state === "stopped");
   });
 
+  it("#4531: on iPhone an engine brief can be turned on and changed once under its own revision", async () => {
+    const made = await runtime.send({
+      type: "createBriefRoutine",
+      input: {
+        botId,
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: {
+          kind: "cron",
+          expr: "30 7 * * 1-5",
+          tz: "UTC",
+          everyMs: null,
+          at: null,
+          name: null,
+        },
+        target: "other",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+      },
+      stamp: stamp(),
+    });
+    if (made.status !== "saved") throw new Error(made.status);
+    const { id, change } = made.routine;
+    expect(change).toBeTruthy();
+    const update = {
+      type: "updateBriefRoutine",
+      id,
+      ifChange: change!,
+      edit: { deliver: { chat: true, phone: true } },
+      stamp: stamp(),
+    } as const;
+    expect(await runtime.send(update)).toMatchObject({
+      status: "saved",
+      routine: { id, deliver: { chat: true, phone: true }, reads: [{ kind: "overnight" }] },
+    });
+    expect(
+      await runtime.send({ ...update, edit: { reads: [{ kind: "questions" }] } }),
+    ).toMatchObject({
+      status: "refused",
+      error: "the routine has changed since.",
+    });
+  });
+
   it("refuses what the engine doesn't answer as not available", async () => {
     const at = stamp();
     const refused = [
@@ -197,33 +240,6 @@ describe("the app on an engine", () => {
       ),
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
       runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
-      // Brief routines aren't on the phone yet, though this engine keeps them.
-      runtime.send({
-        type: "createBriefRoutine",
-        input: {
-          botId,
-          name: "Morning brief",
-          text: "Write my brief.",
-          schedule: {
-            kind: "cron",
-            expr: "30 7 * * 1-5",
-            tz: "UTC",
-            everyMs: null,
-            at: null,
-            name: null,
-          },
-          target: "other",
-          reads: [{ kind: "overnight" }],
-          deliver: { chat: true, phone: false },
-        },
-        stamp: at,
-      }),
-      runtime.send({
-        type: "updateBriefRoutine",
-        id: "routine-1",
-        edit: { reads: [{ kind: "questions" }] },
-        stamp: at,
-      }),
     ];
     expect(runtime.client.state.connection.briefs).toBe(true);
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);

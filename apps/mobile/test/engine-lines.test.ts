@@ -136,6 +136,32 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#4531: only the newest proposal can be answered and a receipt keeps the days and time that were saved", () => {
+    const line: Extract<Line, { kind: "brief-proposed" }> = {
+      kind: "brief-proposed",
+      botId: "ada",
+      proposalId: "first",
+      routineId: null,
+      change: null,
+      days: [1, 2, 3, 4, 5],
+      time: "08:00",
+      timeZone: "America/New_York",
+      phone: true,
+      receipt: null,
+    };
+    const next = { ...line, proposalId: "next", time: "09:00" };
+    const kept = {
+      ...line,
+      proposalId: "kept",
+      receipt: { did: "turned-on" as const, days: [2], time: "07:30", timeZone: "Europe/Paris" },
+    };
+    expect(rowsFor([line, kept, next])).toMatchObject([
+      { kind: "engine-line", before: "Ada proposed weekdays at 8:00 AM New York." },
+      { kind: "engine-line", before: "Turned on for Tuesday at 7:30 AM Paris." },
+      { kind: "brief-proposal", line: next, bot: "Ada" },
+    ]);
+  });
+
   it("#4125: draws a subscription a bot checked as a quiet line in the Mac's words, and a bot's move as its own line with Undo", () => {
     const checked: Line = {
       kind: "subscription-checked",

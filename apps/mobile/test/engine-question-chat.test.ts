@@ -37,6 +37,7 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
+    Switch: "Switch",
     Modal: "Modal",
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
@@ -265,6 +266,66 @@ const order = (renderer: ReactTestRenderer) =>
     )
     .map((node) => node.props.testID as string);
 describe("a bot's question card in a chat on the engine", () => {
+  it("#4531: proposing a brief needs a current engine and permission, and a double tap waits for one receipt", async () => {
+    const chat = await engineChat([
+      [
+        {
+          type: "tool",
+          id: "brief",
+          tool: "propose_brief",
+          input: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
+        },
+      ],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Summarise each weekday",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const { store } = chat.me.client;
+    await until(() => store.get().transcripts[chat.key]?.runs[0]?.state === "completed");
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ session: chat.session }),
+      createNodeMock,
+    });
+    const show = (proposalReceipts: boolean, canManage: boolean) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, proposalReceipts, canManage },
+        })),
+      );
+    await show(false, true);
+    await settle(() => all(renderer, "proposal-older").length === 1);
+    expect(textOf(one(renderer, "proposal-older"))).toContain("Update the engine");
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    await show(true, false);
+    await settle(() => all(renderer, "proposal-cant").length === 1);
+    expect(textOf(one(renderer, "proposal-cant"))).toContain("can't be turned on");
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    await show(true, true);
+    await settle(() => all(renderer, "proposal-edit").length === 1);
+    await press(one(renderer, "proposal-edit"));
+    await act(async () => one(renderer, "proposal-time").props.onChangeText("27:61"));
+    expect(one(renderer, "proposal-confirm").props.disabled).toBe(true);
+    await act(async () => one(renderer, "proposal-time").props.onChangeText("09:15"));
+    chat.held.hold();
+    const turnOn = one(renderer, "proposal-confirm").props.onPress;
+    await act(async () => {
+      turnOn({ nativeEvent: {} });
+      turnOn({ nativeEvent: {} });
+    });
+    await settle(() => chat.sent("checkin.create").length > 0);
+    expect(chat.sent("checkin.create")).toHaveLength(1);
+    expect(textOf(renderer.root)).not.toContain("Turned on for");
+    await act(() => chat.held.release());
+    await settle(() => textOf(renderer.root).includes("Turned on for weekdays at 9:15"));
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    expect(chat.sent("checkin.create")).toHaveLength(1);
+  });
+
   it("F-555: folding keeps the same field, draft and answer target", async () => {
     const { renderer, posture, chat, transcript, runtime } = await asked();
     await posture(false);
