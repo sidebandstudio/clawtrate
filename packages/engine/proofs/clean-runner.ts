@@ -47,6 +47,7 @@ import {
 } from "../src/agents/install.ts";
 import { installLine } from "../src/agents/installers.ts";
 import { setUpStarter, STOP_GRACE_MS } from "../src/agents/setup.ts";
+import { PIN_PATTERN } from "../src/lan/key.ts";
 import { realEngineOptions } from "../src/real.ts";
 import { SERVICE_LABEL, SERVICE_LOG, SYSTEMD_UNIT } from "../src/service.ts";
 import { startEngine, type Engine } from "../src/start.ts";
@@ -172,9 +173,10 @@ function pairPrinted(ran: Ran): string {
   const code = /^Code: (\S+)$/m.exec(ran.stdout)?.[1];
   const link = /^Link: (\S+)$/m.exec(ran.stdout)?.[1];
   hold(code !== undefined && link !== undefined, "pair printed no code or no link");
+  const [ours, key] = link.split("&key=");
   hold(
-    link === `clawtrate://pair?host=${PAIR_HOST}&code=${code}`,
-    "pair's link does not carry its host and its code",
+    ours === `clawtrate://pair?host=${PAIR_HOST}&code=${code}` && PIN_PATTERN.test(key ?? ""),
+    "pair's link does not carry its host, its code and the engine's key",
   );
   return code;
 }
