@@ -71,7 +71,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { moveLander, ownBots, type OwnBots } from "./move.ts";
-import { createMachineHub, ITS_MACHINE, REMOTE_TURNS_OFF } from "./remote.ts";
+import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -810,12 +810,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...heldUntilWorking(asker.callers),
         ...heldUntilWorking(programs.callers),
         // A person here lets a machine bring its own engine's bots, while it is linked.
-        "machine.move.allow": async ({ machineId }: Payload) =>
-          !machines
-            ? { refused: REMOTE_TURNS_OFF }
-            : typeof machineId === "string" && machines.allowMoves(machineId)
-              ? { value: null }
-              : { refused: "That machine isn't connected." },
+        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          if (
+            !Number.isSafeInteger(bots) ||
+            (bots as number) < 1 ||
+            (bots as number) > MOVE_BOTS_MAX
+          ) {
+            return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
+          }
+          return typeof machineId === "string" && machines.allowMoves(machineId, bots as number)
+            ? { value: null }
+            : { refused: "That machine isn't connected." };
+        },
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         ...(IN_APP_UPDATE &&

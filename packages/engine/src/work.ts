@@ -46,6 +46,7 @@ import {
   MOVE_LOST,
   MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
+  MOVE_TOO_OLD,
   moveOut,
   type Moved,
   type OwnBots,
@@ -790,7 +791,16 @@ export function startWork(options: WorkOptions): Work {
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
   let opening = 0;
   /** The link, once the home has welcomed it. */
-  let link: { socket: WebSocket; joined: Joined; leaving: boolean; served: Served } | undefined;
+  let link:
+    | {
+        socket: WebSocket;
+        joined: Joined;
+        leaving: boolean;
+        served: Served;
+        /** The home said in its welcome that it takes a move of this computer's bots. */
+        moves: boolean;
+      }
+    | undefined;
   let wake = (): void => {};
 
   /**
@@ -1218,7 +1228,7 @@ export function startWork(options: WorkOptions): Work {
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         serving = serve(out, joined);
-        link = { socket, joined, leaving: false, served: serving };
+        link = { socket, joined, leaving: false, served: serving, moves: frame.moves === true };
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
@@ -1284,13 +1294,11 @@ export function startWork(options: WorkOptions): Work {
       if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
       const linked = link;
       if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
-      const { engineId } = joined;
-      // Where this computer runs the home's bot of that id, as `open` names it.
-      const folderFor = (botId: string): string => {
-        if (!BOT_FOLDER.test(botId) || isWindowsDevice(botId)) throw new Said(REFUSED);
-        return join(walk(botsRoot, [engineId], true)!.at(-1)!.path, botId);
-      };
-      return moveOut(options.own, (body) => linked.served.move(body), folderFor, botIds);
+      // A home from before moves would leave every part unanswered.
+      if (!linked.moves) throw new Said(MOVE_TOO_OLD);
+      // Where this computer runs the home's bots, as `open` names each one's folder.
+      const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
+      return moveOut(options.own, (body) => linked.served.move(body), parent, botIds);
     },
     async open(asked, own = {}, link) {
       const state = readWork(home);
