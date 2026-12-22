@@ -10652,10 +10652,29 @@ describe("the iOS app", () => {
       if (shots) {
         textSize("accessibility-extra-extra-extra-large");
         try {
+          const waiting = { id: `need-${question}`, text: ".*Question.*" };
           await steps("home-large", [
-            scrollTo({ id: `need-${question}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+            // The approval can fill the first screen, and one swipe can skip a whole question.
+            scrollTo({ id: "home-needs" }, "UP", LARGEST_TEXT_SCROLL_MS),
+            {
+              scrollUntilVisible: {
+                element: waiting,
+                direction: "DOWN",
+                timeout: LARGEST_TEXT_SCROLL_MS,
+                visibilityPercentage: 50,
+              },
+            },
             still,
           ]);
+          // Maestro's centring swipe can carry the start of the question above the header.
+          const row = await waitForLayout("Home question", (at) => at.get(waiting.id)?.[0]);
+          if (row.y2 > bottom) {
+            await steps("home-question-in-view", [
+              { swipe: { start: "50%,65%", end: "50%,46%", duration: 600 } },
+              still,
+              see(waiting),
+            ]);
+          }
           await shoot("home-large", "dark");
         } finally {
           await reset(() => textSize("large"));
