@@ -5,6 +5,7 @@ import {
   type ApprovalCard as Approval,
   type ApprovalDecision,
   type Bot,
+  type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
@@ -16,6 +17,8 @@ import {
   resolvedView,
   sendableDecisions,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
+import { allowedOn } from "../../../../packages/ui/src/format.ts";
 import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -30,7 +33,7 @@ export function ApprovalCard({
   taskKey,
   opened,
   enabled,
-  on,
+  connection,
   onRules,
 }: {
   card: Approval;
@@ -38,8 +41,7 @@ export function ApprovalCard({
   taskKey: string;
   opened: GatewayStamp;
   enabled: boolean;
-  /** The computer the bots live on (`allowedOn`). */
-  on: string | undefined;
+  connection: ConnectionState;
   /** Opens the bot's Rules, where an action allowed for good is taken back. */
   onRules?: (() => void) | undefined;
 }) {
@@ -60,9 +62,11 @@ export function ApprovalCard({
       />
     );
   const asked = card.plugin?.title ?? "";
-  const prompt = card.action?.computer === "consent" ? macAsk(asked, on) : asked;
+  const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
   const headline = card.action ? approvalHeadline(card.action, prompt) : null;
-  const title = redact(headline?.words ?? prompt);
+  const asks = card.stopAsking && stopAskingWords(bot.name);
+  const title = redact(asks?.title ?? headline?.words ?? prompt);
+  const reason = asks?.line ?? card.action?.reason;
   const call = headline && redact(headline.call);
   const callText = call && (
     <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
@@ -93,17 +97,18 @@ export function ApprovalCard({
     );
   }
   if (card.status !== "pending") {
-    const { tag } = resolvedView(card, [bot], bot, undefined);
+    const { tag, sentence } = resolvedView(card, [bot], bot, undefined);
+    const outcome = asks ? redact(sentence) : title;
     return (
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${title}`, call].filter(Boolean).join(". ")}
+        label={[`${tag}. ${outcome}`, call].filter(Boolean).join(". ")}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
-        <Txt color="text-muted">{title}</Txt>
+        <Txt color="text-muted">{outcome}</Txt>
         {callText}
       </RequestFrame>
     );
@@ -116,6 +121,7 @@ export function ApprovalCard({
       !enabled ||
       pending.current ||
       !state.connection.canApprove ||
+      (asks && decision !== "deny" && !state.connection.canManage) ||
       sendWait(opened, state) !== null
     )
       return;
@@ -164,9 +170,9 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
-      {card.action?.reason && (
+      {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
-          {redact(card.action.reason)}
+          {redact(reason)}
         </Txt>
       )}
       {/* What runs, as the agent asked for it, one step down. */}
@@ -184,8 +190,10 @@ export function ApprovalCard({
           {details && callText}
         </View>
       )}
+      {asks && !connection.canManage && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {decisions.has("allow-once") &&
+        {(!asks || connection.canManage) &&
+          decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
         {always && answer("allow-always", "Always allow", "approval-always")}
         {answer("deny", "Don't allow", "approval-deny")}

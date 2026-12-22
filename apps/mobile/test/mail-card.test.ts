@@ -159,7 +159,7 @@ async function drawn(
         taskKey: KEY,
         opened: OPENED,
         enabled: true,
-        on: undefined,
+        connection: held.connection,
       }),
     );
   await act(async () => {

@@ -456,6 +456,36 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(one(renderer, "running-text").children).toEqual(["Waiting for you"]);
   });
 
+  it("#4552: only a device that can change bots can let one stop asking", async () => {
+    const { renderer, chat, transcript } = await asked([
+      { type: "tool", id: "off", tool: "set_asking", input: { on: false } },
+    ]);
+    const name = chat.bot().name;
+    const allow = one(renderer, "approval-approve").props.onPress;
+    expect(textOf(one(renderer, "approval-title"))).toBe(
+      `Let ${name} work without asking you first?`,
+    );
+    expect(textOf(one(renderer, "approval-reason"))).toContain("This run still asks.");
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+      allow();
+    });
+    expect(chat.sent("request.answer")).toHaveLength(0);
+    expect(all(renderer, "approval-approve")).toHaveLength(0);
+    expect(textOf(one(renderer, "approval-card"))).toContain(
+      `Only someone who can change ${name}'s settings can allow this.`,
+    );
+    await press(one(renderer, "approval-deny"));
+    await settle(() => transcript().approvals[0]?.status === "denied");
+    expect(chat.sent("request.answer")).toHaveLength(1);
+    expect(textOf(one(renderer, "approval-folded"))).toContain(
+      `${name} still asks you before changes.`,
+    );
+  });
+
   it("F-705: a session grant is never offered as a one-time approval", async () => {
     const { renderer, transcript } = await asked(approval("acceptForSession"));
     expect(transcript().approvals[0]?.allowedDecisions).toEqual(["deny"]);
