@@ -602,6 +602,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clearAttempt(folder);
       retireAtCommit(folder, version, options.programRoot);
     }
+    // Before any app is let in, and while no call of this process can send: an email the process
+    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed.
+    if (record.view((state) => state.sendingMail().length > 0))
+      record.commit({
+        id: `mail-restarted:${randomUUID()}`,
+        kind: "mail.restarted",
+        payload: {},
+        at: clock.now(),
+      });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const profile = join(folder, PROFILE_FOLDER);

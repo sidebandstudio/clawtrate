@@ -771,6 +771,9 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
       };
       next = { ...record, requests: [...record.requests, request] };
+    } else if (action?.mail !== undefined) {
+      // What became of an email a bot asked to send, as the engine recorded it.
+      next = editRequest(record, payload, (request) => ({ ...request, action }));
     }
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = text(payload, "status");

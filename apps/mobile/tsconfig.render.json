@@ -61,6 +61,7 @@
     "test/engine-models.test.ts",
     "test/engine-lines.test.ts",
     "test/engine-not-run-card.test.ts",
+    "test/mail-card.test.ts",
     "test/messaged-engine-card.test.ts",
     "test/engine-bot-profile.test.ts",
     "test/engine-setup-asks.test.ts",

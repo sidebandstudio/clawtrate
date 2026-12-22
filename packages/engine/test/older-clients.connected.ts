@@ -1721,6 +1721,95 @@ describe.each(ROWS)(
   },
 );
 
+// An email a bot asks to send is shown whole only to an app that says it understands it. An app from
+// before sees a request that names the account and offers Don't send alone, in a snapshot and live,
+// and holds none of the email. Its Don't send works, from a paired copy of it too.
+describe.each(ROWS)(
+  "$tag, following a task where a bot asks to send an email",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4108: shows Don't send alone and none of the email, its Don't send declines it from a paired device, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const body = "The shed key is under the blue pot.";
+      const ask = (requestId: string) => {
+        e.ok("message.send", { taskId, text: "Send the note" });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.request", {
+          turnId: id,
+          requestId,
+          kind: "approval",
+          prompt: "Send this email from desk@example.com?",
+          options: [
+            { id: "send", label: "Send" },
+            { id: "decline", label: "Don't send" },
+          ],
+          status: "open",
+          action: {
+            kind: "access",
+            mail: {
+              from: "desk@example.com",
+              to: ["shed@example.com"],
+              cc: [],
+              bcc: [],
+              subject: "The shed",
+              body,
+              digest: "d".repeat(64),
+              state: "waiting",
+            },
+          },
+        });
+        return id;
+      };
+      const words =
+        "A bot wants to send an email from desk@example.com. Update Clawtrate to see the email and decide.";
+      // Drawn as an approval, the one choice is a denial; drawn as a question, it is its label.
+      const offered = [["deny"], ["Don't send"]];
+      type Cards = {
+        cards: { words: string; offers: string[] }[];
+        held: boolean;
+        thrown: string[];
+      };
+      const cards = async (older: App, count: number) => {
+        for (let tries = 0; ; tries++) {
+          const seen = (await older.ask(`cards ${body}`)) as Cards;
+          if (seen.cards.length >= count || seen.thrown.length > 0) return seen;
+          if (tries > 200) throw new Error(`Never drawn as wanted: ${JSON.stringify(seen)}`);
+          await new Promise((done) => setTimeout(done, 25));
+        }
+      };
+      const first = ask("mail-1");
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await cards(older, 1);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.cards.map((card) => card.words)).toEqual([words]);
+      expect(offered).toContainEqual(kept.cards[0]!.offers);
+      expect(kept.held).toBe(false);
+
+      // Live, as the first is voided and the bot asks again in a later turn.
+      e.ok("mail.state", { turnId: first, requestId: "mail-1", state: "voided" });
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      const second = ask("mail-2");
+      const live = await cards(older, 2);
+      expect(live.thrown).toEqual([]);
+      expect(live.cards.map((card) => card.words)).toEqual([words, words]);
+      expect(offered).toContainEqual(live.cards[1]!.offers);
+      expect(live.held).toBe(false);
+
+      // Its one button, on a paired copy of the release: the engine takes it, and nothing goes.
+      expect(await older.ask("decline")).toEqual({ declined: expect.any(String), thrown: [] });
+      const mail = e.record().view((state) => state.request(second, "mail-2")?.action?.mail);
+      expect(mail?.state).toBe("declined");
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(

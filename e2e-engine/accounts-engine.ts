@@ -37,6 +37,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
+import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 import { lookingAgents } from "./machine-box.ts";
 
@@ -65,12 +66,15 @@ export type TurnGiven = { agent: string; text: string; context: string | undefin
 export type Play = (text: string) => ScriptStep[] | undefined;
 
 /**
- * `models`: what each agent's look lists, for a check that chooses a model; none lists any
- * otherwise, and each agent runs on its default.
+ * `models` lets a check list models for each agent. Each agent uses its default otherwise.
+ * `google` supplies the engine's stand-in for Google sign-in and Gmail.
  */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
-  { models = {} }: { models?: Partial<Record<Agent, readonly AgentModel[]>> } = {},
+  {
+    models = {},
+    google,
+  }: { models?: Partial<Record<Agent, readonly AgentModel[]>>; google?: GoogleOptions } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
   const home = join(dir, "engine");
@@ -182,11 +186,12 @@ export async function startAccountsEngine(
   };
 
   try {
-    const engine = await startEngine({
+    const started = {
       home,
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
+      ...(google && { google }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         // Only a sign-in by code is started here, by its stand-in.
@@ -198,9 +203,23 @@ export async function startAccountsEngine(
         home: join(dir, "person"),
         canRun: () => true,
       },
-    });
+    } satisfies Parameters<typeof startEngine>[0];
+    let engine = await startEngine(started);
     stops.push(() => engine.close());
-    const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+    // The apps opened as the owner: like the desktop's, their host never dials a restarted engine
+    // by itself.
+    const owned: EngineHostRuntime[] = [];
+    // The last shell the owner was sent: its sequence is what the owner has reviewed.
+    let shellSequence = 0;
+    const open = (url: string) => {
+      const socket = new WebSocket(url);
+      socket.addEventListener("message", ({ data }) => {
+        const frame = JSON.parse(String(data)) as { t?: unknown; sequence?: unknown };
+        if (frame.t === "shell" && typeof frame.sequence === "number")
+          shellSequence = frame.sequence;
+      });
+      return socket as unknown as EngineSocket;
+    };
     const owner = createEngineClient({ credential: SECRET, open });
     stops.unshift(async () => owner.stop());
     await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
@@ -244,6 +263,8 @@ export async function startAccountsEngine(
     return {
       home,
       owner: owner as EngineClient,
+      /** The sequence of the last shell the owner was sent, as a grant's `reviewed`. */
+      shellSequence: () => shellSequence,
       signed,
       opened,
       asked,
@@ -274,6 +295,7 @@ export async function startAccountsEngine(
         })) as EngineHostRuntime;
         ownerHost = runtime;
         stops.unshift(() => runtime.stop());
+        owned.push(runtime);
         return serve(page, runtime);
       },
 
@@ -340,6 +362,18 @@ export async function startAccountsEngine(
 
       close,
       remove,
+      /**
+       * Stops the engine alone, while the apps on it stay open, and starts it again on the same
+       * home and port. The owner's apps are then brought back to it, as the desktop app does when
+       * its engine's process listens again.
+       */
+      async restart() {
+        await engine.close();
+        engine = await startEngine({ ...started, port: engine.port });
+        const { port, engineId } = engine;
+        for (const runtime of owned)
+          await runtime.reattach({ port, ownerSecret: SECRET, engineId });
+      },
       /** Rows of the engine's record, read once `close` has stopped it. */
       record(sql: string, ...params: (string | number | null)[]) {
         const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });

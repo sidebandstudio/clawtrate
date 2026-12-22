@@ -32,6 +32,8 @@ import {
   settleIdOf,
 } from "./wire/frames.ts";
 import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
+import { connectedAccounts, mailNotYours } from "./connections/record.ts";
+import { DECLINE, MAIL_SEND } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -44,6 +46,7 @@ import {
   type ServerFrame,
 } from "./wire/protocol.ts";
 import type {
+  AgentRequest,
   AskEndKind,
   RefusalKind,
   BotPurged,
@@ -263,6 +266,12 @@ interface Connection {
    * (`older-view.ts`). Fixed as `retries` is.
    */
   quotes: boolean;
+  /**
+   * It said it understands an email a bot asks to send (`connection.understands` with `mail`),
+   * before anything of a task was sent to it; otherwise such a request is sent without the email,
+   * with only Don't send (`older-view.ts`). Fixed as `retries` is.
+   */
+  mail: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -337,6 +346,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
+  /** Each email and device whose refused Send is in the account's access log: one entry each. */
+  const refusedSends = new Set<string>();
+  /**
+   * A Send refused because the caller is not the person who connected the account: kept in the
+   * account's access log, with nothing of the email, once for each email and device, so pressing it
+   * again pushes no older entry out of the log.
+   */
+  const refusedSend = (request: AgentRequest, from: string, deviceId: string | undefined) => {
+    const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
+    if (refusedSends.has(key)) return;
+    const target = record.view((state) => {
+      const connectionId = state.connectionFor(from)?.id;
+      const botId = state.task(request.taskId)?.botId;
+      return connectionId && botId ? { connectionId, botId } : undefined;
+    });
+    if (target === undefined) return;
+    refusedSends.add(key);
+    const finish = record.beginConnectionAccess({ ...target, capability: "send" });
+    finish({ outcome: "blocked", count: 0, itemIds: [] });
+  };
   // The record's own reads, then the caller's.
   /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
   const closeDevices = (which: (deviceId: string) => boolean): void =>
@@ -517,6 +546,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
+      // An email a bot asks to send goes only from the app of the person who connected its
+      // account. Declining or skipping sends nothing, so any device that answers cards may.
+      if (kind === "request.answer") {
+        const { turnId, requestId } = payload;
+        const request =
+          typeof turnId === "string" && typeof requestId === "string"
+            ? record.view((state) => state.request(turnId, requestId))
+            : undefined;
+        const mail = request?.action?.mail;
+        const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
+        if (request && mail && chosen !== DECLINE && !connectedAccounts(scopes, deviceId)) {
+          if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+          const machine = options.computer?.host;
+          return { t: "result", id, ok: false, reason: mailNotYours(mail.from, machine) };
+        }
+      }
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
         // "Always allow" changes what the bot does from now on, as its settings do.
@@ -663,6 +708,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.quotes !== undefined && typeof payload.quotes !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.mail !== undefined && typeof payload.mail !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -683,6 +731,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.quotes !== undefined) {
       connection.quotes = payload.quotes;
     }
+    if (!connection.delivered && payload.mail !== undefined) {
+      connection.mail = payload.mail;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -700,6 +751,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         retries: connection.retries,
         ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
+        ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -1091,6 +1143,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       retries: false,
       recovery: false,
       quotes: false,
+      mail: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1395,7 +1448,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}`;
       let text = texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({ t: "task.events", taskId, events: [viewEvent(event, connection)] });
