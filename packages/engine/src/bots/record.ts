@@ -89,6 +89,7 @@ import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
+import { forgetLibraryBot } from "../library/forget.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -1899,5 +1900,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
+    // A bot made later under its id gets none of its shared skills' switches, copies or credit.
+    forgetLibraryBot(db, id);
   },
 };

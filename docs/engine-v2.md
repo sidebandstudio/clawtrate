@@ -1420,6 +1420,29 @@ A Clawtrate file of a bot (`packages/core/src/bot-file.ts`) can hold the given f
 
 Nothing a reference says changes what the bot may do. Its mode, its rules and its grants are set only by their own commands, and the engine enforces them whatever a file, a memory or a skill says.
 
+### Shared skills
+
+The record of the skills bots share (`library/rows.ts`, `library/library.ts`, migration `LIBRARY_MIGRATION` in `schema.ts`). It copies nothing into a bot's folder yet, and no app shows it: a person notices nothing. No command or event touches its tables, and no client is sent any of it unasked, so a released app never meets it.
+
+Five tables keep it. `library_skills` is each skill now: its name, its current version and whether it is deleted. `library_versions` has a row for each time a skill is made here, shared from a bot's own, edited, renamed, deleted or brought back, with who did it (`person_id` and `allowed`, as in migration 85), the bot it came from and when. `library_files` holds each version's files by path, with the hash and size of their bytes and whether the file runs. `library_switches` has a row for each switch for a bot, the newest being how it stands. Versions and switches share one count a skill, so its history says which bots were on when an edit was made. `library_copies` says what a bot's folder holds of a skill; for now only the bot a skill was shared from, which holds its first version.
+
+The bytes go in the home's `library/` folder, once per content, by the store that keeps the files bots hand over (`tools/files.ts`); the files there are the owner's alone to read, and whether a file runs is kept in the record. A change stores its bytes first, held from any cleaning, then commits its rows in one transaction. A crash between leaves bytes no row names, and nothing a person sees; the next cleaning removes them.
+
+One rule removes old text, `clean` in `rows.ts`, run at start, every hour and before each change. The files rows of a version that is neither a skill's current one nor in any bot's folder go 30 days after a later version replaced it; a deleted skill's current one goes 30 days after it was deleted. When a change would put the library past 1 GB, the same versions go at once, the oldest first; if that isn't enough, the change is refused and nothing it would have cleaned goes. The version rows stay, with their name, who and when. A deleted skill is listed apart (`library.skills` with `deleted`), and can be brought back while its text is kept.
+
+The limits: 100 files and 8 MB a skill, 1 MB for its `SKILL.md`, 200 skills that aren't deleted, 1 GB in all. A name is a bot skill's name (`isSkillName`), and no two skills that aren't deleted have one name in any case or Unicode form.
+
+A bot deleted for good (`bot.purged`) leaves the library: its switches stay in each skill's history with no bot named, its copies go, and no version names it as where it came from. A bot made later under its id has none of them.
+
+Reads, scope `read` as `bot.skill`: `library.skills` `{ deleted? }` answers `{ skills }`, each `{ id, name, versionId, size, changedAt, files, on, description }`; `library.skill` `{ skillId, versionId? }` answers one version with its `files` (`{ path, size, executable }`), `text` (its `SKILL.md`, null once its text is gone), `current`, `deleted` and `on`; `library.history` `{ skillId }` answers `{ entries }`, its newest 500 changes and switches, each with `sequence`, `change`, `at`, `allowed` and `owner: true` when the original owner did it.
+
+Calls, scope `manage` as `bot.skill.add`. Who did each is the connection's (`Caller.from`), whatever the payload says.
+
+- `library.share` `{ name, botIds, botId }` shares the bot `botId`'s own `skills/<name>/`, every file, and switches it on for that bot and each of `botIds`; with `description` and `text` instead of `botId`, a skill written here. Answers `{ skillId, versionId }`.
+- `library.edit` `{ skillId, versionId, text }` sets `SKILL.md`; `library.rename` `{ skillId, versionId, name }` sets the name and `SKILL.md`'s `name:` line. Each answers `{ versionId }`, and is refused once the skill changed since `versionId`.
+- `library.switch` `{ skillId, botId, on }`: on only for a ready bot that works on this computer.
+- `library.delete` `{ skillId }` takes it off every bot, its switches kept; `library.restore` `{ skillId }` brings it back with them.
+
 ### A new bot's files
 
 `bot.create` starts the bot's `SOUL.md` with `soul`, exactly as given, or else with its `job`. A bot's job is its `SOUL.md`, one text: with a `soul` no job is needed, and a job that is not empty beside it is refused. `soul` is checked as `instructions` is, at most `SOUL_MAX_BYTES` (1 MiB), counts in `BOT_CREATE_CONTENT_MAX_BYTES` with the picture, the job and the instructions, and like them is in no event, receipt or log line.

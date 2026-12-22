@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
+/** The migration that made the shared skills' tables (`library/rows.ts`). */
+export const LIBRARY_MIGRATION = 93;
+
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
   {
@@ -1604,6 +1607,69 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       INSERT INTO meta (key, value) SELECT 'joined', 'device'
         WHERE EXISTS (SELECT 1 FROM devices WHERE claimed = 1 AND scopes_json NOT LIKE '%"work"%')
           OR EXISTS (SELECT 1 FROM meta WHERE key = 'sharing');
+    `,
+  },
+  {
+    version: LIBRARY_MIGRATION,
+    // The skills shared between bots (`library/rows.ts`): each skill, every version of it with who
+    // made it, each version's files by the hash of their bytes in `library/`, every switch for a
+    // bot, and what each bot's folder holds of it. A version whose files rows are gone has lost
+    // its text; its name, who and when stay. No earlier row: no released build shared a skill.
+    sql: `
+      CREATE TABLE library_skills (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        version_id TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))
+      );
+      CREATE TABLE library_versions (
+        id TEXT PRIMARY KEY,
+        skill_id TEXT NOT NULL REFERENCES library_skills (id),
+        sequence INTEGER NOT NULL,
+        change TEXT NOT NULL
+          CHECK (change IN ('made', 'shared', 'edited', 'renamed', 'deleted', 'restored')),
+        name TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        person_id TEXT,
+        allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate')),
+        from_bot_id TEXT,
+        from_turn_id TEXT,
+        at INTEGER NOT NULL,
+        UNIQUE (skill_id, sequence)
+      );
+      CREATE TABLE library_files (
+        version_id TEXT NOT NULL REFERENCES library_versions (id),
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        executable INTEGER NOT NULL CHECK (executable IN (0, 1)),
+        PRIMARY KEY (version_id, path)
+      );
+      CREATE INDEX library_files_by_hash ON library_files (hash);
+      CREATE TABLE library_switches (
+        skill_id TEXT NOT NULL REFERENCES library_skills (id),
+        bot_id TEXT,
+        sequence INTEGER NOT NULL,
+        is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+        person_id TEXT,
+        allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate')),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (skill_id, sequence)
+      );
+      CREATE INDEX library_switches_by_bot ON library_switches (bot_id);
+      CREATE TABLE library_copies (
+        skill_id TEXT NOT NULL REFERENCES library_skills (id),
+        bot_id TEXT NOT NULL,
+        version_id TEXT,
+        placing_id TEXT,
+        archived_as TEXT,
+        ran_version_id TEXT,
+        ran_changed INTEGER CHECK (ran_changed IN (0, 1)),
+        ran_turn_id TEXT,
+        ran_at INTEGER,
+        PRIMARY KEY (skill_id, bot_id)
+      );
     `,
   },
 ];

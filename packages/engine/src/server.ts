@@ -1389,11 +1389,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
         const localOwner = isLocalOwner(connection, scopes, deviceId);
+        const allowed = allowedBy(scopes);
         const caller: Caller = {
           deviceId,
           host: connection.host,
           ...(localOwner && { localOwner: true }),
           ...(deviceName && { deviceName }),
+          ...(allowed && { from: { allowed, owner: isOwners(scopes, deviceId) } }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         const answer = direct(scopes, frame, connection, caller);

@@ -1,0 +1,356 @@
+// The skills bots share, as an app reads and changes them (`library.*`). The bytes of each version's
+// files go in the engine's own `library/` folder first, once per content, by the code that keeps
+// handed-over files (`tools/files.ts`); then one commit records the version (`rows.ts`). A crash
+// between the two leaves bytes no row names, which the next cleaning removes, and nothing a person
+// sees. Nothing here writes in a bot's folder: copying a shared skill there comes later.
+import { join } from "node:path";
+import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter, type Payload } from "../wire/frames.ts";
+import type { EngineRecord } from "../record.ts";
+import type { Caller } from "../devices/devices.ts";
+import type { FileStore } from "../tools/files.ts";
+import { BotError, isNewPlainName, walk } from "../bots/files.ts";
+import { SKILL_MAX_BYTES } from "../bots/index.ts";
+import { isSkillName } from "../bots/skills.ts";
+import { isOther, readSkillFiles } from "../bots/skill-files.ts";
+import { joinSkill, splitSkill } from "../bots/skill-file.ts";
+import {
+  SKILL_DESCRIPTION_MAX_CHARS,
+  SKILL_DESCRIPTION_REFUSED,
+  SKILL_NAME_REFUSED,
+} from "../bots/skill-edits.ts";
+import {
+  LIBRARY_SKILL_FILES_MAX,
+  LibraryRefusal,
+  type LibraryFile,
+  type LibraryRows,
+} from "./rows.ts";
+
+/** How often text past its time is looked for, besides at start and at each change. */
+export const LIBRARY_CLEAN_EVERY_MS = 60 * 60 * 1000;
+
+export const LIBRARY_SKILL_TOO_LARGE = `A shared skill holds at most ${LIBRARY_SKILL_FILES_MAX} files and 8 MB in all, and this one holds more.`;
+export const LIBRARY_MAIN_TOO_LARGE =
+  "A skill's SKILL.md holds at most 1 MB, and this one holds more.";
+export const LIBRARY_UNREADABLE =
+  "Part of this skill couldn't be copied: a file changed while it was read, or isn't a plain file. Try again.";
+export const LIBRARY_CONTROL_CHARACTER = "A skill's text can't hold control characters.";
+export const LIBRARY_DISK_FULL = "This computer's disk is full, so the skill wasn't saved.";
+export const LIBRARY_BOT_ELSEWHERE =
+  "A shared skill can't reach a bot that works on another computer yet.";
+export const libraryNoOwnSkill = (name: string): string =>
+  `That bot has no skill named ${name} in its skills folder.`;
+const NO_SUCH_BOT = "No such bot.";
+const BAD_REQUEST = "Bad request.";
+const MAIN = "SKILL.md";
+
+type Answer = { value: unknown } | { refused: string };
+type LibraryCall = (payload: Payload, signal?: AbortSignal, caller?: Caller) => Answer;
+
+/** A file to keep: its path in the skill, its bytes and whether it runs. */
+interface GivenFile {
+  path: string;
+  bytes: Uint8Array;
+  executable: boolean;
+}
+
+const text = (payload: Payload, key: string): string => {
+  const value = payload[key];
+  if (typeof value !== "string") throw new LibraryRefusal(BAD_REQUEST);
+  return value;
+};
+
+const skillName = (payload: Payload): string => {
+  const name = text(payload, "name");
+  if (!isSkillName(name) || !isNewPlainName(name)) throw new LibraryRefusal(SKILL_NAME_REFUSED);
+  return name;
+};
+
+/** A `SKILL.md`: at most `BOT_FILE_MAX_BYTES`, as a bot's own is when it's edited. */
+const mainFile = (written: string): GivenFile => {
+  const bytes = new TextEncoder().encode(written);
+  if (bytes.byteLength > BOT_FILE_MAX_BYTES) throw new LibraryRefusal(LIBRARY_MAIN_TOO_LARGE);
+  return { path: MAIN, bytes, executable: false };
+};
+
+/** One a person wrote, which has no control characters. */
+const writtenFile = (written: string): GivenFile => {
+  if (hasForbiddenControlCharacter(written)) throw new LibraryRefusal(LIBRARY_CONTROL_CHARACTER);
+  return mainFile(written);
+};
+
+/** Every file of a skill fits the limits of a shared one. */
+const withinLimits = (files: readonly { size: number }[]): void => {
+  const bytes = files.reduce((sum, file) => sum + file.size, 0);
+  if (files.length > LIBRARY_SKILL_FILES_MAX || bytes > SKILL_MAX_BYTES) {
+    throw new LibraryRefusal(LIBRARY_SKILL_TOO_LARGE);
+  }
+};
+
+/** Every file of the bot's own `skills/<name>/`, read whole, or why it can't be shared. */
+function readOwnSkill(botsRoot: string, botId: string, name: string): GivenFile[] {
+  if (!isSkillName(name)) throw new LibraryRefusal(libraryNoOwnSkill(name));
+  let folders;
+  try {
+    folders = walk(join(botsRoot, botId), ["skills", name], false);
+  } catch (error) {
+    if (error instanceof BotError) throw new LibraryRefusal(libraryNoOwnSkill(name));
+    throw error;
+  }
+  if (folders === undefined) throw new LibraryRefusal(libraryNoOwnSkill(name));
+  const bytes = new Map<string, Uint8Array>();
+  let seen;
+  try {
+    seen = readSkillFiles(folders, undefined, (path, read) => bytes.set(path, read));
+  } catch (error) {
+    if (error instanceof BotError) throw new LibraryRefusal(LIBRARY_UNREADABLE);
+    throw error;
+  }
+  if (seen.whole === "large") throw new LibraryRefusal(LIBRARY_SKILL_TOO_LARGE);
+  if (seen.whole === "other") throw new LibraryRefusal(LIBRARY_UNREADABLE);
+  const files = [...seen.whole.files];
+  if (!seen.whole.files.has(MAIN)) throw new LibraryRefusal(libraryNoOwnSkill(name));
+  if (files.some(([, file]) => isOther(file))) throw new LibraryRefusal(LIBRARY_UNREADABLE);
+  const given = files.map(([path, file]) => ({
+    path,
+    bytes: bytes.get(path)!,
+    executable: (file.mode & 0o111) !== 0,
+  }));
+  withinLimits(given.map((file) => ({ size: file.bytes.byteLength })));
+  if (bytes.get(MAIN)!.byteLength > BOT_FILE_MAX_BYTES) {
+    throw new LibraryRefusal(LIBRARY_MAIN_TOO_LARGE);
+  }
+  return given;
+}
+
+/** `SKILL.md`'s `name:` line, when its front matter has one, set to `name`. */
+const renamed = (written: string, name: string): string =>
+  written.replace(/^(---\r?\n(?:(?!---)[^\n]*\n)*?)name:[^\r\n]*/, `$1name: ${name}`);
+
+export interface Library {
+  readers: Record<string, LibraryCall>;
+  callers: Record<string, LibraryCall>;
+  /** Runs the one rule for old text now, and removes the bytes no version holds. */
+  clean(): void;
+  close(): void;
+}
+
+export function createLibrary(options: {
+  record: EngineRecord;
+  botsRoot: string;
+  /** The store of the bytes: `library/` in the engine's home. */
+  store: FileStore;
+  now: () => number;
+}): Library {
+  const { record, botsRoot, store, now } = options;
+  const rows: LibraryRows = record.libraryRows();
+  /** Bytes that can't be removed now wait for the next cleaning, and fail nothing. */
+  const sweep = () => {
+    try {
+      store.sweep((hash) => rows.used(hash));
+    } catch {
+      // Looked for again at the next change, start or hour.
+    }
+  };
+  const clean = () => {
+    rows.clean(now());
+    sweep();
+  };
+  /** A bot this engine runs: ready, and on its own computer. */
+  const hereBot = (botId: unknown): string => {
+    if (typeof botId !== "string") throw new LibraryRefusal(BAD_REQUEST);
+    const bot = record.view((state) => state.bot(botId));
+    if (bot?.status !== "ready") throw new LibraryRefusal(NO_SUCH_BOT);
+    if (bot.worksOn !== null) throw new LibraryRefusal(LIBRARY_BOT_ELSEWHERE);
+    return botId;
+  };
+  /** The bytes kept, then `commit` with their rows; the bytes a refused commit held go at once. */
+  const keep = <T>(given: readonly GivenFile[], commit: (files: LibraryFile[]) => T): T => {
+    const held: string[] = [];
+    try {
+      const files = given.map(({ path, bytes, executable }) => {
+        let hash: string;
+        try {
+          hash = store.hold(bytes);
+        } catch (error) {
+          const { code } = error as NodeJS.ErrnoException;
+          if (code === "ENOSPC" || code === "EDQUOT") throw new LibraryRefusal(LIBRARY_DISK_FULL);
+          throw error;
+        }
+        held.push(hash);
+        return { path, hash, size: bytes.byteLength, executable };
+      });
+      return commit(files);
+    } finally {
+      for (const hash of held) store.release(hash);
+      sweep();
+    }
+  };
+  /** The bytes of a kept file, read whole: a file's are at most `SKILL_MAX_BYTES`. */
+  const bytesOf = (file: LibraryFile): Uint8Array => store.read(file.hash, 0, file.size);
+  /** `SKILL.md`'s text, or null once its version lost its text. */
+  const mainText = (files: readonly LibraryFile[]): string | null => {
+    const main = files.find((file) => file.path === MAIN);
+    if (main === undefined) return null;
+    try {
+      return new TextDecoder().decode(bytesOf(main));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const answer =
+    (fn: (payload: Payload, caller: Caller | undefined) => unknown): LibraryCall =>
+    (payload, _signal, caller) => {
+      try {
+        return { value: fn(payload, caller) };
+      } catch (error) {
+        if (error instanceof LibraryRefusal) return { refused: error.message };
+        throw error;
+      }
+    };
+  /** The new `SKILL.md` in place of the old one, the other files as they were. */
+  const withMain = (files: LibraryFile[], main: LibraryFile): LibraryFile[] => {
+    const next = [...files.filter((file) => file.path !== MAIN), main];
+    withinLimits(next);
+    return next;
+  };
+
+  /** A cleaning by itself: one that fails is tried again in an hour, and stops nothing. */
+  const tidy = () => {
+    try {
+      clean();
+    } catch {
+      // Nothing was changed: the record's part is one transaction.
+    }
+  };
+  // What a crash left between bytes and record, and text past its time.
+  tidy();
+  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
+  timer.unref();
+
+  return {
+    clean,
+    close: () => clearInterval(timer),
+    readers: {
+      // The skills, by name, with their files and the bots each is on; `deleted` lists the deleted.
+      "library.skills": answer((payload) => {
+        const deleted = payload.deleted === true;
+        return {
+          skills: rows.list(deleted).map((skill) => {
+            const files = skill.files as LibraryFile[];
+            const main = mainText(files);
+            return {
+              ...skill,
+              files: files.map(({ path, size, executable }) => ({ path, size, executable })),
+              description: main === null ? "" : splitSkill(main).description,
+            };
+          }),
+        };
+      }),
+      // One skill as a version holds it, its current one unless named: `text` is its `SKILL.md`.
+      "library.skill": answer((payload) => {
+        const versionId = payload.versionId === undefined ? undefined : text(payload, "versionId");
+        const skill = rows.skill(text(payload, "skillId"), versionId);
+        const files = skill.files as LibraryFile[];
+        return {
+          ...skill,
+          files: files.map(({ path, size, executable }) => ({ path, size, executable })),
+          text: mainText(files),
+        };
+      }),
+      // Every change and switch of a skill, newest first, with who and when.
+      "library.history": answer((payload) => ({ entries: rows.history(text(payload, "skillId")) })),
+    },
+    callers: {
+      /**
+       * Shares a skill and switches it on for `botIds`: one written here (`description`, `text`), or
+       * the bot `botId`'s own `skills/<name>/`, every file, which stays on for it too.
+       */
+      "library.share": answer((payload, caller) => {
+        const name = skillName(payload);
+        const { botIds = [] } = payload;
+        if (!Array.isArray(botIds)) throw new LibraryRefusal(BAD_REQUEST);
+        const on = botIds.map(hereBot);
+        let given: GivenFile[];
+        let fromBotId: string | undefined;
+        if (payload.text === undefined) {
+          fromBotId = hereBot(payload.botId);
+          given = readOwnSkill(botsRoot, fromBotId, name);
+        } else {
+          const description = text(payload, "description");
+          const chars = [...description.trim()].length;
+          if (chars < 1 || chars > SKILL_DESCRIPTION_MAX_CHARS || /[\r\n]/.test(description)) {
+            throw new LibraryRefusal(SKILL_DESCRIPTION_REFUSED);
+          }
+          const body = text(payload, "text");
+          given = [writtenFile(joinSkill("", name, { description, body }))];
+        }
+        return keep(given, (files) =>
+          rows.share({
+            name,
+            files,
+            ...(fromBotId !== undefined && { fromBotId }),
+            botIds: on,
+            ...(caller?.from && { from: caller.from }),
+            at: now(),
+          }),
+        );
+      }),
+      // A new `SKILL.md`, whole, for the version `versionId`: refused once the skill changed since.
+      "library.edit": answer((payload, caller) => {
+        const skillId = text(payload, "skillId");
+        const versionId = text(payload, "versionId");
+        const { name } = rows.current(skillId);
+        const main = writtenFile(text(payload, "text"));
+        return keep([main], ([kept]) =>
+          rows.change(
+            skillId,
+            versionId,
+            "edited",
+            { name, files: (files) => withMain(files, kept!) },
+            caller?.from,
+            now(),
+          ),
+        );
+      }),
+      // A new name, in the library and on `SKILL.md`'s `name:` line, for the version `versionId`.
+      "library.rename": answer((payload, caller) => {
+        const skillId = text(payload, "skillId");
+        const versionId = text(payload, "versionId");
+        const name = skillName(payload);
+        const current = rows.current(skillId);
+        const written = mainText(current.files);
+        if (written === null) throw new LibraryRefusal(LIBRARY_UNREADABLE);
+        const main = mainFile(renamed(written, name));
+        return keep([main], ([kept]) =>
+          rows.change(
+            skillId,
+            versionId,
+            "renamed",
+            { name, files: (files) => withMain(files, kept!) },
+            caller?.from,
+            now(),
+          ),
+        );
+      }),
+      "library.switch": answer((payload, caller) => {
+        const skillId = text(payload, "skillId");
+        if (typeof payload.on !== "boolean") throw new LibraryRefusal(BAD_REQUEST);
+        // Off is for any bot the record has; on only for one that runs here.
+        const botId = payload.on ? hereBot(payload.botId) : text(payload, "botId");
+        rows.switchBot(skillId, botId, payload.on, caller?.from, now());
+        return {};
+      }),
+      // Off every bot at once, kept with its switches until `library.restore` or its text goes.
+      "library.delete": answer((payload, caller) => {
+        rows.remove(text(payload, "skillId"), caller?.from, now());
+        return {};
+      }),
+      "library.restore": answer((payload, caller) => {
+        rows.restore(text(payload, "skillId"), caller?.from, now());
+        sweep();
+        return {};
+      }),
+    },
+  };
+}
