@@ -73,7 +73,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { keepWork, type KeptWork } from "./keep-work.ts";
+import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
@@ -760,6 +760,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         env,
         own,
         name: (botId) => held.view((state) => state.bot(botId)?.name),
+        computerName: names.own,
         clock,
         ...(log && { log }),
       });
@@ -864,7 +865,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? { value: null }
             : { refused: "That machine isn't connected." };
         },
-        "bots.move": async () => ({ refused: MOVE_NOT_JOINED }),
+        "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),

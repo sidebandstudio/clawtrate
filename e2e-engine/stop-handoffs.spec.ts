@@ -101,6 +101,9 @@ test("F-296 F-298: Stop while message_bot waits on a running recipient: that run
       stop: "stopped",
       // The call waited: its reply is the call's own, and never comes back as a message.
       reply_back: 0,
+      // It was given none, so it holds nobody's words.
+      person_id: null,
+      allowed: null,
     },
   ]);
   expect(e.record("SELECT status, stop_requested FROM turns WHERE id = ?", recipientTurn)).toEqual([

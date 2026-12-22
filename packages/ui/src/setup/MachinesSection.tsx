@@ -1014,7 +1014,7 @@ export function MachinePage({
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={here} onClose={onClose} />}
-        {live && <MoveBotsRow />}
+        {live && <MoveBotsRow here={here} />}
         {live && <AllowMovesRow here={here} />}
       </div>
     ) : machine.state === "trying" && other ? (

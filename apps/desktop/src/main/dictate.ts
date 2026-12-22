@@ -13,6 +13,10 @@ export type Helper = {
   kill(): unknown;
 };
 export type StartHelper = (mode: "--probe" | "--listen") => Helper;
+/** Every mode of the Mac's speech helper: Dictate's two, and a call's listening and voice. */
+export type StartSpeech = (
+  mode: "--probe" | "--listen" | "--call-probe" | "--call-listen" | "--voice" | "--speak",
+) => Helper;
 
 /**
  * How long a check may take. The first after an install or an update also has macOS load the Speech
@@ -22,6 +26,7 @@ const CHECK_MS = 10_000;
 const MAX_WORDS = 32_000;
 // A UTF-16 code unit may need six bytes as a JSON escape. Limit even an unfinished line.
 const MAX_LINE = MAX_WORDS * 6 + 64;
+export const NO_MICROPHONE = "There’s no microphone.";
 export const problem = (): SpeechEvent => ({
   kind: "failed",
   message: "Speech recognition ran into a problem.",
@@ -65,7 +70,7 @@ function unavailable(data: Buffer): SpeechEvent | null {
       const name = names.of(locale.replaceAll("_", "-"));
       return name ? { kind: "failed", message: `This Mac can’t recognize ${name}.` } : problem();
     }
-    return input ? null : { kind: "failed", message: "There’s no microphone." };
+    return input ? null : { kind: "failed", message: NO_MICROPHONE };
   } catch {
     return problem();
   }
@@ -75,7 +80,7 @@ function unavailable(data: Buffer): SpeechEvent | null {
 export const SPEECH_HELPER = "ClawtrateSpeech";
 
 /** The app's own helper, beside its `resources`, in a packaged Mac app on a person's launch only. */
-export function macSpeech(real: boolean, resources: string): StartHelper | undefined {
+export function macSpeech(real: boolean, resources: string): StartSpeech | undefined {
   if (!real) return undefined;
   const file = join(resources, "..", "Helpers", SPEECH_HELPER);
   if (!existsSync(file)) return undefined;

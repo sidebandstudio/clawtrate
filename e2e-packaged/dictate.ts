@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { DesktopHostApi } from "../apps/desktop/src/preload/index.ts";
 
-async function openBot(page: Page) {
+export async function openBot(page: Page) {
   await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateHost: DesktopHostApi }).clawtrateHost;
     const { gatewayId, target } = (await host.hello()).state.connection;

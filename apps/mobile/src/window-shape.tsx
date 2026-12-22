@@ -14,6 +14,7 @@ import {
   type ScrollHeaderGuideProps,
 } from "./components/VerticalBar.tsx";
 import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
+import { KeyboardRoomHost } from "./components/KeyboardRoom.tsx";
 import {
   ChatMenuHost,
   type ChatMenuButton,
@@ -29,6 +30,8 @@ const ScrollHeaderGuide = requireNativeView<ScrollHeaderGuideProps>(
   "ClawtrateLayout",
   "ClawtrateScrollHeaderGuide",
 );
+
+const KeyboardRoomView = requireNativeView<ViewProps>("ClawtrateLayout", "ClawtrateKeyboardRoom");
 
 const BarView = requireNativeView<BarProps>("ClawtrateBar");
 const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
@@ -55,7 +58,9 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
       <VerticalBarHost.Provider value={{ shape, insets, BarView, ScrollHeaderGuide }}>
         <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
           <ChatMenuHost.Provider value={{ MenuButton, ContextMenu }}>
-            {children}
+            <KeyboardRoomHost.Provider value={{ RoomView: KeyboardRoomView }}>
+              {children}
+            </KeyboardRoomHost.Provider>
           </ChatMenuHost.Provider>
         </ChatBackdropHost.Provider>
       </VerticalBarHost.Provider>

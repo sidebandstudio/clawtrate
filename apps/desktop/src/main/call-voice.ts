@@ -59,7 +59,8 @@ export async function macVoice(
       resolve(ok);
     };
     const fail = () => finish(false);
-    const timer = setTimeout(fail, 4_000);
+    // As long as Dictate's check: the first run after an install or an update can be slow.
+    const timer = setTimeout(fail, 10_000);
     signal.addEventListener("abort", fail, { once: true });
     const complete = readLines(
       child,
