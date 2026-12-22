@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -1518,6 +1518,8 @@ describe("#4082: remove any computer in the list", () => {
     expect(await removing).toEqual({ state: "removed" });
     expect(await studio.devices()).toEqual([]);
     expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
+    await runtime.written();
+    expect(ssh.counted.writes).toBe(writes);
 
     // The next change takes the lock at once: none of the presses refused was kept for later.
     expect((await runtime.connect(await studio.link())).kind).toBe("connected");
@@ -1529,7 +1531,6 @@ describe("#4082: remove any computer in the list", () => {
     ).toEqual(["code", "ssh"]);
     expect(entries(runtime).map((each) => each.id)).toContain(miniId);
     expect(fakes.mini.calls.slice(onMini)).toEqual([]);
-    expect(ssh.counted.writes).toBe(writes);
     expect(await studio.devices()).toHaveLength(1);
   });
 
@@ -1740,7 +1741,7 @@ describe("#4082: remove any computer in the list", () => {
     );
     await runtime.written();
     const id = idOf(runtime, "studio");
-    const client = runtime.homeClients().get(id)!;
+    const stopped = vi.spyOn(runtime.homeClients().get(id)!, "stop");
     const onDisk = await readFile(files.computers);
     code.hold();
     const removing = pressCode(runtime, { type: "otherComputerForget", homeId: id });
@@ -1753,7 +1754,7 @@ describe("#4082: remove any computer in the list", () => {
     expect(await removing).toEqual({ state: "save-failed" });
     expect(await readFile(files.computers)).toEqual(onDisk);
     // Its connection was left to the removal, which ends it.
-    await expect.poll(() => client.state.connection.status).not.toBe("connected");
+    expect(stopped).toHaveBeenCalledTimes(1);
     expect(await studio.devices()).toHaveLength(1);
   });
 
@@ -1797,9 +1798,9 @@ describe("#4082: remove any computer in the list", () => {
     expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
     // Only from here: off the list, and nothing done there.
     const before = fakes.mini.calls.length;
-    expect(
-      await press(runtime, { type: "machineForget", homeId: idOf(runtime, "mini") }),
-    ).toEqual({ state: "removed" });
+    expect(await press(runtime, { type: "machineForget", homeId: idOf(runtime, "mini") })).toEqual({
+      state: "removed",
+    });
     expect(entries(runtime)).toEqual([]);
     expect(fakes.mini.calls.slice(before)).not.toContain("uninstall");
     expect(await mini.devices()).toHaveLength(1);
@@ -1845,9 +1846,9 @@ describe("#4082: remove any computer in the list", () => {
     expect(
       await pressCode(runtime, { type: "otherComputerForget", homeId: idOf(runtime, "studio") }),
     ).toEqual({ state: "save-failed" });
-    expect(
-      await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") }),
-    ).toEqual({ state: "save-failed" });
+    expect(await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") })).toEqual({
+      state: "save-failed",
+    });
     expect({
       entries: entries(runtime),
       machines: await readFile(files.machines),
