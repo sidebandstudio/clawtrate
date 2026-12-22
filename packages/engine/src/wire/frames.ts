@@ -2962,7 +2962,12 @@ export type ServerFrame =
    * The only frame to a device that gave a code from the control socket while it waits for a yes
    * from a device already connected; then `welcome`, or `join.ended` and the socket closes.
    */
-  | { t: "join.waiting"; expiresAt: number }
+  /**
+   * With `command`, what the computer's administrator types there to let it in with no yes
+   * (`servedCommand`), from `~`; absent when the engine isn't packaged, or its home, or both its
+   * program and a launcher that leads to it, are outside the person's home.
+   */
+  | { t: "join.waiting"; expiresAt: number; command?: string }
   /** `declined`: a no, or sharing turned off; `expired`: no answer came in time. */
   | { t: "join.ended"; end: "declined" | "expired" }
   | {
