@@ -238,6 +238,8 @@ function redactRow(
     return {
       ...row,
       text: redact(row.text),
+      status: redact(row.status),
+      caption: row.caption && redact(row.caption),
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };

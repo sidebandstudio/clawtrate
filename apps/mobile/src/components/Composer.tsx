@@ -452,12 +452,13 @@ export function Composer({
   }, [taskKey, bot, hasContent, connection.gatewayId]);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
+  const machines = client.store.get().workMachines;
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
       ? (transcript?.outbox ?? []).map((m) => [
           m.id,
-          spokenState(m, connected, null, false, answersHere, engineMachine(connection))!,
+          spokenState(m, connected, null, false, answersHere, engineMachine(connection), machines)!,
         ])
       : [],
   );
@@ -470,8 +471,9 @@ export function Composer({
         historyRead,
         answersHere,
         engineMachine(connection),
+        machines,
       );
-      if (now !== null && now !== said) say(now);
+      if (now !== null && now !== said) say(redact(now));
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
       else told.current!.set(id, now);
     }
@@ -652,7 +654,7 @@ export function Composer({
           : engineAway
             ? waitWords(wait ?? "waiting", connection)
             : bot?.needsSubscription
-              ? WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection))
+              ? redact(WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection)))
               : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
@@ -966,6 +968,7 @@ export function Composer({
       released.taskKeys === taskKeys &&
       released.quotes === quotes &&
       !skill.pendingChip &&
+      !bot?.needsSubscription &&
       attach.view.sendReason === null &&
       !sending.current &&
       !released.stopNow &&
@@ -981,7 +984,15 @@ export function Composer({
    * takes none, so the menu doesn't offer it with files.
    */
   const startNewTask = async () => {
-    if (!bot || !hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
+    if (
+      !bot ||
+      bot.needsSubscription ||
+      !hasContent ||
+      sending.current ||
+      skill.pendingChip ||
+      attach.count > 0
+    )
+      return;
     if (wait !== null)
       return setNotice({ title: M.notStarted, reason: waitWords(wait, connection) });
     sending.current = true;
@@ -1095,7 +1106,9 @@ export function Composer({
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
-    !questionId && !sample && taskKey !== null ? sendMenu(view, attach.count > 0, decided) : [];
+    !questionId && !sample && taskKey !== null && !bot?.needsSubscription
+      ? sendMenu(view, attach.count > 0, decided)
+      : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {

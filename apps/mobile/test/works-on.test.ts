@@ -4,6 +4,7 @@
 // bots are made up, as the engine's client folds them; a move's answer is the test's.
 import {
   initialState,
+  MAX_WORK_MACHINES,
   type Bot,
   type BotBinding,
   type BridgeCommand,
@@ -31,7 +32,7 @@ import {
 } from "../src/components/WhereItWorks.tsx";
 import { homeWork } from "../src/lists.ts";
 import { endingRows } from "../src/presentation/endings.ts";
-import { OUTBOX_WORDS, withOutgoing } from "../src/presentation/outbox.ts";
+import { OUTBOX_WORDS, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
 import { stripFor } from "../src/presentation/strip.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { run as runOf, transcript as transcriptOf } from "./fixtures/run-model.ts";
@@ -349,7 +350,7 @@ describe("F-046: on iPhone, a chat", () => {
     expect(header("move-bot-confirm").props.disabled).toBe(true);
   });
 
-  it("F-046: on iPhone, while its machine isn't connected, its chat's strip says so with nothing to press, a waiting message waits for it, Home's Recent row says Waiting, and a run cut off says only the engine's line", () => {
+  it("F-046: on iPhone, while its machine isn't connected, its chat's strip says so with nothing to press, Home's Recent row says Waiting, and a run cut off says only the engine's line", () => {
     const task: Task = {
       key: "task-1",
       botId: "pip",
@@ -383,6 +384,25 @@ describe("F-046: on iPhone, a chat", () => {
     });
     expect(homeWork(back, {}, new Map()).recent.map(({ badge }) => badge)).toEqual([null]);
 
+    const cut: Run = runOf("r1", {
+      state: "failed",
+      startedAt: SEEN - 60_000,
+      endedAt: SEEN,
+      error: {
+        kind: "machine-away",
+        message: "Studio disconnected. We couldn't confirm how this run ended.",
+      },
+    } as Partial<Run>);
+    const transcript: Transcript = transcriptOf("task-1", [], { runs: [cut] });
+    const ended = endingRows(cut, transcript, "Pip", true, [], "Garden Mac");
+    expect(ended.map((row) => row.kind)).not.toContain("turn-error");
+    expect(ended[0]).toMatchObject({
+      kind: "ending",
+      text: "Studio disconnected. We couldn't confirm how this run ended.",
+    });
+  });
+
+  it("#4485 F-046: on iPhone, a queued message says its computer was removed only when the engine's list confirms it", () => {
     const queued: OutgoingMessage = {
       id: "m1",
       text: "Plan the launch",
@@ -396,51 +416,26 @@ describe("F-046: on iPhone, a chat", () => {
       attachments: [],
       waitsFor: "m-pro",
     };
-    const cut: Run = runOf("r1", {
-      state: "failed",
-      startedAt: SEEN - 60_000,
-      endedAt: SEEN,
-      error: {
-        kind: "machine-away",
-        message: "Studio disconnected. We couldn't confirm how this run ended.",
-      },
-    } as Partial<Run>);
-    const transcript: Transcript = transcriptOf("task-1", [], { runs: [cut], outbox: [queued] });
-    const rows = withOutgoing(
-      [],
-      transcript,
-      true,
-      "Pip",
-      true,
-      false,
-      [],
-      "Garden Mac",
-      true,
-      MACHINES,
-    );
-    expect(rows.find((row) => row.kind === "outgoing")).toMatchObject({
-      caption: W.waitingFor("Studio"),
+    const transcript = transcriptOf("task-1", [], { outbox: [queued] });
+    const message = (machines?: WorkMachine[]) =>
+      withOutgoing([], transcript, true, "Pip", true, false, [], "Garden Mac", true, machines).find(
+        (row) => row.kind === "outgoing",
+      );
+    const removed = "That computer was removed. Choose where this bot works.";
+    expect(message([])).toMatchObject({
+      caption: removed,
+      status: removed,
+      actions: [{ command: "takeBackMessage" }, { command: "cancelQueued" }],
     });
-    const connected = withOutgoing(
-      [],
-      transcript,
-      true,
-      "Pip",
-      true,
-      false,
-      [],
-      "Garden Mac",
-      true,
-      [],
-    );
-    expect(connected.find((row) => row.kind === "outgoing")).toMatchObject({
+    expect(spokenState(queued, true, null, true, false, "Garden Mac", [])).toBe(removed);
+    expect(message([MACHINES[0]!])).toMatchObject({ caption: removed });
+    expect(message(MACHINES)).toMatchObject({ caption: W.waitingFor("Studio") });
+    expect(message(MACHINES.map((each) => ({ ...each, connected: true })))).toMatchObject({
       caption: OUTBOX_WORDS.queued,
     });
-    const ended = endingRows(cut, transcript, "Pip", true, [], "Garden Mac");
-    expect(ended.map((row) => row.kind)).not.toContain("turn-error");
-    expect(ended[0]).toMatchObject({
-      kind: "ending",
-      text: "Studio disconnected. We couldn't confirm how this run ended.",
+    expect(message()).toMatchObject({ caption: OUTBOX_WORDS.queued });
+    expect(message(Array(MAX_WORK_MACHINES).fill(MACHINES[0]))).toMatchObject({
+      caption: OUTBOX_WORDS.queued,
     });
   });
 });

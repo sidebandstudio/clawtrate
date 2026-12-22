@@ -4572,6 +4572,10 @@ describe("the iOS app", () => {
           still,
           tap({ id: `recent-${main!.key}` }),
           waitFor({ text: lit(W.needsSubscription("Pip", here)) }, 60_000),
+          waitFor({
+            id: "outgoing-waiting",
+            text: lit("And the roses?, That computer was removed. Choose where this bot works."),
+          }),
           typeInto("composer-field", "Now the beans"),
           see({ id: "send", enabled: false }),
           still,
