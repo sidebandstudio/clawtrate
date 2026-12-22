@@ -43,5 +43,6 @@
   - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
   - paragraph: It leads to studio.example.net, over an encrypted connection.
+  - status
   - button "Where do I get one?"
   - button "Connect"

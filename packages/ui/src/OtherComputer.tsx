@@ -126,8 +126,6 @@ export const OTHER_WORDS = {
   /** The same, for a setup code that leads to this computer's own address. */
   unconfirmed: (address: string, here: string) =>
     `Clawtrate couldn't confirm an engine at ${address} on ${here}. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
-  /** What Switch says when it can't open a computer, as the sidebar says it. */
-  cantOpen: (name: string) => `Couldn't open ${name}.`,
   /**
    * It was added and is kept, but its bots aren't here yet, so the app stays where it is: while
    * they load; once it can't be reached, with Retry as in Computers; and once it ended the session,
@@ -137,6 +135,9 @@ export const OTHER_WORDS = {
   addedOffline: (name: string) => `${name} was added, but it's offline now.`,
   addedEnded: (name: string) =>
     `${name} was added, but it's no longer connected. To use it again, paste a new setup code.`,
+  /** The same of one added over SSH, which its page connects again. */
+  addedEndedSsh: (name: string) =>
+    `${name} was added, but it's no longer connected. Connect it again from its page in Computers.`,
   retry: "Retry",
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
@@ -194,6 +195,7 @@ export function addedNote(
 ): { line: string; press?: "retry" | "paste" } | null {
   if (home === undefined) return { line: MACHINES_WORDS.gone(name) };
   if (home.connected) return null;
+  if (home.ended && home.kind === "ssh") return { line: OTHER_WORDS.addedEndedSsh(name) };
   if (home.ended) return { line: OTHER_WORDS.addedEnded(name), press: "paste" };
   if (home.connecting) return { line: OTHER_WORDS.added(name) };
   return { line: OTHER_WORDS.addedOffline(name), press: "retry" };

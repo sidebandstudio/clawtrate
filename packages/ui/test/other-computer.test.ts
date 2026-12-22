@@ -247,6 +247,9 @@ describe("Connect to another computer", () => {
       line: "studio was added, but it's no longer connected. To use it again, paste a new setup code.",
       press: "paste",
     });
+    expect(addedNote(home({ ended: true, kind: "ssh" }), "studio")).toEqual({
+      line: "studio was added, but it's no longer connected. Connect it again from its page in Computers.",
+    });
     expect(addedNote(undefined, "studio")).toEqual({
       line: "studio isn't on this list anymore.",
     });
