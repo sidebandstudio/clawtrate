@@ -120,6 +120,7 @@ import {
   draftHere,
   draftTaken,
   heldAskFor,
+  madeAway,
   madeBotNow,
   madeBotOf,
   type HeldAsk,
@@ -584,6 +585,33 @@ export function Shell({
       setSetupAsks((held) => askBecame(held, sending, kept));
     });
   };
+  // A bot made once New bot was closed (#3932): what it is to be sent is held for it as any is,
+  // and nothing opens.
+  useEffect(
+    () =>
+      madeAway.set(({ bot: made, ask, draft }) => {
+        if (ask) setSetupAsks((held) => [...held, { ask, bot: made, away: true }]);
+        if (draft) setHeldDrafts((held) => draftTaken(held, draft, made));
+        return true;
+      }),
+    [],
+  );
+  // Its request goes once the bot's main conversation is listed; refused, it is offered there.
+  const mainOf = ({ bot: made }: HeldAsk) =>
+    state.tasksByBot[made.botId]?.find((task) => task.isMain === true)?.key;
+  const awayAsk = setupAsks.find(
+    (each) =>
+      each.away === true &&
+      each.ask.state === "send" &&
+      madeBotNow(each.bot, state) === "here" &&
+      mainOf(each) !== undefined,
+  );
+  useEffect(() => {
+    const key = awayAsk && mainOf(awayAsk);
+    if (awayAsk && key) askSetup(key, awayAsk);
+    // Once per ask: the ask itself moves the state on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awayAsk]);
   // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
   // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
   // and nothing of first setup's goes into it.

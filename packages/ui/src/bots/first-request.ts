@@ -369,8 +369,33 @@ export const draftHere = (
   held.find((each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here")?.draft ??
   null;
 
-/** An ask the shell holds for a bot's main conversation, with the bot it is for. */
-export type HeldAsk = { ask: SetupAsk; bot: MadeBot };
+/**
+ * An ask the shell holds for a bot's main conversation, with the bot it is for. `away`: that bot
+ * was made with New bot closed, so its conversation isn't opened, and the ask goes without it.
+ */
+export type HeldAsk = { ask: SetupAsk; bot: MadeBot; away?: true };
+
+/** A bot made once New bot was closed: its first request and its unsent words, for the shell. */
+export type MadeAway = { bot: MadeBot; ask: SetupAsk | undefined; draft: UnsentDraft | undefined };
+
+/** Whoever takes what a closed New bot leaves, one at a time; `give` is false when none takes it. */
+function taker<T>() {
+  let taking: ((given: T) => boolean) | null = null;
+  return {
+    set(take: (given: T) => boolean): () => void {
+      taking = take;
+      return () => {
+        if (taking === take) taking = null;
+      };
+    },
+    give: (given: T) => taking?.(given) ?? false,
+  };
+}
+
+/** The shell, for a bot made with New bot closed (#3932). */
+export const madeAway = taker<MadeAway>();
+/** New bot opened again on a Create still waiting, by the Create's id: it finishes it itself. */
+export const createAnswered = taker<string>();
 
 /**
  * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made

@@ -39,7 +39,9 @@ import {
   firstRequestAsk,
   heldAskFor,
   keptAttempt,
+  madeAway,
   madeBotNow,
+  type HeldAsk,
   type HeldDraft,
   type Listing,
   type MadeBot,
@@ -744,6 +746,24 @@ describe("Refused first requests, kept per engine and bot", () => {
     const sent = askBecame(going, sending, null);
     expect(heldAskFor(sent, listed, "ada")).toBeNull();
     expect(heldAskFor(sent, listed, "otto")?.ask).toBe(otto);
+  });
+
+  it("#3932: a bot made with New bot closed goes to the shell while there is one, and its refused request stays its own", () => {
+    const ada = request("ada");
+    const made = { bot: madeOn(ON, "ada"), ask: ada, draft: undefined };
+    expect(madeAway.give(made)).toBe(false);
+    let held: HeldAsk[] = [];
+    const leave = madeAway.set(({ bot, ask }) => {
+      held = [...held, { ask: ask!, bot, away: true }];
+      return true;
+    });
+    expect(madeAway.give(made)).toBe(true);
+    leave();
+    expect(madeAway.give(made)).toBe(false);
+    // Refused, it is offered in its bot's chat, and another bot made since leaves it there.
+    const refused: SetupAsk = { ...ada, state: "unasked", refused: "No." };
+    held = askTaken(askBecame(held, ada, refused), request("otto"), madeOn(ON, "otto"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(refused);
   });
 
   it("#3734: a request is never offered to a bot made again under its id, or once its bot is removed", () => {

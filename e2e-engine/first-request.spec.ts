@@ -14,7 +14,8 @@
 // starters made once and none of them asked. A lost Create goes again only with what its press
 // chose and only to the engine it was sent to: after a reconnect it keeps its subscription and
 // model, one whose subscription can't be used sends nothing and says so, and first setup on
-// another engine never sends it. Each case reads what happened from the engine's shell
+// another engine never sends it. New bot closed while its Create waits still sends its request, or
+// offers it, once the bot is made. Each case reads what happened from the engine's shell
 // while it runs, and from its record once it has stopped. The cases where the request is written
 // run at 1440 wide and at phone width, each from the Runs on step on. With
 // CLAWTRATE_FIRST_REQUEST_PICTURES set to a folder, each state is saved there too, dark and light.
@@ -1167,10 +1168,12 @@ test("#3734: a refused first request stays offered to its bot after another bot 
 
 /**
  * The window's bridge with the first Create's answer, the bot made, held back until `release()`.
- * `ids`: each Create's name and the id it went under.
+ * `ids`: each Create's name and the id it went under. `asks`: each first request as the page sent
+ * it, the first of them refused with `refuseAsk`.
  */
-async function holdFirstAnswer(page: Page) {
+async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   const ids: { name: string; id: string | undefined }[] = [];
+  const asks: string[] = [];
   let release: (() => void) | undefined;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
@@ -1180,6 +1183,18 @@ async function holdFirstAnswer(page: Page) {
       if (sent.command.type === "createBot") {
         creates.add(sent.id);
         ids.push({ name: sent.command.name, id: sent.command.commandId });
+      }
+      if (sent.command.type === "sendSetupMessage") {
+        asks.push(sent.command.text);
+        if (refuseAsk && asks.length === 1) {
+          const refused: BridgeServerMessage = {
+            type: "result",
+            id: sent.id,
+            ok: false,
+            error: "The scripted host refused this first request.",
+          };
+          return ws.send(JSON.stringify(refused));
+        }
       }
       server.send(message);
     });
@@ -1192,7 +1207,7 @@ async function holdFirstAnswer(page: Page) {
       ws.send(message);
     });
   });
-  return { ids, held: () => release !== undefined, release: () => release!() };
+  return { ids, asks, held: () => release !== undefined, release: () => release!() };
 }
 
 /**
@@ -1407,6 +1422,184 @@ for (const drafted of [false, true])
       await one.remove();
     }
   });
+
+/** New bot closed by its Close, with the Create it sent still waiting. */
+async function closeWhileCreating(dialog: Locator) {
+  await expect(dialog.getByTestId("create")).toHaveText("Creating…");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** New bot opened now is a new one: nothing of the bot made before is left in it. */
+async function opensEmpty(page: Page) {
+  await expect(page.getByTestId("composer-input")).toBeEditable();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("");
+  await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue("");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test("#3932: New bot closed while its Create waits: once the bot is made its request is sent once, and the open chat stays open", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    await inItsChat(page, "Ostrel");
+    expect(engine.turns).toEqual([]);
+
+    // The answer comes: the request goes to Tamsin, whose chat was never opened.
+    answers.release();
+    await expect
+      .poll(() => engine.turns.map((each) => [each.agent, each.text]))
+      .toEqual([["claude", ASKED]]);
+    await inItsChat(page, "Ostrel");
+    await opensEmpty(page);
+
+    await listed(page, "Tamsin").click();
+    await inItsChat(page, "Tamsin");
+    await chatHolds(page, engine, botId, ASKED);
+    await expect(page.getByRole("button", { name: "Ask Tamsin", exact: true })).toHaveCount(0);
+    expect(answers.ids).toHaveLength(1);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3932: New bot closed while its Create waits: a request refused once the bot is made is offered in its chat, and goes once pressed", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page, { refuseAsk: true });
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    answers.release();
+    await expect.poll(() => answers.asks).toEqual([ASKED]);
+
+    await listed(page, "Tamsin").click();
+    await inItsChat(page, "Tamsin");
+    await expect(page.getByTestId("transcript")).toContainText(ASKED);
+    expect(engine.turns).toEqual([]);
+    await page.getByRole("button", { name: "Ask Tamsin", exact: true }).click();
+    await chatHolds(page, engine, botId, ASKED);
+    expect(answers.asks).toEqual([ASKED, ASKED]);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3932: New bot closed while a plain Create waits: nothing is sent, and the words wait in the new bot's message field", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create-only").click();
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    answers.release();
+
+    await listed(page, "Tamsin").click();
+    await inItsChat(page, "Tamsin");
+    await expect(page.getByTestId("composer-input")).toHaveValue(ASKED);
+    await chatHolds(page, engine, botId, null);
+    await opensEmpty(page);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, null);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3932: New bot closed while its Create waits and opened again before the answer finishes that Create: one bot, its chat open, its request sent once", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    // The Create reaches the engine only once released, so New bot opens again before any answer.
+    const creates = await routeCreates(page, (turn) => ({ as: turn === 1 ? "held" : "go" }));
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect.poll(() => creates.ids.length).toBe(1);
+    await closeWhileCreating(dialog);
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(unconfirmedWords("Tamsin"));
+
+    creates.release();
+    await expect(dialog).toHaveCount(0);
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await inItsChat(page, "Tamsin");
+    await chatHolds(page, engine, botId, ASKED);
+    expect(new Set(creates.ids).size).toBe(1);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3932: first setup closed while its starters are added still sends the first bot its request, once", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const creates = await routeCreates(page, (_, name) => ({
+      as: name === "Sol" ? "held" : "go",
+    }));
+    await engine.openAsOwner(page);
+    const dialog = await toFirstSetup(page, "Tamsin");
+    await dialog
+      .getByRole("group", { name: "Add starter bots too" })
+      .getByRole("checkbox", { name: /^Sol\b/ })
+      .check();
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect.poll(() => creates.names).toEqual(["Tamsin", "Sol"]);
+    const botId = await madeOnClaude(engine, "Tamsin");
+    expect(engine.turns).toEqual([]);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await expect.poll(() => engine.turns.map((each) => each.text)).toEqual([ASKED]);
+    creates.release();
+    await expect.poll(() => engine.owner.state.bots.map((each) => each.name)).toContain("Sol");
+    await listed(page, "Tamsin").click();
+    await inItsChat(page, "Tamsin");
+    await chatHolds(page, engine, botId, ASKED);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
 
 /**
  * The window's bridge with the answer to the first Create for each name in `held` kept back until

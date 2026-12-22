@@ -62,6 +62,7 @@ import {
   attemptStands,
   choicesUsable,
   choiceGoneWords,
+  createAnswered,
   type CreateAttempt,
   type CreateChoices,
   CREATE,
@@ -70,6 +71,7 @@ import {
   firstRequestAsk,
   keptAttempt,
   listedSince,
+  madeAway,
   requestGiven,
   unconfirmedWords,
   unsentDraft,
@@ -393,6 +395,14 @@ export function NewBot({
       now.botHomes?.some((each) => each.id === original && each.connected)
     )
       void bridge.invoke({ type: "useBotHome", homeId: original }).catch(() => {});
+    // Closed while the starters are added, or before the first bot was opened: its request and
+    // its unsent words still go to it.
+    if (madeFirst)
+      madeAway.give({
+        bot: { on: openedOn, botId: madeFirst.botId, made: madeAt.current },
+        ask: madeSetup.current,
+        draft: madeUnsent.current,
+      });
     onClose();
   };
   // The new step's first field or heading takes focus once that step is drawn, in the frame after,
@@ -728,6 +738,29 @@ export function NewBot({
     settle(tried, null);
     return true;
   };
+  /**
+   * `tried` answered with this dialog closed (#3932): its request and its unsent words go to the
+   * bot by the shell, which leaves the person where they are. New bot opened again since holds the
+   * same Create: it sends it once more under its id, and finishes it there. With neither, it is
+   * held for the next New bot.
+   */
+  const finishAway = (tried: CreateAttempt, made: CreatedBot) => {
+    if (createAnswered.give(tried.id)) return;
+    // What its last press sent: New bot may have been opened, pressed and closed again since.
+    const kept = keptAttempt(tried.on, first) ?? tried;
+    const field = first
+      ? recall<FirstDraft>(FIRST_KEPT)?.request
+      : recall<Kept>(KEPT)?.draft.request;
+    const { target } = bridge.getState().connection;
+    const given = madeAway.give({
+      bot: { on: kept.on, botId: made.botId, made: made.createdAt },
+      ask: firstRequestAsk(made.botId, kept.request, { gatewayId: kept.on, target }, kept),
+      draft: unsentDraft(made.botId, kept.request, field ?? ""),
+    });
+    if (!given) return void attemptHeld(kept, first);
+    attemptDone(kept, first);
+    remember(first ? FIRST_KEPT : KEPT, null);
+  };
   /** The bot once it is made; `opens` false leaves its conversation to the starters. */
   const send = async (
     sent: Draft,
@@ -784,6 +817,10 @@ export function NewBot({
         // The window left the engine the press sent it to before this answer: the Create ended
         // there. Nothing more is sent for it, and its choices and words stay in the draft.
         if (endedBySwitch(tried)) return null;
+        if (!open.current) {
+          finishAway(tried, made);
+          return null;
+        }
         // Answered on its engine on a connection the dialog can't finish it on, as across a
         // reconnect: held, and sent again there under the same id, to finish as the press would.
         if (!matchesOpening(bridge.getState().connection)) {
@@ -964,6 +1001,16 @@ export function NewBot({
     // Once each time it comes due: the try lists the new bot as seen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finishing]);
+  // One sent by a dialog closed since comes due here once that try is answered (#3932).
+  useLayoutEffect(
+    () =>
+      createAnswered.set((id) => {
+        if (attempt?.id !== id) return false;
+        setAttempt({ ...attempt, unconfirmed: true, listed: [] });
+        return true;
+      }),
+    [attempt],
+  );
 
   let head: ReactNode;
   let body: ReactNode;
