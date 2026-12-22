@@ -1646,6 +1646,7 @@ const task = flagged<Task>()({
       paths: list(4, text(MAX_ASKING_CALL_CHARS)),
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
+    ownerOnly: FLAG,
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.

@@ -51,6 +51,20 @@ describe("open requests", () => {
     );
   });
 
+  it("#4299: an asking only the owner may allow keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "a0",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Open the page?",
+      createdAt: 1,
+    };
+    expect(taskOf(row({ asking: { ...asking, ownerOnly: true } }), undefined).asking).toMatchObject(
+      { ownerOnly: true },
+    );
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("ownerOnly");
+  });
+
   it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
     expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
     const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);
