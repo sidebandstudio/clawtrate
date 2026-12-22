@@ -5480,7 +5480,10 @@ describe("the iOS app", () => {
       const {
         made: [added],
       } = await engineSubscription(url, credential, "Cold frame", folder);
-      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, added!)));
+      let kept = true;
+      onTestFinished(
+        async () => void (kept && (await engineRemoveSubscription(url, credential, added!))),
+      );
       const renameField = { id: "provider-rename-field" };
       const close = { id: "settings-close" };
       const subscriptions = { id: "providers-open" };
@@ -5542,6 +5545,12 @@ describe("the iOS app", () => {
           waitGone(renameField),
           tap({ id: "providers-back" }),
           waitFor({ id: "usage-open" }, 20_000),
+        ]);
+        // Its plan row would push Computers past the open Duo's list.
+        await engineRemoveSubscription(url, credential, added!);
+        kept = false;
+        await steps("duo-settings-rename-removed", [
+          waitGone({ id: `usage-open-codex:${added}` }, 30_000),
         ]);
         await duoPosture("wide");
         await waitForDuoLabels({ id: "usage-open" }, close);
