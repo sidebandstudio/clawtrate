@@ -31,6 +31,7 @@ import {
   FILE_KIND,
   FILE_NAME,
   FILE_TOO_LARGE,
+  FILE_UNREAD,
   fileGoneLine,
   fileGoneTitle,
   giveButton,
@@ -45,7 +46,6 @@ import {
   MEMORY_REMOVED,
   NO_TEXT,
   NOT_TEXT_FILE,
-  notGivenLine,
   NOTHING_GIVEN,
   OPTIONS,
   READ_FAILED_NEXT,
@@ -85,15 +85,31 @@ const MEMORY_MAX_CHARS = 2000;
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
 
-/** A plain file name from a person's own: what the engine takes as a name in `references/`. */
-export function plainName(name: string, fallback: string): string {
-  const plain = name
+/** The longest name the page gives a file or steps. */
+const NAME_MAX = 120;
+
+/** Only letters, digits, dots, dashes and underscores, without accents, from a letter or digit. */
+const plainPart = (part: string) =>
+  part
     .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^[^A-Za-z0-9]+/, "")
-    .replace(/-+/g, "-")
-    .slice(0, 120);
-  return plain === "" ? fallback : plain;
+    .replace(/-+/g, "-");
+
+/**
+ * A plain file name from a person's own: what the engine takes as a name in `references/`. A name
+ * with nothing plain before its extension takes the fallback's, and keeps its own extension.
+ */
+export function plainName(name: string, fallback: string): string {
+  const dot = name.lastIndexOf(".");
+  const extension = dot < 0 ? "" : plainPart(name.slice(dot + 1)).replace(/[^A-Za-z0-9]/g, "");
+  const own = plainPart(dot < 0 ? name : name.slice(0, dot));
+  const fallbackDot = fallback.lastIndexOf(".");
+  const base = own !== "" ? own : fallbackDot < 0 ? fallback : fallback.slice(0, fallbackDot);
+  if (own === "" && extension === "") return fallback;
+  if (extension === "") return base.slice(0, NAME_MAX);
+  return `${base.slice(0, Math.max(1, NAME_MAX - extension.length - 1))}.${extension}`;
 }
 
 /** A skill's name from a file's: its name without its extension, lower case. */
@@ -108,10 +124,17 @@ type Open =
   | { name: string; text: string }
   | { name: string; failed: "gone" | "other" }
   | { name: string; reading: true };
+/** A file's Remove card keeps the file as it was listed when the card opened. */
 type Confirm =
-  | { kind: "file"; name: string }
+  | { kind: "file"; name: string; addedAt: number; missing: boolean }
   | { kind: "memory"; id: string; from: ReferenceOrigin }
   | { kind: "steps"; name: string };
+
+/** Whether the file listed now is the one a Remove card was opened for. */
+const sameFile = (
+  now: BotReferences["files"][number] | undefined,
+  then: { addedAt: number; missing: boolean },
+) => now !== undefined && now.addedAt === then.addedAt && (now.missing === true) === then.missing;
 
 export function KnowledgePage({
   botId,
@@ -150,13 +173,18 @@ export function KnowledgePage({
   const [stepsWhen, setStepsWhen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ use: ReferenceUse; text: string } | null>(null);
   const [read, setRead] = useState<BotReferences | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
   const [options, setOptions] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  // Each pick, edit, clear and give counts: a file's read is used only if nothing came after it.
+  const draft = useRef(0);
+  const edited = () => {
+    draft.current += 1;
+  };
 
   useEffect(() => {
     let live = true;
@@ -168,9 +196,20 @@ export function KnowledgePage({
       live = false;
     };
   }, [bridge, botId, reads, activity]);
-  // A file added here, until the bot's tasks next change: it goes with the next message.
-  const [added, setAdded] = useState(false);
-  useEffect(() => setAdded(false), [activity]);
+  // A file's confirmation says it goes with the next message, so it goes when the bot's tasks
+  // next change.
+  useEffect(() => setDone((was) => (was?.use === "file" ? null : was)), [activity]);
+  // About you is the shared profile: written only while the bot uses it. Once the bot stops, its
+  // own memory is chosen, and stays chosen if it uses the profile again: a new choice is needed.
+  useEffect(() => {
+    if (!usesProfile) setScope("bot");
+  }, [usesProfile]);
+  const keptIn = usesProfile ? scope : "bot";
+  // A Remove card for a file closes once the list shows that file changed or gone.
+  useEffect(() => {
+    if (confirm?.kind !== "file" || read === null) return;
+    if (!sameFile(read.files.find((each) => each.name === confirm.name), confirm)) setConfirm(null);
+  }, [read, confirm]);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   const origin: ReferenceOrigin =
@@ -182,11 +221,21 @@ export function KnowledgePage({
   const limit = useLimit(use, name);
 
   const choose = async (picked: File | undefined) => {
+    edited();
+    const mine = draft.current;
     setError(null);
     setDone(null);
     if (picked === undefined) return;
     if (picked.size > FILE_MAX_BYTES) return setError(FILE_TOO_LARGE);
-    const words = await picked.text();
+    let words: string;
+    try {
+      words = await picked.text();
+    } catch {
+      if (mine === draft.current) setError(FILE_UNREAD);
+      return;
+    }
+    // Something came after this pick: its read changes nothing.
+    if (mine !== draft.current) return;
     // A file whose bytes aren't text reads with replacement characters or control characters
     // other than a tab and line breaks.
     const notText = [...words].some((char) => {
@@ -201,6 +250,7 @@ export function KnowledgePage({
   };
 
   const give = async () => {
+    edited();
     setError(null);
     setDone(null);
     if (text.trim() === "") return setError(NO_TEXT);
@@ -217,12 +267,11 @@ export function KnowledgePage({
           text,
           stamp: await stamp(),
         });
-        setAdded(true);
       } else if (use === "memory") {
         await bridge.invoke({
           type: "addMemoryItem",
           botId,
-          scope,
+          scope: keptIn,
           text: text.trim(),
           from: origin,
           stamp: await stamp(),
@@ -239,7 +288,7 @@ export function KnowledgePage({
         });
       }
       const said = givenLine(use, name);
-      setDone(said);
+      setDone({ use, text: said });
       announce(said);
       setText("");
       setFile(null);
@@ -279,6 +328,13 @@ export function KnowledgePage({
     setError(null);
     try {
       if (what.kind === "file") {
+        // The file is read again first: one changed or put back since the card opened stays.
+        const now = await bridge.invoke({ type: "listBotReferences", botId });
+        setRead(now);
+        if (!sameFile(now.files.find((each) => each.name === what.name), what)) {
+          setConfirm(null);
+          return;
+        }
         await bridge.invoke({
           type: "removeBotReference",
           botId,
@@ -316,13 +372,18 @@ export function KnowledgePage({
   };
 
   const files = read?.files ?? [];
-  const memory = read?.memory ?? [];
+  // About you only while the bot uses the profile.
+  const memory = (read?.memory ?? []).filter((each) => usesProfile || each.scope !== "personal");
   const steps = read?.steps ?? [];
   // A file listed as missing is gone or changed: the bot doesn't have it.
   const present = new Set(files.filter((each) => !each.missing).map((each) => each.name));
+  // What this bot remembers from a file of its own: an About you item names a file, which may have
+  // been another bot's.
   const rememberedFrom = (fileShown: string) =>
-    memory.filter((each) => each.from.kind === "file" && each.from.name === fileShown).length;
-  const notGiven = added && files.some((each) => !each.missing);
+    memory.filter(
+      (each) =>
+        each.scope !== "personal" && each.from.kind === "file" && each.from.name === fileShown,
+    ).length;
   const empty = read !== null && files.length + memory.length + steps.length === 0;
 
   const optionsButton = (key: string, label: string) => (
@@ -464,6 +525,7 @@ export function KnowledgePage({
                     data-size="sm"
                     aria-label={clearFile(file)}
                     onClick={() => {
+                      edited();
                       setFile(null);
                       setText("");
                       if (picker.current) picker.current.value = "";
@@ -482,6 +544,7 @@ export function KnowledgePage({
                 placeholder={TEXT_PLACEHOLDER}
                 disabled={busy}
                 onChange={(event) => {
+                  edited();
                   setText(event.target.value);
                   setDone(null);
                 }}
@@ -496,7 +559,10 @@ export function KnowledgePage({
                   value={fileName}
                   maxLength={120}
                   disabled={busy}
-                  onChange={(event) => setFileName(event.target.value)}
+                  onChange={(event) => {
+                    edited();
+                    setFileName(event.target.value);
+                  }}
                 />
               </label>
             )}
@@ -514,7 +580,7 @@ export function KnowledgePage({
                           type="button"
                           className="b-choice"
                           role="radio"
-                          aria-checked={scope === each.scope}
+                          aria-checked={keptIn === each.scope}
                           onClick={() => setScope(each.scope)}
                         >
                           <span className="b-choice-text">
@@ -538,7 +604,10 @@ export function KnowledgePage({
                     value={shownStepsName}
                     maxLength={120}
                     disabled={busy}
-                    onChange={(event) => setStepsName(event.target.value)}
+                    onChange={(event) => {
+                      edited();
+                      setStepsName(event.target.value);
+                    }}
                   />
                 </label>
                 <label className="b-field">
@@ -550,7 +619,10 @@ export function KnowledgePage({
                     maxLength={1024}
                     placeholder={STEPS_WHEN_PLACEHOLDER}
                     disabled={busy}
-                    onChange={(event) => setStepsWhen(event.target.value)}
+                    onChange={(event) => {
+                      edited();
+                      setStepsWhen(event.target.value);
+                    }}
                   />
                 </label>
               </>
@@ -576,7 +648,7 @@ export function KnowledgePage({
             {done && (
               <p className="b-hint kn-done" role="status">
                 <CheckIcon aria-hidden="true" />
-                {done}
+                {done.text}
               </p>
             )}
           </div>
@@ -654,7 +726,12 @@ export function KnowledgePage({
                           data-size="sm"
                           onClick={() => {
                             setError(null);
-                            setConfirm({ kind: "file", name: each.name });
+                            setConfirm({
+                              kind: "file",
+                              name: each.name,
+                              addedAt: each.addedAt,
+                              missing: each.missing === true,
+                            });
                           }}
                         >
                           <TrashIcon aria-hidden="true" />
@@ -687,6 +764,11 @@ export function KnowledgePage({
             {memory.map((each) => {
               const key = `memory:${each.id}`;
               const fromFile = each.from.kind === "file" ? each.from.name : null;
+              // Said only of the bot's own memory: an About you item may name another bot's file.
+              const gone =
+                fromFile !== null && each.scope !== "personal" && !present.has(fromFile)
+                  ? fromFile
+                  : null;
               return (
                 <li key={key} className="kn-item" data-kind="memory">
                   <div className="kn-row">
@@ -698,9 +780,7 @@ export function KnowledgePage({
                       <span className="kn-line">
                         {rowLine(MEMORY_KIND, name, each.from, each.scope === "personal")}
                       </span>
-                      {fromFile !== null && !present.has(fromFile) && (
-                        <span className="kn-line">{fileGoneLine(fromFile)}</span>
-                      )}
+                      {gone !== null && <span className="kn-line">{fileGoneLine(gone)}</span>}
                     </span>
                     {admin && optionsButton(key, each.text.slice(0, 40))}
                   </div>
@@ -777,7 +857,6 @@ export function KnowledgePage({
             })}
           </ul>
         )}
-        {notGiven && <p className="b-hint">{notGivenLine(name)}</p>}
         {open !== null && !files.some((each) => each.name === open.name) && "failed" in open && (
           <FileView
             open={open}

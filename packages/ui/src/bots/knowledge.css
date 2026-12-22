@@ -162,6 +162,16 @@
   gap: 8px;
 }
 
+/* A long file name wraps in the opened file's heading and in its Remove card. */
+.kn-between > b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kn-confirm p {
+  overflow-wrap: anywhere;
+}
+
 .kn-original {
   max-height: 240px;
   margin: 6px 0 0;

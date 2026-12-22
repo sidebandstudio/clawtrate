@@ -47,10 +47,10 @@ export const giveButton = (use: ReferenceUse, bot: string) =>
     : use === "memory"
       ? `Remember for ${bot}`
       : `Save steps for ${bot}`;
-/** What is said once it is given. */
+/** What is said once it is given; a file goes with the next message. */
 export const givenLine = (use: ReferenceUse, bot: string) =>
   use === "file"
-    ? `Added to ${bot}'s files.`
+    ? `Added to ${bot}'s files. ${bot} gets it with your next message.`
     : use === "memory"
       ? `Saved to ${bot}'s memory.`
       : `Saved as one of ${bot}'s skills.`;
@@ -62,6 +62,7 @@ export const useLimit = (use: ReferenceUse, bot: string) =>
     : `${bot} may use what it says. It can't change what ${bot} is allowed to do.`;
 
 export const FILE_TOO_LARGE = "That file is larger than 1 MB.";
+export const FILE_UNREAD = "Couldn't read that file. Try again.";
 export const NO_TEXT = "Add a file or paste some text first.";
 export const NOT_TEXT_FILE = "Only a text file can be given here, such as .txt, .md or .csv.";
 export const TOO_LONG_TO_REMEMBER =
@@ -80,8 +81,6 @@ export const originWords = (from: ReferenceOrigin) =>
 /** Who has it: the bot, or every bot that uses the profile. */
 export const forWords = (bot: string, everyBot = false) =>
   everyBot ? "For every bot that uses your profile" : `For ${bot}`;
-/** Said once a file is added here, until the bot's next turn: when it gets it. */
-export const notGivenLine = (bot: string) => `${bot} gets it with your next message.`;
 
 /** A row's second line: what it is, who it's for, and where it came from. */
 export function rowLine(

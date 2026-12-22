@@ -1,15 +1,19 @@
 // A bot's Knowledge page in its Settings on the engine (#3857), at 1440 and at phone width, light
 // and dark: the three ways to give a reference, Use this file chosen, with what each can't do and
-// the line on suggestions and Permissions; then what the bot has once a file, a memory from it and
-// steps were given, each with whom it's for and where it came from. Someone who may only read sees
-// the list with nothing to give or remove. The fixture's engine keeps them in memory
-// (apps/desktop/src/fixture/references.ts).
-import { test, type Page } from "@playwright/test";
+// the line on suggestions and Permissions; a file added, its confirmation saying it goes with the
+// next message; then what the bot has once a file, a memory from it and steps were given, each with
+// whom it's for and where it came from; and a long file name opened and in its Remove card. Someone
+// who may only read sees the list with nothing to give or remove. The fixture's engine keeps them in
+// memory (apps/desktop/src/fixture/references.ts).
+import { test, type Locator, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
 const TRIP = "Trip: Harbour Line.\nDeparts 9:15 AM from platform 4.\nSeat: coach C, aisle.\n";
+const ADDED = "Added to Otto's files. Otto gets it with your next message.";
+/** A file name with no break in it, as long as the page gives one. */
+const LONG = "harbour-line-summer-timetable-with-every-platform-change-and-replacement-bus-for-the-coast.txt";
 
 const knowledge = (page: Page) => page.getByTestId("knowledge-page");
 
@@ -21,12 +25,21 @@ async function openKnowledge(page: Page) {
   await expect(knowledge(page).getByRole("heading", { name: "Knowledge" })).toBeVisible();
 }
 
-async function addFile(page: Page) {
+async function addFile(page: Page, name = "trip.txt") {
   await knowledge(page)
     .locator('input[type="file"]')
-    .setInputFiles({ name: "trip.txt", mimeType: "text/plain", buffer: Buffer.from(TRIP) });
-  await expect(knowledge(page).getByTestId("knowledge-chosen")).toHaveText("trip.txt");
+    .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(TRIP) });
+  await expect(knowledge(page).getByTestId("knowledge-chosen")).toHaveText(name);
 }
+
+/** Whether everything in `box` ends inside it: a long name wraps instead of running past. */
+const fits = (box: Locator) =>
+  box.evaluate((element) => {
+    const right = element.getBoundingClientRect().right;
+    return [...element.querySelectorAll("*")].every(
+      (each) => each.getBoundingClientRect().right <= right + 0.5,
+    );
+  });
 
 const sizes = SIZES.filter((each) => each.name === "1440" || each.phone);
 
@@ -53,6 +66,48 @@ for (const size of sizes)
         await expect(page).toHaveScreenshot(`knowledge-choice-${theme}-${size.name}.png`);
       });
 
+      test("#3857: a file added says so and that the bot gets it with the next message, and nothing is said under the list", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await openKnowledge(page);
+        await addFile(page);
+        await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+        const has = knowledge(page).getByTestId("knowledge-has");
+        await expect(knowledge(page).getByRole("status")).toHaveText(ADDED);
+        await expect(has).not.toContainText("with your next message");
+        await has.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`knowledge-added-${theme}-${size.name}.png`);
+      });
+
+      test("#3857: a long file name wraps in the opened file and in its Remove card", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await openKnowledge(page);
+        await addFile(page, LONG);
+        await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+        const file = knowledge(page).locator(`[data-kind="file"][data-name="${LONG}"]`);
+        await file.getByRole("button", { name: `Options for ${LONG}` }).click();
+        await file.getByRole("button", { name: "View file" }).click();
+        const original = file.getByTestId("knowledge-file");
+        await expect(original).toContainText("Departs 9:15 AM from platform 4.");
+        await file.getByRole("button", { name: `Options for ${LONG}` }).click();
+        await file.getByRole("button", { name: "Remove" }).click();
+        const confirm = file.getByRole("group", { name: `Remove ${LONG}?` });
+        await expect(confirm).toBeVisible();
+        expect(await fits(original)).toBe(true);
+        expect(await fits(confirm)).toBe(true);
+        await confirm.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`knowledge-long-name-${theme}-${size.name}.png`);
+      });
+
       test("#3857: what the bot has, a file, a memory from it and steps, each with whom it's for and where it came from", async ({
         page,
       }) => {
@@ -61,7 +116,7 @@ for (const size of sizes)
         await openKnowledge(page);
         await addFile(page);
         await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
-        await expect(knowledge(page).getByRole("status")).toHaveText("Added to Otto's files.");
+        await expect(knowledge(page).getByRole("status")).toHaveText(ADDED);
 
         await knowledge(page)
           .getByRole("radio", { name: /^Remember this/ })
