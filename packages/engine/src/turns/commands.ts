@@ -872,6 +872,20 @@ function repliedBack(
   }
   if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
   if (!handoff.replyBack) return none;
+  return replyRun(state, handoff, turn, newId);
+}
+
+/**
+ * The reply of `turn`, its handoff's first and finished, sent to the task that started it with a
+ * turn of its own there (`repliedBack`).
+ */
+export function replyRun(
+  state: StateView,
+  handoff: Handoff,
+  turn: Turn,
+  newId: () => string,
+): Decided {
+  const none = { events: [], effects: [] };
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return none;
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.

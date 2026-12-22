@@ -18,7 +18,14 @@ export interface EffectReport {
   payload: Payload;
 }
 
-export type EffectHandler = (effect: Effect) => Promise<EffectReport | undefined>;
+/**
+ * Runs an effect. `rest` says whether it waits on a person now: while it does, a task's lane takes
+ * no place among `MAX_LANES`.
+ */
+export type EffectHandler = (
+  effect: Effect,
+  rest?: (resting: boolean) => void,
+) => Promise<EffectReport | undefined>;
 
 /** The longest a timer can wait: past it, Node fires at once. */
 export const MAX_WAIT_MS = 2 ** 31 - 1;
@@ -70,7 +77,8 @@ export const reportCommandId = (effectId: string): string => `${REPORT_ID_PREFIX
 export const ERROR_RETRY_MS = 5000;
 /**
  * At most this many tasks' lanes run an effect at once. A task's lane runs its effects in order,
- * one at a time; a turn holds its lane until it ends, however long that is.
+ * one at a time; a turn holds its lane until it ends, however long that is, but takes no place
+ * while it waits on a person.
  */
 export const MAX_LANES = 8;
 /**
@@ -106,6 +114,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let inPools = 0;
   /** How many busy lanes are of effects with no task, outside the pools. */
   let taskless = 0;
+  /** The busy lanes whose effect waits on a person. */
+  const resting = new Set<string>();
   /** A database error met in a lane, raised by the round. */
   let laneError: unknown;
   /** Set when something may have changed since the round last looked. */
@@ -139,7 +149,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
-  const run = async (effect: Effect): Promise<void> => {
+  const run = async (effect: Effect, rest: (resting: boolean) => void): Promise<void> => {
     const handler = options.handlers[effect.kind];
     if (handler === undefined) {
       transaction(db, () =>
@@ -149,7 +159,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
     let report: EffectReport | undefined;
     try {
-      report = await handler(effect);
+      report = await handler(effect, rest);
     } catch (error) {
       if (error instanceof EngineClosingError) {
         transaction(db, () => putBack(db, effect.effectId, now()));
@@ -187,7 +197,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     const pool = poolOf(effect);
     if (pool !== undefined) return (pooled.get(pool) ?? 0) < (pools[pool] ?? 0);
     if (effect.taskId === null) return taskless < MAX_TASKLESS_LANES;
-    return busy.size - taskless - inPools < MAX_LANES;
+    return busy.size - taskless - inPools - resting.size < MAX_LANES;
   };
 
   /** Counts the lane `effect` takes, or gives it back. */
@@ -202,9 +212,18 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const start = (effect: Effect): void => {
     const lane = laneOf(effect);
     count(effect, 1);
-    const done = run(effect)
+    let over = false;
+    const rest = (on: boolean): void => {
+      if (over || on === resting.has(lane)) return;
+      if (on) resting.add(lane);
+      else resting.delete(lane);
+      poke();
+    };
+    const done = run(effect, rest)
       .catch((error: unknown) => void (laneError ??= error))
       .finally(() => {
+        over = true;
+        resting.delete(lane);
         busy.delete(lane);
         count(effect, -1);
         poke();

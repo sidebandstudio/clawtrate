@@ -313,6 +313,8 @@ export interface GrantCalls {
   receipts?: boolean;
   /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
   elsewhere?: boolean;
+  /** Told as each of its calls starts and stops waiting on a person's answer to a request. */
+  waiting?: (turnId: string, requestId: string, waits: boolean) => void;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -654,6 +656,14 @@ interface Running {
   readonly markEnded: () => void;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
+  /** The requests its calls of the engine's tools wait on a person's answer to. */
+  readonly waits: Set<string>;
+  /** Since when it has waited on a person, by the runner's clock, while it does. */
+  waitingSince?: number | undefined;
+  /** How long it waited on a person before that: its time limit doesn't count it. */
+  waited: number;
+  /** Tells the worker its lane waits on a person, or no longer does. */
+  rest?: ((resting: boolean) => void) | undefined;
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
   /** Its bot's own skills as it began, when they could be read. */
@@ -718,6 +728,8 @@ function newRunning(id: string, taskId: string): Running {
     whenEnded,
     markEnded,
     asking: new Set(),
+    waits: new Set(),
+    waited: 0,
     skillLines: 0,
     warnings: { said: 0, more: 0 },
     written: new Map(),
@@ -1133,15 +1145,32 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         );
 
   /**
+   * Starts or ends the turn's wait on a person, as its program's requests and its calls of the
+   * engine's tools that ask open and close: an approval or a question. Its time limit doesn't
+   * count the wait, and meanwhile its lane takes no place among the worker's.
+   */
+  const noteWait = (turn: Running): void => {
+    const waits = turn.asking.size + turn.waits.size > 0;
+    const since = turn.waitingSince;
+    if (waits === (since !== undefined)) return;
+    if (since === undefined) turn.waitingSince = clock.now();
+    else {
+      turn.waited += clock.now() - since;
+      turn.waitingSince = undefined;
+    }
+    turn.rest?.(waits);
+  };
+
+  /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, time waiting on a person's answer and time the computer slept
-   * included.
+   * whole run from when it began, time the computer slept included, but for the time it waited on
+   * a person's answer.
    */
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
-      if (clock.now() - turn.startedAt < limit) continue;
+      if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
     }
@@ -1488,6 +1517,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const { id: requestId, kind, prompt, options: choices, status, action } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
+        noteWait(turn);
         report(turn, "turn.request", {
           requestId,
           kind,
@@ -1624,6 +1654,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...((machine === undefined ? adapter : agents.get(bot.agent))?.capabilities()
         .engineReceipts === true && { receipts: true }),
       elsewhere,
+      waiting(turnId, requestId, waits) {
+        const turn = active.get(task.id);
+        if (turn?.id !== turnId) return;
+        if (waits) turn.waits.add(requestId);
+        else turn.waits.delete(requestId);
+        noteWait(turn);
+      },
     });
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed
@@ -2062,8 +2099,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * before the agent had the turn: a retry would start it a second time, so its other errors end
    * the turn instead.
    */
-  const startTurn: EffectHandler = async (effect) => {
+  const startTurn: EffectHandler = async (effect, rest) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
+    turn.rest = rest;
     try {
       await run(turn);
     } catch (error) {

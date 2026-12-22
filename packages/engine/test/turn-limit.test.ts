@@ -9,6 +9,7 @@ import {
   TURN_LIMIT_CHECK_MS,
   TURN_LIMIT_DEFAULT_MINUTES,
   TURN_LIMIT_REFUSED,
+  MAX_LANES,
   type BotSetup,
   type EngineRecord,
   type StoredEvent,
@@ -21,6 +22,11 @@ const MINUTE = 60_000;
 const ASKS: ScriptStep[] = [
   { type: "say", pieces: ["Which one?"] },
   { type: "ask", id: "q-1", kind: "question", prompt: "Which one?", options: [] },
+];
+/** A turn that works on and never ends by itself. */
+const WORKS: ScriptStep[] = [
+  { type: "work", id: "w-1", kind: "command", title: "make", status: "running" },
+  { type: "pause", ms: 1 },
 ];
 
 /**
@@ -83,10 +89,14 @@ const turns = (record: EngineRecord, taskId: string) => record.snapshot(taskId).
 const kindsAfter = (record: EngineRecord, taskId: string, sequence: number) =>
   record.eventsAfter(sequence, { taskId }).map((event: StoredEvent) => event.kind);
 
-/** Sends a message whose turn asks and waits, then a second that waits behind it. */
-async function asking(e: ReturnType<typeof engine>) {
+/** The task's turn is at work. */
+const atWork = (e: ReturnType<typeof engine>) =>
+  vi.waitFor(() => expect(e.record.snapshot(e.taskId).items).toHaveLength(1));
+
+/** Sends a message whose turn works on, then a second that waits behind it. */
+async function working(e: ReturnType<typeof engine>) {
   e.command("message.send", { taskId: e.taskId, text: "Hello" });
-  await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
+  await atWork(e);
   e.command("message.send", { taskId: e.taskId, text: "And then" });
   return e.record.eventsAfter(0).at(-1)?.sequence ?? 0;
 }
@@ -111,10 +121,10 @@ describe("the turn limit", () => {
     expect(COMMAND_SCOPES["turn.limit"]).toBeUndefined();
   });
 
-  it("stops a turn waiting on a person at the limit exactly as a person's Stop, saying why", async () => {
+  it("stops a working turn at the limit exactly as a person's Stop, saying why", async () => {
     // A person's Stop, for what the limit's stop must match.
-    const person = engine([ASKS, []]);
-    const before = await asking(person);
+    const person = engine([WORKS, []]);
+    const before = await working(person);
     const stopped = turns(person.record, person.taskId)[0];
     person.command("turn.stop", { turnId: stopped?.id });
     await vi.waitFor(() =>
@@ -125,10 +135,10 @@ describe("the turn limit", () => {
     );
     await person.worker.drain();
 
-    const e = engine([ASKS, []]);
+    const e = engine([WORKS, []]);
     e.command("settings.set", { turnLimitMinutes: 3 });
-    const at = await asking(e);
-    // The time waiting on the person counts, to the next check after the limit.
+    const at = await working(e);
+    // Its time counts, to the next check after the limit.
     e.clock.advance(3 * MINUTE - 1);
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopReason: null });
     e.clock.advance(TURN_LIMIT_CHECK_MS);
@@ -157,7 +167,7 @@ describe("the turn limit", () => {
   });
 
   it("holds a running turn to the limit as it is from the moment it changes", async () => {
-    const e = engine([ASKS, ASKS]);
+    const e = engine([WORKS, WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await vi.waitFor(() => expect(turns(e.record, e.taskId)[0]?.status).toBe("running"));
     e.clock.advance(10 * MINUTE);
@@ -198,9 +208,9 @@ describe("the turn limit", () => {
   });
 
   it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {
-    const e = engine([ASKS]);
+    const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
-    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
+    await atWork(e);
     e.clock.advance(10 * MINUTE);
     // Two hours asleep: no timer counts them.
     e.clock.sleep(120 * MINUTE);
@@ -214,6 +224,19 @@ describe("the turn limit", () => {
     );
     await e.worker.drain();
     expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
+  });
+
+  it("#4259: a turn waiting on a person holds none of the places for runs, so eight open questions keep no other run from starting", async () => {
+    const e = engine([ASKS]);
+    const tasks = [e.taskId];
+    for (let n = 0; n < MAX_LANES; n += 1) tasks.push(taskIdOf(createTask(e.record, `task-${n}`)));
+    const asked = (taskId: string) => e.record.snapshot(taskId).requests.length === 1;
+    const waiting = tasks.slice(0, MAX_LANES);
+    for (const taskId of waiting) e.command("message.send", { taskId, text: "Hello" });
+    await vi.waitFor(() => expect(waiting.filter(asked)).toEqual(waiting));
+    const ninth = tasks[MAX_LANES]!;
+    e.command("message.send", { taskId: ninth, text: "Hello" });
+    await vi.waitFor(() => expect(asked(ninth)).toBe(true));
   });
 
   it("ends a turn found running after a restart as before, with no limit's reason", async () => {

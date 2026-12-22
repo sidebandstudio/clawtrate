@@ -57,6 +57,7 @@ import {
   SESSION_CLOSED,
   SHOWN_A_TURN,
 } from "../src/remote.ts";
+import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
 import { MAX_LANES } from "../src/worker.ts";
@@ -1418,6 +1419,41 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(shown.items).toContainEqual(
       expect.objectContaining({ id: "t1", engineTool: "rename_bot" }),
     );
+  });
+
+  it("#4259: a call there that waits for the person is said to be under way, so its program keeps waiting", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }]);
+    const at = await machineAndHome(agent);
+    await at.send("Ask me.");
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { client, turn } = await toolClient(agent);
+    const ticket = agent.opened.at(-1)!.toolServer!.ticket!(turn.turnId, "item-day");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const told: number[] = [];
+    let heard = () => {};
+    const reply = client.callTool(
+      {
+        name: "ask_question",
+        arguments: { question: "Which day?" },
+        _meta: { [ENGINE_TICKET]: ticket },
+      },
+      undefined,
+      { onprogress: ({ progress }) => void (told.push(progress), heard()) },
+    );
+    const asked = async () =>
+      (await snapshot(at.me, at.taskId)).requests.find((each) => each.prompt === "Which day?");
+    await settle(async () => expect(await asked()).toBeDefined());
+    for (let n = 0; n < 2; n += 1) {
+      const next = new Promise<void>((resolve) => (heard = resolve));
+      vi.advanceTimersByTime(PROGRESS_MS);
+      await next;
+    }
+    expect(told).toEqual([1, 2]);
+    const question = (await asked())!;
+    const answer = { turnId: question.turnId, requestId: question.id, answer: { text: "Friday" } };
+    expect(await command(at.me, "request.answer", answer)).toMatchObject({ ok: true });
+    expect((await reply).content).toEqual([{ type: "text", text: "The person answered: Friday" }]);
   });
 
   it("#2531: the proxy takes only its session's secret, by its own loopback host, while the turn it serves runs", async () => {

@@ -56,6 +56,7 @@ import {
   TASK_FILE_CHUNK_BYTES,
   TOOLS,
   TOOLS_RULES,
+  TURN_LIMIT_CHECK_MS,
   TURN_STOPPED,
   type ComputerHost,
   type EngineRecord,
@@ -77,6 +78,7 @@ import {
   HISTORY_CLOSE,
   HISTORY_OPEN,
   LATE_REPLIES_INTRO,
+  replyTurnText,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import {
@@ -2659,6 +2661,78 @@ if (process.argv[2] === "serve") {
     expect(open()).toHaveLength(MAX_CALLS_HELD);
   });
 
+  it.each([
+    { how: "its program gives the call up while its run goes on", run: true },
+    { how: "the run limit stops its run and its program gives the call up", run: false },
+    { how: "the run limit stops its run and its program leaves the call open", run: false },
+    { how: "its session closes", run: false },
+  ])("#4259: a wait for another bot ends without its reply when $how", async ({ how, run }) => {
+    const e = await engine();
+    e.commit("settings.set", { turnLimitMinutes: 3 });
+    const mine = await e.working("ada");
+    const { mcp } = await e.client(mine.token);
+    // Bo's run starts later than Ada's, so the limit that stops Ada's leaves Bo working.
+    e.clock.advance(2 * 60_000);
+    const stop = new AbortController();
+    const sent = mcp
+      .callTool(
+        { name: "message_bot", arguments: { bot: "Bo", message: "How many loaves?", wait: true } },
+        undefined,
+        { signal: stop.signal },
+      )
+      .catch(() => undefined);
+    const boTask = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)?.id;
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(String(boTask())).turns[0]?.status).toBe("running"),
+    );
+    const late = until(e.record, (event) => event.kind === "handoff.late");
+    if (how.includes("limit")) e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    if (how.includes("closes")) await e.runner.closeBot("ada");
+    if (how.includes("gives")) stop.abort();
+    const ended = await sent;
+    if (how.includes("open")) {
+      expect((ended?.content as { text: string }[])[0]?.text).toMatch(/did not come in time/);
+    }
+    await late;
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(mine.taskId);
+    const replies = messages.filter((message) => message.fromTask === boTask());
+    expect(replies.map((message) => message.text)).toEqual(["Done"]);
+    expect(turns.slice(1).map((turn) => turn.messageId)).toEqual(run ? [replies[0]!.id] : []);
+    // Given once: as its own run's message, and never again as a reply that came with none.
+    expect(e.given.filter((text) => text === replyTurnText)).toHaveLength(run ? 1 : 0);
+    expect(e.contexts.filter((context) => context?.includes(LATE_REPLIES_INTRO))).toEqual([]);
+  });
+
+  it("#4259: a question left open past the run's limit is answered in the same run, as waiting counts against neither", async () => {
+    const e = await engine();
+    e.commit("settings.set", { turnLimitMinutes: 3 });
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const reply = call("ask_question", { question: "Which day?", options: ["Monday"] });
+    const { payload } = await asked;
+    e.clock.advance(10 * 60_000);
+    expect(e.record.snapshot(taskId).turns).toMatchObject([
+      { status: "running", stopRequested: false },
+    ]);
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    expect(await reply).toEqual({ text: "Monday", error: false });
+    // The time it works still counts.
+    e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(taskId).turns).toMatchObject([
+        { status: "stopped", stopReason: "limit" },
+      ]),
+    );
+  });
+
   it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {
     const e = await engine();
     const { taskId, token, input } = await e.working();
@@ -3707,8 +3781,10 @@ if (process.argv[2] === "serve") {
 
   it("brings a reply that came after the wait ended back to the task, with no turn, and gives it on the next turn", async () => {
     const e = await engine();
+    e.commit("settings.set", { turnLimitMinutes: 3 });
     const mine = await e.working("ada");
-    // The call waits, and its caller gives up on it while Bo's turn still runs.
+    // The call waits, and the run limit stops its run while Bo's turn, begun later, still runs.
+    e.clock.advance(2 * 60_000);
     const cut = new AbortController();
     const call = fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
       method: "POST",
@@ -3735,6 +3811,7 @@ if (process.argv[2] === "serve") {
     );
     const boTask = started()!.id;
     const late = until(e.record, (event) => event.kind === "handoff.late");
+    e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
     cut.abort();
     await call;
     await late;

@@ -45,7 +45,8 @@ const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
  * `open`, when given, is waited on before a session opens.
  */
 function scripted(turns: (readonly ScriptStep[])[], open?: () => Promise<void>) {
-  const agent = new ScriptedAgent({ turns });
+  // A pause lasts until the turn is stopped.
+  const agent = new ScriptedAgent({ turns, clock: { sleep: () => new Promise(() => {}) } });
   const counts = { opened: 0, started: 0 };
   const adapter: AgentAdapter = {
     kind: agent.kind,
@@ -463,7 +464,11 @@ describe("a restart after the engine was killed", () => {
   }, 30_000);
 });
 
-const ASK: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }];
+/** A turn that works on and never ends by itself. */
+const WORKS: ScriptStep[] = [
+  { type: "work", id: "w1", kind: "command", title: "make", status: "running" },
+  { type: "pause", ms: 1 },
+];
 
 /** Commits `kind` to the home's record while no engine runs, as a client would. */
 function committed(home: string, kind: string, payload: Frame, at: number): void {
@@ -508,9 +513,9 @@ describe("a turn put back by a restart", () => {
     const { home, taskId } = await quitWhileOpening(clock);
     // Back two minutes before the 50 minutes from its begin run out.
     clock.jump(48 * 60_000);
-    const again = scripted([ASK]);
+    const again = scripted([WORKS]);
     const engine = await start(home, again.agents, { clock });
-    await shownWhen(engine, taskId, (shown) => (shown.requests as Frame[]).length === 1);
+    await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
     expect(again.counts.started).toBe(1);
     // Three minutes on: past the limit from its first begin, though not from its restart.
     for (let step = 0; step < (3 * 60_000) / TURN_LIMIT_CHECK_MS; step += 1) {

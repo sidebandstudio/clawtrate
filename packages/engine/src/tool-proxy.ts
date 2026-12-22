@@ -8,7 +8,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { ToolServer } from "@clawtrate/agents";
-import { MAX_TOOL_REQUEST_BYTES, MCP_PATH } from "./tools/server.ts";
+import { MAX_TOOL_REQUEST_BYTES, MCP_PATH, PROGRESS_MS } from "./tools/server.ts";
 
 /**
  * A request as it goes to the home: the turn it is for, none for one that only starts the tool
@@ -51,6 +51,21 @@ export function messagesOf(body: string): Record<string, unknown>[] | undefined 
     ? (list as Record<string, unknown>[])
     : undefined;
 }
+
+/**
+ * The id and progress token of a request that is one call of a tool, asking for its progress, from
+ * a program that takes an event stream; undefined for any other.
+ */
+function progressAsked(body: string, accept: string | undefined) {
+  const [call, ...more] = messagesOf(body) ?? [];
+  const meta = (call?.params as { _meta?: { progressToken?: unknown } } | undefined)?._meta;
+  const token = meta?.progressToken;
+  if (call?.method !== "tools/call" || more.length > 0 || token === undefined) return undefined;
+  return accept?.includes("text/event-stream") ? { id: call.id, token } : undefined;
+}
+
+/** One JSON-RPC message as an event of a stream. */
+const event = (message: unknown): string => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
 
 /** Whether a request body only starts the tool server or lists its tools, and calls none. */
 export const onlyDiscovery = (body: string): boolean =>
@@ -96,11 +111,36 @@ export async function startToolProxy(
     if (!onlyDiscovery(body) && (turnId === undefined || turn() !== turnId)) {
       return void response.writeHead(403).end();
     }
-    const answer = await forward({ turnId, headers, body });
-    response.writeHead(answer.status, {
-      ...(answer.contentType !== undefined && { "content-type": answer.contentType }),
-    });
-    response.end(answer.body);
+    // The link carries the home's answer in one piece. Meanwhile a program that asked is told the
+    // call is under way, as the home tells its own, so it doesn't give a call that waits up.
+    const asked = progressAsked(body, request.headers.accept);
+    let progress = 0;
+    const timer =
+      asked &&
+      setInterval(() => {
+        if (response.destroyed) return;
+        if (!response.headersSent) response.writeHead(200, { "content-type": "text/event-stream" });
+        progress += 1;
+        const params = { progressToken: asked.token, progress };
+        response.write(event({ jsonrpc: "2.0", method: "notifications/progress", params }));
+      }, PROGRESS_MS);
+    timer?.unref();
+    const answer = await forward({ turnId, headers, body }).finally(() => clearInterval(timer));
+    if (!response.headersSent) {
+      response.writeHead(answer.status, {
+        ...(answer.contentType !== undefined && { "content-type": answer.contentType }),
+      });
+      return void response.end(answer.body);
+    }
+    // The stream is open: the answer is its last event, or a failure named for the call.
+    let said: unknown;
+    try {
+      said = answer.status === 200 ? JSON.parse(answer.body) : undefined;
+    } catch {
+      said = undefined;
+    }
+    const failed = { code: -32603, message: "The engine didn't answer the call." };
+    response.end(event(said ?? { jsonrpc: "2.0", id: asked?.id, error: failed }));
   };
 
   const http = createServer((request, response) => {
