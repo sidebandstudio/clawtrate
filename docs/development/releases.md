@@ -212,6 +212,22 @@ node apps/desktop/packaging/windows-feed.ts check windows-feed.json windows-feed
 
 Only the release keys sign a feed the site serves, and only away from the hosted Windows build. The Site workflow serves the Windows files of the newest published beta whose three files all check out: GitHub's digest of each, the signature, the feed for that release's version, and the installer's release address, size and SHA-512 against the bytes it serves. A beta whose Windows files are missing or fail a check is passed over for the one before it. The Windows feed never stops a deploy and never moves because of a partial upload. With no such beta the site has no Windows feed. The deploy job checks that beta is still published, as it does the other feeds' betas.
 
+### The Windows beta build
+
+`.github/workflows/windows-beta.yml` builds the unsigned Windows x64 installer of a beta that is already published for the Mac. It runs only by hand, on GitHub-hosted runners, and publishes nothing:
+
+```sh
+gh workflow run windows-beta.yml -f tag=v0.3.0
+```
+
+The first job checks that the tag is a three-number beta tag before anything asks GitHub about it. It then reads the commit from the tag ref itself, `git/ref/tags/<tag>`, peeled through any tag object, so a branch of the same name never answers. `apps/desktop/packaging/windows-beta.ts select` checks the rest. The tag must be a published prerelease, released from that commit. Its `feed.json` and `latest-mac.json` must check out as the site checks them, its engine feed must be signed by a release key, and each file must match GitHub's digest. The release's display title is cosmetic and never read.
+
+The build job checks out that commit on `windows-2025`. It builds with the Mac beta's release date, the engine's version, team and feed, and the Windows Beta feed as the only feed (`CLAWTRATE_NIGHTLY_UPDATE_FEED_URL`, with `CLAWTRATE_UPDATE_FEED_URL` unset). It checks the installer is unsigned and that the build's receipt names that commit and that feed alone. The build job runs the beta's own code, so it holds no permission to attest anything.
+
+The next job downloads the installer by its artifact ID onto a runner of its own, checks its size and SHA-256 against the build's, and installs it for the current user. It starts the installed app with a data folder of its own (`e2e-packaged/windows-beta/installed.ts`). The app must say it runs that version on Beta, reading the Windows Beta feed's host alone, with its engine at the same version. Only then does a separate job download the installer by its ID again, check its bytes, and record build provenance for the `.exe` itself with `actions/attest-build-provenance`. That job runs no code from the repository.
+
+Each attempt names its artifacts after itself (`windows-installer-<version>-<attempt>`) and leaves its own result record, the `windows-beta-result-<attempt>` artifact. The record holds the candidate and predecessor versions, the tag and its commit, and the run and attempt. Each job appears with its ID and the attempt that produced its result, so a rerun of the record job alone still names the earlier attempt's build. Each artifact appears with its ID, its digest and the job and attempt that uploaded it, checked against GitHub's own row for that ID. The record also holds what the installed app said, the installer's name, size and SHA-256, the attestation, and the five upgrade outcomes. Its `verdict` is `passed` only when every job succeeded and every outcome passed. Until the upgrade trial runs, the outcomes are `not-run` and the verdict is `incomplete`.
+
 ### What's new on the download page
 
 The same lists reach the app: the site also writes them to `whats-new.json` beside each Beta feed, which Settings → Updates reads when someone checks for an update, to show what the offered build and any skipped ones add.

@@ -186,6 +186,13 @@ describe("the Site workflow and the feed assembler", () => {
     expect(packages).toEqual([]);
   });
 
+  it.each(["apps/desktop/packaging/windows-beta.ts", "e2e-packaged/windows-beta/installed.ts"])(
+    "#4005: %s loads without installing workspace packages",
+    (entry) => {
+      expect(loaded(entry).packages).toEqual([]);
+    },
+  );
+
   it("deploys again when any file the assembler loads changes", () => {
     const paths = pushPaths();
     const missing = loaded(ASSEMBLER).files.filter(
