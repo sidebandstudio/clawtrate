@@ -445,14 +445,29 @@ describe("a bot's questions in a long turn on the engine", () => {
     expect(html).toContain(`<span class="run-count">2 actions</span>`);
   });
 
-  it("#4237: with commands hidden, the calls before a steer stay in the run line, counted", () => {
+  it("#4237 #3888: with commands hidden, a steer keeps its place between the message and the reply, with no run line", () => {
     const html = render(steered());
-    const line = html.indexOf(`data-testid="run-line"`);
-    expect(html.indexOf("Only the back yard")).toBeLessThan(line);
-    for (const call of ['data-call="i1"', 'data-call="i2"']) {
-      expect(html.split(call)).toHaveLength(2);
-      expect(html.indexOf(call)).toBeGreaterThan(line);
-    }
+    const at = places(html, ["Plan the garden", "Only the back yard", "The back yard gets roses."]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(html).not.toContain(`data-testid="run-line"`);
+    for (const call of ['data-call="i1"', 'data-call="i2"']) expect(html).not.toContain(call);
+    expect(html).not.toContain("run-count");
+  });
+
+  it("#4237 #3888: with commands shown, the calls before a steer come before it, once each, and the run line counts them", () => {
+    const html = render(steered(), { commands: true, thinking: false });
+    const calls = ['data-call="i1"', 'data-call="i2"'];
+    const at = places(html, [
+      "Plan the garden",
+      ...calls,
+      "Only the back yard",
+      "The back yard gets roses.",
+      `data-testid="run-line"`,
+    ]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    for (const call of calls) expect(html.split(call)).toHaveLength(2);
     expect(html).toContain(`<span class="run-count">2 actions</span>`);
     expect(html).not.toContain("run-shown");
   });

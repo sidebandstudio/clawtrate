@@ -1,4 +1,4 @@
-// Settings on the engine: General's Show thinking and Show commands, this device's own, bring a
+// Settings on the engine: Advanced's Show thinking and Show commands, this device's own, bring a
 // running turn's reasoning and its actions into the conversation at once and stay on after a
 // reload, and the turn keeps them in place once it has ended; the
 // Turn time limit is the engine's, read back by another page and kept across a restart; the
@@ -21,15 +21,18 @@ import { settingsPage } from "./settings-page.ts";
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const ROOT = join(import.meta.dirname, "..");
 
-/** Settings, open on General. */
-async function general(page: Page) {
+/** Settings, open on a section. */
+async function section(page: Page, name: "General" | "Advanced") {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name, exact: true }).click();
   return settings;
 }
+const general = (page: Page) => section(page, "General");
+/** Settings, open on Advanced, where Show thinking and Show commands are (#3888). */
+const advanced = (page: Page) => section(page, "Advanced");
 
-test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in General bring them in at once, stay on after a reload, and an ended turn keeps them in place", async ({
+test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in Advanced bring them in at once, stay on after a reload, and an ended turn keeps them in place", async ({
   page,
 }) => {
   // An engine of this check's own, whose agent reasons and runs a command, then waits.
@@ -58,7 +61,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(cards).toHaveCount(0);
 
     // Show thinking brings the reasoning in at once, as a Thought line.
-    let settings = await general(page);
+    let settings = await advanced(page);
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
     const commands = settings.getByRole("switch", { name: "Show commands" });
     await expect(thinking).toHaveAttribute("aria-checked", "false");
@@ -79,7 +82,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
       await expect(cards.locator('details.thought[data-place="card"]')).toHaveCount(1);
       await expect(thoughts).toHaveCount(1);
     };
-    settings = await general(page);
+    settings = await advanced(page);
     await commands.click();
     await expect(commands).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
@@ -91,7 +94,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await page.reload();
     await open();
     await withThought();
-    settings = await general(page);
+    settings = await advanced(page);
     await expect(settings.getByRole("switch", { name: "Show thinking" })).toHaveAttribute(
       "aria-checked",
       "true",

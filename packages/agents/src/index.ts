@@ -35,7 +35,6 @@ export {
   proofIn,
   ROUTINE_DAYS,
   runsWithNoCard,
-  runsOnDays,
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";

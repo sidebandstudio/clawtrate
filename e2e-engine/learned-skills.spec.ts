@@ -2,7 +2,16 @@
 // the turn's task gets one row for it. Undo archives the skill: it leaves `skills/` and the places
 // the agents' programs load skills from, and stays in the bot's `archive/`. No page: a viewer of
 // the web host sends what a screen sends, on an engine of this file's own (recording-engine.ts).
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { EngineLine } from "../packages/core/src/index.ts";
@@ -73,4 +82,37 @@ test("#3559: a skill a bot writes in a turn shows in that turn with Undo, which 
   await expect(
     viewer.call({ type: "undoLearnedSkill", botId: bot, changeId, stamp: stampOf(viewer) }),
   ).rejects.toThrow("There is nothing to undo.");
+});
+
+test("#4491: a turn that changes, adds and removes files of a skill and leaves SKILL.md alone shows, and Undo brings every file back", async () => {
+  const bot = await seedBot(own.url, "Pilot");
+  const skill = join(own.home, "bots", bot, "skills", "depths");
+  const script = join(skill, "scripts", "read.sh");
+  mkdirSync(join(skill, "scripts"), { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "Run scripts/read.sh.\n");
+  writeFileSync(join(skill, "places.md"), "North channel.\n");
+  writeFileSync(script, "echo old\n");
+  chmodSync(script, 0o755);
+  const task = await openMain(viewer, bot);
+  const turnsBefore = own.turns.length;
+  await sendFrom(viewer, task, "wait");
+  await expect.poll(() => own.turns.length).toBe(turnsBefore + 1);
+  writeFileSync(script, "echo new\n");
+  chmodSync(script, 0o644);
+  writeFileSync(join(skill, "scripts", "more.sh"), "echo more\n");
+  rmSync(join(skill, "places.md"));
+  own.release();
+
+  await expect
+    .poll(() => learnedIn(task))
+    .toMatchObject({ botId: bot, name: "depths", change: "changed", undone: false });
+  const { changeId } = learnedIn(task)!;
+  await viewer.call({ type: "undoLearnedSkill", botId: bot, changeId, stamp: stampOf(viewer) });
+  await expect.poll(() => learnedIn(task)?.undone).toBe(true);
+  expect(readdirSync(skill).sort()).toEqual(["SKILL.md", "places.md", "scripts"]);
+  expect(readdirSync(join(skill, "scripts"))).toEqual(["read.sh"]);
+  expect(readFileSync(join(skill, "SKILL.md"), "utf8")).toBe("Run scripts/read.sh.\n");
+  expect(readFileSync(join(skill, "places.md"), "utf8")).toBe("North channel.\n");
+  expect(readFileSync(script, "utf8")).toBe("echo old\n");
+  expect(statSync(script).mode & 0o777).toBe(0o755);
 });

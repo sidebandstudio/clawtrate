@@ -12,6 +12,7 @@
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, connecting to this Mac."

@@ -154,6 +154,7 @@ describe("the engine's own tool rows", () => {
     ],
     ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
     ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
+    ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
   it.each(tools)(
@@ -290,6 +291,40 @@ describe("the engine's own tool rows", () => {
     const unnamed = { ...own("t", "sign_in_agent"), args: { agent: "someone@example.com" } };
     const said = classed(drawn(unnamed, engine), "action-object")[0]!.children;
     expect(said).toEqual(["Signed in to an agent"]);
+  });
+
+  it("#4471: a saved draft's row says who the engine recorded it is to, never whom the call named", () => {
+    const label = (change: Partial<ActionCall>) =>
+      classed(drawn({ ...own("t", "save_gmail_draft"), ...change }, engine), "action-object")[0]!
+        .children;
+    expect(label({ engineTitle: "ferry@example.com" })).toEqual([
+      "Saved a draft to ferry@example.com",
+    ]);
+    expect(label({ engineTitle: "ferry@example.com and 2 others" })).toEqual([
+      "Saved a draft to ferry@example.com and 2 others",
+    ]);
+    const args = { to: ["ferry@example.com"] };
+    expect(label({ args })).toEqual(["Saved a draft"]);
+    expect(label({ args, isError: true })).toEqual(["Couldn't save a draft"]);
+  });
+
+  it("#4471: a draft whose answer was lost says the bot tried to save it, with the reason, and one Gmail refused that it couldn't", () => {
+    const said = (change: Partial<ActionCall>) => {
+      const row = drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine);
+      const summary = row.findAll((node) => node.type === "summary")[0]!;
+      return [
+        classed(row, "action-object")[0]!.children[0],
+        summary.props["aria-description"] as unknown,
+      ];
+    };
+    const reason = "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.";
+    const text = `${reason}\nDon't save it again unless the person asks.`;
+    expect(said({ engineTitle: "ferry@example.com and 2 others", text })).toEqual([
+      "Tried to save a draft to ferry@example.com and 2 others",
+      reason,
+    ]);
+    const no = "Google refused the request on desk@example.com.";
+    expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {

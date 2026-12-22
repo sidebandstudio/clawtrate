@@ -4,6 +4,7 @@
 
 import { fileName, toolWords, type TaskAsking } from "@clawtrate/core";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
+import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 
 export const NEEDS_YOU = "Needs you";
 /** A row whose request was answered or closed, here or on another device. */
@@ -32,6 +33,7 @@ export const macAsk = (title: string, on: string | undefined): string =>
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
   const action = asking.action;
+  if (asking.stopAsking) return `Allowing gives ${bot} more access.`;
   if (action === undefined) return `${bot} waits until you allow or decline it.`;
   if (action.computer !== undefined)
     return `Allowing lets ${bot} use ${on === undefined ? "this computer" : itsOwn(on)}.`;
@@ -65,7 +67,7 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
-  const prompt = oneLine(asking.prompt);
+  const prompt = asking.stopAsking ? stopAskingTitle(botName) : oneLine(asking.prompt);
   const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change =

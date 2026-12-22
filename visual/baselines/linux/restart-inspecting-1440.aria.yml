@@ -11,5 +11,4 @@
   - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
   - group: Build details
-  - button "Credits and licenses"
   - status: Checking the downloaded update for Clawtrate 0.2.0…

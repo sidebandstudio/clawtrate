@@ -894,6 +894,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  stopAsking: ENUM,
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -1072,6 +1073,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     changeId: ID,
     name: NAME,
     change: ENUM,
+    noUndo: FLAG,
     undone: FLAG,
   }),
   // Its ids are the engine's own (a bot's at most 128 characters, the rest UUIDs), its days at
@@ -1116,6 +1118,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
     subscription: LINE_NAME,
     models: NUMBER,
+  }),
+  "asking-turned-off": object<Extract<EngineLine, { kind: "asking-turned-off" }>>()({
+    kind: ENUM,
+    botId: ID,
+    by: ENUM,
+    device: LINE_NAME,
   }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
@@ -1664,6 +1672,7 @@ const task = flagged<Task>()({
     }),
     ownerOnly: FLAG,
     live: FLAG,
+    stopAsking: FLAG,
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.

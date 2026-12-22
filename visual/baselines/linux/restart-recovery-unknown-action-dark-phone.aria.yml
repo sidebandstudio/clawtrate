@@ -21,9 +21,6 @@
       - button "More for Otto's message"
     - paragraph: Otto couldn't continue after the engine restarted.
     - paragraph: Check whether the last action finished.
-    - paragraph:
-      - button "Review work"
-    - group: Stopped after 3m 1 action 1 stopped
     - status
   - button "Attach files"
   - textbox "Message Otto"

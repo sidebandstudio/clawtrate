@@ -174,6 +174,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -222,8 +223,17 @@ const TITLED: Record<string, [running: string, done: string]> = {
   replace_memory: ["Updating", "Updated"],
 };
 
-/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
-export type ToolRow = { action: string; running: string; done: string; title: string | null };
+/**
+ * A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. `failed`,
+ * for a failed call that may have done its work all the same, in place of "Couldn't ‹action›".
+ */
+export type ToolRow = {
+  action: string;
+  running: string;
+  done: string;
+  failed?: string;
+  title: string | null;
+};
 
 /**
  * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
@@ -248,16 +258,29 @@ export function clawtrateToolRow(
       done: `Signed in to ${agent}`,
       title: agent,
     };
+  // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
+  const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
+  // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
+  if (to !== null)
+    return {
+      action,
+      running,
+      done: `${done} to ${to}`,
+      failed: `Tried to ${action} to ${to}`,
+      title: to,
+    };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled;
-  // A save that found its item already there says so: the row made nothing.
-  const said =
-    call.existed === true && (code === "remember" || code === "replace_memory")
+  // A call that found what it makes already there says so: the row made nothing.
+  const said = (made: string) => {
+    if (call.existed !== true) return made;
+    return code === "replace_memory"
       ? "Already remembered"
-      : then;
-  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
+      : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
+  };
+  if (!titled || title === null) return { action, running, done: said(done), title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
 }
 
 /**
@@ -317,6 +340,7 @@ const TOOL_NOUNS: Record<string, string> = {
   publish_brief: "Your brief",
   propose_brief: "Your brief",
   sign_in_agent: "An agent's sign-in",
+  save_gmail_draft: "A draft",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -1034,6 +1058,15 @@ export function failedTurnTitle(bot: string, earlier: boolean): string {
 function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
+
+/**
+ * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
+ * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
+ */
+export const messageDrawn = (
+  item: Pick<TranscriptItem, "progress">,
+  shown: { commands: boolean; thinking: boolean },
+): boolean => !item.progress || shown.commands || shown.thinking;
 
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {

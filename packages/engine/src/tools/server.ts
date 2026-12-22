@@ -34,6 +34,7 @@ import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
+import { turnsOff } from "../bots/stop-asking.ts";
 import { sentence } from "../bots/record.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -164,6 +165,8 @@ const NOT_MANAGING =
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
+  /** The engine's own name for its computer, as its welcome gives it. */
+  computerName?: string;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -352,7 +355,9 @@ const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
 export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
   const computer =
-    options.computerHost === undefined ? undefined : computerTool(options.computerHost);
+    options.computerHost === undefined
+      ? undefined
+      : computerTool(options.computerHost, options.computerName);
   const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
@@ -360,6 +365,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const grants = new Map<string, Grant>();
   /** Tool calls waiting on a person's answer, by turn and request. */
   const waiters = new Map<string, Waiter>();
+  /** Runs under way as a card turned their bot's asking off: each asks until it ends (#4144). */
+  const stillAsking = new Set<string>();
   /** Calls waiting on another task's turn, across the engine. */
   let waitingOnTasks = 0;
   let url: string | undefined;
@@ -394,7 +401,22 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (event.kind === "task.deleted") computer?.end(event.taskId);
     if (event.kind === "turn.stopping" || event.kind === "turn.ended")
       computer?.end(event.taskId, event.payload.turnId);
+    const { turnId, requestId } = event.payload;
+    if (event.kind === "request.answered" && turnsOff(event.payload.answer)) {
+      record.view((state) => {
+        if (!state.request(String(turnId), String(requestId))?.stopAsking) return;
+        const botId = state.task(event.taskId ?? "")?.botId ?? "";
+        for (const id of state.botActiveTurns(botId))
+          if (state.turn(id)?.status === "running") stillAsking.add(id);
+      });
+    }
+    // The card closed under the call that waits on it.
+    if (event.kind === "request.changed" && event.payload.stopAsking === "changed")
+      waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
+    if (event.kind !== "turn.stopping")
+      for (const id of stillAsking)
+        if (record.view((state) => state.turn(id))?.status !== "running") stillAsking.delete(id);
     for (const waiter of [...waiters.values()]) {
       const ended =
         event.kind === "task.deleted"
@@ -432,6 +454,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
   const signIns = createTurnSignIns(record);
   const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
+
+  const stillAsks = (turnId: string | undefined): boolean =>
+    turnId !== undefined && stillAsking.has(turnId);
 
   const contextFor = (
     grant: Grant,
@@ -510,6 +535,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     startedThisTurn: (turnId) => startedIn(grant, turnId),
     signInsOf: signIns.of,
     ownerOnly,
+    stillAsks,
   });
 
   /** The tools a session is given: all this server registers for it. */
@@ -621,7 +647,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
             // The bot's setting as it is at this call: turned on in the middle of a run, it holds.
-            const asking = record.view((state) => state.bot(grant.botId)?.permissions) === "ask";
+            // Turned off on its card, it holds until the run ends.
+            const asking =
+              record.view((state) => state.bot(grant.botId)?.permissions) === "ask" ||
+              stillAsks(turnId);
             if (!done && asking && asksFirst(tool, count)) {
               const held = () => {
                 notHandedOff();
@@ -638,6 +667,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           isError = true;
           if (error instanceof ToolRefusal) {
             text = error.message;
+            title = error.title;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) refused = true;
@@ -663,9 +693,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                   name: "Started task",
                 },
               ];
-        // The title the record had at this call: only for a call that did what it was asked.
+        // The title the record had at this call: only for a call that did what it was asked, or that
+        // may have (`ToolRefusal.title`).
         const titled = {
-          ...(!isError && title !== undefined && title !== "" ? { title } : {}),
+          ...(title !== undefined && title !== "" ? { title } : {}),
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
         };

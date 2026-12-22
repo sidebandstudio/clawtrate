@@ -69,7 +69,7 @@
       - button "More for your message"
     - paragraph: Stopped after 19s, with no local Stop confirmed. Completed actions are not undone.
     - group:
-      - text: 5 actions 0:19 1 failed 1 stopped
+      - text: 5 actions 0:19 1 stopped
       - group:
         - img "Clawtrate"
         - text: Read a task

@@ -289,6 +289,10 @@ export interface StateView
    * while it ran, or an answer to its question.
    */
   personSpokeIn(turnId: string): boolean;
+  /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
+  stopAskingCard(botId: string): AgentRequest | undefined;
+  /** Whether the person said no to such a card in the task and hasn't written there since. */
+  stopAskingRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */

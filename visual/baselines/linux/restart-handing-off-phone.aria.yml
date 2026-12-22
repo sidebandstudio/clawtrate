@@ -10,5 +10,4 @@
     - radio "Beta" [disabled]
     - text: Beta
   - group: Build details
-  - button "Credits and licenses"
   - status: Handing Clawtrate 0.2.0 to the system updater…

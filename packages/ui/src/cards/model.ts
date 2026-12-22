@@ -32,6 +32,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
 import type { StepRawState } from "./raw-reads.ts";
@@ -128,7 +129,7 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, under the call, when it gave a reason. */
+  /** Why the agent says it asks, when it gave a reason; or what a `stopAsking` card does. */
   reason: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
@@ -151,6 +152,8 @@ export type ApprovalView = {
    * "Always allow" the engine's own, with no form.
    */
   engine: boolean;
+  /** The bot asks to turn its Ask before changes off: `notHere` where only another person may. */
+  stopAsking?: { notHere: string };
 };
 
 export function approvalView(
@@ -163,15 +166,18 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
+  const asks = card.stopAsking === undefined ? null : stopAskingWords(asker);
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
     card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
-  const title = headline
-    ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
-    : card.kind === "plugin"
-      ? `${asking} asks for approval`
-      : `${asking} wants to ${what(card)}`;
+  const title = asks
+    ? asks.title
+    : headline
+      ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+      : card.kind === "plugin"
+        ? `${asking} asks for approval`
+        : `${asking} wants to ${what(card)}`;
   const askerLine =
     card.relation === "helper"
       ? `Asked by a helper ${own} started for this task.`
@@ -214,6 +220,8 @@ export function approvalView(
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
     exact = { label: label[card.action!.kind], text: headline.call };
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
+  } else if (asks) {
+    summary = { lead: asks.settled, code: null, codeFull: null, middle: "", machine: null };
   } else if (card.plugin) {
     summary = {
       lead:
@@ -284,7 +292,7 @@ export function approvalView(
     title,
     summary,
     askerLine,
-    reason: (headline && card.action?.reason) || null,
+    reason: asks ? asks.line : (headline && card.action?.reason) || null,
     warnings: approvalWarnings(card),
     exact,
     argv,
@@ -299,7 +307,8 @@ export function approvalView(
       defaultDays: card.kind === "plugin" ? null : (grant?.defaultDays ?? null),
     },
     noun: card.kind === "exec" ? "command" : "action",
-    engine: headline !== null,
+    engine: headline !== null || asks !== null,
+    ...(asks && { stopAsking: { notHere: asks.notHere } }),
   };
 }
 
@@ -379,6 +388,12 @@ export function resolvedView(
     card.error && /already been settled/.test(card.error)
       ? `${card.resolvedBy ? `Decided by ${card.resolvedBy}${card.resolvedAt ? ` at ${clock(card.resolvedAt)}` : ""}. ` : ""}Your decision was not applied.`
       : null;
+  if (card.stopAsking !== undefined) {
+    const restarted = card.reason === "engine-restarted" || run?.restarted === true;
+    const outcome = stopAskingOutcome(card, name, restarted);
+    const tone = card.status === "allowed" ? "accent" : null;
+    return { ...outcome, tone, saved: null, winner: null };
+  }
   const grant = standingGrant(card);
   const machine = machineOf(card);
   switch (card.status) {

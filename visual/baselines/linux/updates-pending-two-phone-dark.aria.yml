@@ -11,5 +11,4 @@
     - radio "Beta" [disabled]
     - text: Beta
   - group: Build details
-  - button "Credits and licenses"
   - status: Saving Beta as the update track… This build can't install updates itself.

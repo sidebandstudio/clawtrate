@@ -2,7 +2,7 @@
 // message, and remove one. Each change is `checkin.bot.change`, which makes the write the Routines
 // button makes and leaves the bot's line with Undo in its task; then the tool reads the routine
 // back and says what it found.
-import { ROUTINE_DAYS, runsOnDays } from "@clawtrate/agents";
+import { ROUTINE_DAYS } from "@clawtrate/agents";
 import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
@@ -78,7 +78,25 @@ function runsOf(schedule: Schedule) {
   }
 }
 
-/** When a routine runs, in words. */
+const capital = (day: string) => `${day[0]!.toUpperCase()}${day.slice(1)}`;
+
+/**
+ * When a routine on days of the week runs, in words for the bot: `days` in any order, each said
+ * once, and the zone by its whole name, which the bot gives back to change it.
+ */
+function runsOnDays(days: readonly string[], time: string, zone: string): string {
+  const kept = ROUTINE_DAYS.filter((day) => days.includes(day));
+  const named = kept.map(capital);
+  const on =
+    kept.length === 7
+      ? "every day"
+      : kept.join() === "monday,tuesday,wednesday,thursday,friday"
+        ? "on weekdays"
+        : `on ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`}`;
+  return `${on} at ${time} (${zone})`;
+}
+
+/** When a routine runs, in words for the bot. */
 function runsWords(schedule: Schedule): string {
   const plain = daysAndTime(schedule);
   if (plain === undefined) {

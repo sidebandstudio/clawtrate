@@ -20,17 +20,10 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: Forgot “Likes oat milk in coffee.” 0:02
-      - group:
-        - img "Clawtrate"
-        - text: Forgot “Likes oat milk in coffee.”
-        - paragraph:
-          - 'button "Undo: forgot Likes oat milk in coffee."': Undo
-        - paragraph: Result
-        - button "Copy result"
-        - text: "Forgot from your memory: Likes oat milk in coffee."
+      - text: Forgot “Likes oat milk in coffee.”
+      - paragraph: "Forgot from your memory: Likes oat milk in coffee."
       - paragraph:
-        - button "Copy run id"
+        - 'button "Undo: forgot Likes oat milk in coffee."': Undo
     - status
   - button "Attach files"
   - textbox "Message Otto"

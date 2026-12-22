@@ -27,6 +27,8 @@ import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 
 /** What the scripts say, for the checks that look for it. */
 export const SAID = {
+  tide: "I'll check the tide from now on.",
+  wind: "I'll check the wind too.",
   bold: "The disk is now at **61%**.",
   narrationFirst: "First I look around the folder.",
   narrationMiddle: "Those are the files in my folder.",
@@ -205,6 +207,29 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     return [
       { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
       { type: "say", pieces: [`${SAID.routineFound} `], found: true },
+    ];
+  // "Stop asking me, and check the tide.": the bot asks to turn its Ask before changes off, then
+  // schedules a routine in the same run. "Check the wind too.": it schedules another, after a
+  // question where its session was opened to ask first.
+  const scheduled = (name: string): ScriptStep => ({
+    type: "tool",
+    id: name,
+    tool: "schedule_check_in",
+    input: { name, text: "Look it up.", every_minutes: 600 },
+  });
+  if (text === "Stop asking me, and check the tide.")
+    return [
+      { type: "tool", id: "off", tool: "set_asking", input: { on: false }, tell: true },
+      scheduled("Tide"),
+      { type: "say", pieces: [SAID.tide] },
+    ];
+  if (text === "Check the wind too.")
+    return [
+      ...(asks
+        ? [{ type: "ask", id: "wind-1", kind: "question", prompt: "Shall I?" } as const]
+        : []),
+      scheduled("Wind"),
+      { type: "say", pieces: [SAID.wind] },
     ];
   // "Message the harbour crew.": the engine's own tool that messages another bot, which asks first
   // for a bot that asks; the bot then says what the call answered.

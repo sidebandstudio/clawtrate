@@ -1,0 +1,16 @@
+- status
+- region "Advanced":
+  - button "Back to settings"
+  - heading "Advanced" [level=3]
+  - text: Show thinking
+  - button "About Show thinking" [expanded]
+  - text: A bot's reasoning, when its model shares it.
+  - switch "Show thinking"
+  - note: "Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
+  - text: Show commands
+  - button "About Show commands"
+  - text: Each action a bot takes, in the chat. Off, you see only what it says and asks.
+  - switch "Show commands"
+  - button "Credits and licenses"
+  - status
+- status

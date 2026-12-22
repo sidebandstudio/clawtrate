@@ -1,10 +1,11 @@
 // Undo on a bot's change to its own settings, pressed on the real line over a stand-in bridge: it
-// stays after a failure that may pass, and goes after a refusal that won't.
+// stays after a failure that may pass, and goes after a refusal that won't. A skill's line does too.
 import type { ClawtrateBridge, EngineLine } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingLine } from "../src/bots/SettingLine.tsx";
+import { SkillLine } from "../src/bots/SkillLine.tsx";
 
 type Instance = {
   type: unknown;
@@ -156,4 +157,29 @@ describe("#4279: Undo of how hard a bot thinks, on a level its model doesn't off
     await offering([], { ...fast, setting: "fast" });
     expect(button()).toBeDefined();
   });
+});
+
+it("#4491: Undo of a skill stays on its line after a failure that may pass, and goes after a refusal", async () => {
+  await act(() => {
+    tree = create(
+      createElement(SkillLine, {
+        line: {
+          ...{ kind: "skill-learned", botId: "ada", changeId: "c1", name: "tide" },
+          ...{ change: "changed", undone: false },
+        } as Extract<EngineLine, { kind: "skill-learned" }>,
+      }),
+    );
+  });
+  await press();
+  expect(button()).toBeUndefined();
+  await act(async () =>
+    sent[0]!.refuse("the change couldn't be saved. Try again.", "undo-unfinished"),
+  );
+  expect(said()).toBe(
+    "Updated the skill tide · Undo didn't go through: the change couldn't be saved. Try again.",
+  );
+  await press();
+  await act(async () => sent[1]!.refuse("That skill is too large to undo."));
+  expect(said()).toContain("too large to undo");
+  expect(button()).toBeUndefined();
 });

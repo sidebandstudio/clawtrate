@@ -655,7 +655,8 @@ export type TaskLine =
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name`, a
    * plain folder name, in the turn `turnId`. `bot.skill.undo` naming `changeId` archives it while
-   * the skill is as that turn left it; `undone` once it has.
+   * the skill is as that turn left it; `undone` once it has. `noUndo` when Undo could not bring all
+   * of it back, as for a change to a skill too large to read: it is always refused then.
    */
   | {
       kind: "skill-learned";
@@ -664,6 +665,7 @@ export type TaskLine =
       changeId: string;
       name: string;
       change: "made" | "changed";
+      noUndo?: true;
       undone: boolean;
     }
   /**
@@ -727,6 +729,12 @@ export type TaskLine =
       jobCut?: boolean;
       undone: boolean;
     }
+  /**
+   * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
+   * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
+   * the owner hasn't marked as theirs, by its name `device` when it has one. Nothing to undo.
+   */
+  | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
@@ -1287,7 +1295,9 @@ export interface WorkItem {
   /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
-   * Never one of the call's arguments. None on a failed call, or a tool without such a record.
+   * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed
+   * call, or a tool without such a record, with two exceptions: a sign-in names its agent from its
+   * start, and a failed draft that Gmail may have saved all the same keeps who it is to.
    */
   engineTitle?: string;
   /**
@@ -1419,6 +1429,13 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * The engine's own card of a bot that asks to turn its Ask before changes off: `asked`, or
+   * `changed` once a change to that setting made anywhere else closed it. Its `stop_asking` option
+   * turns it off, for a connection that may send `bot.update`; `decline` keeps it on. An app from
+   * before it draws a question with those two options.
+   */
+  stopAsking?: "asked" | "changed";
 }
 
 /**
@@ -2299,6 +2316,8 @@ export interface ShellAsking {
    * open then outlives a restart of the engine.
    */
   live?: true;
+  /** It asks to turn the bot's Ask before changes off. An app from before it ignores it. */
+  stopAsking?: true;
 }
 
 /**

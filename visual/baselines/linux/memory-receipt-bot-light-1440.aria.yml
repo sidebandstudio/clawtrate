@@ -73,7 +73,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Updated “The piano tuner comes Friday at 2 PM.” 0:02
     - region "A memory Otto updated":
       - paragraph: Otto updated what it remembers.
       - term: Before

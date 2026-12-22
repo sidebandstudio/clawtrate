@@ -34,7 +34,7 @@ import {
   LINK_NOT_YOURS,
   settleIdOf,
 } from "./wire/frames.ts";
-import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
+import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
 import { connectedAccounts, mailNotYours } from "./connections/record.ts";
 import { DECLINE, DECLINE_AND_STOP, MAIL_SEND } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
@@ -528,6 +528,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     !connection.deviceHost &&
     loopbackOnly &&
     loopback.includes(connection.host);
+  /** Whether a request is the original owner's: by their credential, or a device marked as theirs. */
+  const isOwners = (scopes: readonly Scope[], deviceId: string | undefined): boolean =>
+    deviceId === undefined ? scopes.includes("owner") : devices.ownerApproval(deviceId)();
+  /**
+   * Whether a call is of the person who asks: started on the same device or, both being the
+   * owner's, on another of theirs. `startedBy` is the call's: null for the owner's own app.
+   */
+  const isTheirCall = (
+    startedBy: string | null,
+    scopes: readonly Scope[],
+    deviceId: string | undefined,
+  ): boolean =>
+    startedBy === (deviceId ?? null) ||
+    (isOwners(scopes, deviceId) && (startedBy === null || isOwners([], startedBy)));
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
@@ -608,6 +622,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
+      // A call belongs to the person who started it. One that isn't there is refused by its command.
+      const named = callNamed(kind, payload);
+      if (named !== null) {
+        const startedBy = record.view((state) => state.callStartedBy(named));
+        if (startedBy !== undefined && !isTheirCall(startedBy, scopes, deviceId))
+          return { t: "result", id, ok: false, reason: CALL_NOT_YOURS };
+      }
       // The original owner still approves directly. A paired device must belong to the
       // person who connected this particular account. Declining or skipping sends nothing.
       let approved: (() => void) | undefined;
@@ -661,6 +682,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          // Turning a bot's asking off is a change to its settings: whoever may send that may.
+          const settings = commandScope("bot.update");
+          if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))
+            return { t: "result", id, ok: false, reason: "not allowed" };
           const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
@@ -676,13 +701,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? { ...payload, startedBy: deviceId ?? null }
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
-            : payload;
+            : kind === "request.answer"
+              ? { ...payload, device: deviceId === undefined ? undefined : devices.name(deviceId) }
+              : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const allowed = allowedBy(scopes);
-      const owner =
-        deviceId === undefined ? scopes.includes("owner") : devices.ownerApproval(deviceId)();
+      const owner = isOwners(scopes, deviceId);
       const { committed, receipt } = record.commit({
         id,
         kind,
