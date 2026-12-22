@@ -132,7 +132,7 @@ const kept = (engineHome: string): string[] =>
  * The home's own agent, which never runs a turn bound to a machine: every session is kept. It
  * carries a conversation on whenever it is asked to.
  */
-function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
+function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAdapter {
   return {
     kind: "scripted",
     capabilities: () =>
@@ -143,7 +143,7 @@ function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
     look: async () => ({ found: true, signedIn: true }),
     openSession: (input) => {
       opened.push(input);
-      return new ScriptedAgent({ turns: [[{ type: "say", pieces: ["At home"] }]] }).openSession(
+      return new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply.text] }]] }).openSession(
         input,
       );
     },
@@ -163,7 +163,8 @@ async function machineAndHome(
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
   const clock = manualClock();
-  const start = async (agent = homeAgent(atHome)) => {
+  const reply = { text: "At home" };
+  const start = async (agent = homeAgent(atHome, reply)) => {
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
@@ -230,7 +231,7 @@ async function machineAndHome(
   );
   const send = (text: string) => command(home.me, "message.send", { taskId, text });
   const turns = async () => (await snapshot(home.me, taskId)).turns;
-  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock };
+  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock, reply };
 }
 
 const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
@@ -429,7 +430,10 @@ async function withWork(agent: ScriptedAgent, local = false) {
 }
 
 async function reading(local = false) {
-  const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }]);
+  const agent = scripted(
+    [{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }],
+    [{ type: "ask", id: "q2", kind: "question", prompt: "Done?" }],
+  );
   const at = await withWork(agent, local);
   await command(at.me, "message.send", {
     taskId: at.taskId,
@@ -437,7 +441,11 @@ async function reading(local = false) {
     links: [at.own, at.other],
   });
   await settle(() => expect(agent.started).toHaveLength(1));
-  const session = agent.opened[0]!;
+  return { ...at, agent, ...(await toolClient(agent)) };
+}
+
+async function toolClient(agent: ScriptedAgent) {
+  const session = agent.opened.at(-1)!;
   const server = session.toolServer!;
   const client = new Client({ name: "test", version: "1" });
   const headers = { Authorization: `Bearer ${server.bearerToken}` };
@@ -445,7 +453,7 @@ async function reading(local = false) {
     new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }),
   );
   onTestFinished(() => client.close());
-  const turn = agent.started[0]!;
+  const turn = agent.started.at(-1)!;
   const call = async (name: string, args: Frame = {}) => {
     const ticket = server.ticket!(turn.turnId, `item-${++ids}`);
     const result = await client.callTool({
@@ -455,10 +463,11 @@ async function reading(local = false) {
     });
     return {
       error: result.isError === true,
+      started: (result.content as { uri?: string }[])[1]?.uri?.split("/").at(-1),
       text: (result.content as { text: string }[])[0]!.text,
     };
   };
-  return { ...at, instructions: session.instructions, turn, call, client };
+  return { instructions: session.instructions, turn, call, client };
 }
 
 // Each starts two engines, one twice, and links them.
@@ -547,6 +556,40 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await call("read_task", { task_id: own })).text).toContain("Own report");
     expect.soft(await call("read_task", { task_id: other })).toMatchObject({ error: true });
     expect(turn.links).toEqual([{ taskId: own, name: "Own report" }]);
+  });
+
+  it("#2531: a remote bot can finish reading a long message_bot reply without reading the other task", async () => {
+    const { call, client, taskId, own, reply, me, agent, turn } = await reading();
+    reply.text = "A".repeat(9000) + "End.";
+    const tools = (await client.listTools()).tools;
+    expect
+      .soft(tools.find((tool) => tool.name === "message_bot")?.description)
+      .not.toContain("read_task reads it");
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    expect(sent.error).toBe(false);
+    expect(sent.text).not.toContain("End.");
+    const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
+    expect(message_id).toBeTruthy();
+    const read = await call("read_task", { message_id });
+    expect(JSON.parse(read.text)).toMatchObject({ id: taskId, messages: [{ text: reply.text }] });
+    expect(sent.started).toBeTruthy();
+    expect((await call("read_task", { task_id: sent.started })).error).toBe(true);
+    expect((await call("read_task", { task_id: own, message_id })).error).toBe(true);
+
+    const later = await call("message_bot", { bot: "Ada", message: "More?" });
+    expect(later.error).toBe(false);
+    await command(me, "request.answer", {
+      turnId: turn.turnId,
+      requestId: "q1",
+      answer: { text: "Yes." },
+    });
+    await settle(() => expect(agent.started).toHaveLength(2));
+    const returned = /message_id "([^"]+)"/.exec(agent.started[1]!.context ?? "")?.[1];
+    expect(returned).toBeTruthy();
+    const next = await toolClient(agent);
+    const full = await next.call("read_task", { message_id: returned });
+    expect(JSON.parse(full.text)).toMatchObject({ id: taskId, messages: [{ text: reply.text }] });
+    expect((await next.call("read_task", { message_id })).error).toBe(true);
   });
 
   it("#2531: a remote session has no tools for accounts connected at home", async () => {

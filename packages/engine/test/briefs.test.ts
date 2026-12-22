@@ -1383,6 +1383,27 @@ function desk() {
 }
 
 describe("what a brief's run reads, on the record", () => {
+  it("#2531: home and remote briefs each start at their own last published brief", () => {
+    const e = desk();
+    const id = e.routine();
+    const publish = (machine: string | null) => {
+      const db = new DatabaseSync(e.path);
+      db.prepare("UPDATE bots SET works_on = ? WHERE id = 'bot-1'").run(machine);
+      db.close();
+      const run = e.run(id);
+      e.publish(run);
+      e.end(run);
+      e.advance(1000);
+      return run.material?.read.since;
+    };
+    const home = e.now();
+    publish(null);
+    const remote = e.now();
+    publish("laptop");
+    expect(publish(null)).toBe(home);
+    expect(publish("desktop")).toBe(remote);
+  });
+
   it("#3365: overnight starts at the last run that published: a run between that published nothing and failed hides nothing", () => {
     const e = desk();
     const id = e.routine();

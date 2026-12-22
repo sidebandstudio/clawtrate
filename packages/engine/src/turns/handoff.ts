@@ -358,7 +358,10 @@ export function briefHandoff(
   const intro = !reply
     ? briefIntro(name)
     : input.elsewhere
-      ? `${botWho(name)} answered the message you sent it from this task. This is its reply.`
+      ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
+        (input.readTask
+          ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
+          : "")
       : replyIntro(
           name,
           record.view((state) => state.task(fromTask))?.title ?? "",
@@ -401,17 +404,23 @@ export const LATE_REPLIES_INTRO =
  */
 export function lateRepliesHandoff(
   record: EngineRecord,
-  input: { replies: readonly Message[]; timeZone: string },
+  input: { replies: readonly Message[]; timeZone: string; readReplies: boolean },
 ): string | undefined {
   const bots = record.view((state) => state.bots());
   const own = input.replies.some((message) => message.role === "bot");
   return buildHandoff({
     intro: own
-      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for the full result if needed."
+      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
       : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
-      who: `${message.role === "bot" ? "Your task" : botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
+      who:
+        message.role === "bot"
+          ? `Your task, from task_id ${message.fromTask ?? ""}`
+          : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+            (input.readReplies
+              ? `, read_task with message_id "${message.id}" for the full reply`
+              : `, from task_id ${message.fromTask ?? ""}`),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

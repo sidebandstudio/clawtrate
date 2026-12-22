@@ -182,6 +182,10 @@ const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
+  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = handoffs.turn_id
+  WHERE handoffs.tool = 'message_bot' AND handoffs.source_task_id = ? AND handoffs.task_id = ?
+    AND messages.role = 'bot' ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT = "SELECT kind, status, made_json FROM receipts WHERE command_id = ?";
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
@@ -229,6 +233,9 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
+    },
+    messageBotReply(sourceTaskId, taskId) {
+      return toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId));
     },
     message(id) {
       const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);

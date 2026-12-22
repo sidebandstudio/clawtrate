@@ -687,15 +687,12 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   return [handoffStop(handoff, stop)];
 }
 
-/** A first turn's reply, as one that comes back carries it: its own words, cut; "" for none. */
-function replyWords(state: StateView, turn: Turn): string {
-  const reply = state
-    .messages(turn.taskId)
-    .filter((message) => message.role === "bot" && message.turnId === turn.id)
+/** A first turn's own words, before the cut for delivery. */
+export function replyWords(messages: Message[]): string {
+  return messages
     .map((message) => message.text.trim())
     .filter((text) => text !== "")
     .join("\n\n");
-  return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
 }
 
 /**
@@ -741,7 +738,10 @@ export function lateReply(
 ): NewEvent[] {
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return [];
-  const words = replyWords(state, turn);
+  const words = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
   if (words === "") return [];
   const payload = {
     messageId: newId(),
@@ -781,7 +781,10 @@ function repliedBack(
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return none;
   if (whyNotRunnable(state, source) !== undefined) return none;
-  const reply = replyWords(state, turn);
+  const reply = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
   if (reply === "" || whyCommandRefused(state, source.botId, reply) !== undefined) return none;
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,

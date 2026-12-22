@@ -117,8 +117,7 @@ interface Grant {
   readonly taskId: string;
   /** Each request in flight, by its abort. */
   readonly calls: Set<AbortController>;
-  /** `start_task`'s count, for the turn that last used it. */
-  started: { turnId: string; count: number; handedOff?: boolean } | undefined;
+  started: ({ turnId: string } & ReturnType<ToolContext["startedThisTurn"]>) | undefined;
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */

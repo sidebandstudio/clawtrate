@@ -145,6 +145,8 @@ export interface StateView
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
+  /** Only the first turn's own words in answer to a message from sourceTaskId. */
+  messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;

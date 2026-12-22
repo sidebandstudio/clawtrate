@@ -311,7 +311,7 @@ function ownTurn(db: DatabaseSync, botId: string, taskId: string, turnId: string
  * if that turn failed after publishing; a run that published nothing moves nothing), else a day
  * before this run's own turn began; and when its own turn began. The last run is the routine's
  * (`checkInId`), or for a brief with no routine (`checkInId` null) the last in its task
- * (`taskId`), whatever published it. Undefined for a turn not begun: never the epoch.
+ * (`taskId`). Only a brief with the same reach counts: at home or away. Undefined before the turn begins.
  */
 function sinceOf(
   db: DatabaseSync,
@@ -328,8 +328,9 @@ function sinceOf(
       `SELECT
          started_at AS started, works_on,
          (SELECT MAX(turns.started_at) FROM messages JOIN turns ON turns.id = messages.turn_id
-           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}) AS last
-       FROM turns WHERE id = :turn`,
+           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}
+             AND (turns.works_on IS NULL) = (current.works_on IS NULL)) AS last
+       FROM turns AS current WHERE current.id = :turn`,
     )
     .get(checkInId === null ? { task: taskId, turn: turnId } : { id: checkInId, turn: turnId });
   if (row?.started == null) return undefined;
