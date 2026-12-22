@@ -44,8 +44,8 @@ type Over =
   | { draftsOff: { accountId: string; botId: string; reviewed: number } }
   | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
   | null;
-/** A write that went wrong: for which bot, and whether it was one of all its accounts' removals. */
-type Answer = { botId?: string | undefined; text: string; ofAll?: boolean };
+/** An account Remove all didn't take from a bot, or got no answer about, and what is said of it. */
+type NotRemoved = { botId: string; accountId: string; text: string };
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 
@@ -101,7 +101,13 @@ export function useConnectionsSection({
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
   // account is sent, or the account leaves the list; moving between pages never clears it.
-  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({});
+  const [answers, setAnswers] = useState<
+    Readonly<Record<string, { botId?: string | undefined; text: string }>>
+  >({});
+  // What Remove all left, for the bot's page. A dropped connection takes the accounts off the list
+  // and leaves this, so it is said once they are back. It goes once the bot holds nothing on that
+  // account, or with a new write for the two.
+  const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
 
   // Each account's times leaving the list: a write whose account left while it was under way
@@ -118,7 +124,20 @@ export function useConnectionsSection({
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
+  useEffect(() => {
+    if (accounts.length === 0) return;
+    const kept = notRemoved.filter((each) =>
+      heldAccounts(accounts, each.botId).some((of) => of.id === each.accountId),
+    );
+    if (kept.length < notRemoved.length) setNotRemoved(kept);
+  }, [accounts, notRemoved]);
 
+  // A question that goes by itself takes with it what opened it, at times: once it has tried to
+  // give the keyboard back, on the next frame, a keyboard left nowhere goes where Remove's does.
+  const closeGone = (accountId: string | null) => {
+    setOver(null);
+    requestAnimationFrame(() => landOnTab(accountId));
+  };
   // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
   // anything on its account goes, sending nothing.
   const removeAsked =
@@ -127,7 +146,7 @@ export function useConnectionsSection({
     removeAsked !== null &&
     accounts.some((each) => each.id === removeAsked.accountId && holds(each, removeAsked.botId));
   useEffect(() => {
-    if (removeAsked && !removeHeld) setOver(null);
+    if (removeAsked && !removeHeld) closeGone(removeAsked.accountId);
   }, [removeAsked, removeHeld]);
 
   // The same for drafts and sending: only while both are still on there.
@@ -140,7 +159,7 @@ export function useConnectionsSection({
     allowedFor(draftsAccount, draftsAsked.botId).includes("draft") &&
     sendOf(draftsAccount, draftsAsked.botId) === "ask";
   useEffect(() => {
-    if (draftsAsked && !draftsHeld) setOver(null);
+    if (draftsAsked && !draftsHeld) closeGone(draftsAsked.accountId);
   }, [draftsAsked, draftsHeld]);
 
   // The same for all of a bot's access: only the accounts the question names, and only while the
@@ -152,7 +171,7 @@ export function useConnectionsSection({
     : [];
   const allGone = allAsked !== null && allHeld.length === 0;
   useEffect(() => {
-    if (allGone) setOver(null);
+    if (allGone) closeGone(null);
   }, [allGone]);
 
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
@@ -211,6 +230,9 @@ export function useConnectionsSection({
     setBusy(true);
     // A new write for the account is sent: what it answered before goes.
     setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
+    setNotRemoved((held) =>
+      held.filter((each) => each.accountId !== of.accountId || each.botId !== of.botId),
+    );
     const left = leaves.current.get(of.accountId) ?? 0;
     try {
       await work();
@@ -223,12 +245,10 @@ export function useConnectionsSection({
       setBusy(false);
     }
   };
-  const heldAnswer = (of: GoogleAccount | undefined, on: Bot | undefined) => {
+  const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) => {
     const held = of ? answers[of.id] : undefined;
-    return held && (held.botId === undefined || held.botId === on?.id) ? held : null;
+    return held && (held.botId === undefined || held.botId === on?.id) ? held.text : null;
   };
-  const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) =>
-    heldAnswer(of, on)?.text ?? null;
 
   const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
     if (busy) return;
@@ -321,20 +341,17 @@ export function useConnectionsSection({
     if (busy || !allAsked) return;
     const { botId: to, reviewed: seen } = allAsked;
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
-    const each = allHeld.map(({ id, address }) => ({
-      id,
-      address,
-      left: leaves.current.get(id) ?? 0,
-    }));
+    const asked = allHeld.map(({ id, address }) => ({ id, address }));
     setOver(null);
     requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(null)));
     setBusy(true);
     setAnswers((held) =>
-      Object.fromEntries(Object.entries(held).filter(([id]) => !each.some((of) => of.id === id))),
+      Object.fromEntries(Object.entries(held).filter(([id]) => !asked.some((of) => of.id === id))),
     );
+    setNotRemoved((held) => held.filter((each) => each.botId !== to));
     let failed = false;
     let lost = false;
-    for (const { id, address, left } of each) {
+    for (const { id, address } of asked) {
       let text: string = BY_WORDS.notRemoved(name, address);
       if (!lost)
         try {
@@ -352,10 +369,21 @@ export function useConnectionsSection({
           text = lost ? BY_WORDS.removeLost(address) : `${text} ${said}`;
         }
       failed = true;
-      if ((leaves.current.get(id) ?? 0) === left)
-        setAnswers((held) => ({ ...held, [id]: { botId: to, text, ofAll: true } }));
+      setNotRemoved((held) => [...held, { botId: to, accountId: id, text }]);
     }
-    if (!failed) announce(BY_WORDS.removedAll(name));
+    if (!failed) {
+      // "All" only when the record now says so: another window can have given the bot something
+      // meanwhile. Otherwise, and while no record is here, what was removed is named.
+      const now = bridge.getState().connections;
+      announce(
+        now && heldAccounts(now.accounts, to).length === 0
+          ? BY_WORDS.removedAll(name)
+          : BY_WORDS.removedFrom(
+              name,
+              asked.map((each) => each.address),
+            ),
+      );
+    }
     setBusy(false);
   };
   /** The choice of Off or Ask for the bot on the account, while this app offers it. */
@@ -487,7 +515,8 @@ export function useConnectionsSection({
             bot={pageBot}
             accounts={state.connections?.accounts}
             busy={busy}
-            answerOn={(of) => heldAnswer(of, pageBot)}
+            answerOn={(of) => answerOn(of, pageBot)}
+            notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
             sendFor={(of) => sendFor(of, pageBot)}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}

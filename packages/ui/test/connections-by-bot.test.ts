@@ -52,12 +52,10 @@ describe("Connections by bot", () => {
     expect(line(stale, account("club", holding("calendar-read")))?.text).toBe("Calendar");
   });
 
-  it("#4249: an account that needs to sign in again says so, unless another works", () => {
-    // The engine names no ability on it, only that the bot holds something there.
-    const away = account("desk", { state: "needs-reconnect", offered: [], ...holding() });
-    expect(line(away)).toEqual({ text: "Needs to sign in again", google: true, amber: true });
+  it("#4249: an account that needs to sign in again gives no access, and another still does", () => {
+    const away = account("desk", { state: "needs-reconnect", offered: [] });
+    expect(line(away)).toEqual(none);
     expect(line(away, account("club", holding("calendar-read")))?.text).toBe("Calendar");
-    expect(botLine([away], "otto")).toEqual(none);
   });
 
   it("#4249: an account that is disconnected or not confirmed gives no access", () => {

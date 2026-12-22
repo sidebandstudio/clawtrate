@@ -51,49 +51,62 @@
 }
 
 /* The abilities stand under the account's own row, their words level with its words, and the line
-   between two starts there. */
-.cx-bot-rows {
+   between two starts there. Both classes, so these hold over the account page's own whichever file
+   comes first. */
+.cx-permissions.cx-bot-rows {
   padding: 3px 21px 5px;
 }
 
-.cx-bot-rows > * + * {
+.cx-permissions.cx-bot-rows .sp-row {
+  gap: 14px;
+}
+
+.cx-permissions.cx-bot-rows .sp-icon {
+  width: 42px;
+}
+
+.cx-permissions.cx-bot-rows > * + * {
   position: relative;
 }
 
-.cx-bot-rows > * + *::before {
+.cx-permissions.cx-bot-rows > * + *::before {
   content: "";
   position: absolute;
   top: 0;
   right: 1px;
-  left: 55px;
+  left: 57px;
   height: 1px;
   background: var(--border);
 }
 
+.cx-permissions.cx-bot-rows .cx-ability .info-tip-card {
+  margin-left: 57px;
+}
+
 @container sp-page (max-width: 600px) {
-  .cx-bot-rows {
+  .cx-permissions.cx-bot-rows {
     padding-inline: 17px;
   }
 
-  .cx-bot-rows .sp-row {
+  .cx-permissions.cx-bot-rows .sp-row {
     gap: 11px;
   }
 
-  .cx-bot-rows .sp-icon {
-    width: 36px;
+  .cx-permissions.cx-bot-rows .sp-icon {
+    width: 38px;
   }
 
-  .cx-bot-rows > * + *::before {
-    left: 48px;
+  .cx-permissions.cx-bot-rows > * + *::before {
+    left: 50px;
   }
 
-  .cx-bot-rows .cx-ability .info-tip-card {
-    margin-left: 48px;
+  .cx-permissions.cx-bot-rows .cx-ability .info-tip-card {
+    margin-left: 50px;
   }
 }
 
 @media (max-width: 687px) {
-  .cx-bot-rows {
+  .cx-permissions.cx-bot-rows {
     padding-inline: 15px;
   }
 }

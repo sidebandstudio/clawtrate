@@ -4,7 +4,7 @@
 //   on            desk@example.com connected and confirmed, every bot off; club@example.com waiting
 //                 to be confirmed; two attempts on desk today, one allowed and one refused
 //   granted       as on, with every bot allowed something on desk, Otto to read the calendar
-//   reconnect     as granted, with desk needing to sign in again
+//   reconnect     as on, with desk needing to sign in again
 //   disconnected  as on, with desk disconnected
 //   failing       as granted, and every change is refused
 //   stale         as on, with Otto's Read calendar allowed before Otto last changed
@@ -125,7 +125,7 @@ export function connectionsScene(
       : scene === "granted" || scene === "failing" || scene === "unreadable"
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
-          ? { ...DESK, state: "needs-reconnect", bots: EVERY_BOT }
+          ? { ...DESK, state: "needs-reconnect", offered: [] }
           : scene === "asking"
             ? {
                 ...DESK,
