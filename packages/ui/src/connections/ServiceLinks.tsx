@@ -581,8 +581,7 @@ export function useServiceLinks({
             : SERVICE_WORDS.othersGoesTo(bot, link.by);
     const own = link.by === null && trouble !== "cleanup";
     const mine = own && trouble === null;
-    const repair =
-      own && trouble !== null && trouble !== "cleanup" && trouble !== "place-gone" ? trouble : null;
+    const repair = own && trouble !== null && trouble !== "place-gone" ? trouble : null;
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}

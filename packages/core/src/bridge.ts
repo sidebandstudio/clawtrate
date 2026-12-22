@@ -3438,8 +3438,6 @@ function exchangePlace(value: unknown): ExchangePlace {
   return { at, n };
 }
 
-const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
-
 /** Refused, never dropped: a link command with any other field is not that command. */
 function only(command: Record<string, unknown>, fields: readonly string[]): void {
   if (!Object.keys(command).every((field) => fields.includes(field)))
@@ -5439,7 +5437,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       only(command, ["type", "service", "stamp"]);
       return {
         type: command.type,
-        service: oneOf(command.service, CHAT_SERVICES, "service"),
+        service: oneOf(command.service, ["slack", "discord"] as const, "service"),
         stamp: phoneStampOf(command.stamp),
       };
     case "cancelServiceLink":
