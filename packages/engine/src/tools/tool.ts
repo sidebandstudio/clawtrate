@@ -314,9 +314,17 @@ export function startRefusal(
   return context.refusal("task.start", { ...payload, startedBy: { botId, taskId, turnId, tool } });
 }
 
-/** A refusal the agent reads, as the tool's error. */
+/**
+ * A refusal the agent reads, as the tool's error. `title`, only when the call may have done its work
+ * without the engine being told: what it would have acted on, kept as a done call's title is.
+ */
 export class ToolRefusal extends Error {
   override readonly name = "ToolRefusal";
+  readonly title: string | undefined;
+  constructor(message?: string, options: ErrorOptions & { title?: string | undefined } = {}) {
+    super(message, options);
+    this.title = options.title;
+  }
 }
 
 export const refuse = (message: string): never => {
@@ -343,7 +351,8 @@ export function botFile(
 /**
  * A tool can return its text with a started task or a private PNG preview, and the title of the
  * record it acted on, as the record had it at this call: a task's name, a published page's or a
- * sent file's name, a check-in's or a made bot's. Never one of the call's arguments.
+ * sent file's name, a check-in's or a made bot's; for a saved Gmail draft, who it is to. Never an
+ * argument of a call that is known not to have done its work.
  */
 export type ToolResult =
   | string

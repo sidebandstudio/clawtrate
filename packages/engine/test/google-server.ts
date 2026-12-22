@@ -56,6 +56,8 @@ export async function googleServer() {
     /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
     stored: {} as Record<string, string>,
     drafts: [] as string[],
+    /** Drops the connection once a draft is saved, before any answer, as a network failure does. */
+    dropDraft: false,
     /** Each message Gmail's send took, raw, and what it answers: the sent message by default. */
     sent: [] as string[],
     sendAnswer: undefined as Record<string, unknown> | undefined,
@@ -144,6 +146,7 @@ export async function googleServer() {
         let body = "";
         for await (const chunk of req) body += chunk;
         fake.drafts.push((JSON.parse(body) as { message: { raw: string } }).message.raw);
+        if (fake.dropDraft) return void req.socket.destroy();
         return send(200, { id: "draft-" + fake.drafts.length });
       }
       return send(404, {});

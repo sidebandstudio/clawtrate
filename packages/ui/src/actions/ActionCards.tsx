@@ -184,7 +184,7 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
     case "failed":
-      label = `Couldn't ${action}`;
+      label = row?.failed ?? `Couldn't ${action}`;
       break;
     default:
       // A call with no known result must never claim to have finished. Its own words, named the
@@ -566,6 +566,7 @@ function changedAlone(step: Step): boolean {
     case "schedule_check_in":
       return step.existed !== true;
     case "set_bot_picture":
+    case "save_gmail_draft":
       return true;
     default:
       return false;
@@ -575,11 +576,12 @@ function changedAlone(step: Step): boolean {
 /**
  * A finished run's changes that stay changed after it and have no line of the engine's or card of
  * their own, while commands are not shown (#3888): each memory it saved or forgot ("Remembered
- * “…”", "Forgot “…”"), each routine it scheduled and its new picture is a Clawtrate line of its own,
- * in the row's words, as a skill note's is, opening as a note does to what the bot said it did and
- * its Forget or Undo where it has one. With commands shown, the run's line holds their rows instead,
- * so each shows once. A remember or a schedule has its line unless the engine recorded that it found
- * the item already there (`existed: true`, kept since schema 62), as Forget reads it.
+ * “…”", "Forgot “…”"), each routine it scheduled, its new picture and each draft it saved in Gmail
+ * (#4471) is a Clawtrate line of its own, in the row's words, as a skill note's is, opening as a note
+ * does to what the bot said it did and its Forget or Undo where it has one. With commands shown, the
+ * run's line holds their rows instead, so each shows once. A remember or a schedule has its line
+ * unless the engine recorded that it found the item already there (`existed: true`, kept since
+ * schema 62), as Forget reads it.
  */
 export function ChangeLines({ run }: { run: Run }) {
   const env = useActionEnv();
@@ -593,6 +595,8 @@ export function ChangeLines({ run }: { run: Run }) {
             key={step.id}
             words={rowLine(call, env).object}
             testId={memory ? "memory-line" : "change-line"}
+            // How many others a draft is to comes last: never cut off.
+            wraps={step.engineTool === "save_gmail_draft"}
           >
             {(open) =>
               open && (

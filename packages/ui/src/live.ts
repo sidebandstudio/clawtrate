@@ -174,6 +174,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -222,8 +223,17 @@ const TITLED: Record<string, [running: string, done: string]> = {
   replace_memory: ["Updating", "Updated"],
 };
 
-/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
-export type ToolRow = { action: string; running: string; done: string; title: string | null };
+/**
+ * A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. `failed`,
+ * for a failed call that may have done its work all the same, in place of "Couldn't ‹action›".
+ */
+export type ToolRow = {
+  action: string;
+  running: string;
+  done: string;
+  failed?: string;
+  title: string | null;
+};
 
 /**
  * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
@@ -247,6 +257,17 @@ export function clawtrateToolRow(
       running: `Waiting for you to sign in to ${agent}`,
       done: `Signed in to ${agent}`,
       title: agent,
+    };
+  // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
+  const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
+  // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
+  if (to !== null)
+    return {
+      action,
+      running,
+      done: `${done} to ${to}`,
+      failed: `Tried to ${action} to ${to}`,
+      title: to,
     };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
@@ -317,6 +338,7 @@ const TOOL_NOUNS: Record<string, string> = {
   publish_brief: "Your brief",
   propose_brief: "Your brief",
   sign_in_agent: "An agent's sign-in",
+  save_gmail_draft: "A draft",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
