@@ -956,9 +956,11 @@ export class AcpSession implements AgentSession {
 
   #onRequest(id: RpcId, method: string, params: unknown) {
     let ask: AcpAsk;
-    if (method === "session/request_permission")
+    if (method === "session/request_permission") {
       ask = permissionAsk(params, this.#agent.name, this.#agent.permissionKinds);
-    else if (method === "elicitation/create")
+      // ACP can give only a display title. It can't establish which files a grant would cover.
+      if (this.#input.workSettings !== undefined) return this.#rpc.respond(id, ask.cancelled);
+    } else if (method === "elicitation/create")
       ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
     const turn = this.#turn;

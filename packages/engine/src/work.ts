@@ -24,7 +24,7 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import { checkRules, engineToolPrompt } from "@clawtrate/agents";
+import { checkRules, engineToolPrompt, OwnSettings } from "@clawtrate/agents";
 import type {
   AgentAdapter,
   BotRules,
@@ -32,6 +32,7 @@ import type {
   AgentSession,
   OpenSessionInput,
   PermissionMode,
+  RequestAction,
   RequestAnswer,
   SteerInput,
   TurnChoice,
@@ -160,6 +161,9 @@ export const OPEN_WAIT_MS = 5 * 60_000;
 /** Why a turn there ended when its program asked something too long to send home. */
 export const ASKED_TOO_MUCH =
   "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
+/** Why a turn there ended when its program asked to change this computer's own work settings. */
+export const CHANGES_WORK =
+  "The machine stopped this run because the request could change its work settings.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
@@ -191,6 +195,7 @@ interface Served {
 /** A session the home opened on the link, and the turn it runs now, the only one its proxy takes. */
 interface Serving {
   session?: AgentSession;
+  readonly requests: Map<string, () => boolean>;
   turnId: string | undefined;
   /** The mode it opened at, held to the limit as it is now before each turn. */
   mode?: PermissionMode | undefined;
@@ -301,6 +306,22 @@ const realFolder = (folder: string): string | undefined => {
     return undefined;
   }
 };
+
+/** A grant with no targets, or only part of one, can't rule out a change to this computer. */
+function changesWork(settings: OwnSettings, action: RequestAction | undefined): boolean {
+  if (action === undefined || action.kind === "tool") return false;
+  if (action.kind === "access") return true;
+  settings.refresh();
+  if (action.kind === "command") {
+    return (
+      !action.command?.trim() || settings.command(action.command, [settings.folder]) !== "none"
+    );
+  }
+  return (
+    !action.paths?.length ||
+    action.paths.some((path) => !path.trim() || path.includes("…") || settings.path(path))
+  );
+}
 
 /**
  * An event as the home is sent it: a file a work item names inside the bot's folder here is named
@@ -824,6 +845,7 @@ export interface Work {
     limited: boolean;
     /** The bot's folder here, which every turn starts in. */
     folder: string;
+    workSettings: OwnSettings;
     /**
      * Keeps what the session says of itself: given each of its events by the one listener that
      * sends them home, so neither misses one the session held for its first.
@@ -876,6 +898,12 @@ async function signInsHere(
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
+  const workFiles = [
+    home,
+    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE].map((name) =>
+      join(home, name),
+    ),
+  ];
   const letGo = holdLink(home);
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
@@ -977,7 +1005,7 @@ export function startWork(options: WorkOptions): Work {
       if (rules !== null && "refused" in rules) throw new Said(REFUSED);
       if (rules !== null) asked.rules = rules;
       // Its id is taken before anything waits, so a second open with it is refused.
-      const held: Serving = { turnId: undefined };
+      const held: Serving = { turnId: undefined, requests: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       let made: Awaited<ReturnType<Work["open"]>>;
@@ -1018,10 +1046,23 @@ export function startWork(options: WorkOptions): Work {
         opened.delete(sid);
         throw error;
       }
-      const { session, folder } = made;
+      const { session, folder, workSettings } = made;
       held.session = session;
       const folders = [folder, realFolder(folder)];
       const secret = proxy?.server.bearerToken;
+      // Its program waits on what the home never heard: the turn ends, and the session with it.
+      const stopFor = (turnId: string, message: string): void => {
+        delete held.session;
+        held.turnId = undefined;
+        held.requests.clear();
+        const failure = { kind: "other" as const, message };
+        send({
+          kind: "event",
+          sid,
+          event: { type: "turn_ended", turnId, outcome: "failed", failure },
+        });
+        void session.close().catch(() => {});
+      };
       // Hidden here too, whatever the program does with it: the secret never goes home.
       const hide = (event: AgentEvent): AgentEvent =>
         secret === undefined
@@ -1029,22 +1070,31 @@ export function startWork(options: WorkOptions): Work {
           : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
         made.heard(event);
-        if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
+        if (event.type === "turn_ended" && event.turnId === held.turnId) {
+          held.turnId = undefined;
+          held.requests.clear();
+        }
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
           opened.delete(sid);
           // The home needs the close even when the session may no longer send its details.
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
+        if (held.session === undefined) return;
+        if (event.type === "request") {
+          if (event.status === "open") {
+            // A link can change while the home decides. Check again before taking its answer.
+            const allowed = () => {
+              if (!changesWork(workSettings, event.action)) return true;
+              stopFor(event.turnId, CHANGES_WORK);
+              return false;
+            };
+            if (!allowed()) return;
+            held.requests.set(event.id, allowed);
+          } else held.requests.delete(event.id);
+        }
         if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
-        // Its program waits on what the home never heard: the turn ends, and the session with it.
-        const failure = { kind: "other" as const, message: ASKED_TOO_MUCH };
-        send({
-          kind: "event",
-          sid,
-          event: { type: "turn_ended", turnId: event.turnId, outcome: "failed", failure },
-        });
-        void session.close().catch(() => {});
+        stopFor(event.turnId, ASKED_TOO_MUCH);
       });
       // The link ended while it opened.
       if (ended) void session.close().catch(() => {});
@@ -1104,8 +1154,11 @@ export function startWork(options: WorkOptions): Work {
           return session.steerTurn(steerInputOf(input));
         case "interrupt":
           return session.interruptTurn();
-        case "respond":
-          return session.respond(responseOf(input));
+        case "respond": {
+          const response = responseOf(input);
+          if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
+          return session.respond(response);
+        }
         case "close":
           return session.close();
         default:
@@ -1424,6 +1477,7 @@ export function startWork(options: WorkOptions): Work {
       // its conversations. The engine's id is a UUID, which a folder's name takes as it is.
       const { engineId } = state.home;
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
+      const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME);
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
@@ -1467,6 +1521,7 @@ export function startWork(options: WorkOptions): Work {
           ...(fast !== undefined && { fast }),
           ...(rules !== undefined && { rules }),
           ...own,
+          workSettings,
           beforeActing: () => {
             if (timedOut) throw new Said(COULD_NOT_START);
             const why = refused();
@@ -1506,7 +1561,14 @@ export function startWork(options: WorkOptions): Work {
         if (id !== undefined && id !== reported) keepConversation(home, whose, (reported = id));
       };
       const limited = permissionMode !== asked.permissionMode;
-      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd, heard };
+      return {
+        session,
+        ...(permissionMode && { permissionMode }),
+        limited,
+        folder: cwd,
+        workSettings,
+        heard,
+      };
     },
   };
   return work;

@@ -35,8 +35,11 @@ export const OWN_SETTINGS: readonly (readonly string[])[] = [
 ];
 
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
-export const fromFolder = (cwd: string, path: string): string =>
-  isAbsolute(path) ? path : `${cwd}${sep}${path}`;
+export function fromFolder(cwd: string, path: string, home?: string): string {
+  const at =
+    home === undefined ? path : path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => home);
+  return isAbsolute(at) ? at : `${cwd}${sep}${at}`;
+}
 
 /** A command longer than this is not looked into: it is asked about as any command is. */
 export const COMMAND_MAX_CHARS = 16_384;
@@ -67,11 +70,21 @@ export class OwnSettings {
   /** The file system's ids of the listed places that exist, for a second name of one. */
   #ids = new Set<string>();
   /** The last names of the listed places, folded. */
-  readonly #names = new Set(OWN_SETTINGS.map((parts) => folded(parts.at(-1) as string)));
+  readonly #names: ReadonlySet<string>;
+  readonly #files: readonly string[];
+  readonly #userHome: string | undefined;
 
-  constructor(folder: string, look: Lookups = SYSTEM_LOOKUPS) {
+  constructor(
+    folder: string,
+    look: Lookups = SYSTEM_LOOKUPS,
+    workFiles: readonly string[] = [],
+    userHome?: string,
+  ) {
+    this.#userHome = userHome;
     this.#folder = folder;
     this.#look = look;
+    this.#files = [...OWN_SETTINGS.map((parts) => join(folder, ...parts)), ...workFiles];
+    this.#names = new Set(this.#files.map((file) => folded(basename(file))));
     this.refresh();
   }
 
@@ -81,9 +94,7 @@ export class OwnSettings {
 
   refresh(): void {
     this.#home = systemPath(this.#folder, this.#look);
-    this.#places = OWN_SETTINGS.map((parts) =>
-      systemPath(join(this.#folder, ...parts), this.#look),
-    );
+    this.#places = this.#files.map((file) => systemPath(file, this.#look));
     this.#ids = new Set(
       this.#places.flatMap((place) => {
         const entry = this.#look.entry(place);
@@ -93,11 +104,12 @@ export class OwnSettings {
   }
 
   /**
-   * Whether the absolute `path` reaches a listed place: as resolved (`systemPath`), or as spelled,
+   * Whether `path` from `cwd` reaches a listed place: as resolved (`systemPath`), or as spelled,
    * its `.` and `..` taken from the text, then resolved, as a program that tidies a path first
    * would write it.
    */
-  path(path: string, look: Lookups = this.#look): boolean {
+  path(given: string, cwd = this.#folder, look: Lookups = this.#look): boolean {
+    const path = fromFolder(cwd, given, this.#userHome);
     for (const spelling of new Set([path, normalize(path)])) {
       const at = systemPath(spelling, look);
       if (this.#places.some((place) => sameEntry(at, place, look))) return true;
@@ -146,7 +158,7 @@ export class OwnSettings {
     try {
       for (const word of commandWords(command)) {
         for (const cwd of new Set(cwds)) {
-          if (this.#named(fromFolder(cwd, word), look)) return "named";
+          if (this.#named(fromFolder(cwd, word, this.#userHome), look)) return "named";
         }
       }
       return "none";
@@ -160,11 +172,11 @@ export class OwnSettings {
   #named(path: string, look: Lookups): boolean {
     const last = basename(path);
     if (this.#names.has(folded(last)) || last === "." || last === "..")
-      return this.path(path, look);
+      return this.path(path, this.#folder, look);
     const entry = look.entry(path);
     if (entry === undefined) return false;
     if (this.#ids.has(`${entry.dev}:${entry.ino}`)) return true;
-    return entry.isSymbolicLink() && this.path(path, look);
+    return entry.isSymbolicLink() && this.path(path, this.#folder, look);
   }
 }
 

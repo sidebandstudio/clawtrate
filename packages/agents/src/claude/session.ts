@@ -207,6 +207,7 @@ export class ClaudeSession implements AgentSession {
       input.cwd,
       engineServer(input),
       input.rules,
+      input.workSettings,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;

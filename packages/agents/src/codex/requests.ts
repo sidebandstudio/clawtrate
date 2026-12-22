@@ -109,8 +109,7 @@ export function ownSettingsRefusal(
 ): unknown {
   const declined = { decision: DECLINE };
   const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
-  const listed = (paths: readonly string[]) =>
-    paths.some((path) => own.path(fromFolder(folder, path)));
+  const listed = (paths: readonly string[]) => paths.some((path) => own.path(path, folder));
   const named = (command: string, cwd: string | null | undefined) =>
     own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
   switch (method) {

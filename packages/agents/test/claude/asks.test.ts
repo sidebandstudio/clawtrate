@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
-import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL } from "../../src/settings-files.ts";
+import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -423,6 +423,26 @@ describe("the hook before each tool is used, when asking", () => {
     },
   };
   const EDITS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+  it("#4484: even auto-edit refuses the working computer's settings before an edit can run", async () => {
+    const at = folder();
+    const home = join(at, "..");
+    const file = join(home, "work.json");
+    const settings = new OwnSettings(at, undefined, [file], home);
+    const asks = new Asks(() => {}, false, undefined, at, undefined, undefined, settings);
+    for (const [tool, input] of [
+      ["Edit", { file_path: file }],
+      ["Write", { file_path: "~/work.json" }],
+      ["Bash", { command: "echo x > $HOME/work.json" }],
+    ] as const) {
+      expect(await asks.beforeTool("t", hookInput(at, tool, input))).toMatchObject({
+        hookSpecificOutput: { permissionDecision: "deny" },
+      });
+    }
+    expect(await asks.beforeTool("t", hookInput(at, "Write", { file_path: "work.json" }))).toEqual(
+      {},
+    );
+  });
 
   /**
    * A stand-in for how Claude Code decides a tool call: the hook first, then the session's rules

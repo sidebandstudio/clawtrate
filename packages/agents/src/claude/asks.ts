@@ -30,7 +30,7 @@ import type {
 import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText } from "../rules.ts";
-import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import {
   cardDetails,
   engineCard,
@@ -90,6 +90,7 @@ export class Asks {
   readonly #filesFolder: string | undefined;
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
+  readonly #working: boolean;
   readonly #engine: EngineServer | undefined;
   readonly #rules: BotRules | undefined;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
@@ -117,6 +118,7 @@ export class Asks {
     folder?: string,
     engine?: EngineServer,
     rules?: BotRules,
+    workSettings?: OwnSettings,
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -124,8 +126,12 @@ export class Asks {
     this.#folder = folder;
     this.#engine = engine;
     this.#rules = rules;
+    this.#working = workSettings !== undefined;
     this.#own =
-      (asking || rules !== undefined) && folder !== undefined ? new OwnSettings(folder) : undefined;
+      workSettings ??
+      ((asking || rules !== undefined) && folder !== undefined
+        ? new OwnSettings(folder)
+        : undefined);
   }
 
   /** What the bot's rules refused of the call `toolUseId`, and by which rule, once; none if nothing. */
@@ -188,7 +194,7 @@ export class Asks {
     } catch {
       found = "unchecked";
     }
-    if (found === "refused") {
+    if (found === "refused" || (found === "unchecked" && this.#working)) {
       return this.#asking
         ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
         : deny(OWN_SETTINGS_BLOCKED);
@@ -233,13 +239,14 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if (!this.#asking || this.#readsHanded(toolName, input)) {
+    if ((!this.#asking && !this.#working) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const found = this.#refusal(turnId, toolName, input);
-    if (found === "refused") {
+    if (found === "refused" || (found === "unchecked" && this.#working)) {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
+    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count =
@@ -281,6 +288,8 @@ export class Asks {
             { itemId: toolUseID, ...cardDetails(engineTool, input) },
           );
     const answer = await this.#wait(event, false, options.signal);
+    if (this.#working && this.#refusal(turnId, toolName, input) !== undefined)
+      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
     if (choice === ALLOW_ONCE.id) {
       return {
@@ -362,7 +371,7 @@ export class Asks {
     const cwds = cwd === undefined || cwd === folder ? [folder] : [folder, cwd];
     const field = WRITE_TOOLS.get(toolName);
     const path = field === undefined ? undefined : input[field];
-    if (typeof path === "string" && cwds.some((at) => own.path(fromFolder(at, path)))) {
+    if (typeof path === "string" && cwds.some((at) => own.path(path, at))) {
       return "refused";
     }
     const { command } = input;

@@ -1089,7 +1089,7 @@ One machine holds every bot, and each bot works on a machine the person chooses 
 - **A machine runs only its own sign-in of each agent.** A move records the one the person confirms there, named by its agent's kind, and only while the machine says it is signed in. A turn bound to any other subscription is refused there, and the home never swaps one in.
 - **Machines that run bots and paired devices are kept apart** in codes, sessions, lists and removal.
 - **A bot on the home runs as the person's user.** It can open the control socket, pair a device and so make a work code. The check that holds is the joining computer's own: its person enters the code there and turns on its switch. Every machine that joins is listed on the home.
-- **The joining computer's switch and limit are kept in its engine's home** (`work.json`). A bot working there at "No limit" can change anything its user can, these included. At a lower limit, the agent program's own permission mode is what keeps the bot out of them.
+- **The joining computer's switch and limit are kept in its engine's home** (`work.json`). An approval from the home cannot grant a direct change to those files. The working computer checks the request again when the answer arrives, since a link can change while the person decides. This does not isolate a program from other files its user can write. A command can change a file without naming it, and at "No limit" a program can act without asking.
 
 ## What a bot on another machine can read
 
