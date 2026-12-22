@@ -10,6 +10,42 @@ import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
 import { engineMachine } from "../format.ts";
 
+/** Whether an element's text runs onto a second line where it stands. */
+function wraps(element: Element): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size > 1;
+}
+
+/**
+ * A value too long for one line beside its name goes under it, left-aligned (rule 6); a short one
+ * stays beside. Each is measured beside its name, first before the card is drawn and then a frame
+ * after each change of the list's width.
+ */
+function placeValues(list: HTMLDListElement | null) {
+  if (!list) return;
+  const place = () => {
+    for (const row of list.querySelectorAll<HTMLElement>(".fields-row")) {
+      delete row.dataset.under;
+      if (wraps(row.querySelector("dd > span")!)) row.dataset.under = "";
+    }
+    return list.clientWidth;
+  };
+  let width = place();
+  let frame = 0;
+  const observer = new ResizeObserver(() => {
+    if (list.clientWidth === width) return;
+    cancelAnimationFrame(frame);
+    // Not in this callback: moving a value changes the list's height, which it observes.
+    frame = requestAnimationFrame(() => (width = place()));
+  });
+  observer.observe(list);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}
+
 export function MailCardView({
   card,
   mail,
@@ -67,7 +103,7 @@ export function MailCardView({
         {words.line}
       </p>
       <article className="mail-letter" aria-label="The email">
-        <dl className="fields">
+        <dl className="fields" ref={placeValues}>
           {rows.map(([label, value]) => (
             <div className="fields-row" key={label}>
               <dt>{label}</dt>
