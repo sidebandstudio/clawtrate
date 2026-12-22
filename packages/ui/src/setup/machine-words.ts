@@ -131,7 +131,7 @@ export const MACHINE_WORDS = {
   connectFailed: (here: string, name: string) => `Couldn't connect ${here} to ${name}.`,
   couldntSetUp: (name: string) => `Couldn't set up ${name}.`,
   otherVersion: (name: string) => `${name} runs another version`,
-  otherVersionLine: "Update Clawtrate there, then press Try again.",
+  otherVersionLine: "Update Clawtrate on both computers, then press Try again.",
 } as const;
 
 const W = MACHINE_WORDS;
@@ -350,6 +350,8 @@ export const MACHINES_WORDS = {
   nameRow: "Name",
   ownName: (name: string) => `Its own name is ${name}.`,
   endedLine: "It was removed there, or went unused for 30 days.",
+  /** The same, once the app saw that another engine answers there. */
+  replacedLine: "Another Clawtrate answers there now.",
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,
@@ -405,6 +407,18 @@ export const MACHINES_WORDS = {
     `That code was for ${other}, which is already connected. ${name} still isn't.`,
   codeReconnected: (other: string, name: string) =>
     `That code was for ${other}, so ${other} is connected again. ${name} still isn't.`,
+  /** For one listed already whose connection isn't up yet: nothing is said of that here. */
+  codeUsed: (other: string, name: string) =>
+    `That code was used for ${other}. ${name} still isn't connected.`,
+  /** The same four, for another one that goes by the same name. */
+  codeAddedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+  codeConnectedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}, which is already connected. This one still isn't.`,
+  codeReconnectedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}. It's connected again. This one still isn't.`,
+  codeUsedAlike: (name: string) =>
+    `That code was used for another Clawtrate, also called ${name}. This one still isn't connected.`,
   /** A Remove for a computer the list no longer has. */
   gone: (name: string) => `${name} isn't on this list anymore.`,
 } as const;
@@ -413,16 +427,16 @@ export const MACHINES_WORDS = {
 const AFTER_SERVICE: readonly string[] = ["root", "home", "link", "program"];
 
 /**
- * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
- * claims nothing of what is still there. One that failed after its service was off says that part is
- * done. One whose write here failed says the computer is still listed; `unconfirmed` is a press whose
- * own answer never came.
+ * What a removal that failed says, by the package's `at`: one it couldn't reach claims nothing of
+ * what is still there, and one whose answer was lost, or a press whose own answer never came
+ * (`unconfirmed`), may have been done. One that failed after its service was off says that part is
+ * done. One whose write here failed says the computer is still listed.
  */
 export const removeFailed = (result: MachineResult, name: string) => {
   if (result.state === "save-failed") return MACHINES_WORDS.saveFailed(name);
-  if (result.state === "unconfirmed") return MACHINES_WORDS.unconfirmed(name);
   const at = atOf(result);
-  if (at === "reach" || at === "no-answer") return MACHINES_WORDS.cantReach(name);
+  if (result.state === "unconfirmed" || at === "no-answer") return MACHINES_WORDS.unconfirmed(name);
+  if (at === "reach") return MACHINES_WORDS.cantReach(name);
   return at !== null && AFTER_SERVICE.includes(at)
     ? MACHINES_WORDS.halfRemoved(name)
     : MACHINES_WORDS.cantRemove(name);

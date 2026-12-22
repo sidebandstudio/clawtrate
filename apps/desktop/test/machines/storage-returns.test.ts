@@ -1258,6 +1258,33 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     ]);
   }, 40_000);
 
+  it("#4269: once another engine answers at a computer's address, its entry says so, also after a relaunch", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const codeHome = ({ runtime }: Host) =>
+      runtime.client.state.botHomes?.find((home) => home.kind === "code");
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+
+    const swapped = relay(a.url);
+    swapped.answer.set("*", "another-engine");
+    const second = await launch(kept, ssh, swapped.open);
+    await until(second.runtime.client.store, () => codeHome(second)?.ended);
+    expect(codeHome(second)).toMatchObject({ replaced: true });
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    expect(codeHome(third)).toMatchObject({ ended: true, replaced: true });
+    // A new code there connects it again, and nothing of that is left.
+    expect(await third.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await until(third.runtime.client.store, () => codeHome(third)?.connected);
+    expect(codeHome(third)).not.toHaveProperty("replaced");
+    await third.quit();
+  }, 40_000);
+
   it("#3872: the newer pairing let in later in the same launch leaves the older one connected, and nothing moves", async () => {
     const a = await computerWith("Ada");
     const kept = profile();

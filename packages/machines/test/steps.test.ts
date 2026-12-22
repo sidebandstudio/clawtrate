@@ -804,6 +804,17 @@ describe("remove", () => {
     }
   });
 
+  it("#4269: says the box wasn't reached when ssh fails at the first call, and tries nothing more", async () => {
+    const table = removeTable(json({ installed: false }));
+    const failed = {
+      code: 255,
+      stderr: "ssh: connect to host box.example port 22: Connection refused\n",
+    };
+    const away = fakeTransport({ ...table, run: { ...table.run, [TUNNEL_OFF]: failed } });
+    expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "reach" });
+    expect(runs(away)).toEqual([TUNNEL_OFF]);
+  });
+
   it("removes nothing while an engine still answers after its service is gone", async () => {
     const uninstalled = json({ installed: false, unit: "/x", removed: true });
     const running = fakeTransport(removeTable(uninstalled, undefined, { stdout: `${RUNNING}\n` }));

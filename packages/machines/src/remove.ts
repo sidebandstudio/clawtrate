@@ -29,9 +29,11 @@ export async function remove(
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
   const call = callOptions(REMOVE_TIMEOUT_MS, options.signal);
-  // First, while the engine still runs to take its entry off Tailscale. Its answer is not read: an
-  // engine with no entry, or none running, is fine.
-  await box.run(scriptCommand(TUNNEL_OFF_SCRIPT, []), call);
+  // First, while the engine still runs to take its entry off Tailscale. What the engine says is not
+  // read: one with no entry, or none running, is fine. `ssh`'s own failure means the box wasn't
+  // reached: nothing more is tried.
+  const first = await box.run(scriptCommand(TUNNEL_OFF_SCRIPT, []), call);
+  if (isWhole(first) && first.code === SSH_FAILED) return { state: "remove-failed", at: "reach" };
   const uninstalled = await box.run(scriptCommand(SERVICE_UNINSTALL_SCRIPT, []), call);
   // `sh` found no program to run, so there is none whose service could be installed.
   const gone = noProgram(uninstalled);

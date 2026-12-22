@@ -34,12 +34,18 @@ export type OtherComputerAnswer =
   /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
   | { kind: "added"; name: string }
   /**
-   * For a code pasted on a listed computer's page: it was for another one, connected now by the
-   * name it is listed by, and the page's is as it was (`was`: that other one before: not listed,
-   * connected already, or listed and not connected); another change to the computers runs, and
-   * nothing was done; or the page's computer isn't listed any more, and nothing was done.
+   * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
+   * its connection isn't up yet. It goes on trying by itself.
    */
-  | { kind: "another"; name: string; was: "new" | "connected" | "away" }
+  | { kind: "connecting"; name: string }
+  /**
+   * For a code pasted on a listed computer's page: it was for another one, connected now by the
+   * name it is listed by, or still `connecting`, and the page's is as it was (`was`: that other one
+   * before: not listed, connected already, or listed and not connected); another change to the
+   * computers runs, and nothing was done; or the page's computer isn't listed any more, and nothing
+   * was done.
+   */
+  | { kind: "another"; name: string; was: "new" | "connected" | "away"; connecting?: true }
   | { kind: "busy" }
   | { kind: "gone" };
 

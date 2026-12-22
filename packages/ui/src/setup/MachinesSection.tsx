@@ -53,6 +53,7 @@ import {
   useBusyLine,
   useCheckLine,
   useCodeAddUnderWay,
+  useCodeLeft,
   useHeldPress,
   useOpenOtherComputer,
   useSetupElsewhere,
@@ -89,6 +90,10 @@ export type Machine = {
   /** How it connects; null for this computer. */
   how: keyof typeof W.how | null;
   state: "connected" | "trying" | "ended" | "offline" | null;
+  /** Its session ended because another engine answers there now. */
+  replaced?: true;
+  /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
+  connecting?: true;
 };
 
 /**
@@ -162,6 +167,8 @@ export function machinesOf(
             : home.current && existing?.state
               ? existing.state
               : "offline",
+        ...(home.replaced && { replaced: home.replaced }),
+        ...(home.connecting && { connecting: home.connecting }),
       };
     });
     // Removal can stop an SSH machine's client before the machine answers.
@@ -221,7 +228,8 @@ function stateOf(
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
       : { word: waiting ?? OTHER_WORDS.trying };
-  if (machine.state === "offline") return { word: "Offline" };
+  if (machine.state === "offline")
+    return { word: machine.connecting ? OTHER_WORDS.connectingWord : "Offline" };
   if (machine.state === "ended") return { tone: "danger", word: W.notConnected };
   return null;
 }
@@ -401,7 +409,7 @@ function MachinesList({
                 <>
                   {listState(machine, null)}
                   {/* One whose session ended is connected again from its page, never from here. */}
-                  {machine.state !== "ended" && (
+                  {machine.state !== "ended" && !machine.connecting && (
                     <button
                       type="button"
                       className="button"
@@ -884,6 +892,7 @@ export function MachinePage({
       ? keptMachines(connection).find((each) => !each.id || each.id === machine.homeId)
       : undefined;
   const pasted = useCodeAddUnderWay()?.again?.homeId;
+  const codeFailed = useCodeLeft(machine.kind === "code" ? machine.homeId : undefined);
   const tailscale = machine.how === "tailscale";
   const again =
     machine.kind === "ssh"
@@ -891,7 +900,7 @@ export function MachinePage({
       : {
           connecting: pasted !== undefined && pasted === machine.homeId,
           cancels: false,
-          failed: null,
+          failed: codeFailed,
         };
   // Its entry's last write is left, now or since an earlier launch: only Remove is offered.
   const onlyRemove = entry?.removal?.state === "save-failed" || entry?.unfinished === true;
@@ -904,8 +913,10 @@ export function MachinePage({
         ? OTHER_WORDS.connectingWord
         : machine.state === "ended" && again.failed
           ? again.failed.title
-          : (stateOf(machine, null)?.word ?? null),
-    rests: !waits && !again.connecting && machine.state !== "trying",
+          : machine.connecting
+            ? OTHER_WORDS.stillConnecting(machine.name)
+            : (stateOf(machine, null)?.word ?? null),
+    rests: !waits && !again.connecting && !machine.connecting && machine.state !== "trying",
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
@@ -918,11 +929,11 @@ export function MachinePage({
         check={entry?.check ?? null}
         again={again}
         why={
-          machine.kind === "code"
-            ? OTHER_WORDS.endedLine
-            : entry?.removal || entry?.unfinished
-              ? null
-              : W.endedLine
+          entry?.removal || entry?.unfinished
+            ? null
+            : (machine.kind === "code" ? OTHER_WORDS : W)[
+                machine.replaced ? "replacedLine" : "endedLine"
+              ]
         }
         onConnectAgain={onlyRemove ? null : onConnectAgain}
         onInstall={onInstall}
@@ -1311,16 +1322,22 @@ const entryKey = (machine: Machine) =>
     ? `ssh ${machine.target}`
     : (machine.homeId ?? `${machine.kind} ${machine.name}`);
 
-/** What `name`'s page says of a setup code pasted there that was for another computer. */
+/**
+ * What `name`'s page says of a setup code pasted there that was for another computer: one that isn't
+ * connected yet is never said to be. `plain`: its name with no short code, as the answer names one.
+ */
 export const anotherLine = (
-  { name: other, was }: Extract<OtherComputerAnswer, { kind: "another" }>,
+  { name: other, was, connecting }: Extract<OtherComputerAnswer, { kind: "another" }>,
   name: string,
-) =>
-  was === "new"
-    ? W.codeAdded(other, name)
-    : was === "connected"
-      ? W.codeConnected(other, name)
-      : W.codeReconnected(other, name);
+  plain = name,
+) => {
+  const alike = other === plain;
+  if (was === "new") return alike ? W.codeAddedAlike(other) : W.codeAdded(other, name);
+  if (connecting) return alike ? W.codeUsedAlike(other) : W.codeUsed(other, name);
+  if (was === "connected")
+    return alike ? W.codeConnectedAlike(other) : W.codeConnected(other, name);
+  return alike ? W.codeReconnectedAlike(other) : W.codeReconnected(other, name);
+};
 
 type At =
   | { page: "list" }
@@ -1456,7 +1473,14 @@ export function useEngineMachines({
         // Said on that page only, while it is the one open.
         setAt((was) =>
           was.page === "machine" && was.homeId === homeId
-            ? { ...its, another: anotherLine(answer, machine.name) }
+            ? {
+                ...its,
+                another: anotherLine(
+                  answer,
+                  machine.name,
+                  machine.called ?? machine.ownName ?? machine.name,
+                ),
+              }
             : was,
         );
       },

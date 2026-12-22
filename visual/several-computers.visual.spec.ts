@@ -538,18 +538,46 @@ async function endStudio(page: Page) {
 }
 
 /** The session of `studio`, by setup code and not in use, ended there, as the host says it. */
-async function endStudioAway(page: Page) {
-  await page.evaluate(() => {
+async function endStudioAway(page: Page, replaced = false) {
+  await page.evaluate((replaced) => {
     const fixture = (window as unknown as Fixture).clawtrateFixture;
     fixture.setState((state) => ({
       ...state,
       botHomes: state.botHomes!.map((home) =>
         home.id === "home-studio"
-          ? { ...home, connected: false, ended: true as const, gatewayId: null }
+          ? {
+              ...home,
+              connected: false,
+              ended: true as const,
+              gatewayId: null,
+              ...(replaced && { replaced: true as const }),
+            }
           : home,
       ),
     }));
-  });
+  }, replaced);
+}
+
+/**
+ * `studio` has a session there again, as the host says it: connected, or not, and then still
+ * `connecting` until its tries are given up.
+ */
+async function studioBack(page: Page, now: "connected" | "connecting" | "offline") {
+  await page.evaluate((now) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) => {
+        if (home.id !== "home-studio") return home;
+        const { ended: _, connecting: __, ...rest } = home;
+        return {
+          ...rest,
+          connected: now === "connected",
+          ...(now === "connecting" && { connecting: true as const }),
+        };
+      }),
+    }));
+  }, now);
 }
 
 /**
@@ -888,6 +916,67 @@ for (const theme of ["dark", "light"] as const) {
         await expect(row(settings, "This Mac")).toContainText("Your bots");
       });
 
+      test("#4269: a code that fails once its sheet is closed says why on the computer's page, until the next one", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await endStudioAway(page);
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        const press = away.getByRole("button", { name: "Paste a setup code" });
+        const sheet = page.getByTestId("other-computer");
+        const connect = async () => {
+          const before = (await calls(page)).length;
+          await press.click();
+          await sheet.getByRole("textbox", { name: "Setup code" }).fill("made-up-code");
+          await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+          await expect.poll(async () => (await calls(page)).length).toBe(before + 1);
+        };
+        await connect();
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
+        await answer({ kind: "expired" });
+        const why = away.getByTestId("again-failed");
+        const line = "This code has expired. Make a new one on that computer.";
+        await expect(why).toHaveText(line);
+        await expect(settings.getByTestId("b-announcer")).toHaveText(line);
+        await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+        await expect(away.getByRole("button")).toHaveText(["Paste a setup code"]);
+        await picture(page, name("code-left"));
+
+        // The next code takes it away. One whose sheet is still open says why there only.
+        await connect();
+        await expect(why).toHaveCount(0);
+        await answer({ kind: "used" });
+        await expect(sheet.getByTestId("other-problem")).toContainText("couldn't be used");
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await expect(why).toHaveCount(0);
+
+        // And so does a connection: nothing is left of it when a later session ends.
+        await connect();
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await answer({ kind: "expired" });
+        await expect(why).toHaveText(line);
+        await studioBack(page, "connected");
+        await expect(away.getByTestId("machine-state")).toHaveText("Connected");
+        await endStudioAway(page);
+        await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+        await expect(why).toHaveCount(0);
+      });
+
+      test("#4269: a computer where another Clawtrate answers now says so on its page", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        await endStudioAway(page, true);
+        await row(settings, "studio").locator(".mh-open").click();
+        await expect(settings.getByTestId("machine-away")).toContainText(
+          "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
+        );
+        await picture(page, name("code-replaced"));
+      });
+
       test("#4082: Paste a setup code while a change runs says why and sends nothing, on the page and in its sheet, where the text stays", async ({
         page,
       }) => {
@@ -981,7 +1070,9 @@ for (const theme of ["dark", "light"] as const) {
         await connectEnded(page, "box", { state: "other-version" });
         const card = now.getByTestId("other-ended");
         await expect(card.getByTestId("again-failed")).toHaveText("box runs another version.");
-        await expect(card).toContainText("Update Clawtrate there, then press Try again.");
+        await expect(card).toContainText(
+          "Update Clawtrate on both computers, then press Try again.",
+        );
         await expect(card.getByRole("button")).toHaveText(["Try again"]);
         await picture(page, name("again-failed-in-use"));
       });
@@ -1791,6 +1882,41 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
       "That code was for office, so office is connected again. studio still isn't.",
     );
     await picture(page, "several-computers-code-another-again-dark-phone.png");
+  });
+
+  test("#4269: a code whose connection isn't up yet closes the sheet and says it is still connecting, and connected only once it is", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", ["mini"]);
+    const answer = await answerCodes(page);
+    await endStudioAway(page);
+    await row(settings, "studio").locator(".mh-open").click();
+    const away = settings.getByTestId("machine-away");
+    await away.getByRole("button", { name: "Paste a setup code" }).click();
+    const sheet = page.getByTestId("other-computer");
+    await sheet.getByRole("textbox", { name: "Setup code" }).fill("made-up-code");
+    await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
+    await studioBack(page, "connecting");
+    await answer({ kind: "connecting", name: "studio" });
+    await expect(sheet).toHaveCount(0);
+    const announced = settings.getByTestId("b-announcer");
+    const state = away.getByTestId("machine-state");
+    await expect(announced).toHaveText("Still connecting to studio…");
+    await expect(state).toHaveText("Connecting…");
+    await studioBack(page, "connected");
+    await expect(state).toHaveText("Connected");
+    await expect(announced).toHaveText("Connected");
+
+    // One whose tries were given up is offline: Retry is on its row, and only then.
+    await studioBack(page, "connecting");
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
+    const retry = row(settings, "studio").getByRole("button", { name: "Retry studio" });
+    await expect(row(settings, "studio")).toContainText("Connecting…");
+    await expect(retry).toHaveCount(0);
+    await studioBack(page, "offline");
+    await expect(row(settings, "studio")).toContainText("Offline");
+    await expect(retry).toBeVisible();
   });
 
   test("#4082: a computer whose session ended is out of the sidebar, with no Retry there", async ({

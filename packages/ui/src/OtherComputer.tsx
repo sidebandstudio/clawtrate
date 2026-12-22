@@ -110,6 +110,9 @@ export const OTHER_WORDS = {
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
+  /** The same, once the app saw that another engine answers at its address. */
+  replacedLine:
+    "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
   pasteCode: "Paste a setup code",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
@@ -169,8 +172,10 @@ function isOwnAddress(host: string): boolean {
   }
 }
 
-/** An answer the sheet closes on: its code connected a computer. */
-type Connected = Extract<OtherComputerAnswer, { kind: "connected" | "another" }>;
+/** An answer the sheet closes on: its code connected a computer, or is still connecting it. */
+type Connected = Extract<OtherComputerAnswer, { kind: "connected" | "connecting" | "another" }>;
+const isConnected = (answer: OtherComputerAnswer): answer is Connected =>
+  answer.kind === "connected" || answer.kind === "connecting" || answer.kind === "another";
 
 /**
  * What a refused Connect says. `again`: the computer whose page the code was for; `busy`: what runs
@@ -846,6 +851,21 @@ const CodeAddUnderWay = createContext<CodeAdd | null>(null);
 export const useCodeAddUnderWay = () => useContext(CodeAddUnderWay);
 
 /**
+ * Why the latest setup code for the computer `homeId` failed, for its page once the sheet is
+ * closed. Gone at the next code, and once that computer connects.
+ */
+type CodeLeft = { homeId: string; failed: SheetProblem };
+const CodeLeftOver = createContext<CodeLeft | null>(null);
+
+/** That, for the computer `homeId`, as its card draws a failed Connect again. */
+export function useCodeLeft(homeId: string | undefined): StopWords | null {
+  const left = useContext(CodeLeftOver);
+  if (left === null || left.homeId !== homeId) return null;
+  const { line, reason } = left.failed;
+  return { title: line, ...(reason ? { line: [reason] } : {}) };
+}
+
+/**
  * The latest chat link the host gave, held until the sidebar can open it: one that launched the app
  * arrives before there is a sidebar. `done` lets go of that link, not of a newer one.
  */
@@ -878,6 +898,16 @@ export function OtherComputerSheetProvider({
   );
   // The add stays under way when its sheet is closed: the sheet opened again shows it.
   const [adding, setAdding] = useState<CodeAdd | null>(null);
+  const [left, setLeft] = useState<CodeLeft | null>(null);
+  const { botHomes } = useClawtrateState();
+  // Once it is connected, nothing is left to say of its code.
+  if (left !== null && botHomes?.some((home) => home.id === left.homeId && home.connected))
+    setLeft(null);
+  // Read when an answer comes: a sheet that is open says itself why it failed.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = open !== null;
+  }, [open]);
   const add = useCallback(
     (text: string, name: string, again?: ConnectAgain) => {
       const held: CodeAdd = {
@@ -887,11 +917,18 @@ export function OtherComputerSheetProvider({
         answer: bridge.invoke(connectCommand(text, again)),
       };
       setAdding(held);
-      const done = () => setAdding((now) => (now === held ? null : now));
-      held.answer.then(done, done);
+      setLeft(null);
+      const done = (failed: SheetProblem | null) => {
+        setAdding((now) => (now === held ? null : now));
+        if (again && failed && !shown.current) setLeft({ homeId: again.homeId, failed });
+      };
+      held.answer.then(
+        (answer) => done(isConnected(answer) ? null : connectProblem(answer, here, again)),
+        () => done({ line: OTHER_WORDS.failed(name) }),
+      );
       return held;
     },
-    [bridge],
+    [bridge, here],
   );
   useEffect(
     () =>
@@ -913,7 +950,9 @@ export function OtherComputerSheetProvider({
       }
     >
       <CodeAddUnderWay.Provider value={adding}>
-        <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
+        <CodeLeftOver.Provider value={left}>
+          <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
+        </CodeLeftOver.Provider>
       </CodeAddUnderWay.Provider>
       {open && (
         <ConnectOtherSheet
@@ -1001,7 +1040,7 @@ export function ConnectOtherSheet({
       (answer) => {
         if (!current) return;
         setMine(null);
-        if (answer.kind !== "connected" && answer.kind !== "another")
+        if (!isConnected(answer))
           return setProblem(connectProblem(answer, here, again, why.current));
         onConnected?.(answer);
         onClose();
@@ -1499,16 +1538,19 @@ export function EndedCard({
   const [announcer, announce] = useAnnouncer();
   const { main, title } = useFocusOnShow(cover, announce);
   const bridge = useBridge();
-  const { botHomeId } = useClawtrateState();
+  const { botHomeId, botHomes } = useClawtrateState();
+  const replaced = botHomes?.some((home) => home.current && home.replaced) === true;
+  const codeFailed = useCodeLeft(ssh ? undefined : botHomeId);
   const open = useOpenOtherComputer();
   const cancelAgain = useCancelAgain();
   const { busyLine, why, turnAway, clear } = useTurnedAway();
   const line = useCheckLine(connection, check);
   const entry =
     ssh && connection ? connection.machine?.list?.find((each) => each.current) : undefined;
-  const { connecting, cancels, failed } = connection
-    ? againOf(connection, entry, other.here, tailscale)
-    : { connecting: false, cancels: false, failed: null };
+  const { connecting, cancels, failed } =
+    connection && ssh
+      ? againOf(connection, entry, other.here, tailscale)
+      : { connecting: false, cancels: false, failed: codeFailed };
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
@@ -1560,9 +1602,7 @@ export function EndedCard({
               {checked?.line ??
                 (waits
                   ? OTHER_WORDS.connectingWord
-                  : ssh
-                    ? MACHINES_WORDS.endedLine
-                    : OTHER_WORDS.endedLine)}
+                  : (ssh ? MACHINES_WORDS : OTHER_WORDS)[replaced ? "replacedLine" : "endedLine"])}
             </small>
           )}
         </span>
