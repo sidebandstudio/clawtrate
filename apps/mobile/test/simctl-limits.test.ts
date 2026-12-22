@@ -436,6 +436,7 @@ describe("a change to the device", () => {
     ["an install", ["install", "booted", "build/Clawtrate.app"], 5 * 60_000],
     ["an uninstall", ["uninstall", "booted", "com.example.app"], 5 * 60_000],
     ["a launch", ["launch", "booted", "com.example.app"], 2 * 60_000],
+    ["a terminate", ["terminate", "booted", "com.example.app"], 4 * 60_000],
     ["an appearance change", ["ui", "booted", "appearance", "dark"], 4 * 60_000],
     ["a text size change", ["ui", "booted", "content_size", "large"], 4 * 60_000],
     ["a screenshot", ["io", "booted", "screenshot", "screen.png"], 60_000],
@@ -448,6 +449,29 @@ describe("a change to the device", () => {
     const simctl = standIn(answer(""));
     simctlOnce(args, simctl.run);
     expect(simctl.limits).toEqual([limit]);
+  });
+});
+
+describe("closing the app", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("#1479: has four minutes for an answer, as the first one after a cold boot can be slow", () => {
+    const simctl = standIn(answer(""));
+    quit(simctl.run);
+    expect(simctl.runs).toEqual([["terminate", "booted", "com.example.app"]]);
+    expect(simctl.limits).toEqual([4 * 60_000]);
+  });
+
+  it("#1479: still fails when the app won't close, after one try", () => {
+    const simctl = standIn("hang", answer(""));
+    expect(() => quit(simctl.run)).toThrow(
+      new Error("simctl terminate booted com.example.app: stopped after 240 s with no answer\n"),
+    );
+    expect(simctl.runs).toHaveLength(1);
   });
 });
 
