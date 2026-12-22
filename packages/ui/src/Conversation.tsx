@@ -1225,6 +1225,8 @@ const TranscriptView = memo(function TranscriptView({
         // that introduces this message, which is not when that turn's work happened.
         const before = endingsBefore.get(item.id);
         if (before) rows.push(...before);
+        // Above its time too: the calls its turn made before an answer (`followsCall`).
+        if (item.followsCall) rows.push(<ItemFeed key={`calls-${item.id}`} itemId={item.id} />);
         // Its send again is drawn for it, where and when that went.
         if (live.resent.has(item.id)) continue;
       }
