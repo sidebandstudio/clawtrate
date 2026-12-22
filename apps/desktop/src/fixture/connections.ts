@@ -25,7 +25,7 @@
 //   lost          as on, with desk's drafts no longer given by the account
 //   left          as on, with desk disconnected here and its removal at Google not finished
 // Connecting and taking away an account is offered with `google=`, as this Mac's own engine offers
-// it: `google=mail,calendar`, or one of them.
+// it: `google=mail,calendar`, or one of them. `google=off` offers no sign-in, and Disconnect alone.
 //   &ends=<kind>      how the next sign-in ends: `waiting` until it is cancelled, or any of
 //                     GoogleSignIn's kinds; by default the account it asked for is connected
 //   &gives=<ability>  what Google gives of what was asked: this ability alone
@@ -230,7 +230,7 @@ export function connectionsScene(
       ...state.connection,
       engine: true,
       computer: "Devbox",
-      ...(groups.length > 0 && { google: { groups, disconnect: true } }),
+      ...((groups.length > 0 || google === "off") && { google: { groups, disconnect: true } }),
     },
     connections,
   };

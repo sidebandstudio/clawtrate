@@ -18,11 +18,17 @@ const title = (page: Page) => page.locator("#b-section-title");
 const card = (page: Page) => page.getByTestId("connections-sign-in");
 const google = (page: Page) => page.getByRole("button", { name: "Continue with Google" });
 
-/** Settings › Connections open on its list, with Google offered. */
-async function connections(page: Page, scene: string, theme: "dark" | "light" = "dark", more = "") {
+/** Settings › Connections open on its list, with Google offered unless `google` says otherwise. */
+async function connections(
+  page: Page,
+  scene: string,
+  theme: "dark" | "light" = "dark",
+  more = "",
+  google = "mail,calendar",
+) {
   await openFixture(
     page,
-    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}&google=mail,calendar${more}`,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}&google=${google}${more}`,
     theme,
   );
   await page.keyboard.press("ControlOrMeta+,");
@@ -186,6 +192,30 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("sign-in-again"));
         await google(page).click();
         await expect(shown.getByRole("switch")).toHaveCount(3);
+      });
+
+      test("#4249: where Google is off, the account says no bot can use it, and access still goes off", async ({
+        page,
+      }) => {
+        const said = "Google is off in this version. Bots can't use this account.";
+        await connections(page, "granted", theme, "", "off");
+        await expect(page.getByTestId("connections")).toContainText(said);
+        await expect(page.getByRole("button", { name: "Add app", exact: true })).toHaveCount(0);
+        await picture(page, name("off-list"));
+        const shown = await account(page);
+        await expect(shown.getByTestId("access-off")).toHaveText(said);
+        await picture(page, name("off"));
+        // Otto may read the calendar: that goes off and doesn't come back on.
+        await shown.getByRole("tab", { name: "Otto" }).click();
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
+        await calendar.click();
+        await expect(calendar).not.toBeChecked();
+        await expect(calendar).toBeDisabled();
+        await expect(shown.getByRole("tab", { name: "Otto" })).toBeFocused();
+        await expect(shown.getByRole("switch", { name: "Read Gmail" })).toBeDisabled();
+        await expect((await disconnect(page)).getByRole("heading")).toHaveText(
+          "Disconnect desk@example.com?",
+        );
       });
 
       test("#4249: Disconnect says what goes and the email that waits, and the page what became of it", async ({

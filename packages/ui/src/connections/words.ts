@@ -5,6 +5,7 @@ import type {
   GoogleAbility,
   GoogleAccount,
   GoogleActivity,
+  GoogleOffer,
   GoogleSendActivity,
 } from "@clawtrate/core";
 
@@ -64,6 +65,8 @@ export const ACCESS_WORDS = {
   signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
   stillListed: "Google may still list Clawtrate",
   stillListedLine: "No bot here can use this account.",
+  googleOff: "Google is off in this version",
+  googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
   noActivity: "No activity today",
@@ -126,14 +129,32 @@ export const haveAccess = (names: readonly string[]): string =>
   `${listed(names)} ${names.length === 1 ? "has" : "have"} access`;
 
 /**
+ * No bot can use a kept account: the engine says it offers nothing of Google, so it gives bots no
+ * Google tools, whatever is allowed. False where it doesn't say, and on an account whose sign-in is
+ * gone or serves only its removal, which says that itself.
+ */
+export const googleOff = (account: GoogleAccount, offer: GoogleOffer | undefined): boolean =>
+  offer?.groups.length === 0 &&
+  account.grantsKnown &&
+  account.state !== "disconnected" &&
+  !account.revokePending;
+
+/** That, in full. */
+export const googleOffWords = `${ACCESS_WORDS.googleOff}. ${ACCESS_WORDS.googleOffLine}`;
+
+/**
  * What an account needs, after its address on the list: nothing when it's well, or when an engine
  * from before can't say. Amber when the owner has something to do.
  */
-export function accountNeeds(account: GoogleAccount): { word: string; amber: boolean } | null {
+export function accountNeeds(
+  account: GoogleAccount,
+  offer?: GoogleOffer,
+): { word: string; amber: boolean } | null {
   if (!account.grantsKnown) return null;
   if (account.state === "disconnected") return { word: "Disconnected", amber: false };
   // What is left of the sign-in serves only its removal, which waits for the owner.
   if (account.revokePending) return { word: "Removal not finished", amber: true };
+  if (googleOff(account, offer)) return { word: googleOffWords, amber: false };
   if (!account.confirmed) return { word: "Waiting to confirm", amber: true };
   if (account.state === "needs-reconnect") return { word: "Needs to sign in again", amber: true };
   return null;
@@ -146,6 +167,7 @@ export function accountNeeds(account: GoogleAccount): { word: string; amber: boo
  */
 export function accountState(
   account: GoogleAccount,
+  offer?: GoogleOffer,
 ): { title: string | null; line: string } | null {
   const { address } = account;
   if (!account.grantsKnown) return { title: null, line: ACCESS_WORDS.chooseNeedsUpdate };
@@ -153,6 +175,9 @@ export function accountState(
     return { title: ACCESS_WORDS.disconnected, line: ACCESS_WORDS.disconnectedLine(address) };
   if (account.revokePending)
     return { title: ACCESS_WORDS.stillListed, line: ACCESS_WORDS.stillListedLine };
+  // While connected, its switches stay, to turn off what is allowed.
+  if (googleOff(account, offer) && (!account.confirmed || account.state !== "connected"))
+    return { title: ACCESS_WORDS.googleOff, line: ACCESS_WORDS.googleOffLine };
   if (!account.confirmed)
     return { title: ACCESS_WORDS.waiting, line: ACCESS_WORDS.waitingLine(address) };
   if (account.state === "needs-reconnect")

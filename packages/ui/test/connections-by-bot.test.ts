@@ -41,6 +41,14 @@ describe("Connections by bot", () => {
     expect(line(account("desk", holding()))).toEqual(none);
     expect(botLine([account("desk", holding("read"))], "otto")).toEqual(none);
     expect(botLine([], "pip")).toEqual(none);
+    // Where the engine offers nothing of Google, what the bot holds there can't be used.
+    const off = { groups: [], disconnect: true };
+    expect(botLine([account("desk", holding("read"))], "pip", off)).toEqual({
+      text: "Google is off in this version",
+      google: true,
+      amber: false,
+    });
+    expect(botLine([account("desk", holding("read"))], "otto", off)).toEqual(none);
   });
 
   it("#4249: access turned off as the bot's setup changed is said, never as access", () => {

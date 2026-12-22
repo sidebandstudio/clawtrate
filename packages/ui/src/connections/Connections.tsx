@@ -295,6 +295,9 @@ export function useConnectionsSection({
         }),
       `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
       { accountId: connectionId, botId: to },
+    ).then(() =>
+      // A switch that can't come back on is disabled as it goes off, and lets the keyboard go.
+      requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(connectionId))),
     );
   };
   const draftsOff = () => {
@@ -611,6 +614,7 @@ export function useConnectionsSection({
             busy={busy}
             answerOn={(of) => heldAnswer(of, pageBot)}
             sendFor={(of) => sendFor(of, pageBot)}
+            offer={offer}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
             onRemoveAll={(of) =>
@@ -681,12 +685,14 @@ export function useConnectionsSection({
               <ByBot
                 accounts={state.connections?.accounts}
                 bots={bots}
+                offer={offer}
                 onOpen={(id) => go({ page: "bot", id })}
               />
             ) : (
               <ConnectionsList
                 accounts={accounts}
                 bots={bots}
+                offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
               />
             )}

@@ -46,6 +46,8 @@ import {
   ACCESS_WORDS,
   accountState,
   allowedFor,
+  googleOff,
+  googleOffWords,
   holds,
   renewFor,
   mayAsk,
@@ -117,7 +119,7 @@ export function AccountPage({
   const id = useId();
   if (!account) return <div className="sp-page" data-testid="connections-account" />;
 
-  const state = accountState(account);
+  const state = accountState(account, offer);
   const step = nextStep(account, offer);
   let permissions: ReactNode;
   if (state)
@@ -172,7 +174,14 @@ export function AccountPage({
               />
             </SettingsCard>
           </div>
-          <AccessEnd account={account} bot={bot} busy={busy} send={send} onRemove={onRemove} />
+          <AccessEnd
+            account={account}
+            bot={bot}
+            busy={busy}
+            send={send}
+            offer={offer}
+            onRemove={onRemove}
+          />
         </div>
       </SettingsGroup>
     );
@@ -208,6 +217,11 @@ export function AccountPage({
             </p>
           )}
           {said && <SaidLine said={said} />}
+          {!state && googleOff(account, offer) && (
+            <p className="cx-line" data-testid="access-off">
+              {googleOffWords}
+            </p>
+          )}
         </div>
         {permissions}
       </div>
@@ -229,8 +243,8 @@ export function AbilityRows({
   bot: Bot;
   busy: boolean;
   send: SendChoice | null;
-  /** Both on the account's own page: a permission its sign-in doesn't hold can be added there. */
-  offer?: GoogleOffer | undefined;
+  offer: GoogleOffer | undefined;
+  /** On the account's own page: a permission its sign-in doesn't hold can be added there. */
   onAdd?: (group: GoogleGroup) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
 }) {
@@ -238,6 +252,8 @@ export function AbilityRows({
   const allowed = allowedFor(account, bot.id);
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = renewFor(account, bot.id);
+  // Then nothing can be turned on, and what is on can still go off.
+  const off = googleOff(account, offer);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -271,7 +287,7 @@ export function AbilityRows({
                 line={
                   !offered ? (
                     missing
-                  ) : renew.includes(ability) ? (
+                  ) : !off && renew.includes(ability) ? (
                     <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
                   ) : (
                     words.line
@@ -279,7 +295,7 @@ export function AbilityRows({
                 }
                 testId={`access-${ability}`}
                 on={on}
-                disabled={!offered && !on}
+                disabled={!on && (!offered || off)}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
@@ -306,12 +322,14 @@ export function AccessEnd({
   bot,
   busy,
   send,
+  offer,
   onRemove,
 }: {
   account: GoogleAccount;
   bot: Bot;
   busy: boolean;
   send: SendChoice | null;
+  offer: GoogleOffer | undefined;
   onRemove: () => void;
 }) {
   return (
@@ -326,7 +344,7 @@ export function AccessEnd({
           />
         </div>
       ) : (
-        <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        !googleOff(account, offer) && <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
       )}
       {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">

@@ -9,6 +9,8 @@ import {
   allowedFor,
   attemptName,
   changeFailed,
+  googleOff,
+  googleOffWords,
   hasAccess,
   haveAccess,
   holds,
@@ -58,6 +60,28 @@ describe("Connections words", () => {
     expect(accountState(left)?.title).toBe("Google may still list Clawtrate");
     // An engine from before says nothing true of the account's state.
     expect(accountNeeds({ ...desk, confirmed: false, grantsKnown: false })).toBeNull();
+  });
+
+  it("#4249: where the engine offers nothing of Google, the account says no bot can use it", () => {
+    const none = { groups: [], disconnect: true };
+    const said = "Google is off in this version. Bots can't use this account.";
+    expect(googleOffWords).toBe(said);
+    expect(accountNeeds(desk, none)).toEqual({ word: said, amber: false });
+    // Its switches stay, to turn off what is allowed.
+    expect(googleOff(desk, none)).toBe(true);
+    expect(accountState(desk, none)).toBeNull();
+    // Signing in again isn't there to do.
+    const away = { ...desk, state: "needs-reconnect" as const };
+    expect(accountNeeds(away, none)?.word).toBe(said);
+    expect(accountState(away, none)).toEqual({
+      title: "Google is off in this version",
+      line: "Bots can't use this account.",
+    });
+    // With no word from the engine, a group offered, or no sign-in left to use, nothing is said.
+    expect(googleOff(desk, undefined)).toBe(false);
+    expect(googleOff(desk, { groups: ["mail"], disconnect: true })).toBe(false);
+    expect(accountNeeds({ ...desk, state: "disconnected" }, none)?.word).toBe("Disconnected");
+    expect(accountNeeds({ ...away, revokePending: true }, none)?.word).toBe("Removal not finished");
   });
 
   it("#4249: names the bots that have access, for VoiceOver", () => {
