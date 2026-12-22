@@ -3,6 +3,7 @@ import { ENGINE_ID, readMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
+import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -472,6 +473,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
   ...OWN_SETTING_PROJECTORS,
+  ...RUN_SETTING_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,

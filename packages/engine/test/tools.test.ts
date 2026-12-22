@@ -2058,6 +2058,8 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "set_effort",
+      "set_fast_mode",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2078,6 +2080,7 @@ if (process.argv[2] === "serve") {
       "change_routine_schedule",
       "change_routine_message",
       "make_bot",
+      "set_effort",
       "set_bot_model",
     ]);
     for (const tool of TOOLS) {
@@ -2115,6 +2118,17 @@ if (process.argv[2] === "serve") {
     e.commit("bot.rename", { botId: "scout", name: "Keeper" });
     await done;
     expect(card("scout")).toBe("Message Keeper: Check the build");
+  });
+
+  it("#3873: names on an effort card the bot itself, as it is called now, and the level as the effort menu does", async () => {
+    const e = await engine();
+    const { input } = await e.working();
+    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
+    expect(card("high")).toBe("Change how hard Ada thinks: High");
+    const done = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.rename", { botId: "ada", name: "Pip" });
+    await done;
+    expect(card("low")).toBe("Change how hard Pip thinks: Low");
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {

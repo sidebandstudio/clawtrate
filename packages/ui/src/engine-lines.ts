@@ -2,7 +2,7 @@
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine, RunsOnSide } from "@clawtrate/core";
 import { blockedWords } from "./bots/rule-words.ts";
-import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
+import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -140,6 +140,25 @@ export const settingJobWords = (line: SettingChanged): string | null =>
     ? `“${line.job}${line.jobCut ? "…" : ""}”`
     : null;
 
+type RunSettingChanged = Extract<EngineLine, { kind: "run-setting-changed" }>;
+
+/**
+ * A bot's change to how hard it thinks, or its fast mode turned off, the same on every screen: what
+ * changed, what Undo is doing, or what it did once the record says so. The levels are the effort
+ * menu's names (`levelWord`); `bot` is the task's bot's name.
+ */
+export function runSettingLineWords(line: RunSettingChanged, bot: string, working = false): string {
+  if (line.setting === "fast") {
+    if (line.undone) return "Fast mode is on again.";
+    if (working) return "Turning fast mode back on…";
+    return `${bot} turned off fast mode.`;
+  }
+  const from = levelWord(line.from ?? null);
+  if (line.undone) return `${bot} thinks at ${from} again.`;
+  if (working) return `Putting back how hard ${bot} thinks…`;
+  return `${bot} changed how hard it thinks from ${from} to ${levelWord(line.to ?? null)}.`;
+}
+
 /**
  * A bot's move to another agent, subscription or model, the same on every screen: what the task's
  * bot `bot` did, what Undo is doing, or what it did once the record says so. Whether it moved
@@ -240,6 +259,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "run-setting-changed":
+      return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":
       return plain(routineLineWords(line, bot, working));
     default:

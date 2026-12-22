@@ -1415,6 +1415,21 @@ export type EngineLine =
       job?: string;
       jobCut?: boolean;
       undone: boolean;
+    }
+  /**
+   * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
+   * the effort menu showed then (`from`) to `to`, or turned its own fast mode off (`fast`, with
+   * neither); `undoRunSetting` naming `changeId` puts back what was there. `undone` once the
+   * record says so.
+   */
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "effort" | "fast";
+      from?: string;
+      to?: string;
+      undone: boolean;
     };
 
 /**
