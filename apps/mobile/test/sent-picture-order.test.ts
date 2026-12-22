@@ -1,5 +1,5 @@
-// The order of your message on the iPhone, as the desktop draws it: its pictures, then its
-// words, then its other files, each in the order sent. VoiceOver reads it in the same order.
+// The order of your message on the iPhone, as the desktop draws it: every file in the order sent,
+// pictures, videos, PDFs and the rest alike, then its words. VoiceOver reads it in the same order.
 
 import type { SentAttachment } from "@clawtrate/core";
 import { createElement } from "react";
@@ -42,10 +42,12 @@ const png = (fileName: string): SentAttachment => ({
 });
 const files: SentAttachment[] = [
   png("first.png"),
-  { fileName: "notes.md", mimeType: "text/markdown", sizeBytes: 2048 },
+  { fileName: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4_096 },
   png("second.png"),
+  { fileName: "report.pdf", mimeType: "application/pdf", sizeBytes: 3_072 },
   // Named as a picture, but its bytes aren't one: it is a named file.
   png("fake.png"),
+  { fileName: "notes.md", mimeType: "text/markdown", sizeBytes: 2_048 },
 ];
 
 let tree: ReactTestRenderer | undefined;
@@ -78,47 +80,78 @@ const drawn = () =>
     )
     .map((n) => (n.props.accessibilityLabel as string).replace(/, \d+ KB$/, ""));
 
-it("#3822: your pictures come first in their order, your words beneath them and your other files under the words, while they load and once shown", async () => {
+it("F-557: every file comes above your words in the order sent, pictures, videos, PDFs and the rest alike, while its pictures load and once they are shown", async () => {
   let finish!: () => void;
   const loaded = new Promise<void>((resolve) => (finish = resolve));
   load.mockImplementation(
     async (_send, _source, _stamp, { index }: { index: number }): Promise<SentPictureShown> => {
       await loaded;
-      return index === 3 ? { status: "not-a-picture" } : { status: "shown", uri: `data:${index}` };
+      return index === 4 ? { status: "not-a-picture" } : { status: "shown", uri: `data:${index}` };
     },
   );
   await show(true);
   expect(drawn()).toEqual([
     "Loading Your picture: first.png",
+    "clip.mp4",
     "Loading Your picture: second.png",
+    "report.pdf",
     "Loading Your picture: fake.png",
-    "Look at these",
     "notes.md",
+    "Look at these",
   ]);
   await act(async () => finish());
   expect(drawn()).toEqual([
     "Your picture: first.png",
+    "clip.mp4",
     "Your picture: second.png",
-    "Look at these",
-    "notes.md",
+    "report.pdf",
     "fake.png",
+    "notes.md",
+    "Look at these",
   ]);
-  // Each picture is read once, by its place among all the files, not among the pictures. The
-  // one that moved under the words isn't read again.
-  expect(load.mock.calls.map((call) => call[3].index).sort()).toEqual([0, 2, 3]);
+  // Each picture is read once, by its place among all the files, not among the pictures.
+  expect(load.mock.calls.map((call) => call[3].index).sort()).toEqual([0, 2, 4]);
   // A picture above the words still opens larger.
   const second = tree!.root.find((n) => n.props.accessibilityLabel === "Your picture: second.png");
   await act(async () => second.props.onPress({ nativeEvent: {} }));
   expect(tree!.root.find((n) => n.props.testID === "picture-viewer")).toBeDefined();
 });
 
-it("#3822: files with no words keep the order they were sent in", async () => {
+it("F-557: a picture whose read failed is read again by Try again and shows in its own place", async () => {
+  let reads = 0;
+  load.mockImplementation(
+    async (_send, _source, _stamp, { index }: { index: number }): Promise<SentPictureShown> =>
+      index === 2 && (reads += 1) === 1
+        ? { status: "failed", reason: "not-drawn" }
+        : { status: "shown", uri: `data:${index}` },
+  );
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await show(true);
+  expect(drawn()[2]).toBe("second.png, 1 KB. The picture didn't load.");
+  const [retry] = tree!.root.findAll((n) => n.props.testID === "sent-picture-retry");
+  await act(async () => retry!.props.onPress({ nativeEvent: {} }));
+  expect(drawn()).toEqual([
+    "Your picture: first.png",
+    "clip.mp4",
+    "Your picture: second.png",
+    "report.pdf",
+    "Your picture: fake.png",
+    "notes.md",
+    "Look at these",
+  ]);
+  expect(load.mock.calls.map((call) => call[3].index).sort()).toEqual([0, 2, 2, 4]);
+  error.mockRestore();
+});
+
+it("F-557: files with no words keep the order they were sent in", async () => {
   load.mockResolvedValue({ status: "shown", uri: "data:x" });
   await show(false);
   expect(drawn()).toEqual([
     "Your picture: first.png",
-    "notes.md",
+    "clip.mp4",
     "Your picture: second.png",
+    "report.pdf",
     "Your picture: fake.png",
+    "notes.md",
   ]);
 });

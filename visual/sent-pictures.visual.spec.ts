@@ -1,9 +1,10 @@
 // Your files on your own message (#451), and a picture opened larger (F-117's
-// first slice): your message with a picture this app holds, with a text file,
-// and with a picture sent from another device that this loopback connection
-// can't load back, then the picture opened over the app; and, on another device
-// of yours, pictures read back (#469): shown, no longer kept, failed with Try
-// again, and loading. At 1440 and phone width in both themes. The scenes are
+// first slice): your message with a picture this app holds, with a video, a
+// PDF and other files above its words in the order chosen, and with a picture
+// sent from another device that this loopback connection can't load back, then
+// the picture opened over the app; and, on another device of yours, pictures
+// read back (#469): shown, no longer kept, failed with Try again, and loading.
+// At 1440 and phone width in both themes. The scenes are
 // the task's events as the engine stores them
 // (apps/desktop/src/fixture/pictures.ts); the live check, on the engine, is
 // e2e-engine/files-pictures.spec.ts.
@@ -138,10 +139,14 @@ test.describe("sent pictures behaviour", () => {
     // The bubble holds exactly the words typed.
     await expect(mine.locator(".bubble")).toHaveText("can u add this to my calendar?");
     const notes = page.getByTestId("transcript-turn").filter({ hasText: "here are my notes" });
-    // A text file, and a file named as a picture whose bytes aren't one: each a named file.
-    await expect(notes.getByTestId("sent-file")).toHaveText([
-      /notes\.txt\s*2 KB/,
-      /scan\.png\s*3 KB/,
+    // A video, a PDF, a text file, and a file named as a picture whose bytes aren't one: each a
+    // named file. Every file sits above the words, once, in the order chosen.
+    await expect(notes.locator(".sent-picture, .sent-file, .bubble")).toHaveText([
+      /^recording\.mp4\s*4\.5 MB$/,
+      /^report\.pdf\s*86 KB$/,
+      /^notes\.txt\s*2 KB$/,
+      /^scan\.png\s*3 KB$/,
+      "here are my notes, with the recording and the report",
     ]);
     await expect(notes.getByRole("img")).toHaveCount(0);
     const elsewhere = page.getByTestId("transcript-turn").filter({ hasText: "from my phone" });
@@ -165,7 +170,7 @@ test.describe("sent pictures behaviour", () => {
         type: "readSentPicture",
         key: "agent:otto:disk-space",
         messageKey: "sent-2:user",
-        index: 1,
+        index: 3,
       },
       {
         type: "readSentPicture",
@@ -462,30 +467,52 @@ for (const [size, theme] of [
 
 test.describe("sent pictures with other files", () => {
   test.use(contextFor(WIDE));
-  test("#3368: a picture keeps its attachment index and the named files stay under the words", async ({
+  test("F-557: a video, a picture, a PDF and another file stay above the words in the order chosen while sending, once delivered and on reopening; the picture keeps its attachment index", async ({
     page,
   }) => {
-    await open(page, "pictures-sent-back", "dark");
-    const note = { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 120 };
-    await captioned(
+    await openFixture(
       page,
-      {
-        name: "mixed",
-        files: [note, landscape, { ...note, fileName: "agenda.txt" }],
-        text: "For the picnic",
-      },
-      false,
+      `scene=pictures-sent-back&${OTTO_DISK}&panel=closed&access=write`,
+      "dark",
     );
-    const turn = page.getByTestId("transcript-turn").filter({ hasText: "For the picnic" });
-    await drawn(page, "Your picture: hill.png");
-    expect(
-      await turn.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth),
-    ).toBe(256);
-    await expect(turn.locator(".sent-picture, .bubble, .sent-file")).toHaveText([
-      "",
-      "For the picnic",
-      /notes\.txt/,
-      /agenda\.txt/,
-    ]);
+    const mixed = {
+      name: "mixed",
+      files: [
+        { fileName: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4_096 },
+        landscape,
+        { fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 3_072 },
+        { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 120 },
+      ],
+      text: "For the picnic",
+    };
+    const check = async (sending: boolean) => {
+      const turn = page
+        .getByTestId(sending ? "outgoing" : "transcript-turn")
+        .filter({ hasText: mixed.text });
+      await drawn(page, "Your picture: hill.png");
+      expect(
+        await turn.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth),
+      ).toBe(256);
+      await expect(turn.locator(".sent-picture, .bubble, .sent-file")).toHaveText([
+        /^clip\.mp4/,
+        "",
+        /^plan\.pdf/,
+        /^notes\.txt/,
+        "For the picnic",
+      ]);
+    };
+    await captioned(page, mixed, true);
+    await check(true);
+    await captioned(page, mixed, false);
+    await expect(page.getByTestId("outgoing")).toHaveCount(0);
+    await check(false);
+    await showList(page);
+    await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Weekly backup check" }),
+    ).toBeVisible();
+    await showList(page);
+    await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+    await check(false);
   });
 });
