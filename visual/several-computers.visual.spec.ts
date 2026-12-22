@@ -674,6 +674,7 @@ for (const theme of ["dark", "light"] as const) {
           .getByTestId("machines")
           .getByRole("button", { name: /^Add a computer/ })
           .click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
         await expect(page.getByTestId("add-machine")).toHaveCount(0);
         expect(await calls(page)).toEqual([]);
@@ -1156,11 +1157,13 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
       .getByTestId("machines")
       .getByRole("button", { name: /^Add a computer/ })
       .click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
     await add.getByRole("button", { name: "Add", exact: true }).click();
     const { by } = (await calls(page))[0] as { by: string };
     await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
     // This window's own setup, as the host says it.
     await page.evaluate((by) => {
       const fixture = (window as unknown as Fixture).clawtrateFixture;
