@@ -4,6 +4,7 @@
 // made up, as the engine's client folds them (packages/engine-client/src/fold/shell.ts); a move's
 // answer is the test's.
 import { test, type Page } from "@playwright/test";
+import { MAX_WORK_MACHINES } from "../packages/core/src/index.ts";
 import type {
   BridgeCommand,
   ClawtrateState,
@@ -328,7 +329,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
     });
 
-    test("F-046: while its machine isn't connected, its chats say so under the title, a waiting message waits for it, and a run cut off says only that", async ({
+    test("#4485 F-046: a chat distinguishes a disconnected computer from a removed one and explains how to recover a waiting message", async ({
       page,
     }) => {
       await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
@@ -390,6 +391,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           "Waiting",
         );
       await picture(page, `works-on-away-chat-dark-${size.name}.png`);
+
+      const row = page.getByTestId("shelf-row");
+      const here = MACHINES[0]!;
+      await machinesNow(
+        page,
+        Array.from({ length: MAX_WORK_MACHINES }, (_, i) => ({
+          ...here,
+          id: String(i),
+        })),
+      );
+      await expect(row).toContainText("Sends when it's done");
+      await machinesNow(page, [{ ...here, id: "m-pro" }]);
+      await expect(row).toContainText("Sends when it's done");
+      await row.getByRole("button", { name: "Tell it now" }).focus();
+      await machinesNow(page, []);
+      const why =
+        "That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.";
+      await expect(row.getByRole("status")).toHaveText(why);
+      const edit = row.getByRole("button", { name: "Edit" });
+      await expect(edit).toBeFocused();
+      await expect(edit).toHaveAccessibleDescription(why);
+      await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
+      await edit.blur();
+      await picture(page, `works-on-removed-chat-dark-${size.name}.png`);
     });
   });
 }

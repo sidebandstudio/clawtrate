@@ -1720,8 +1720,10 @@ export type BotHome = {
   id: string;
   /** What it is called here: `called`, else its own name, with a short code when two share one. */
   name: string;
-  /** Another computer's own name: the one `ssh` reaches it by, or the one its engine says. */
+  /** Another computer's own name in full: the one `ssh` reaches it by, or its engine says. */
   ownName?: string;
+  /** `ownName` as a screen says it: without `.local`, unless another computer reads the same. */
+  ownShown?: string;
   /** The name the person gave it here, while they have one for it. */
   called?: string;
   kind?: "here" | "code" | "ssh";

@@ -120,6 +120,11 @@ export interface Message {
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
   };
+  /**
+   * On the line that says its bot has used its runs for the day: how many those were. Separate from
+   * `line`, as `missedRun` is.
+   */
+  runsUsed?: number;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1570,6 +1575,8 @@ export type BotPermissions = (typeof PERMISSIONS)[number];
  * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
  */
 export type BotClosedTo = "all" | readonly string[];
+/** The most runs a day a bot's limit can be set to. */
+export const RUNS_A_DAY_MAX = 1000;
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
 
@@ -1808,6 +1815,12 @@ export interface ShellBot {
   permissions: BotPermissions;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
+  /**
+   * How many runs it may have in a day, 1 to `RUNS_A_DAY_MAX`, as a person set it with
+   * `bot.update`; null for no limit. Absent from an engine that has none to set. `bot.runs` says how
+   * many it has had.
+   */
+  runsADay?: number | null;
   /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
@@ -2380,6 +2393,16 @@ export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
    * a run since `since` ended before it.
    */
   countedFrom?: number;
+}
+
+/** What `bot.runs` answers. */
+export interface BotRuns {
+  /** The bot's limit, null for none. */
+  runsADay: number | null;
+  /** Its runs today, those that wait to start among them: counted whether or not it has a limit. */
+  used: number;
+  /** When the next day starts, by the engine's computer: an engine time in milliseconds. */
+  resetsAt: number;
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */

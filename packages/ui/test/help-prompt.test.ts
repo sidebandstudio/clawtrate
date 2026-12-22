@@ -303,6 +303,12 @@ describe("F-677: the AI troubleshooting prompt", () => {
     }
   });
 
+  it("#4509: a computer's shown name never reaches the prompt, as its full one doesn't", () => {
+    const connection = { ...down, engine: true as const, gatewayName: "fakemarkerbox.local" };
+    const facts = { ...planted("fakemarkerbox isn't signed in"), connection };
+    expect(helpPrompt(facts)).not.toContain("fakemarkerbox");
+  });
+
   it("F-677: the system is named in fixed words only", () => {
     expect(systemName({ platform: "MacIntel" })).toBe("macOS");
     expect(systemName({ userAgentData: { platform: "Windows" } })).toBe("Windows");

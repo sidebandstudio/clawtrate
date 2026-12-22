@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
+import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
@@ -398,6 +399,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         refuse(connection, "revoked", connection.scopes?.includes("work") ? deviceId : undefined);
       }
     });
+  const names = computerNames(record.deviceRows(), options.computer?.host);
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
@@ -661,7 +663,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               t: "result",
               id,
               ok: false,
-              reason: mailNotYours(mail.from, options.computer?.host),
+              reason: mailNotYours(mail.from, names.own()),
             };
           }
           // The normal answer check still requires this card's digest. Only the command
@@ -1100,7 +1102,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const signIns = linked ? machines!.signIns(machine.id) : undefined;
     return {
       known: true,
-      name: machine.name,
+      name: names.machine(machine.id) ?? machine.name,
       runs: machines !== undefined,
       connected: machine.connected && linked,
       reported: signIns !== undefined,

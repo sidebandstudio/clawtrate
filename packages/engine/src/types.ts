@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BriefView } from "./briefs/state.ts";
+import type { RunLimitView } from "./turns/run-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
@@ -137,6 +138,7 @@ export interface StateView
   extends
     BotView,
     BriefView,
+    RunLimitView,
     MakeView,
     CheckInView,
     CallView,
@@ -295,6 +297,8 @@ export interface StateView
   stopAskingRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** The cards of the emails the turn's calls asked to send, oldest first. */
+  mailAsked(turnId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */

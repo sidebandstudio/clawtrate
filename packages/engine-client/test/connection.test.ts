@@ -1,7 +1,15 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
 import type { ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
-import { NOT_CONNECTED, OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import {
+  createEngineClient,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  type EngineSocket,
+} from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const texts = (me: Peer, key: string) =>
@@ -341,5 +349,33 @@ describe("the connection to the engine", () => {
     const name = await until(me.client, (state) => state.connection.gatewayName);
     expect(name).toBe("Ada's Mac");
     expect(me.client.state.connection.computer).toBe("this Mac");
+  });
+
+  it("#4509: a paired phone's client says studio.local, and one told how to show it says studio, the full name kept", async () => {
+    const e = await engine([], {
+      computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
+    });
+    const me = await peer(e.address);
+    await connected(me.client);
+    const named = async (shownComputer?: (name: string) => string) => {
+      const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+      const paired = createEngineClient({
+        pair: { code, name: "Ada's" },
+        onPaired: () => {},
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+        ...(shownComputer && { shownComputer }),
+      });
+      onTestFinished(() => paired.stop());
+      void paired.connect({ url: e.address });
+      await until(paired, (state) => state.connection.status === "connected");
+      const { computer, gatewayName } = paired.state.connection;
+      return { computer, gatewayName };
+    };
+    // The iPhone app gives no way to show it: it says and keeps what the engine said.
+    expect(await named()).toEqual({ computer: "studio.local", gatewayName: "studio.local" });
+    expect(await named((name) => name.replace(".local", ""))).toEqual({
+      computer: "studio",
+      gatewayName: "studio.local",
+    });
   });
 });

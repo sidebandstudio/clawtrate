@@ -125,6 +125,11 @@ export type EngineClientOptions = {
    */
   fileLimits?: SendLimits;
   /**
+   * How this app shows the name of another computer it is paired with (`ConnectionState.computer`).
+   * Without it the name is the engine's own, in full, as the iPhone app compares and keeps it.
+   */
+  shownComputer?(name: string): string;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -300,6 +305,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     clock = SYSTEM_CLOCK,
     reconnect = true,
     fileLimits = null,
+    shownComputer,
     liveness = false,
   } = options;
   let credential =
@@ -593,7 +599,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
           return {
             ...state,
-            connection: welcomed(state.connection, frame, clock.now(), fileLimits),
+            connection: welcomed(state.connection, frame, clock.now(), fileLimits, shownComputer),
             transcripts,
           };
         });

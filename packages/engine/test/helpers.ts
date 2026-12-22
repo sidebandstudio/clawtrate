@@ -7,10 +7,19 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
-/** No bot dropped in a move kept the join it went to before migration 90. */
+/** No bot dropped in a move kept the join it went to before migration 91. */
 export const BEFORE_ARRIVAL_JOINS = "ALTER TABLE bots DROP COLUMN arrival_join;";
+/**
+ * No bot had a limit on its runs before its migration. The check-in tables keep the run statuses they
+ * allow: nothing before it wrote the new one.
+ */
+export const BEFORE_RUN_LIMIT = `${BEFORE_ARRIVAL_JOINS}
+  DROP INDEX messages_runs_used; ALTER TABLE messages DROP COLUMN runs_used;
+  DROP INDEX turns_by_start; DROP TABLE deleted_runs;
+  ALTER TABLE bots DROP COLUMN runs_a_day; ALTER TABLE check_ins DROP COLUMN asked_for;`;
 /** No bot kept when each of its allowed actions was allowed before migration 89. */
-export const BEFORE_ALLOWED_AT = `${BEFORE_ARRIVAL_JOINS} ALTER TABLE bots DROP COLUMN allowed_at_json; ALTER TABLE bots DROP COLUMN kept_always_json;`;
+export const BEFORE_ALLOWED_AT = `${BEFORE_RUN_LIMIT}
+  ALTER TABLE bots DROP COLUMN allowed_at_json; ALTER TABLE bots DROP COLUMN kept_always_json;`;
 /** No bot was kept as arrived from a machine's move before migration 88. */
 export const BEFORE_ARRIVED = `${BEFORE_ALLOWED_AT} ALTER TABLE bots DROP COLUMN arrived;`;
 /** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */

@@ -265,7 +265,11 @@ export function startCounted(context: ToolContext, payload: Payload, tool: Start
   if (full !== undefined) return refuse(full);
   const startedBy = { botId, taskId, turnId, tool };
   const result = context.commit("task.start", { ...payload, startedBy });
-  if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+  if (result.receipt.status === "refused") {
+    const refused = result.receipt.error ?? "Refused.";
+    tellRunsUsed(context, payload.botId, refused);
+    return refuse(refused);
+  }
   started.count += 1;
   if (tool === "start_task" && payload.handoff !== undefined) started.handedOff = true;
   const sent = result.events.find((event) => event.kind === "message.sent");
@@ -304,7 +308,8 @@ export function startsLeft(context: ToolContext, turnId: string): string | undef
 /**
  * Why `startCounted` with `payload` would be refused now: no turn running, the turn's tasks all
  * started, or `task.start`'s own refusal. One that finds the task an earlier attempt started starts
- * none, but it still needs permission to read the answer. It only reads.
+ * none, but it still needs permission to read the answer. It only reads, but for the line that a
+ * bot's runs are used: a call refused here never runs, so nothing else would say it.
  */
 export function startRefusal(
   context: ToolContext,
@@ -320,7 +325,17 @@ export function startRefusal(
   const full = startsLeft(context, turnId);
   if (full !== undefined) return full;
   const { botId, taskId } = context;
-  return context.refusal("task.start", { ...payload, startedBy: { botId, taskId, turnId, tool } });
+  const startedBy = { botId, taskId, turnId, tool };
+  const refused = context.refusal("task.start", { ...payload, startedBy });
+  if (refused !== undefined) tellRunsUsed(context, payload.botId, refused);
+  return refused;
+}
+
+/** Has the bot's chat say that its runs are used, when that is why a start was `refused`. */
+function tellRunsUsed(context: ToolContext, botId: unknown, refused: string): void {
+  const told = { botId, refused };
+  if (context.refusal("bot.runs-used.tell", told) === undefined)
+    context.commit("bot.runs-used.tell", told);
 }
 
 /**

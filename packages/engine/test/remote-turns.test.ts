@@ -196,7 +196,12 @@ async function machineAndHome(
   machineAgent: AgentAdapter,
   set: string | null = "subscription_chosen = 1",
   before?: (me: Peer, taskId: string, botId: string) => Promise<void>,
-  options: { first?: AgentAdapter; computerHost?: ComputerHost; there?: string[] } = {},
+  options: {
+    first?: AgentAdapter;
+    computerHost?: ComputerHost;
+    there?: string[];
+    name?: string;
+  } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
@@ -226,7 +231,7 @@ async function machineAndHome(
     work,
     { address, engineId },
     (code.value as { code: string }).code,
-    "Spare laptop",
+    options.name ?? "Spare laptop",
   );
   const machineId = readWork(work).home!.id;
   const made = await command(first.me, "bot.create", {
@@ -2145,6 +2150,17 @@ const CUT_OFF = {
 };
 
 describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
+  it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    await at.drop();
+    await settle(async () => expect(await at.turns()).toMatchObject([CUT_OFF]));
+  });
+
   it("#2532: a turn whose machine disconnects fails as not confirmed, never runs again, and the home says when it last heard from the machine", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent);
