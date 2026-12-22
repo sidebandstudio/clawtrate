@@ -14,6 +14,7 @@ import {
   MAX_EVENTS,
   MAX_MESSAGES,
 } from "../connections/google-api.ts";
+import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -514,6 +515,39 @@ function saveDraft(use: GoogleUse) {
       }
     },
   });
+}
+
+/** Each tool that uses a connected account, by its name, with what it uses the account for. */
+const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
+  read_calendar: "calendar-read",
+  read_gmail: "read",
+  [DRAFT_TOOL]: "draft",
+  send_gmail: "send",
+};
+
+/**
+ * A row in the access history of the account a call of `tool` names, for a call the bot's rules
+ * refused before it began: the bot, what the call would use the account for, and `blocked`, never
+ * anything the call holds. A call of another tool, or one that names no connected account, has no
+ * history to go in.
+ */
+export function ruledOutAccess(
+  record: EngineRecord,
+  botId: string,
+  tool: string,
+  input: unknown,
+): void {
+  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+  const named = typeof input === "object" && input !== null ? Reflect.get(input, "account") : null;
+  if (capability === undefined || typeof named !== "string") return;
+  const found = record.view((state) => state.connectionFor(named.trim()));
+  if (!found) return;
+  try {
+    const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
+    finish({ outcome: "blocked", count: 0, itemIds: [] });
+  } catch {
+    // A bot removed meanwhile has no row to keep. The call is refused all the same.
+  }
 }
 
 /** The tools for the groups sign-in is configured for; none without configuration. */

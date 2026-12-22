@@ -69,6 +69,12 @@ export interface ToolContext {
     until?: AbortSignal,
   ): Promise<RequestAnswer | undefined>;
   /**
+   * For a tool with a card of its own: whether the bot's rules refuse its call now, and the task's
+   * chat says so then, as for any call they refuse. Asked again right before what the answer was
+   * for is done, once more was waited for after it.
+   */
+  ruledOut?(): boolean;
+  /**
    * A place among the calls waiting on another task's turn, and what gives it back; undefined
    * when `MAX_WAITING_CALLS` already wait.
    */
@@ -373,6 +379,12 @@ export class ToolRefusal extends Error {
     this.title = options.title;
   }
 }
+
+/**
+ * A call of a tool with a card of its own that the bot's rules refuse once the card was answered:
+ * a rule came while it waited. The tool ends its card, and does nothing the answer was for.
+ */
+export class RuledOut extends ToolRefusal {}
 
 export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
