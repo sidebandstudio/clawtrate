@@ -1,0 +1,161 @@
+/* Slack and Discord in Settings › Connections: a link's buttons, the line with the lock, and the
+   cards of linking. Sizes from their own container; colours from the theme. */
+
+.cx-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sp-icon:has(> .cx-link-face),
+.sp-icon > .cx-link-face {
+  width: 28px;
+}
+
+.sp-icon > .cx-link-face {
+  height: 28px;
+}
+
+/* The switch under the bot that answers, and what it means, line by line. */
+.cx-means {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 22px 17px;
+  list-style: none;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.cx-use > .sp-row {
+  padding-bottom: 10px;
+}
+
+@container sp-page (max-width: 600px) {
+  .cx-means {
+    padding: 0 18px 15px;
+    font-size: var(--text-sm);
+  }
+}
+
+.cx-lock-line {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cx-lock-line .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+/* A card over the page: the service's mark and the title, with the mark's clear space kept. */
+.cx-link-card {
+  display: grid;
+  gap: 14px;
+  width: min(460px, 100%);
+}
+
+.cx-link-card > p,
+.cx-link-card h2 {
+  margin: 0;
+}
+
+.cx-link-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cx-link-head h2 {
+  text-wrap: balance;
+}
+
+.cx-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-inset);
+  font-size: var(--text-md);
+}
+
+.cx-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.cx-facts dt {
+  color: var(--text-muted);
+}
+
+.cx-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.cx-can-use,
+.cx-wait {
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+/* The bot chosen, with Change; or every bot to choose from. */
+.cx-chosen {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.cx-chosen-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.cx-chosen .cx-avatar,
+.cx-choices .cx-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.cx-choices {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.cx-choices .cx-choice {
+  min-height: 56px;
+  padding: 10px 14px;
+}
+
+.cx-choices .cx-choice[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.cx-choices .cx-choice[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.cx-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.cx-choice[aria-checked="true"] .cx-radio {
+  border: 5px solid var(--accent-line);
+}

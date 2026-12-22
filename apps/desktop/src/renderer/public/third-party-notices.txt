@@ -322,6 +322,18 @@ https://developers.google.com/identity/branding-guidelines
 The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.
 
 ================================================================================
+Slack icon (Slack)
+https://slack.com/media-kit
+
+The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.
+
+================================================================================
+Discord symbol (Discord)
+https://discord.com/branding
+
+The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.
+
+================================================================================
 Figtree (@fontsource-variable/figtree 5.3.0)
 https://github.com/erikdkennedy/figtree
 

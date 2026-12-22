@@ -22,6 +22,7 @@ import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { CALL_COMMANDS } from "./commands/calls.ts";
 import { CONNECTION_COMMANDS } from "./commands/connections.ts";
+import { SERVICE_LINK_COMMANDS } from "./commands/service-links.ts";
 import { ENGINE_UPDATE_COMMANDS } from "./commands/engine-update.ts";
 import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
@@ -129,6 +130,7 @@ export const ANSWERED: Handlers = {
   ...CALL_COMMANDS,
   ...HELP_COMMANDS,
   ...CONNECTION_COMMANDS,
+  ...SERVICE_LINK_COMMANDS,
   ...WORK_MACHINE_COMMANDS,
   ...MOVE_COMMANDS,
   ...JOIN_COMMANDS,

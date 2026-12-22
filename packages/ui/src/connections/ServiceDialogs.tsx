@@ -1,0 +1,537 @@
+// The cards over a Slack or Discord page: each step of linking as the engine says it stands,
+// choosing which bot answers, the question before a move, and "…". Each takes the keyboard when it
+// opens and gives it back when it closes; Escape is Cancel.
+
+import type {
+  Bot,
+  ChatServiceName,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinkPlace,
+  ServiceLinksState,
+} from "@clawtrate/core";
+import { useId, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Avatar } from "../Avatar.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
+import { CloseIcon } from "../icons.tsx";
+import { ServiceMark } from "./service-marks.tsx";
+import { placeName, placeWords, SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
+
+/** A card over the page: the service's mark, a title, one grey line, what it holds and its buttons. */
+function Card({
+  service,
+  title,
+  line,
+  children,
+  actions,
+  onClose,
+  testId,
+  fallbackFocus,
+}: {
+  service: ChatServiceName;
+  title: string;
+  line?: string | undefined;
+  children?: ReactNode;
+  actions: ReactNode;
+  onClose: () => void;
+  testId: string;
+  fallbackFocus?: RefObject<HTMLElement | null> | undefined;
+}) {
+  const id = useId();
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy={`${id}-title`}
+      describedBy={line ? `${id}-line` : undefined}
+      onClose={onClose}
+      testId={testId}
+      fallbackFocus={fallbackFocus}
+    >
+      <div className="b-confirm cx-link-card">
+        <header className="cx-link-head">
+          <ServiceMark service={service} size={22} />
+          <h2 id={`${id}-title`} tabIndex={-1}>
+            {title}
+          </h2>
+        </header>
+        {line && <p id={`${id}-line`}>{line}</p>}
+        {children}
+        <div className="b-actions">{actions}</div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Facts in a card: a name and its value on each line. */
+function Facts({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="cx-facts">
+      {rows.map(([name, value]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Why a bot can't be chosen, under its name; undefined when it can. */
+function cannotWords(state: ServiceLinksState, botId: string): string | undefined {
+  const why = state.cannotLink.find((each) => each.botId === botId)?.why;
+  return why && SERVICE_WORDS.cannot[why];
+}
+
+/**
+ * The bots to choose from, one chosen: the arrow keys move between those that can be chosen, and
+ * one that can't stays in the list with why under its name.
+ */
+function BotChoices({
+  label,
+  bots,
+  state,
+  chosen,
+  note,
+  onChoose,
+}: {
+  label: string;
+  bots: readonly Bot[];
+  state: ServiceLinksState;
+  chosen: string | null;
+  note?: (bot: Bot) => string | undefined;
+  onChoose: (botId: string) => void;
+}) {
+  const choosable = bots.filter((bot) => !cannotWords(state, bot.id));
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step || choosable.length === 0) return;
+    event.preventDefault();
+    const at = choosable.findIndex((bot) => bot.id === chosen);
+    const next = choosable[(at + step + choosable.length) % choosable.length]!;
+    onChoose(next.id);
+    event.currentTarget.querySelector<HTMLElement>(`[data-pick="${CSS.escape(next.id)}"]`)?.focus();
+  };
+  return (
+    <div className="cx-choices" role="radiogroup" aria-label={label} onKeyDown={keys}>
+      {bots.map((bot) => {
+        const cannot = cannotWords(state, bot.id);
+        const on = bot.id === chosen;
+        return (
+          <button
+            key={bot.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-disabled={cannot ? true : undefined}
+            tabIndex={on || (chosen === null && bot === choosable[0]) ? 0 : -1}
+            data-pick={bot.id}
+            className="cx-choice"
+            onClick={() => !cannot && onChoose(bot.id)}
+          >
+            <span className="cx-radio" aria-hidden="true" />
+            <Avatar bot={bot} className="cx-avatar" />
+            <span className="cx-choice-words">
+              <span>{bot.name}</span>
+              {(cannot ?? note?.(bot)) && <small>{cannot ?? note?.(bot)}</small>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The chosen bot, with Change; or, once Change is pressed, every bot to choose from. */
+function ChosenBot({
+  service,
+  bots,
+  state,
+  chosen,
+  onChoose,
+}: {
+  service: ChatServiceName;
+  bots: readonly Bot[];
+  state: ServiceLinksState;
+  chosen: Bot | undefined;
+  onChoose: (botId: string) => void;
+}) {
+  const [open, setOpen] = useState(chosen === undefined);
+  if (open || !chosen)
+    return (
+      <BotChoices
+        label={SERVICE_WORDS.pickLabel(service)}
+        bots={bots}
+        state={state}
+        chosen={chosen?.id ?? null}
+        onChoose={(botId) => {
+          onChoose(botId);
+          setOpen(false);
+        }}
+      />
+    );
+  return (
+    <div className="cx-chosen">
+      <Avatar bot={chosen} className="cx-avatar" />
+      <span className="cx-chosen-name">{chosen.name}</span>
+      <button type="button" className="button" data-size="sm" onClick={() => setOpen(true)}>
+        {SERVICE_WORDS.change}
+      </button>
+    </div>
+  );
+}
+
+const timeOf = (at: number) =>
+  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/**
+ * Linking, at the step the engine says it is at. In the browser there is nothing over the page:
+ * the row says it waits. Discord asks for `/clawtrate link` in the chosen place; then the place is
+ * confirmed, with the bot that will answer there.
+ */
+export function LinkingDialog({
+  linking,
+  state,
+  bots,
+  chosen,
+  busy,
+  onChoose,
+  onCancel,
+  onConfirm,
+  onClose,
+}: {
+  linking: ServiceLinking;
+  state: ServiceLinksState;
+  bots: readonly Bot[];
+  chosen: Bot | undefined;
+  busy: boolean;
+  onChoose: (botId: string) => void;
+  onCancel: () => void;
+  onConfirm: (botId: string, replaces: string | null) => void;
+  /** The person is done with a card that says how linking ended. */
+  onClose: () => void;
+}) {
+  const { service } = linking;
+  if (linking.step === "browser") return null;
+
+  if (linking.step === "ended")
+    return linking.why === "admin" ? (
+      <Card
+        service={service}
+        title={SERVICE_WORDS.adminTitle}
+        line={SERVICE_WORDS.adminLine}
+        onClose={onClose}
+        testId="link-admin"
+        actions={
+          <button type="button" className="button" data-variant="primary" onClick={onClose}>
+            {SERVICE_WORDS.done}
+          </button>
+        }
+      />
+    ) : null;
+
+  if (linking.step === "linked") {
+    const link = state.links.find((each) => each.id === linking.linkId);
+    if (!link || service !== "slack") return null;
+    const bot = botNamed(bots, link.botId);
+    return (
+      <Card
+        service={service}
+        title={SERVICE_WORDS.linkedTitle(bot)}
+        line={
+          link.direct
+            ? SERVICE_WORDS.linkedSlack(bot)
+            : SERVICE_WORDS.linkedChannel(bot, link.place ?? "that channel")
+        }
+        onClose={onClose}
+        testId="link-done"
+        actions={
+          <button type="button" className="button" data-variant="primary" onClick={onClose}>
+            {SERVICE_WORDS.done}
+          </button>
+        }
+      />
+    );
+  }
+
+  const name = chosen?.name ?? "";
+  const cancel = (
+    <button
+      type="button"
+      className="button"
+      data-variant="quiet"
+      disabled={busy && linking.step === "linking"}
+      onClick={onCancel}
+    >
+      {SERVICE_WORDS.cancel}
+    </button>
+  );
+
+  if (linking.step === "command")
+    return (
+      <Card
+        service={service}
+        title={SERVICE_WORDS.commandTitle}
+        line={chosen ? SERVICE_WORDS.commandLine(name) : undefined}
+        onClose={onCancel}
+        testId="link-command"
+        actions={cancel}
+      >
+        <ChosenBot
+          service={service}
+          bots={bots}
+          state={state}
+          chosen={chosen}
+          onChoose={onChoose}
+        />
+        {linking.person !== null && <Facts rows={[[SERVICE_WORDS.signedInAs, linking.person]]} />}
+        <p className="cx-wait" role="status">
+          {SERVICE_WORDS.waitingCommand}
+        </p>
+      </Card>
+    );
+
+  // Confirm, and while the engine makes the link.
+  const confirm = linking.step === "confirm" ? linking : null;
+  const making = linking.step === "linking";
+  // A place has one bot for each person: linking it again takes over from the one there.
+  const replaces = confirm ? ownLinkAt(state, confirm) : undefined;
+  const from = replaces && botNamed(bots, replaces.botId);
+  const moving =
+    replaces !== undefined && replaces.trouble === null && replaces.botId !== chosen?.id;
+  const time = confirm?.chosenAt != null ? timeOf(confirm.chosenAt) : null;
+  const title =
+    moving && confirm
+      ? SERVICE_WORDS.moveTitle(placeWords(confirm), from!, name)
+      : confirm
+        ? linkTitle(confirm, name, time)
+        : service === "slack"
+          ? SERVICE_WORDS.linkSlack(name, null)
+          : SERVICE_WORDS.linkHere(name);
+  const facts: [string, ReactNode][] = [];
+  if (confirm && !(service === "slack" && confirm.direct)) {
+    facts.push([SERVICE_WORDS.place, placeName(confirm)]);
+    if (time !== null)
+      facts.push([service === "slack" ? SERVICE_WORDS.mentionedAt : SERVICE_WORDS.usedAt, time]);
+  }
+  if (confirm)
+    facts.push([
+      SERVICE_WORDS.whoSees,
+      !confirm.direct
+        ? SERVICE_WORDS.onlyPosted
+        : service === "slack"
+          ? SERVICE_WORDS.onlyYouSlack
+          : SERVICE_WORDS.onlyYou,
+    ]);
+  const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
+  return (
+    <Card
+      service={service}
+      title={title}
+      line={moving ? SERVICE_WORDS.moveLine(from!) : undefined}
+      onClose={making ? () => {} : onCancel}
+      testId="link-confirm"
+      actions={
+        <>
+          {cancel}
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-link=""
+            disabled={busy || making || !chosen || !confirm}
+            onClick={() => chosen && onConfirm(chosen.id, replaces?.id ?? null)}
+          >
+            {making ? SERVICE_WORDS.linking : action}
+          </button>
+        </>
+      }
+    >
+      {service === "slack" && confirm && (
+        <ChosenBot
+          service={service}
+          bots={bots}
+          state={state}
+          chosen={chosen}
+          onChoose={onChoose}
+        />
+      )}
+      {facts.length > 0 && <Facts rows={facts} />}
+      {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name, service)}</p>}
+    </Card>
+  );
+}
+
+/** The person's own link in a place, whatever became of it, unless it is already unlinked. */
+export const ownLinkAt = (state: ServiceLinksState, at: ServiceLinkPlace) =>
+  state.links.find(
+    (each) =>
+      each.service === at.service &&
+      each.workspaceId === at.workspaceId &&
+      each.placeId === at.placeId &&
+      each.by === null &&
+      each.trouble !== "cleanup",
+  );
+
+const botNamed = (bots: readonly Bot[], id: string) =>
+  bots.find((each) => each.id === id)?.name ?? SERVICE_WORDS.removedBot;
+
+/** The question before a new link: the place by its name, or by when it was chosen. */
+function linkTitle(at: ServiceLinkPlace, bot: string, time: string | null): string {
+  if (at.service === "discord") return SERVICE_WORDS.linkHere(bot);
+  if (at.direct) return SERVICE_WORDS.linkSlack(bot, at.workspace);
+  if (at.place !== null) return SERVICE_WORDS.linkChannelTitle(bot, at.place);
+  return time !== null ? SERVICE_WORDS.linkMentioned(bot, time) : SERVICE_WORDS.linkUnnamed(bot);
+}
+
+/** Change bot: which bot answers there now. Choosing another asks before it moves. */
+export function PickBot({
+  link,
+  bots,
+  state,
+  onPick,
+  onClose,
+}: {
+  link: ServiceLink;
+  bots: readonly Bot[];
+  state: ServiceLinksState;
+  onPick: (botId: string) => void;
+  onClose: () => void;
+}) {
+  const now = botNamed(bots, link.botId);
+  return (
+    <Card
+      service={link.service}
+      title={SERVICE_WORDS.pickTitle(placeWords(link))}
+      line={SERVICE_WORDS.pickLine(now)}
+      onClose={onClose}
+      testId="link-pick"
+      actions={
+        <button type="button" className="button" data-variant="quiet" onClick={onClose}>
+          {SERVICE_WORDS.cancel}
+        </button>
+      }
+    >
+      <BotChoices
+        label={SERVICE_WORDS.pickLabel(link.service)}
+        bots={bots}
+        state={state}
+        chosen={link.botId}
+        note={(bot) => (bot.id === link.botId ? SERVICE_WORDS.answersNow : undefined)}
+        onChoose={onPick}
+      />
+    </Card>
+  );
+}
+
+/** The question before a link moves to another bot: both bots named, and what stops. */
+export function MoveConfirm({
+  service,
+  where,
+  from,
+  to,
+  busy,
+  fallbackFocus,
+  onMove,
+  onCancel,
+}: {
+  service: ChatServiceName;
+  where: string;
+  from: string;
+  to: string;
+  busy: boolean;
+  fallbackFocus: RefObject<HTMLElement | null>;
+  onMove: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Card
+      service={service}
+      title={SERVICE_WORDS.moveTitle(where, from, to)}
+      line={SERVICE_WORDS.moveLine(from)}
+      onClose={busy ? () => {} : onCancel}
+      testId="link-move"
+      fallbackFocus={fallbackFocus}
+      actions={
+        <>
+          <button
+            type="button"
+            className="button"
+            data-variant="quiet"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {SERVICE_WORDS.cancel}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={busy}
+            onClick={onMove}
+          >
+            {busy ? SERVICE_WORDS.moving : SERVICE_WORDS.move}
+          </button>
+        </>
+      }
+    />
+  );
+}
+
+/** "…": link a bot in another workspace or place, with what the service will ask first. */
+export function MoreSheet({
+  service,
+  busy,
+  disabled,
+  onAdd,
+  onClose,
+}: {
+  service: ChatServiceName;
+  busy: boolean;
+  disabled: boolean;
+  onAdd: () => void;
+  onClose: () => void;
+}) {
+  const id = useId();
+  return (
+    <Dialog kind="confirm" labelledBy={`${id}-title`} onClose={onClose} testId="service-more">
+      <div className="cx-sheet">
+        <header className="cx-sheet-head">
+          <h2 id={`${id}-title`} tabIndex={-1}>
+            {SERVICE_NAMES[service]}
+          </h2>
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label={SERVICE_WORDS.cancel}
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="sp-card">
+          <div className="sp-row">
+            <span className="sp-icon" data-tile="" aria-hidden="true">
+              <ServiceMark service={service} size={18} />
+            </span>
+            <span className="sp-words">
+              <span className="sp-title">{SERVICE_WORDS.offer[service]}</span>
+              <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>
+            </span>
+            <span className="sp-value">
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={busy || disabled}
+                onClick={onAdd}
+              >
+                {SERVICE_WORDS.add(service)}
+              </button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

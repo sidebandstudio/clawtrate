@@ -144,6 +144,7 @@ import {
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
 import { connectionsCommand } from "./connections.ts";
+import { servicesCommand } from "./service-links.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1224,6 +1225,11 @@ export function createFixtureBridge(
     if (connected) {
       sent.push(command);
       return connected;
+    }
+    const linked = servicesCommand(command, () => state, set);
+    if (linked) {
+      sent.push(command);
+      return linked;
     }
     const called = callCommand(command, () => state, set);
     if (called) {

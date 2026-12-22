@@ -30,6 +30,7 @@
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 //   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
 //   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
+//   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import {
@@ -66,6 +67,7 @@ import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 import { connectionsScene, isConnectionsScene } from "./connections.ts";
+import { isServicesScene, servicesScene } from "./service-links.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -309,6 +311,9 @@ if (isConnectionsScene(connectionsName))
   bridge.setState((state) =>
     connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
   );
+// Slack and Discord there (`services=`), offered by the fixture's engine.
+const servicesName = params.get("services");
+if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(servicesName, state));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
 if (params.has("calls"))
   bridge.setState((state) =>

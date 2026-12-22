@@ -3,7 +3,13 @@
 // Allow and all off at first), and Activity, today's attempts across the accounts. An account
 // whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
 
-import type { Bot, GoogleAbility, GoogleAccount, HelloStamp } from "@clawtrate/core";
+import type {
+  Bot,
+  ClawtrateState,
+  GoogleAbility,
+  GoogleAccount,
+  HelloStamp,
+} from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -21,6 +27,7 @@ import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
 import { connectionPage, ConnectionsList } from "./ConnectionsList.tsx";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
+import { useServiceLinks } from "./ServiceLinks.tsx";
 import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
 import "./connections.css";
 
@@ -43,8 +50,13 @@ type Scope = { accountId: string; botId?: string };
 const NO_ACCOUNTS: readonly GoogleAccount[] = [];
 
 /** The accounts Settings shows: only to the owner, and only once there is one. */
-export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
+const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
   accounts && accounts.length > 0 ? accounts : null;
+
+/** Whether Settings lists Connections: to the owner, once there is an account or a service to link. */
+export const connectionsShown = (state: Pick<ClawtrateState, "connections" | "serviceLinks">) =>
+  shownAccounts(state.connections?.accounts) !== null ||
+  (state.serviceLinks?.offered.length ?? 0) > 0;
 
 /** The bot an account's page opens on: the first that holds access there, else the first. */
 const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
@@ -70,6 +82,7 @@ export function useConnectionsSection({
   const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
+  const services = useServiceLinks({ bots, announce });
   // The account a page was opened on stays its account while it is listed; while it isn't, the
   // page shows another, and comes back to it when it is listed again.
   const account =
@@ -280,6 +293,7 @@ export function useConnectionsSection({
     </button>
   );
 
+  if (services.page) return services.page;
   if (page.page === "activity")
     return {
       title: ACCESS_WORDS.activity,
@@ -403,7 +417,9 @@ export function useConnectionsSection({
         accounts={accounts}
         bots={bots}
         onOpen={(id) => go({ page: "account", provider: "google", id })}
-      />
+      >
+        {services.rows}
+      </ConnectionsList>
     ),
     foot: null,
   };

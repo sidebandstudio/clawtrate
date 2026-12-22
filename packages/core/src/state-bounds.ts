@@ -270,6 +270,9 @@ import type {
   WorkMachine,
   ConnectionsState,
   GoogleAccount,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinksState,
   EngineUpdateState,
   EngineLine,
   ProposalReceipt,
@@ -557,6 +560,8 @@ export const MAX_QUEUE_ALIAS_COUNT = 16;
 export const MAX_BOTS = 32;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
+/** Slack and Discord links Settings lists, everyone's together. */
+export const MAX_SERVICE_LINKS = 64;
 export const MAX_LISTED_TASKS = 500;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
@@ -2429,6 +2434,17 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
+const SERVICE_LINK_PLACE = {
+  service: ENUM,
+  workspaceId: ID,
+  workspace: NAME,
+  placeId: ID,
+  place: NAME,
+  direct: FLAG,
+  audience: ENUM,
+};
+
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
   botHomeId: ID,
@@ -2521,6 +2537,59 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         ),
       }),
     ),
+  }),
+  serviceLinks: object<ServiceLinksState>()({
+    reviewed: NUMBER,
+    offered: list(2, ENUM),
+    reachable: FLAG,
+    links: list(
+      MAX_SERVICE_LINKS,
+      object<ServiceLink>()({
+        id: ID,
+        ...SERVICE_LINK_PLACE,
+        botId: ID,
+        by: NAME,
+        linkedAt: NUMBER,
+        use: ENUM,
+        trouble: ENUM,
+      }),
+    ),
+    cannotLink: list(
+      MAX_BOTS,
+      object<ServiceLinksState["cannotLink"][number]>()({ botId: ID, why: ENUM }),
+    ),
+    linking: union<ServiceLinking, "step">("step")({
+      browser: object<Extract<ServiceLinking, { step: "browser" }>>()({
+        step: ENUM,
+        service: ENUM,
+      }),
+      command: object<Extract<ServiceLinking, { step: "command" }>>()({
+        step: ENUM,
+        service: ENUM,
+        person: NAME,
+      }),
+      confirm: object<Extract<ServiceLinking, { step: "confirm" }>>()({
+        step: ENUM,
+        request: ID,
+        ...SERVICE_LINK_PLACE,
+        chosenAt: NUMBER,
+      }),
+      linking: object<Extract<ServiceLinking, { step: "linking" }>>()({
+        step: ENUM,
+        service: ENUM,
+        botId: ID,
+      }),
+      linked: object<Extract<ServiceLinking, { step: "linked" }>>()({
+        step: ENUM,
+        service: ENUM,
+        linkId: ID,
+      }),
+      ended: object<Extract<ServiceLinking, { step: "ended" }>>()({
+        step: ENUM,
+        service: ENUM,
+        why: ENUM,
+      }),
+    }),
   }),
   engineImport: object<EngineImport>()({
     id: ID,

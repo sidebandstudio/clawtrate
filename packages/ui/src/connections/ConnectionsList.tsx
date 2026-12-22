@@ -14,10 +14,13 @@ export function ConnectionsList({
   accounts,
   bots,
   onOpen,
+  children,
 }: {
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
   onOpen: (id: string) => void;
+  /** Other connections' rows, after the Google accounts'. */
+  children?: ReactNode;
 }) {
   return (
     <SettingsPage>
@@ -28,6 +31,7 @@ export function ConnectionsList({
             {accounts.map((account) => (
               <GoogleRow key={account.id} account={account} bots={bots} onOpen={onOpen} />
             ))}
+            {children}
           </SettingsCard>
         </SettingsGroup>
       </div>

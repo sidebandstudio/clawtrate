@@ -1,0 +1,295 @@
+// Slack and Discord in Settings › Connections (#4187): `services=<scene>` gives the fixture's
+// engine both services on offer, with links to made-up places, and answers the link commands as an
+// engine would, one step at a time and with no service behind them. No workspace, server or
+// person here is real, and nothing goes anywhere.
+//   offered    both offered, nothing linked
+//   linked     Otto answers your Slack messages in Harbour Press; Pip answers in #rota on
+//              the Riverside Rowing server
+//   others     as linked, and another Owner, Rae, has Quartermaster answering Rae's Slack messages
+//   use        as linked, with Otto let to use what it can use in Clawtrate
+//   nouse      as linked, with a bot on Codex in Slack, which can't be let to
+//   channel    as linked, and Quartermaster answers in Slack's #desk too
+//   mention    as linked, and Clawtrate mentioned in Slack's #desk: to choose a bot and link
+//   unnamed    the same, in a channel Slack gave no name for
+//   removed    as linked, with Clawtrate removed in Slack
+//   ended      as linked, with the sign-in to Slack ended
+//   permission as linked, with a permission missing in Slack
+//   gone       as linked, with #rota gone in Discord
+//   unreachable  as linked, and Slack and Discord can't reach the bots
+//   cleanup    Discord as linked; Slack unlinked, and Slack hasn't confirmed the app is gone
+//   browser    offered, and Slack open in the browser
+//   confirm    offered, and back from Slack with Harbour Press, to choose a bot and link
+//   move       as linked, and back from Slack in Harbour Press again: linking moves Otto's link
+//   command    offered, and Discord allowed: waiting for /clawtrate link
+//   place      offered, and /clawtrate link used in #rota, to confirm
+//   made       Otto just linked to your Slack messages
+//   admin      offered, and Slack said its admin has to approve the app first
+//   codex      offered, and every bot runs on Codex
+
+import type {
+  BridgeCommand,
+  ClawtrateState,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinkPlace,
+  ServiceLinksState,
+} from "@clawtrate/core";
+
+const SCENES = [
+  "offered",
+  "linked",
+  "others",
+  "use",
+  "nouse",
+  "channel",
+  "mention",
+  "unnamed",
+  "removed",
+  "ended",
+  "permission",
+  "gone",
+  "unreachable",
+  "cleanup",
+  "browser",
+  "confirm",
+  "move",
+  "command",
+  "place",
+  "made",
+  "admin",
+  "codex",
+] as const;
+export type ServicesScene = (typeof SCENES)[number];
+
+export const isServicesScene = (value: string | null): value is ServicesScene =>
+  SCENES.some((scene) => scene === value);
+
+/** A fixed time on 22 December 2026, so the pictures don't change with the clock. */
+const LINKED_AT = Date.UTC(2026, 11, 22, 14, 2);
+
+const SLACK: ServiceLink = {
+  id: "link-slack",
+  service: "slack",
+  workspaceId: "T0HARBOUR",
+  workspace: "Harbour Press",
+  placeId: "D0HARBOUR",
+  place: null,
+  direct: true,
+  audience: "private",
+  botId: "otto",
+  by: null,
+  linkedAt: LINKED_AT,
+  use: "off",
+  trouble: null,
+};
+const DISCORD: ServiceLink = {
+  id: "link-discord",
+  service: "discord",
+  workspaceId: "880000000000000001",
+  workspace: "Riverside Rowing",
+  placeId: "880000000000000002",
+  place: "#rota",
+  direct: false,
+  audience: "private",
+  botId: "pip",
+  by: null,
+  linkedAt: LINKED_AT,
+  use: null,
+  trouble: null,
+};
+const RAES: ServiceLink = {
+  ...SLACK,
+  id: "link-slack-rae",
+  placeId: "D0RAE",
+  botId: "quartermaster",
+  by: "Rae",
+};
+const DESK: ServiceLink = {
+  ...SLACK,
+  id: "link-desk",
+  placeId: "C0DESK",
+  place: "#desk",
+  direct: false,
+  audience: "shared",
+  botId: "quartermaster",
+  use: null,
+};
+
+const placeOf = ({
+  service,
+  workspaceId,
+  workspace,
+  placeId,
+  place,
+  direct,
+  audience,
+}: ServiceLinkPlace): ServiceLinkPlace => ({
+  service,
+  workspaceId,
+  workspace,
+  placeId,
+  place,
+  direct,
+  audience,
+});
+
+const BACK_FROM_SLACK: ServiceLinking = {
+  step: "confirm",
+  request: "request-slack",
+  ...placeOf(SLACK),
+  chosenAt: null,
+};
+const MENTIONED: ServiceLinking = {
+  step: "confirm",
+  request: "request-desk",
+  ...placeOf(DESK),
+  chosenAt: LINKED_AT,
+};
+const USED_IN_ROTA: ServiceLinking = {
+  step: "confirm",
+  request: "request-rota",
+  ...placeOf(DISCORD),
+  chosenAt: LINKED_AT,
+};
+
+function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): ServiceLinksState {
+  const base: ServiceLinksState = {
+    reviewed: 1,
+    offered: ["slack", "discord"],
+    reachable: true,
+    links: [],
+    cannotLink: [{ botId: "marlow", why: "codex" }],
+    linking: null,
+  };
+  switch (scene) {
+    case "offered":
+      return base;
+    case "linked":
+      return { ...base, links: [SLACK, DISCORD] };
+    case "others":
+      return { ...base, links: [SLACK, RAES, DISCORD] };
+    case "removed":
+      return { ...base, links: [{ ...SLACK, trouble: "app-removed" }, DISCORD] };
+    case "ended":
+      return { ...base, links: [{ ...SLACK, trouble: "sign-in-ended" }, DISCORD] };
+    case "permission":
+      return { ...base, links: [{ ...SLACK, trouble: "permission-missing" }, DISCORD] };
+    case "gone":
+      return { ...base, links: [SLACK, { ...DISCORD, trouble: "place-gone" }] };
+    case "unreachable":
+      return { ...base, reachable: false, links: [SLACK, DISCORD] };
+    case "use":
+      return { ...base, links: [{ ...SLACK, use: "on" }, DISCORD] };
+    case "nouse":
+      return { ...base, links: [{ ...SLACK, botId: "marlow", use: "codex" }, DISCORD] };
+    case "channel":
+      return { ...base, links: [SLACK, DESK, DISCORD] };
+    case "mention":
+      return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
+    case "unnamed":
+      return { ...base, links: [SLACK, DISCORD], linking: { ...MENTIONED, place: null } };
+    case "cleanup":
+      return { ...base, links: [{ ...SLACK, trouble: "cleanup" }, DISCORD] };
+    case "browser":
+      return { ...base, linking: { step: "browser", service: "slack" } };
+    case "confirm":
+      return { ...base, linking: BACK_FROM_SLACK };
+    case "move":
+      return { ...base, links: [SLACK, DISCORD], linking: BACK_FROM_SLACK };
+    case "command":
+      return { ...base, linking: { step: "command", service: "discord", person: "sam.rows" } };
+    case "place":
+      return {
+        ...base,
+        linking: USED_IN_ROTA,
+      };
+    case "made":
+      return {
+        ...base,
+        links: [SLACK],
+        linking: { step: "linked", service: "slack", linkId: SLACK.id },
+      };
+    case "admin":
+      return { ...base, linking: { step: "ended", service: "slack", why: "admin" } };
+    case "codex":
+      return {
+        ...base,
+        cannotLink: bots.map((bot) => ({ botId: bot.id, why: "codex" as const })),
+      };
+  }
+}
+
+export function servicesScene(scene: ServicesScene, state: ClawtrateState): ClawtrateState {
+  return { ...state, serviceLinks: sceneState(scene, state.bots) };
+}
+
+/**
+ * The link commands, answered as an engine would: Slack opens in the browser and comes back with
+ * its workspace; Discord waits for its command; a link is made, moved or ended at once.
+ */
+export function servicesCommand(
+  command: BridgeCommand,
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+): Promise<unknown> | undefined {
+  const links = get().serviceLinks;
+  if (!links) return undefined;
+  const put = (next: Partial<ServiceLinksState>) =>
+    set({ ...get(), serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } });
+  switch (command.type) {
+    case "startServiceLink":
+      put({
+        linking:
+          command.service === "slack"
+            ? BACK_FROM_SLACK
+            : { step: "command", service: "discord", person: "sam.rows" },
+      });
+      return Promise.resolve();
+    case "cancelServiceLink":
+      if (links.linking)
+        put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
+      return Promise.resolve();
+    case "confirmServiceLink": {
+      const { linking } = links;
+      if (linking?.step !== "confirm") return Promise.reject(new Error("That request ended."));
+      const made: ServiceLink = {
+        id: `link-${linking.service}-${links.reviewed}`,
+        ...placeOf(linking),
+        botId: command.botId,
+        by: null,
+        linkedAt: LINKED_AT,
+        use: linking.direct ? "off" : null,
+        trouble: null,
+      };
+      put({
+        links: [...links.links.filter((each) => each.id !== command.replaces), made],
+        linking: { step: "linked", service: linking.service, linkId: made.id },
+      });
+      return Promise.resolve();
+    }
+    case "changeServiceLinkBot":
+      put({
+        links: links.links.map((each) =>
+          each.id === command.linkId
+            ? { ...each, botId: command.botId, use: each.use && "off" }
+            : each,
+        ),
+      });
+      return Promise.resolve();
+    case "setServiceLinkUse":
+      put({
+        links: links.links.map((each) =>
+          each.id === command.linkId ? { ...each, use: command.on ? "on" : "off" } : each,
+        ),
+      });
+      return Promise.resolve();
+    case "retryServiceLinks":
+      put({ reachable: true });
+      return Promise.resolve();
+    case "unlinkService":
+      put({ links: links.links.filter((each) => each.id !== command.linkId), linking: null });
+      return Promise.resolve();
+    default:
+      return undefined;
+  }
+}
