@@ -17,6 +17,7 @@
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type { AllowedAction, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+import { AGENT_NAMES } from "./subscription-name.ts";
 
 export type { AllowedAction, BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
 
@@ -690,7 +691,9 @@ export type TaskLine =
    * waited, on a page the bot opened or on one already open (`signed-in`, with `sign_in_agent`), or
    * the bot read its models again (`models`, with `refresh_models`), and the look after found it
    * signed in and listing `models` models, 0 when a sign-in's look read no list.
-   * `subscription` is a named one's name, one line; null for the agent's own. Nothing to undo.
+   * `subscription` is the part of its name after its plan's then (`ownPart`), one line: a named
+   * one's name, or the agent's own's beside another ("Plus"); null for the agent's own alone.
+   * Nothing to undo.
    */
   | {
       kind: "subscription-checked";
@@ -865,7 +868,8 @@ export type TaskLine =
 
 /**
  * What a bot ran on, or runs on, as a `runs-on-changed` line keeps it: the agent, the subscription
- * (its id, and a named one's name, one line; null for the agent's own), the model (its id, and its
+ * (its id, and the part of its name after its plan's, one line, as on a `subscription-checked` line;
+ * null for the agent's own alone, or on another machine), the model (its id, and its
  * name as the list had it then, one line; both null for the agent's own choice) and the effort.
  */
 export interface RunsOnLine {
@@ -1545,14 +1549,7 @@ export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
 export const SLASH_COMMAND_LINES: Readonly<Partial<Record<KnownAgent, string>>> = {
   copilot: "Copilot bots don't take slash commands. Start your message with a word.",
 };
-/** Each agent's program as a person knows it: what a line in a task names it. */
-export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  opencode: "OpenCode",
-  kiro: "Kiro",
-  copilot: "GitHub Copilot",
-};
+export { AGENT_NAMES };
 
 /**
  * A `tools-shadowed` line's sentence: `bot` can't use the engine's tools, as the program `program`

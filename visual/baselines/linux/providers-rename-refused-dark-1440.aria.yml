@@ -35,7 +35,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Your Claude plan · Max.
+  - text: Marlow moves to your Claude plan · Max.
   - button "Remove…"
   - status: It was renamed to Garden in the meantime.
 - status

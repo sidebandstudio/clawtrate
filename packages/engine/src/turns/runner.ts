@@ -29,7 +29,12 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
-import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
+import {
+  checkHome as homeChecked,
+  homeChangedLine,
+  subscriptionName,
+} from "../subscriptions/record.ts";
+import { subscriptionNameOf } from "../wire/subscription-name.ts";
 import {
   guardMark,
   ROUTINE_REPLY_NOTE,
@@ -1310,13 +1315,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const confirmedHome = (bot: BotSetup) =>
     confirmedOn(bot.subscription ?? bot.agent, bot.home !== undefined);
 
+  /** What Settings calls the subscription `bot` runs on, at a sentence's start. */
+  const runsOnName = (bot: BotSetup): string =>
+    record.view((state) => {
+      const found = state.subscription(bot.subscription ?? bot.agent);
+      return found === undefined
+        ? subscriptionNameOf(bot.agent, null, "start")
+        : subscriptionName(state, found, "start");
+    });
+
   const checkHome = (turn: Running, bot: BotSetup): void => {
     if (bot.home === undefined) return;
     const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
     const report = (payload: Payload) =>
       commitAs(turn.taskId, `${turn.prefix}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
-      throw new HomeChangedError(homeChangedLine(subscription?.name ?? bot.agent, true));
+      throw new HomeChangedError(homeChangedLine(runsOnName(bot), true));
     }
   };
 
@@ -2273,9 +2287,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // The folder its session was opened in, still the one confirmed: else it is given nothing.
         if (held.home !== confirmedHome(bot)) throw new LineError(SETTINGS_CHANGED_LINE);
         if (!retryFolderHolds(turn.id)) {
-          const id = bot.subscription ?? bot.agent;
-          const name = record.view((state) => state.subscription(id)?.name) ?? bot.agent;
-          throw new HomeChangedError(homeChangedLine(name, true));
+          throw new HomeChangedError(homeChangedLine(runsOnName(bot), true));
         }
       } catch (error) {
         // Closed once its turn has ended with why, so its end is never taken for the program's.

@@ -7885,13 +7885,13 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       const moved = {
         id: "bot-line-words",
-        text: lit(`${name} moved itself to Garden Small on Codex.`),
+        text: lit(`${name} moved itself to Garden Small on your ChatGPT plan.`),
       };
       const read = {
         id: "engine-line",
-        text: lit(`${name} read the models for Codex again: 2 models listed.`),
+        text: lit(`${name} read the models for your ChatGPT plan again: 2 models listed.`),
       };
-      const undo = { id: "runs-on-line-undo", text: lit("Undo: back to Codex") };
+      const undo = { id: "runs-on-line-undo", text: lit("Undo: back to your ChatGPT plan") };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -7916,7 +7916,10 @@ describe("the iOS app", () => {
           still,
           capture("engine-runs-on-lines", "light"),
           tap(undo),
-          waitFor({ id: "bot-line-words", text: lit(`${name} moved back to Codex.`) }, 60_000),
+          waitFor(
+            { id: "bot-line-words", text: lit(`${name} moved back to your ChatGPT plan.`) },
+            60_000,
+          ),
           notSee({ id: "runs-on-line-undo" }),
           still,
         ]);

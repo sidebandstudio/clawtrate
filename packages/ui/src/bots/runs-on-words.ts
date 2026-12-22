@@ -4,11 +4,16 @@
 // program it runs through goes in the grey line.
 
 import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import {
+  ownPart,
+  planWordOf,
+  subscriptionNameOf,
+  type NamedSubscription,
+  type NamePlace,
+} from "@clawtrate/engine/subscription-name";
 import { clockTime, fullDate } from "../format.ts";
 import {
-  agentPlan,
   ENGINE_AGENT_NAMES,
-  namedSubscription,
   PLAN_SERVICES,
   PROVIDER_ROW_WORDS as R,
   stateWord,
@@ -62,12 +67,12 @@ export const RUNS_ON_WORDS = {
   turnUsageLimit: "This turn hit a usage limit.",
   /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
-  /** "Move to Your ChatGPT plan · Plus" */
+  /** "Move to your ChatGPT plan · Plus" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
-  /** "Otto now runs on Your ChatGPT plan · Plus." */
+  /** "Otto now runs on your ChatGPT plan · Plus." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
-  /** "Juniper moves to Your Claude plan · Personal.", "Juniper and Otto move to …" */
+  /** "Juniper moves to your Claude plan · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
@@ -128,35 +133,12 @@ export function nameProblem(name: string, max: number | undefined): string | nul
   return null;
 }
 
-/** The plans' short names an agent reports, as a person reads them; any other is not shown. */
-const PLAN_WORDS: Readonly<Record<string, string>> = {
-  free: "Free",
-  go: "Go",
-  plus: "Plus",
-  pro: "Pro",
-  max: "Max",
-  team: "Team",
-  business: "Business",
-  enterprise: "Enterprise",
-  edu: "Edu",
-};
-
 /** The one an agent is signed in to on its own, which the engine keeps no row of. */
 export const isAgentsOwn = (account: GatewayAccount): boolean =>
   account.id === `${account.provider}:${account.provider}`;
 
 /** The plan's name ("Max"), when the agent reported one this app knows. */
-export const planWord = (account: GatewayAccount): string | null =>
-  account.plan !== undefined && Object.hasOwn(PLAN_WORDS, account.plan)
-    ? PLAN_WORDS[account.plan]!
-    : null;
-
-/** Its own name: the one given it, or for the agent's own, its plan's; null when it has none. */
-export const ownName = (account: GatewayAccount): string | null =>
-  isAgentsOwn(account) ? planWord(account) : account.label;
-
-/** What the agent's own is called beside another of its agent's, with no plan's name to go by. */
-export const DEFAULT_NAME = "Default";
+export const planWord = (account: GatewayAccount): string | null => planWordOf(account.plan);
 
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
@@ -164,46 +146,29 @@ export const agentName = (account: GatewayAccount): string =>
 /** "Claude plan", "ChatGPT plan": what a person pays for, by the agent that runs on it. */
 export const servicePlan = (agent: "claude" | "codex"): string => `${PLAN_SERVICES[agent]} plan`;
 
-/** "Your Claude plan", "Your ChatGPT plan"; another agent's by its program's name ("OpenCode"). */
-export const planName = (account: GatewayAccount): string => agentPlan(account.provider);
-
 /**
- * A subscription's one name, everywhere it is shown: its plan's ("Your Claude plan"), and beside it
- * a named one's own ("Your Claude plan · Work"). The agent's own alone is its plan's name only;
- * beside another of its agent's, it adds its reported plan ("Your ChatGPT plan · Plus"), or
- * "Default" when it reported none, or when a named one has that name: never a guessed plan, and
- * never two alike. No-break spaces around the "·", so a sentence never breaks a name there.
+ * A subscription's one name, everywhere it is shown (`subscriptionNameOf`): "Your Claude plan", or
+ * "Your Claude plan · Work" for a named one; "your Claude plan · Work" `inside` a sentence.
  */
-export function subscriptionName(
+export const subscriptionName = (
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
-): string {
-  const name = shortName(account, accounts);
-  return name === null ? planName(account) : namedSubscription(account.provider, name);
-}
+  place: NamePlace = "start",
+): string => subscriptionNameOf(account.provider, shortName(account, accounts), place);
 
 /** The part of its name after its plan's ("Work", "Plus", "Default"); null when it has none. */
-export function shortName(
+export const shortName = (
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
-): string | null {
-  const own = ownName(account);
-  if (!isAgentsOwn(account)) return own;
-  const alone = !accounts.some(
-    (each) => each.provider === account.provider && each.id !== account.id,
-  );
-  if (alone) return null;
-  const taken =
-    own !== null &&
-    accounts.some(
-      // As the engine tells names apart: trimmed, whatever their case.
-      (each) =>
-        each.provider === account.provider &&
-        !isAgentsOwn(each) &&
-        each.label?.trim().toLowerCase() === own.toLowerCase(),
-    );
-  return own === null || taken ? DEFAULT_NAME : own;
-}
+): string | null =>
+  isAgentsOwn(account) ? ownPart(asNamed(account), accounts.map(asNamed)) : account.label;
+
+const asNamed = (account: GatewayAccount): NamedSubscription => ({
+  id: account.id,
+  agent: account.provider,
+  name: isAgentsOwn(account) ? null : account.label,
+  plan: account.plan,
+});
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
 export const signedOut = (account: GatewayAccount): boolean =>

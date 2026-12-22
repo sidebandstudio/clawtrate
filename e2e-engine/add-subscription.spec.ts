@@ -130,7 +130,9 @@ async function addedByBot(page: Page, engine: Awaited<ReturnType<typeof startAcc
   const answer = page
     .getByTestId("transcript")
     .locator('.msg[data-role="assistant"]')
-    .getByText(/^Added Codex \(Side\), id \S+, in a new, empty folder Clawtrate made for it\./);
+    .getByText(
+      /^Added your ChatGPT plan\s·\sSide, id \S+, in a new, empty folder Clawtrate made for it\./,
+    );
   await expect(answer).toBeVisible();
   const id = String(/, id (\S+), /.exec(String(await answer.textContent()))?.[1]);
   return { botId, id, line, folder: join(engine.home, "subscriptions", id) };

@@ -71,7 +71,7 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - paragraph: Your Claude plan · Max is used up for now.
-    - button "Move to Your Claude plan · Work"
+    - button "Move to your Claude plan · Work"
     - button "View in Subscriptions"
     - status
   - button "Attach files"

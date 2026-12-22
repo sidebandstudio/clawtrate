@@ -343,7 +343,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     e.stand.signIn();
     shown = await e.ended(1);
     expect(item(shown, "sign")).toMatchObject({ status: "completed", engineTitle: "Codex" });
-    expect(replies(shown)).toEqual(["Codex is signed in."]);
+    expect(replies(shown)).toEqual(["Your ChatGPT plan is signed in."]);
     expect(lines(shown)).toEqual([
       {
         kind: "subscription-checked",
@@ -362,7 +362,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     await e.say(ASK);
     const shown = await e.ended(1);
     expect(item(shown, "sign")).toMatchObject({ status: "completed" });
-    expect(replies(shown)).toEqual(["Codex was already signed in."]);
+    expect(replies(shown)).toEqual(["Your ChatGPT plan was already signed in."]);
     expect(lines(shown)).toEqual([]);
     expect(e.stand.launches).toEqual([]);
   });
@@ -373,7 +373,10 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     await e.launched(1);
     e.stand.signIn();
     const shown = await e.ended(1);
-    expect(replies(shown)).toEqual(["Codex is signed in.", "Codex was already signed in."]);
+    expect(replies(shown)).toEqual([
+      "Your ChatGPT plan is signed in.",
+      "Your ChatGPT plan was already signed in.",
+    ]);
     expect(lines(shown)).toHaveLength(1);
     expect(e.stand.launches).toHaveLength(1);
   });
@@ -387,7 +390,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     expect(item(shown, "sign")).toMatchObject({ status: "running" });
     expect(e.stand.children[0]!.ends).toBe(0);
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toContain("Codex is signed in.");
+    expect(replies(await e.ended(1))).toContain("Your ChatGPT plan is signed in.");
   });
 });
 
@@ -442,7 +445,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     await e.say("Go ahead");
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
   });
 
   it("#4127: a device's answer to the bot's question in the owner's turn stops it, the owner's own doesn't", async () => {
@@ -467,7 +470,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     await answerBy(e.peer);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
   });
 
   it("#4127: only the owner allows the sign-in card: a paired device's Allow is refused and opens no page, its Decline is taken", async () => {
@@ -488,7 +491,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     expect(await answer(e.peer, "allow_once")).toMatchObject({ ok: true });
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(1)).at(-1)).toBe("Codex is signed in.");
+    expect(replies(await e.ended(1)).at(-1)).toBe("Your ChatGPT plan is signed in.");
 
     await e.say("Not now");
     expect(await answer(device, "decline")).toMatchObject({ ok: true });
@@ -644,7 +647,7 @@ describe("#4127: Stop ends the sign-in", () => {
     await e.say(ASK);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
     expect(e.stand.launches).toHaveLength(1);
   });
 
@@ -672,7 +675,7 @@ describe("#4127: Stop ends the sign-in", () => {
     look.open();
     await e.say(ASK);
     shown = await e.ended(3);
-    expect(replies(shown).at(-1)).toBe("Codex was already signed in.");
+    expect(replies(shown).at(-1)).toBe("Your ChatGPT plan was already signed in.");
     expect(e.stand.launches).toHaveLength(1);
     expect(lines(shown)).toEqual([]);
   });
@@ -689,7 +692,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     e.stand.signIn();
     for (const task of [e.taskId, other]) {
       const shown = await e.ended(1, task);
-      expect(replies(shown)).toEqual(["Codex is signed in."]);
+      expect(replies(shown)).toEqual(["Your ChatGPT plan is signed in."]);
       expect(lines(shown)).toHaveLength(1);
     }
     expect(e.stand.launches).toHaveLength(1);
@@ -718,7 +721,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     await e.ended(1, other);
     expect(e.stand.children[0]!.ends).toBe(0);
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
+    expect(replies(await e.ended(1))).toEqual(["Your ChatGPT plan is signed in."]);
   });
 
   it("#4127: one the person started in Settings is waited for, not started again", async () => {
@@ -728,7 +731,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     await e.say(ASK);
     await e.when(called("sign"));
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
+    expect(replies(await e.ended(1))).toEqual(["Your ChatGPT plan is signed in."]);
     expect(e.stand.launches).toHaveLength(1);
   });
 });
@@ -746,7 +749,8 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
     });
     await e.say(ASK);
     const shown = await e.ended(1);
-    const open = "Codex is already signing in for Work. Finish that first.";
+    const open =
+      "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Work. Finish that first.";
     expect(refusal(shown, "sign")).toBe(open);
     expect(replies(shown)).toEqual([open]);
     expect(lines(shown)).toEqual([]);
@@ -758,7 +762,9 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
     await e.say(ASK);
     await e.launched(2);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Default is signed in.",
+    );
   });
 });
 
@@ -841,14 +847,17 @@ describe("#4119: a bot signs in a named subscription", () => {
       e.stand.launches[0]!.env[CODEX_HOME_VARIABLE]?.endsWith(join("subscriptions", work)),
     ).toBe(true);
     let shown = await e.when(called("sign-0"));
-    expect(item(shown, "sign-0")).toMatchObject({ status: "running", engineTitle: "Codex (Work)" });
+    expect(item(shown, "sign-0")).toMatchObject({
+      status: "running",
+      engineTitle: "your ChatGPT plan\u00a0·\u00a0Work",
+    });
     e.stand.signIn();
     shown = await e.ended(1);
     expect(item(shown, "sign-0")).toMatchObject({
       status: "completed",
-      engineTitle: "Codex (Work)",
+      engineTitle: "your ChatGPT plan\u00a0·\u00a0Work",
     });
-    expect(replies(shown)).toEqual(["Codex (Work) is signed in."]);
+    expect(replies(shown)).toEqual(["Your ChatGPT plan\u00a0·\u00a0Work is signed in."]);
     expect(lines(shown)).toEqual([
       {
         kind: "subscription-checked",
@@ -882,7 +891,9 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.say(ASK);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(3)).at(-1)).toBe("Codex (Work) is signed in.");
+    expect(replies(await e.ended(3)).at(-1)).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
+    );
   });
 
   it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
@@ -916,7 +927,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     const up = openCard(shown)!;
     expect(up).toMatchObject({
       kind: "approval",
-      prompt: `Open Codex (${name})'s sign-in page on the bot's computer`,
+      prompt: `Open Codex's sign-in page for your ChatGPT plan\u00a0·\u00a0${name} on the bot's computer`,
       ownerOnly: true,
     });
     const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
@@ -952,7 +963,7 @@ describe("#4119: a bot signs in a named subscription", () => {
       made[0]!,
     );
     expect(record.view((state) => signInFor(state, "codex", made[0]))?.name).toBe(
-      "Codex (Work gnp X)",
+      "your ChatGPT plan\u00a0·\u00a0Work gnp X",
     );
   });
 
@@ -964,7 +975,8 @@ describe("#4119: a bot signs in a named subscription", () => {
     });
     await e.say(ASK);
     const shown = await e.ended(1);
-    const open = "Codex is already signing in. Finish that first.";
+    const open =
+      "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Default. Finish that first.";
     expect(refusal(shown, "sign-0")).toBe(open);
     expect(replies(shown)).toEqual([open]);
     expect(e.stand.children[0]!.ends).toBe(0);
@@ -973,7 +985,24 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.say(ASK);
     await e.launched(2);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Codex (Work) is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
+    );
+  });
+
+  it("#4425: a named one's sign-in that didn't finish says whose it was as Settings does", async () => {
+    const { e, work, inputs } = await named(2);
+    for (const input of inputs) input.subscription = work;
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.children[0]!.exit(1);
+    const shown = await e.ended(1);
+    const signIn = "The sign-in for your ChatGPT plan\u00a0·\u00a0Work";
+    expect(refusal(shown, "sign-0")).toBe(`${signIn} ended before it was finished.`);
+    expect(refusal(shown, "sign-1")).toBe(
+      `${signIn} was already ended in this turn, so it can't open again now. ` +
+        "The person can use Settings › Subscriptions.",
+    );
   });
 
   it("#4119: a folder that moved or changed says so in the engine's own words, and opens nothing", async () => {
@@ -983,7 +1012,8 @@ describe("#4119: a bot signs in a named subscription", () => {
     mkdirSync(home);
     await e.say(ASK);
     const shown = await e.ended(1);
-    const moved = "Work's folder has moved or changed. Confirm it under Subscriptions.";
+    const moved =
+      "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.";
     expect(refusal(shown, "sign-0")).toBe(moved);
     expect(replies(shown)).toEqual([moved]);
     expect(lines(shown)).toEqual([]);
@@ -1028,7 +1058,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     await send(e.peer, "call", "agent.sign-in.stop", { agent: "codex" });
     const shown = await e.ended(1);
     expect(refusal(shown, "sign")).toBe(STOPPED);
-    expect(refusal(shown, "again")).toBe(SIGN_IN_WORDS.endedThisTurn("Codex"));
+    expect(refusal(shown, "again")).toBe(SIGN_IN_WORDS.endedThisTurn("Codex sign-in"));
     expect(e.stand.launches).toHaveLength(1);
   });
 
@@ -1133,7 +1163,7 @@ describe("#4127: a refusal before the card", () => {
       signInAgent.run({ agent: "codex" }, contextOf(second)),
     ).rejects.toThrow(new ToolRefusal(STOPPED));
     expect(opened).toBe(1);
-    await lasts("codex", contextOf(second), SIGN_IN_WORDS.endedThisTurn("Codex"));
+    await lasts("codex", contextOf(second), SIGN_IN_WORDS.endedThisTurn("Codex sign-in"));
     expect(opened).toBe(1);
     // A turn that is over asks nothing either.
     commit("turn.end", { turnId: second, status: "finished" });
@@ -1197,18 +1227,18 @@ describe("#4127: a refusal before the card", () => {
 
     const turnId = begin();
     const first = session();
-    expect(await call(first)).toBe(SIGN_IN_WORDS.notFinished("Codex"));
+    expect(await call(first)).toBe(SIGN_IN_WORDS.notFinished("Codex sign-in"));
     expect(opened).toBe(1);
     // The same turn goes on in another session.
     first.revoke();
     const second = session();
-    const refused = SIGN_IN_WORDS.endedThisTurn("Codex");
+    const refused = SIGN_IN_WORDS.endedThisTurn("Codex sign-in");
     expect(await call(second)).toBe(refused);
     expect(opened).toBe(1);
     // The next turn may open it.
     commit("turn.end", { turnId, status: "finished" });
     begin();
-    expect(await call(second)).toBe(SIGN_IN_WORDS.notFinished("Codex"));
+    expect(await call(second)).toBe(SIGN_IN_WORDS.notFinished("Codex sign-in"));
     expect(opened).toBe(2);
   });
 
@@ -1327,7 +1357,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
       expect(openCard(await e.when(() => true))).toMatchObject({ id: up.id });
       expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
       const shown = await e.ended(1);
-      expect(replies(shown)).toEqual(["Codex was already signed in."]);
+      expect(replies(shown)).toEqual(["Your ChatGPT plan was already signed in."]);
       expect(shown.requests).toHaveLength(1);
     },
   );
@@ -1360,7 +1390,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     expect(refusal(await e.ended(1), "sign")).toBe("The Codex sign-in couldn't start.");
     await e.say(ASK);
     const shown = await e.ended(2);
-    expect(replies(shown).at(-1)).toBe("Codex is signed in.");
+    expect(replies(shown).at(-1)).toBe("Your ChatGPT plan is signed in.");
     expect(launches).toHaveLength(2);
 
     await e.engine.close();
@@ -1372,7 +1402,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
         return stat.isFile() ? [readFileSync(path, "latin1")] : [];
       });
     const everywhere = [...e.peer.texts, ...logged, ...files(e.home)].join("\n");
-    expect(everywhere).toContain("Codex is signed in.");
+    expect(everywhere).toContain("Your ChatGPT plan is signed in.");
     for (const secret of secrets) expect(everywhere).not.toContain(secret);
   });
 });

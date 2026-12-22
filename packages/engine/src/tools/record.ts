@@ -33,8 +33,8 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { nameInLine } from "../bots/make.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
@@ -364,10 +364,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       kind: "subscription-checked",
       check,
       agent: found.agent,
-      subscription: found.isDefault ? null : nameInLine(found.name),
+      subscription: ownPartOf(state, found),
       models,
     };
-    const named = `${AGENT_NAMES[found.agent]}${found.isDefault ? "" : ` (${found.name})`}`;
+    const named = subscriptionName(state, found, "start");
     const text =
       check === "signed-in" ? `${named} is signed in.` : `${named}'s models were read again.`;
     return {

@@ -11,6 +11,7 @@ import {
   runsWithNoCard,
 } from "@clawtrate/agents";
 import { usableTimeZone } from "../situation.ts";
+import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
@@ -54,8 +55,8 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
- * whose effort changes, or the bot's own routine a change is for or task a message goes to; or the
- * subscription whose sign-in opens.
+ * whose effort changes, the subscription a bot moves to, or the bot's own routine a change is for or
+ * task a message goes to; or the subscription whose sign-in opens.
  */
 function cardWords(
   state: StateView,
@@ -66,7 +67,7 @@ function cardWords(
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
     const target = signInFor(state, input.agent, input.subscription);
-    if (target !== undefined) return SIGN_IN_WORDS.card(target.name);
+    if (target !== undefined) return SIGN_IN_WORDS.card(target.program, target.name);
   }
   const routine =
     typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
@@ -80,11 +81,14 @@ function cardWords(
       : tool === "set_effort"
         ? state.bot(botId)
         : undefined;
+  const subscription =
+    tool === "set_bot_model" ? state.subscription(String(input.subscription)) : undefined;
   return engineToolPrompt(tool, input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
+    ...(subscription && { subscriptionName: subscriptionName(state, subscription, "inside") }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }

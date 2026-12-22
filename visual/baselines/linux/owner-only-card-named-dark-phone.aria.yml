@@ -1,0 +1,7 @@
+- region "Otto asks for approval. Needs approval.":
+  - heading "Otto asks for approval" [level=2]
+  - text: Needs approval
+  - paragraph: Open Codex's sign-in page for your ChatGPT plan · Work on the bot's computer
+  - group: Show full request
+  - button "Allow"
+  - button "Deny"

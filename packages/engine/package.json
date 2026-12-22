@@ -15,6 +15,7 @@
     "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
+    "./subscription-name": "./src/wire/subscription-name.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
     "./memory-items": "./src/memory/items.ts",

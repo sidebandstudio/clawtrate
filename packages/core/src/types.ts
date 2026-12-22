@@ -1489,7 +1489,8 @@ export type EngineLine =
    * `subscription-checked`: an agent's subscription was signed in while the task's bot waited, on a
    * page the bot opened or on one already open (`signed-in`), or the bot read its models again
    * (`models`), and the look after found it signed in, listing `models` models.
-   * `subscription` is a named one's name; null for the agent's own.
+   * `subscription` is the part of its name after its plan's then: a named one's name, or the
+   * agent's own's beside another ("Plus"); null for the agent's own alone.
    */
   | {
       kind: "subscription-checked";
@@ -1550,7 +1551,7 @@ export type ProposalReceipt = {
 
 /**
  * What a bot ran on or runs on, as a `runs-on-changed` line says it: the agent, the subscription
- * (a named one's name; null for the agent's own), the model (its name; null for the agent's own
+ * (the part of its name after its plan's, as on a `subscription-checked` line), the model (its name; null for the agent's own
  * choice) and the effort, each with the id the engine names it by.
  */
 export type RunsOnSide = {

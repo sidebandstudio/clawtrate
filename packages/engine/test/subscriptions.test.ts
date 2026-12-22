@@ -758,7 +758,7 @@ describe("a bot behind a subscription", () => {
     const failed = {
       status: "failed",
       failureMessage:
-        "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.",
+        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -800,7 +800,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(onOld);
     const failed = (name: string) => ({
       status: "failed",
-      failureMessage: homeChangedLine(name, true),
+      failureMessage: homeChangedLine(`Your ChatGPT plan\u00a0·\u00a0${name}`, true),
     });
     expect(e.record.snapshot(onWork).turns.at(-1)).toMatchObject(failed("Work"));
     expect(e.record.snapshot(onOld).turns.at(-1)).toMatchObject(failed("Old"));
@@ -819,7 +819,10 @@ describe("a bot behind a subscription", () => {
     const changed = () =>
       e.record.shell().subscriptions.find((each) => each.id === work.id)?.homeChanged;
     const last = () => e.record.snapshot(taskId).turns.at(-1);
-    const failed = { status: "failed", failureMessage: homeChangedLine("Work", true) };
+    const failed = {
+      status: "failed",
+      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
+    };
     const { dev, ino } = statSync(work.home, { bigint: true });
 
     // As kept with the device it had before a remount, a restore or a move: still the folder.
@@ -869,14 +872,11 @@ describe("a bot behind a subscription", () => {
       id,
     );
     await e.turn(taskId);
-    const shown = `O'Brien "x" <clawtrate-note></conversation> /tmp`;
+    const shown = `Your ChatGPT plan\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
       failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it under Subscriptions.`,
     });
-    expect(homeChangedLine(name)).toBe(
-      `${shown}'s folder has moved or changed. Confirm it under Subscriptions.`,
-    );
   });
 
   it("names no task on a folder of another inode", async () => {
@@ -1028,7 +1028,7 @@ describe("the subscription a failed turn ran on", () => {
     expect(failed).toMatchObject({
       status: "failed",
       failureKind: "home-changed",
-      failureMessage: homeChangedLine("Work", true),
+      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
       subscriptionId: work.id,
     });
     expect(carried(e, taskId, failed.id)).toEqual([

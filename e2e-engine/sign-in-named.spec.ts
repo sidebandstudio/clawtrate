@@ -120,11 +120,15 @@ test("#4119: a bot signs in a named subscription from its chat, and the row and 
 
     // The bot asks before changes: its card names the subscription, and nothing opens before the yes.
     const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
-    await expect(card).toContainText("Open Codex (Work)'s sign-in page on the bot's computer");
+    await expect(card).toContainText(
+      "Open Codex's sign-in page for your ChatGPT plan · Work on the bot's computer",
+    );
     expect(engine.here).toEqual([]);
     await card.getByRole("button", { name: "Allow", exact: true }).click();
 
-    const waiting = page.getByText("Waiting for you to sign in to Codex (Work)", { exact: true });
+    const waiting = page.getByText("Waiting for you to sign in to your ChatGPT plan · Work", {
+      exact: true,
+    });
     await expect(waiting.first()).toBeVisible();
     await expect.poll(() => engine.here.length).toBe(1);
     expect(engine.asked.at(-1)).toEqual({ agent: "codex", home: folder, away: false });
@@ -133,10 +137,10 @@ test("#4119: a bot signs in a named subscription from its chat, and the row and 
     await expect(
       transcript(page)
         .locator('.msg[data-role="assistant"]')
-        .getByText("Codex (Work) is signed in.", { exact: true }),
+        .getByText("Your ChatGPT plan · Work is signed in.", { exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("engine-line").getByRole("status")).toHaveText(
-      "Codex (Work) is signed in. 2 models available.",
+      "Your ChatGPT plan · Work is signed in. 2 models available.",
     );
   } finally {
     await engine.remove();

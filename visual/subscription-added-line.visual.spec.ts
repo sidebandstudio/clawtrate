@@ -184,7 +184,7 @@ test.describe("Undo on an added subscription's line", () => {
     expect(sent).toEqual([{ type: "undoSubscriptionAdd", addId: "a1" }]);
 
     const refusal =
-      "Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
+      "Your ChatGPT plan · Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
       "Settings › Subscriptions instead.";
     const again = await withLine(page, false);
     await undoAnswers(page, refusal);

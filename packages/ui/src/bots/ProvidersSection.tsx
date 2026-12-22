@@ -767,7 +767,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to, accounts.accounts))}
+                    {W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -776,11 +776,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account, accounts.accounts))}
+            title={W.removeTitle(subscriptionName(account, accounts.accounts, "inside"))}
             text={
               to === undefined
                 ? W.keepsFolders(where)
-                : `${W.movesTo(on, subscriptionName(to, accounts.accounts))} ${W.keepsFolders(where)}`
+                : `${W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))} ${W.keepsFolders(where)}`
             }
             action={W.remove}
             busy={busy}

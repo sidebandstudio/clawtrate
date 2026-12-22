@@ -717,7 +717,8 @@ describe("a question asked of a subscription's agent", () => {
     const subscription = receipt.made[0]!;
     rmdirSync(home);
     const changed = {
-      refused: "Work's folder has moved or changed. Confirm it under Subscriptions.",
+      refused:
+        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
       kind: "home-changed",
     };
     expect(await connection().ask({ subscription })).toEqual(changed);

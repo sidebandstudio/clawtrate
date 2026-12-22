@@ -82,6 +82,8 @@ async function settings(
   };
   /** What a named subscription's look lists; its agent's models while undefined. */
   const named: { models: AgentModel[] | undefined } = { models: undefined };
+  /** The plan an agent's looks report, for its own subscription. */
+  const plans: Partial<Record<Agent, string>> = {};
   /** The agents whose looks fail, as a program that can't be looked at does. */
   const failing = new Set<Agent>();
   /** The agents whose looks say who is signed in but no models, as a model read that failed does. */
@@ -100,7 +102,12 @@ async function settings(
         delete during.look;
         happens?.();
         if (failing.has(kind)) throw new Error("The stand-in couldn't be looked at.");
-        const answer = { found: true as const, signedIn: signed[kind] === true };
+        const plan = input.home === undefined ? plans[kind] : undefined;
+        const answer = {
+          found: true as const,
+          signedIn: signed[kind] === true,
+          ...(plan === undefined ? {} : { plan }),
+        };
         if (unlisted.has(kind)) return answer;
         const listed = input.home === undefined ? models[kind] : (named.models ?? models[kind]);
         return { ...answer, models: listed };
@@ -163,6 +170,11 @@ async function settings(
     record
       .snapshot(taskId)
       .messages.flatMap((message) => (message.line == null ? [] : [message.line]));
+  /** The engine's own sentence of each of those, as an app that doesn't know the line shows it. */
+  const texts = () =>
+    record
+      .snapshot(taskId)
+      .messages.flatMap((message) => (message.line == null ? [] : [message.text]));
   const bot = (id: string) => record.view((state) => state.bot(id))!;
   /**
    * The person's own message in Ada's task, and its turn running, on `subscriptionId` when given;
@@ -189,9 +201,9 @@ async function settings(
   };
   return {
     ...{ restarted },
-    ...{ record, programs, signed, models, named, failing, unlisted, during, commit, committed },
-    ...{ context, run, canSign, cwd, asked, ended },
-    ...{ lines, bot, work, taskId },
+    ...{ record, programs, signed, models, plans, named, failing, unlisted, during },
+    ...{ commit, committed, context, run, canSign, cwd, asked, ended },
+    ...{ lines, texts, bot, work, taskId },
   };
 }
 
@@ -201,9 +213,9 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     const text = await s.run(listSubscriptions, {});
     expect(text).toBe(
       [
-        "- Codex, id codex: not signed in. Models: default (Codex picks) only; it listed no others. Bots on it: none.",
-        "- Claude Code, id claude: signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet). Bots on it: Ada (Claude Code picks), Bo (Claude Code picks).",
-        `- Codex (Work), id ${s.work}: not checked yet. Models: default (Codex picks) only; it listed no others. Bots on it: none.`,
+        "- Your ChatGPT plan\u00a0·\u00a0Default, agent Codex, id codex: not signed in. Models: default (Codex picks) only; it listed no others. Bots on it: none.",
+        "- Your Claude plan, agent Claude Code, id claude: signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet). Bots on it: Ada (Claude Code picks), Bo (Claude Code picks).",
+        `- Your ChatGPT plan\u00a0·\u00a0Work, agent Codex, id ${s.work}: not checked yet. Models: default (Codex picks) only; it listed no others. Bots on it: none.`,
       ].join("\n"),
     );
     // A read: it wrote nothing.
@@ -232,7 +244,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     const s = await settings();
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toBe(
-      "Ada now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
+      "Ada now runs on your Claude plan, sonnet (Sonnet), effort medium. Your Claude plan is signed in.",
     );
     expect(s.committed).toEqual([
       {
@@ -249,7 +261,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     // go in the same write.
     await s.run(refreshModels, { subscription: s.work });
     expect(await s.run(setBotModel, { bot: "Bo", subscription: s.work, model: "gpt-b" })).toBe(
-      "Bo now runs on Codex (Work), gpt-b (GPT B), effort medium. Codex (Work) is signed in.",
+      "Bo now runs on your ChatGPT plan\u00a0·\u00a0Work, gpt-b (GPT B), effort medium. Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
     );
     expect(s.committed.at(-1)).toEqual({
       kind: "bot.update",
@@ -375,7 +387,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     // Ada moves Pip; the line is in Ada's task.
     expect(await s.run(setBotModel, { bot: "Pip", subscription: "claude", model: "sonnet" })).toBe(
-      "Pip now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
+      "Pip now runs on your Claude plan, sonnet (Sonnet), effort medium. Your Claude plan is signed in.",
     );
     const [line] = s.lines();
     if (line?.kind !== "runs-on-changed") throw new Error("no line");
@@ -426,11 +438,52 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.lines()).toEqual([]);
   });
 
+  it("#4425: a move, its Undo and models read again name the agent's own as Settings does, with its plan", async () => {
+    const s = await settings();
+    s.plans.codex = "plus";
+    await s.run(listSubscriptions, {});
+    const plus = "ChatGPT plan\u00a0·\u00a0Plus";
+    expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).toBe(
+      `Ada now runs on your ${plus}, gpt-b (GPT B), effort medium. Your ${plus} is signed in.`,
+    );
+    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(`Your ${plus} is signed`);
+    // What the lines keep, and the engine's own sentences, which an older app shows.
+    expect(s.lines()).toMatchObject([
+      { from: { subscription: null }, to: { subscriptionId: "codex", subscription: "Plus" } },
+      { kind: "subscription-checked", agent: "codex", subscription: "Plus" },
+    ]);
+    expect(s.texts()).toEqual([
+      `Ada now runs on your ${plus}, GPT B.`,
+      `Your ${plus}'s models were read again.`,
+    ]);
+  });
+
+  it("#4425: a line keeps its subscription's name once that one is gone, and is no other's", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    await s.run(setBotModel, { subscription: s.work, model: "gpt-a" });
+    await s.run(refreshModels, { subscription: s.work });
+    const [lines, texts] = [s.lines(), s.texts()];
+    s.commit("subscription.remove", { subscriptionId: s.work, moveBotsTo: "codex" });
+    expect(s.record.view((state) => state.subscription(s.work))).toBeUndefined();
+    expect(s.lines()).toMatchObject(lines);
+    expect(lines).toMatchObject([{ to: { subscription: "Work" } }, { subscription: "Work" }]);
+    expect(s.texts()).toEqual(texts);
+    expect(texts).toEqual([
+      "Ada now runs on your ChatGPT plan\u00a0·\u00a0Work, GPT A.",
+      "Your ChatGPT plan\u00a0·\u00a0Work's models were read again.",
+    ]);
+    // Alone again, the agent's own is its plan's name only.
+    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(
+      /^Your ChatGPT plan is signed in\./,
+    );
+  });
+
   it("#4093: set_bot_model says when the subscription it moved to isn't signed in", async () => {
     const s = await settings({ claude: true, codex: false });
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
-      "Ada now runs on Codex, Codex's own choice of model. Codex is not signed in, so Ada can't " +
+      "Ada now runs on your ChatGPT plan\u00a0·\u00a0Default, Codex's own choice of model. Your ChatGPT plan\u00a0·\u00a0Default is not signed in, so Ada can't " +
         "answer until the person signs it in from Settings › Subscriptions.",
     );
   });
@@ -439,7 +492,9 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     const listed = await s.run(listSubscriptions, {});
     // Kiro needs a model chosen: its list offers no default, and default is refused.
-    expect(listed).toContain("- Kiro, id kiro: signed in. Models: k-1 (K One). Bots on it: none.");
+    expect(listed).toContain(
+      "- Kiro, agent Kiro, id kiro: signed in. Models: k-1 (K One). Bots on it: none.",
+    );
     expect(listed).toContain("Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet).");
     expect(await s.run(setBotModel, { subscription: "kiro", model: "default" })).toEqual({
       refused: SUBSCRIPTION_REFUSALS.noModel,
@@ -481,10 +536,10 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     // Claude Code and Codex can be held to it: a bot that asks moves between them.
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "codex", model: "gpt-b" }),
-    ).toContain("Bo now runs on Codex, gpt-b (GPT B)");
+    ).toContain("Bo now runs on your ChatGPT plan\u00a0·\u00a0Default, gpt-b (GPT B)");
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "claude", model: "opus" }),
-    ).toContain("Bo now runs on Claude Code, opus (Opus)");
+    ).toContain("Bo now runs on your Claude plan, opus (Opus)");
     expect(s.bot("bo").permissions).toBe("ask");
     // A bot that doesn't ask goes anywhere. One the person put there already changes its model.
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toContain(
@@ -501,8 +556,8 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.unlisted.add("codex");
     for (const [subscription, name] of [
-      ["codex", "Codex"],
-      [s.work, "Codex (Work)"],
+      ["codex", "Your ChatGPT plan\u00a0·\u00a0Default"],
+      [s.work, "Your ChatGPT plan\u00a0·\u00a0Work"],
     ] as const) {
       expect(await s.run(refreshModels, { subscription })).toBe(
         `${name} is signed in, but it didn't list its models just now. Nothing changed.`,
@@ -514,7 +569,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     s.unlisted.clear();
     s.models.codex = [];
     expect(await s.run(refreshModels, { subscription: "codex" })).toContain(
-      "Codex is signed in. Models: default (Codex picks) only; it listed no others.",
+      "Your ChatGPT plan\u00a0·\u00a0Default is signed in. Models: default (Codex picks) only; it listed no others.",
     );
     expect(s.lines()).toMatchObject([{ kind: "subscription-checked", agent: "codex", models: 0 }]);
   });
@@ -524,7 +579,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.models.claude = [model("opus", "Opus", { isDefault: true }), model("haiku", "Haiku")];
     expect(await s.run(refreshModels, { subscription: "claude" })).toBe(
-      "Claude Code is signed in. Models: default (Claude Code picks), opus (Opus), haiku (Haiku). " +
+      "Your Claude plan is signed in. Models: default (Claude Code picks), opus (Opus), haiku (Haiku). " +
         "New: haiku (Haiku). Gone: sonnet (Sonnet).",
     );
     expect(s.committed).toEqual([
@@ -544,7 +599,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     ]);
     s.signed.codex = false;
     expect(await s.run(refreshModels, { subscription: "codex" })).toBe(
-      "Codex is not signed in, so it lists no models. Nothing changed.",
+      "Your ChatGPT plan\u00a0·\u00a0Default is not signed in, so it lists no models. Nothing changed.",
     );
     expect(await s.run(refreshModels, { subscription: "elsewhere" })).toEqual({
       refused: SUBSCRIPTION_REFUSALS.noSubscription,
@@ -573,7 +628,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.named.models = [];
     expect(await s.run(refreshModels, { subscription: s.work })).toBe(
-      "Codex (Work) is signed in. Models: default (Codex picks) only; it listed no others. " +
+      "Your ChatGPT plan\u00a0·\u00a0Work is signed in. Models: default (Codex picks) only; it listed no others. " +
         "New: none. Gone: none.",
     );
     expect(s.committed.at(-1)?.payload).toMatchObject({ subscriptionId: s.work, models: 0 });
@@ -617,7 +672,7 @@ describe("a bot adds a named subscription", () => {
     const text = await s.run(addSubscription, { agent: "codex", name: "Side" });
     const id = String(/, id (\S+), /.exec(String(text))?.[1]);
     expect(text).toBe(
-      `Added Codex (Side), id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
+      `Added your ChatGPT plan\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
         "signed in yet: the person signs it in from Settings › Subscriptions. No bot runs on it.",
     );
     // The one write, as Settings' Add sends it, but with the bot and its task.
@@ -646,7 +701,10 @@ describe("a bot adds a named subscription", () => {
       },
     ]);
     const said = s.record.snapshot(s.taskId).messages.at(-1);
-    expect(said).toMatchObject({ role: "system", text: "Ada added Codex (Side)." });
+    expect(said).toMatchObject({
+      role: "system",
+      text: "Ada added your ChatGPT plan\u00a0·\u00a0Side.",
+    });
     // No bot moved, and new bots start where they did.
     expect(s.bot("ada")).toMatchObject({ agent: "claude", subscription: "claude" });
     expect(s.bot("bo")).toMatchObject({ agent: "claude", subscription: "claude" });
@@ -662,7 +720,7 @@ describe("a bot adds a named subscription", () => {
     });
     const turn = s.asked();
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
-      "Added Codex (Side)",
+      "Added your ChatGPT plan\u00a0·\u00a0Side",
     );
     // Again in the same turn, by another name: refused.
     expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toEqual({
@@ -678,7 +736,7 @@ describe("a bot adds a named subscription", () => {
       });
     }
     expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toContain(
-      "Added Codex (Other)",
+      "Added your ChatGPT plan\u00a0·\u00a0Other",
     );
     const names = s.record.view((state) =>
       state
@@ -715,7 +773,7 @@ describe("a bot adds a named subscription", () => {
     expect(added(s)).toEqual([]);
     // The late call spent nothing of the turn running now: its own add still goes.
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
-      "Added Codex (Side)",
+      "Added your ChatGPT plan\u00a0·\u00a0Side",
     );
   });
 
@@ -850,9 +908,12 @@ describe("a bot adds a named subscription", () => {
     if (line?.kind !== "subscription-added") throw new Error("no line");
     const id = line.subscriptionId;
     const undo = () => s.commit("subscription.add.undo", { addId: line.addId }).receipt;
-    const inUse = { status: "refused", error: ADD_UNDO_REFUSALS.inUse("Side") };
-    expect(ADD_UNDO_REFUSALS.inUse("Side")).toBe(
-      "Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
+    const inUse = {
+      status: "refused",
+      error: ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side"),
+    };
+    expect(ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side")).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
         "Settings › Subscriptions instead.",
     );
     // A bot on it.
@@ -890,7 +951,7 @@ describe("a bot adds a named subscription", () => {
       const undo = { id: "undo", kind: "subscription.add.undo", payload: { addId: line.addId } };
       expect(record.commit({ ...undo, at: 9000 }).receipt, after).toMatchObject({
         status: "refused",
-        error: ADD_UNDO_REFUSALS.inUse("Side"),
+        error: ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side"),
       });
       // Its folder, and any sign-in in it, is still one the record names.
       const { home } = record.view((state) => state.subscription(id))!;

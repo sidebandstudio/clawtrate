@@ -124,7 +124,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - paragraph: Otto now runs on Your Claude plan · Work.
+    - paragraph: Otto now runs on your Claude plan · Work.
     - button "Try again" [disabled]
     - status
   - button "Attach files"

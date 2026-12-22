@@ -304,6 +304,14 @@ describe("a card for one of the engine's tools", () => {
     expect(cardText("message_task", { message: "Water the beds." })).toBeUndefined();
   });
 
+  it("#4425: a move's card names the subscription as the engine gives it, never its id", () => {
+    const input = { bot: "Bo", subscription: "5f0c", model: "gpt-b" };
+    const subscriptionName = "your ChatGPT plan\u00a0·\u00a0Work";
+    expect(engineToolPrompt("set_bot_model", input, { subscriptionName })).toBe(
+      `Change what "Bo" runs on: gpt-b on ${subscriptionName}`,
+    );
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");

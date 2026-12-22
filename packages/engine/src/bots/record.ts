@@ -79,6 +79,8 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
+import { ownPartOf } from "../subscriptions/record.ts";
+import { subscriptionNameOf } from "../wire/subscription-name.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
@@ -659,8 +661,9 @@ export const RUNS_ON_CHANGED_SINCE =
 
 /**
  * What a bot of `agent` on `subscription` with `model` runs on, as a `runs-on-changed` line keeps
- * it: a named subscription's name and the model's as the record lists them now, the subscription's
- * own list first, then its agent's; a model no list has is named by its id.
+ * it: the subscription's name (`ownPartOf`) and the model's as the record lists them now, the
+ * subscription's own list first, then its agent's; a model no list has is named by its id. `away`:
+ * the bot works on another machine, on the sign-in there, whose plan this record doesn't have.
  */
 function runsOnOf(
   state: StateView,
@@ -668,6 +671,7 @@ function runsOnOf(
   subscription: string,
   model: string | null,
   effort: string | null,
+  away: boolean,
 ): RunsOnLine {
   const named = state.subscription(subscription);
   const listed = (id: string) => {
@@ -678,7 +682,7 @@ function runsOnOf(
   return {
     agent,
     subscriptionId: subscription,
-    subscription: named === undefined || named.isDefault ? null : nameInLine(named.name),
+    subscription: named === undefined || away ? null : ownPartOf(state, named),
     modelId: model,
     model: model === null ? null : nameInLine(found?.name ?? model),
     effort,
@@ -703,8 +707,9 @@ function withRunsOnLine(
     return events;
   }
   if (state.task(taskId) === undefined) return events;
-  const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort);
-  const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort);
+  const away = row.worksOn !== null;
+  const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort, away);
+  const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort, away);
   if (JSON.stringify(from) === JSON.stringify(now)) return events;
   const shown = {
     kind: "runs-on-changed",
@@ -715,7 +720,7 @@ function withRunsOnLine(
     to: now,
     undone: false,
   };
-  const text = `${row.name} now runs on ${AGENT_NAMES[now.agent]}${now.model ? `, ${now.model}` : ""}.`;
+  const text = `${row.name} now runs on ${subscriptionNameOf(now.agent, now.subscription, "inside")}${now.model ? `, ${now.model}` : ""}.`;
   return [...events, line(state, taskId, text, newId, shown)];
 }
 

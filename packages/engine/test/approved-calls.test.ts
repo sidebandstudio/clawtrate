@@ -3,7 +3,7 @@
 // one call, and a card keeps the whole text its words cut. On the scripted agent, against a test
 // record.
 import { randomUUID } from "node:crypto";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AgentAdapter,
@@ -620,6 +620,26 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     expect(e.record.shell().bots.map((bot) => bot.name)).not.toContain("Dee");
+  });
+
+  it("#4425: a card for a bot's move names the subscription as Settings does, and a new name asks again", async () => {
+    const e = await engine();
+    const home = realpathSync(tempDir("work-"));
+    const { receipt } = e.commit("subscription.add", { agent: "codex", name: "Work", home });
+    const [subscription] = receipt.made!;
+    const move = { bot: "Bo", subscription, model: "gpt-b" };
+    const { card: up, said } = await e.asked("set_bot_model", move);
+    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Work');
+    const renamed = { subscriptionId: subscription, name: "Office" };
+    expect(e.commit("subscription.rename", renamed).receipt.status).toBe("accepted");
+    e.answer(up.id, "allow_once");
+    expect(await said).toEqual(refused(CHANGED));
+    const own = await e.asked("set_bot_model", { ...move, subscription: "codex" });
+    expect(own.card.prompt).toBe(
+      'Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Default',
+    );
+    e.answer(own.card.id, "decline");
+    expect(await own.said).toEqual(refused(DECLINED));
   });
 
   it("#4345: a new routine's card names the city its time is in", async () => {
