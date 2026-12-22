@@ -2444,7 +2444,8 @@ export interface HelpProgram {
 
 /**
  * What `help.check` answers: every agent program, or, asked about a bot, its program, its folder
- * and its subscription, and the run asked about with it.
+ * and its subscription, and the run asked about with it. With `fresh`, after a new look at those
+ * programs, a program whose look didn't finish being `unknown`.
  */
 export interface HelpAnswer {
   agents: HelpProgram[];
@@ -2453,6 +2454,12 @@ export interface HelpAnswer {
     folderMissing: boolean;
     /** Null when the subscription it names is gone. */
     subscription: Pick<ShellSubscription, "id" | "name" | "homeChanged" | "out"> | null;
+    /**
+     * The other computer the bot works on, to a connection with `manage` alone, as `bot.relocate`
+     * finds it now; absent from an engine before it. Its program there is not this engine's to look
+     * at, so the bot's program is then `unknown`.
+     */
+    computer?: { name: string; connected: boolean };
   };
   turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
 }

@@ -1,6 +1,7 @@
 // Get help on the engine (#1649): `helpCheck` reads `help.check` from a real engine in this process
 // and puts each fact in one fixed sentence; with no engine to ask, it says so and asks nothing.
 import { describe, expect, it } from "vitest";
+import { engineHelpChecks } from "../src/commands/help.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
 describe("Get help on the engine", () => {
@@ -54,5 +55,61 @@ describe("Get help on the engine", () => {
       }),
     ]);
     expect(me.sockets.flatMap((each) => each.sent)).toHaveLength(sent);
+  });
+
+  it("#1649: Check again has the engine look at the program again; opening the panel doesn't", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const asked = () =>
+      me.sockets
+        .flatMap((each) => each.sent)
+        .filter((frame) => frame.kind === "help.check")
+        .map((frame) => frame.payload);
+
+    await me.apply({ type: "helpCheck", subject: { botId } });
+    await me.apply({ type: "helpCheck" });
+    expect(asked()).toEqual([{ botId }, { botId, fresh: true }]);
+    expect(me.client.state.help).toMatchObject({ status: "ready", subject: { botId } });
+  });
+
+  it("#1649: an engine from before these checks says so, and to update it", async () => {
+    const { address } = await engine([]);
+    // An older engine has no `help.check`: it answers it as a read it doesn't know.
+    const me = await peer(address, {
+      rewrite: (frame) => {
+        if (frame.kind === "help.check") frame.kind = "help.unknown";
+      },
+    });
+    const botId = await bot(me);
+    await me.apply({ type: "helpCheck", subject: { botId } });
+    const [only, ...rest] = me.client.state.help!.checks;
+    expect(rest).toEqual([]);
+    expect(only).toMatchObject({ id: "engine", outcome: "problem" });
+    const computer = me.client.state.connection.computer ?? "this computer";
+    expect(only!.line).toBe(
+      `${computer.replace(/^this /, "This ")} runs an older Clawtrate that can't do these checks. Update it, then choose Check again.`,
+    );
+  });
+
+  it("#1649: a bot on another computer is said by that computer, with none of this one's program or subscription", () => {
+    const answer = (connected: boolean) => ({
+      agents: [{ agent: "codex" as const, state: "unknown" as const, signInCommand: null }],
+      bot: {
+        id: "bot-1",
+        folderMissing: false,
+        subscription: { id: "codex", name: "Codex", homeChanged: false, out: null },
+        computer: { name: "Spare laptop", connected },
+      },
+    });
+    const lines = (connected: boolean) =>
+      engineHelpChecks(answer(connected)).map(({ id, outcome, line }) => [id, outcome, line]);
+    expect(lines(false)).toEqual([
+      ["engine", "ok", "Clawtrate is connected to your bots' engine."],
+      ["computer", "problem", "This bot works on Spare laptop, which isn't connected."],
+      ["program", "unknown", "Clawtrate can't check Codex on Spare laptop from here."],
+      ["folder", "ok", "This bot's folder is in place."],
+    ]);
+    expect(lines(true)[1]).toEqual(["computer", "ok", "Spare laptop is connected."]);
   });
 });

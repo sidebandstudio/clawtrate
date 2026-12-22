@@ -15,7 +15,7 @@ import {
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
-import { readHelp } from "./help.ts";
+import { readHelp, type HelpThere } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -447,7 +447,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
-    "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
   const startId = randomUUID();
@@ -842,11 +841,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               manage: scopes.includes("manage"),
               connected: deviceConnected,
             })
-        : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
-          ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-          : Object.hasOwn(table, kind)
-            ? table[kind]
-            : undefined;
+        : frame.t === "read" && kind === "help.check"
+          ? (given: Payload) =>
+              readHelp(record, programs, given, () => clock.now(), {
+                look: callers["agents.look"],
+                signal: connection.gone.signal,
+                ...(seesMachines(connection) && { there: helpThere }),
+              })
+          : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+            ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+            : Object.hasOwn(table, kind)
+              ? table[kind]
+              : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -1179,6 +1185,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         state === "ready" ? [agent] : [],
       ),
     };
+  };
+  /** The other computer a bot works on, for Get help: as a move would find it now. */
+  const helpThere: HelpThere = (worksOn) => {
+    const found = thereNow(worksOn);
+    return found.known === true && typeof found.name === "string"
+      ? { name: found.name, connected: found.connected === true }
+      : undefined;
   };
   /**
    * A machine bots work on has ended, however it ended: its bots work on this engine from their

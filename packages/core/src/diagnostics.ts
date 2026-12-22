@@ -23,7 +23,8 @@ import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
- * `engine` to `folder`, with `attempt`, only on an engine (`engine-client`'s `commands/help.ts`);
+ * `engine` to `folder`, with `attempt`, only on an engine (`engine-client`'s `commands/help.ts`),
+ * `computer` only for a bot that works on another computer;
  * the account to routine ones only when Help was opened from a bot's failure, and `desktop` only
  * from a bot's refused attempt at a computer's screen (`diagnostics-bot.ts`).
  */
@@ -35,6 +36,7 @@ export const HELP_CHECK_IDS = [
   "local-service",
   "local-install",
   "engine",
+  "computer",
   "program",
   "subscription",
   "folder",
