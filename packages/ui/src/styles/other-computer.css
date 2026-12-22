@@ -490,13 +490,15 @@ div.other-added p {
   }
 
   /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
-  .mh-cards .settings-card-row.mh-row {
+  .cp-list .mh-row {
     gap: 8px;
   }
 
   /* A name wraps before it is cut: up to two lines, cut only at the end of the second. */
-  .mh-row .settings-card-title {
+  .mh-row .settings-card-title,
+  .mh-row .sp-title {
     display: -webkit-box;
+    overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -506,7 +508,8 @@ div.other-added p {
   }
 
   /* This computer's name is words, as "This Mac, while Clawtrate is open": broken between them. */
-  .mh-row[data-machine="here"] .settings-card-title {
+  .mh-row[data-machine="here"] .settings-card-title,
+  .mh-row[data-machine="here"] .sp-title {
     word-break: normal;
   }
 }

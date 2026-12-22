@@ -108,6 +108,7 @@ function Pane({ phoneAsk, active }: { phoneAsk: number; active: boolean }) {
     toNav: null,
     onClose: () => {},
     phoneAsk,
+    onPhone: () => {},
   });
   return createElement("main", null, view.body);
 }
