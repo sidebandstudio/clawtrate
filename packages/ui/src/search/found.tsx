@@ -5,6 +5,7 @@
 import { isTerminal, type Transcript, type TranscriptItem } from "@clawtrate/core";
 import { createContext, useContext } from "react";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
+import { markJump } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
 import { foldCase } from "../work/reader-find.ts";
 
@@ -190,6 +191,29 @@ export function foundWords(item: Element, term: string): Range[] {
   return parts
     .filter((part) => !parts.some((other) => other !== part && other.contains(part)))
     .flatMap((part) => findRanges(part, term, GENERATED));
+}
+
+/**
+ * Opens another bot's message landed on when its closed card doesn't draw the words searched for.
+ * The way back closes it again (`closeOpened`), unless the person has pressed it since.
+ */
+export function openForWords(item: HTMLElement, term: string): void {
+  if (!(item instanceof HTMLDetailsElement) || item.open || !item.matches("[data-received]"))
+    return;
+  if (term.split(/\s+/).every((word) => foundWords(item, word).length > 0)) return;
+  item.open = true;
+  markJump(item);
+  item.dataset.foundOpened = "";
+  const pressed = () => delete item.dataset.foundOpened;
+  item.querySelector("summary")?.addEventListener("click", pressed, { once: true });
+}
+
+/** Closes the cards a landing opened and the person has left as they were. */
+export function closeOpened(scope: Element | null): void {
+  for (const card of scope?.querySelectorAll<HTMLDetailsElement>("[data-found-opened]") ?? []) {
+    card.open = false;
+    delete card.dataset.foundOpened;
+  }
 }
 
 /** The words marked in the item found, drawn by `::highlight` as Find's matches are (app.css). */

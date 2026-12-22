@@ -222,17 +222,15 @@ test("#4469: a result for a message one bot sent another, or for a reply that ca
         await expect(page.getByTestId("chat-link-announcer")).toHaveText(/^Opened /);
         if (!reloaded && width === 1440) await picture(page, "bot-message-back");
         await page.setViewportSize({ width, height });
-        // Its reply that started no run: its line draws none of the words until it is opened.
+        // Its reply that started no run: its line draws none of the words, so it opens.
         await open("long job", /^Message in Main, .*: On it\. Finished the long job\.$/);
         await expect(found(page)).toHaveCount(1);
         await expect(late.and(found(page))).toHaveAttribute("data-found", "ring");
         await expect(late).toBeInViewport();
-        await expect(late).not.toHaveAttribute("open");
-        expect(await marked(page)).toEqual([]);
+        await expect(late).toHaveAttribute("open");
+        await expect.poll(() => marked(page)).toEqual(["text: long job"]);
         if (!reloaded && width === 1440) await picture(page, "bot-message-late");
         await page.setViewportSize({ width, height });
-        await late.locator(":scope > summary").click();
-        await expect.poll(() => marked(page)).toEqual(["text: long job"]);
         await late.locator(":scope > summary").click();
         await expect.poll(() => marked(page)).toEqual([]);
         // What Pip sent June, in June's task.
@@ -244,6 +242,86 @@ test("#4469: a result for a message one bot sent another, or for a reply that ca
         await page.setViewportSize({ width, height });
       }
     }
+  } finally {
+    await e.remove();
+  }
+});
+
+test("#4469: a card whose first line doesn't say the words opens as the result lands, never again once the person closes it, and the way back leaves it as they last had it", async ({
+  page,
+}) => {
+  const e = await startStopEngine();
+  try {
+    const pip = await e.bot("Pip");
+    await e.bot("June");
+    await openMain(page, e, "Pip");
+    // June's reply comes back in two parts: the card's first line is "On it."
+    await send(page, "Steps: message June about hold the harbour gate; reply Asked.");
+    await expect.poll(() => e.waiting("run")).toBe(1);
+    e.letGo("run");
+    const answers = transcript(page).getByText(ANSWER, { exact: true });
+    await expect(answers).toHaveCount(1);
+    const taskId = e.mainTask(pip);
+    const write = (text: string) => e.wire.command("message.send", { taskId, text });
+    await write(`Steps: reply ${"The tide turns at noon. ".repeat(200)}`);
+    await write("Is it noon?");
+    await expect(answers).toHaveCount(2);
+
+    const card = transcript(page).getByTestId("received-card");
+    const summary = card.locator(":scope > summary");
+    const back = page.getByTestId("way-back");
+    const goBack = async () => {
+      await expect(back).toHaveText("Back to where you were");
+      await back.click();
+      await expect(found(page)).toHaveCount(0);
+      await expect(answers.last()).toBeInViewport();
+    };
+    const open = async (words: string) => {
+      await search(page, words);
+      const name = /^Message in Main, .*: On it\. Finished the long job\.$/;
+      await rows(page).and(page.getByRole("option", { name })).click();
+      await expect(card.and(found(page))).toHaveAttribute("data-found", "ring");
+      await expect(card).toBeInViewport();
+    };
+    await expect(card).not.toBeInViewport();
+    // The first line says these: the card stays folded.
+    await open("On it");
+    await expect.poll(() => marked(page)).toEqual(["text: On it"]);
+    await expect(card).not.toHaveAttribute("open");
+    await goBack();
+
+    // Everything said from here on.
+    await page.getByTestId("chat-link-announcer").evaluate((line) => {
+      const said: string[] = ((window as unknown as { said: string[] }).said = []);
+      new MutationObserver(() => line.textContent && said.push(line.textContent)).observe(line, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+    await open("the long job");
+    await expect(card).toHaveAttribute("open");
+    await expect.poll(() => marked(page)).toEqual(["text: the long job"]);
+    expect(await inView(page, 0)).toBe(true);
+    const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+    await expect.poll(said).toEqual([expect.stringMatching(/^Opened /)]);
+    await goBack();
+    await expect(card).not.toHaveAttribute("open");
+
+    // Closed by the person, it stays closed as the chat goes on.
+    await open("the long job");
+    await expect(card).toHaveAttribute("open");
+    await summary.click();
+    await write("Is it noon yet?");
+    await expect(answers).toHaveCount(3);
+    await expect(card).not.toHaveAttribute("open");
+    expect(await marked(page)).toEqual([]);
+    // Opened by the person, it stays open on the way back.
+    await summary.click();
+    await expect.poll(() => marked(page)).toEqual(["text: the long job"]);
+    await back.click();
+    await expect(found(page)).toHaveCount(0);
+    await expect(card).toHaveAttribute("open");
   } finally {
     await e.remove();
   }
