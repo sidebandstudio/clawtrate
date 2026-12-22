@@ -25,6 +25,7 @@ import {
   repairBot,
   readBotFile,
   removeBot,
+  removeHalfMade,
   purgeRemovedBot,
   restoreBot,
   setPicture,
@@ -302,7 +303,7 @@ describe("bot folders", () => {
     }
   });
 
-  it("clears a half-made bot that a crash left more than an hour ago, never through a link", () => {
+  it("#4243: clears every half-made bot a stopped engine left, however new, never through a link", () => {
     const parent = tempDir("bots-");
     const root = join(parent, "bots");
     const outside = join(parent, "outside");
@@ -319,7 +320,8 @@ describe("bot folders", () => {
     lutimesSync(join(root, ".creating-link"), twoHoursAgo, twoHoursAgo);
 
     createBot(root, { name: "Ada", job: "", agent: "codex" });
-    expect(readdirSync(root).sort()).toEqual([".creating-link", ".creating-new", "ada"]);
+    removeHalfMade(root);
+    expect(readdirSync(root).sort()).toEqual([".creating-link", "ada"]);
     expect(readdirSync(outside)).toEqual(["secret.md"]);
   });
 

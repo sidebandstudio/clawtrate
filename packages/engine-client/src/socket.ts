@@ -74,7 +74,11 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
   "device.paired": (f) => strings(f, ["codeId", "deviceId", "name"]) && numbers(f, ["pairedAt"]),
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
-    (f.folder === undefined || f.folder === "trash" || f.folder === "deleted"),
+    (f.folder === undefined || f.folder === "trash" || f.folder === "deleted") &&
+    (f.copy === undefined ||
+      (isObject(f.copy) &&
+        strings(f.copy, ["failure"]) &&
+        (f.copy.file === undefined || strings(f.copy, ["file"])))),
   pong: () => true,
 };
 
