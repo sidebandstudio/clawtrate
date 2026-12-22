@@ -1868,6 +1868,7 @@ button.draft-head {
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: 1.4;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }

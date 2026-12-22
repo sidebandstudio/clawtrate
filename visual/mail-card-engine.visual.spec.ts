@@ -273,6 +273,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(card, `mail-card-many-recipients-dark-${size.name}.png`);
     });
 
+    test("#4177: repeated spaces in a subject show on the card as they arrive", async ({
+      page,
+    }) => {
+      const subject = "Disk  report   for the    week";
+      const held = record("open", "waiting", null, { ...MAIL, subject });
+      const card = await show(page, held, OWNER, "dark");
+      // The words as drawn: spaces the page folds into one are one here too.
+      const drawn = card.getByRole("heading", { level: 3 });
+      expect(await drawn.innerText()).toBe(subject);
+      await picture(card, `mail-card-spaced-subject-dark-${size.name}.png`);
+    });
+
     test("#4177: after a press on Send or Don't send, focus is on the card's result, and a card that changes with no press here takes none", async ({
       page,
     }) => {
