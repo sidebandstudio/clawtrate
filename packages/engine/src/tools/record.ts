@@ -33,6 +33,7 @@ import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
 
 /**
@@ -143,6 +144,10 @@ function howOften(schedule: Schedule): string {
   return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
 }
 
+/** A check-in's name as its bot gives it, else one made from its text. */
+export const ownCheckInName = (named: unknown, body: string): string =>
+  typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
@@ -151,7 +156,10 @@ const hashPath = (taskId: string, path: string) =>
 
 export function toolView(
   db: DatabaseSync,
-): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
+): Pick<
+  StateView,
+  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac"
+> {
   return {
     canUseMac(botId, taskId) {
       return (
@@ -180,6 +188,23 @@ export function toolView(
         .get(taskId, hash);
       return row === undefined ? undefined : String(row.id);
     },
+    filesHandedIn: (taskId, turnId) =>
+      db
+        .prepare(
+          `SELECT files.id, files.name, files.type, files.hash,
+             json_extract(messages.file_json, '$.updates') AS updates
+           FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
+           WHERE messages.task_id = ? AND messages.turn_id = ? AND messages.file_json IS NOT NULL
+           ORDER BY messages.ordinal`,
+        )
+        .all(taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          type: String(row.type),
+          hash: String(row.hash),
+          ...(row.updates == null ? {} : { updates: String(row.updates) }),
+        })),
     handedAtPath(taskId, pathHash) {
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
@@ -560,8 +585,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
-    const named = command.payload.name;
-    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+    const name = ownCheckInName(command.payload.name, body);
     const payload = { botId: bot.id, name, text: body, schedule, target };
     const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
@@ -642,12 +666,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       typeof command.payload.document === "string"
         ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
         : "";
-    // Only within one turn: a document sent again later is another delivery of it.
+    // Only within one turn and the ones it retries, whose formats it doesn't send again: a document
+    // sent again later is another delivery of it.
+    const turn = turnId === null ? undefined : state.turn(turnId);
+    const attempts = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
     const same =
-      named === "" || turnId === null
+      named === ""
         ? undefined
-        : messages.find((each) => each.turnId === turnId && each.file?.document?.name === named)
-            ?.file?.document;
+        : messages.find(
+            (each) =>
+              each.turnId != null &&
+              attempts.includes(each.turnId) &&
+              each.file?.document?.name === named,
+          )?.file?.document;
     const file = {
       id: newId(),
       name: String(name),

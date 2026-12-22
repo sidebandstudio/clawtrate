@@ -366,9 +366,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   // What a stopped engine left: files no task holds.
   sweepFiles();
 
-  const commit: ToolContext["commit"] = (kind, payload) =>
+  const commit: ToolContext["commit"] = (
+    kind,
+    payload,
+    id = `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+  ) =>
     record.commit({
-      id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+      id,
       kind,
       payload,
       at: clock.now(),
