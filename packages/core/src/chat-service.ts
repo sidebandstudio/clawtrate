@@ -5,6 +5,7 @@
 //
 // One WebSocket for each engine, opened by the engine, one JSON frame a message. The engine shows
 // who it is by signing the service's first frame, so knowing an engine's id gives nothing.
+import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 export const CHAT_PROTOCOL = 1;
 /** A frame is refused above this, and `text` above its own bound. */
@@ -18,10 +19,18 @@ export const CHAT_GOT_MS = 2_000;
 export const CHAT_PART_MAX = { slack: 11_500, discord: 1_900 } as const;
 export const CHAT_FILE_MAX_BYTES = { slack: 32 * 1024 * 1024, discord: 20 * 1024 * 1024 } as const;
 export const CHAT_FILES_MAX = 10;
+/**
+ * A send is refused this long after the engine wrote its `sendId` down. The service forgets an id
+ * after a day, so an older one could no longer be told from a new one.
+ */
+export const CHAT_SEND_MAX_AGE_MS = 12 * 60 * 60_000;
 
 export type ChatServiceName = "slack" | "discord";
 
-/** A place and the one person heard there, each by the service's own stable id. */
+/**
+ * A place and the one person heard there, each by the service's own stable id. A private Slack
+ * conversation goes by its person's id. A place shared with another company is always `shared`.
+ */
 export interface ChatServicePlace {
   service: ChatServiceName;
   installationId: string;
@@ -66,6 +75,21 @@ export interface ChatSignIn {
   key: string;
   signature: string;
 }
+/** SHA-256 of the raw key, base64url; null when `key` isn't a raw Ed25519 public key. */
+export function chatEngineId(key: string): string | null {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return null;
+  const raw = fromBase64(`${key.replaceAll("-", "+").replaceAll("_", "/")}=`);
+  if (raw?.length !== 32) return null;
+  const digest = sha256Hex(raw)
+    .match(/../g)!
+    .map((pair) => Number.parseInt(pair, 16));
+  return toBase64(Uint8Array.from(digest))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+/** Where an engine opens its socket. The key it signs with must be the one this id is made from. */
+export const chatEnginePath = (engineId: string): string => `/engine/${engineId}`;
 export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "nonce">): string =>
   `clawtrate chat service ${CHAT_PROTOCOL}\n${origin}\n${nonce}`;
 /**
@@ -76,7 +100,11 @@ export interface ChatReady {
   t: "ready";
   engineId: string;
   links: string[];
+  /** Links that ended while the engine was away, in the last day, with the reason. */
+  ended: { linkId: string; why: ChatEnded }[];
 }
+/** `moved`: the same person linked that place from another engine. */
+export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
 
 // --- Linking ---------------------------------------------------------------------------------
 
@@ -116,8 +144,22 @@ export interface ChatStarted {
 export interface ChatFinished {
   workspace: string;
   person: string;
-  /** The private conversation first. A shared place is added once the person mentions the app there. */
+  /**
+   * The private conversation first. A shared place comes later, as `place`, once the person mentions
+   * the app there. A name is empty where the service gives none.
+   */
   places: { place: ChatServicePlace; name: string }[];
+}
+/**
+ * The shared place of a link being made: where the person first mentioned the app, and when. It
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then.
+ */
+export interface ChatPlaceSeen {
+  t: "place";
+  request: string;
+  place: ChatServicePlace;
+  name: string;
+  at: number;
 }
 
 // --- What happens at Slack or Discord ---------------------------------------------------------
@@ -133,7 +175,11 @@ export type ChatDelivery = ChatServicePlace & {
   sentAt: number;
   /** The thread to answer in; the message itself when it began none. */
   threadId: string;
-  /** The reply token of a Discord command: kept in memory alone, and handed back with each send. */
+  /**
+   * How to answer so that this person alone sees it: a Discord command's token, or Slack's address
+   * for an "Ask" on a message. Kept in memory alone, and handed back with each send. Slack takes
+   * five answers there at most, the service's own line among them.
+   */
   reply?: { token: string; until: number };
   /**
    * What Discord signed, byte for byte, with every command and press. The engine checks it against
@@ -148,14 +194,23 @@ export type ChatDelivery = ChatServicePlace & {
     | { kind: "press"; card: string; press: "post" | "dont" }
     | { kind: "stop" }
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
-    | { kind: "removed"; why: "app-removed" | "sign-in-ended" | "place-gone" }
+    | { kind: "removed"; why: ChatEnded }
   );
 export interface ChatGot {
   t: "got";
   linkId: string;
   eventId: string;
   /** `running` keeps the working line. Each other one is said in the service's fixed words. */
-  result: "running" | "waiting" | "refused" | "duplicate" | "full";
+  result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
+}
+/**
+ * The answer to a `got` that came after `CHAT_GOT_MS`: the person was told this won't run. The
+ * engine doesn't start it by itself.
+ */
+export interface ChatLate {
+  t: "late";
+  linkId: string;
+  eventId: string;
 }
 
 // --- What the engine wants posted --------------------------------------------------------------
@@ -169,12 +224,16 @@ export interface ChatSend {
   id: string;
   kind: "send";
   sendId: string;
+  /** When the engine wrote `sendId` down: `too-late` once `CHAT_SEND_MAX_AGE_MS` have passed. */
+  at: number;
   linkId: string;
   threadId: string;
   reply?: string;
   what:
     /** To everyone in the place. For a shared one the engine has its person's yes. */
-    | { as: "post"; text: string; files: string[] }
+    | { as: "post"; text: string }
+    /** Files the engine has already uploaded, by the ids it got for them: a post of their own. */
+    | { as: "files"; files: string[] }
     /**
      * Shown to the linked person alone, with Post and Don't post. In the place itself when the
      * thread has no reply yet, as nobody would find it there.
@@ -218,5 +277,11 @@ export type ChatAnswer =
       why: "expired" | "used" | "not-yours" | "full" | "refused";
     };
 
-export type ChatFromService = ChatHello | ChatReady | ChatDelivery | ChatAnswer;
+export type ChatFromService =
+  | ChatHello
+  | ChatReady
+  | ChatPlaceSeen
+  | ChatDelivery
+  | ChatLate
+  | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;

@@ -1,0 +1,35 @@
+// Every sentence the service itself says in Slack or Discord, and on its own pages. A bot's words
+// never come from here, and none of these holds a word of anyone's message. `bot` is the name the
+// linking person gave the bot.
+export const LINES = {
+  working: (bot: string) => `${bot} is working on it.`,
+  waiting: (bot: string) => `${bot} is waiting for you in Clawtrate.`,
+  unreachable: (bot: string) =>
+    `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
+  gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
+  busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
+  refused: (bot: string) => `${bot} can't take this. Look in Clawtrate to see why.`,
+  settled: () => "This was already settled.",
+  notLinked: () => "No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
+  chosen: () => "Go back to Clawtrate to finish linking this channel.",
+  chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
+  onlyYou: () => "Only you can see this.",
+  post: () => "Post",
+  dont: () => "Don't post",
+} as const;
+
+export const PAGES = {
+  back: {
+    title: "Go back to Clawtrate",
+    text: "Clawtrate finishes the rest.",
+    button: "Go back to Clawtrate",
+  },
+  refused: {
+    title: "Nothing was linked",
+    text: "You can start again in Clawtrate whenever you like.",
+  },
+  over: {
+    title: "This link can't be used any more",
+    text: "Each link works once, for ten minutes, in the browser that opened it. Start again in Clawtrate.",
+  },
+} as const;

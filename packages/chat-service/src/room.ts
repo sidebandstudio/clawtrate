@@ -1,0 +1,119 @@
+// What a room needs from its host. A room is one engine's or one installation's part of the
+// service: a Durable Object on Cloudflare, an object over one SQLite file on Node. Rooms call each
+// other through these ports alone, with plain values.
+import type {
+  ChatDelivery,
+  ChatFace,
+  ChatGot,
+  ChatSend,
+  ChatSendOutcome,
+  ChatServiceName,
+  ChatServicePlace,
+} from "@clawtrate/core";
+import type { Seal } from "./crypto.ts";
+
+/** A room's own small store. Each call is done, and lasting, when it returns. */
+export interface Kept {
+  get<T>(key: string): T | undefined;
+  put(key: string, value: unknown): void;
+  delete(key: string): void;
+  list<T>(prefix: string): [key: string, value: T][];
+  /** Calls the room's `wake` at that time. One time for each room, the last one given. */
+  wakeAt(time: number): void;
+}
+
+export interface Settings {
+  /** The service's own origin, https on every real host. */
+  origin: string;
+  slack?: { clientId: string; clientSecret: string; signingSecret: string };
+  discord?: { applicationId: string; publicKey: string; clientSecret: string };
+}
+
+export interface Parts {
+  settings: Settings;
+  seal: Seal;
+  fetch: typeof fetch;
+  now(): number;
+  /** Fixed lines and numbers alone. */
+  log(line: string): void;
+  engine(id: string): EnginePort;
+  installation(id: string): InstallationPort;
+}
+
+export interface RoomHost {
+  kept: Kept;
+  /** Work that goes on after the call that began it was answered. */
+  background(work: Promise<unknown>): void;
+}
+
+/** What came of a delivery: the engine's own word, or why it has none. */
+export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked";
+
+export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
+
+export interface LinkRequest {
+  service: ChatServiceName;
+  /** Where the browser goes. */
+  url: string;
+  cookie: string;
+}
+
+export interface EnginePort {
+  deliver(delivery: ChatDelivery): Promise<Delivered>;
+  /** The link is over at its installation. */
+  ended(removed: ChatRemoved): Promise<void>;
+  placeSeen(request: string, place: ChatServicePlace, at: number): Promise<void>;
+  openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
+  /** The one-use code for the device, or null when this return isn't taken. */
+  returned(
+    request: string,
+    given: { state: string; cookie: string | null; code: string | null },
+  ): Promise<{ code: string } | "refused" | null>;
+}
+
+export interface InstallationPort {
+  /** Keeps a new sign-in and holds it for one request. Null when it can't be used. */
+  install(given: {
+    token: string;
+    botUserId: string;
+    senderId: string;
+    workspaceId: string;
+    engineId: string;
+    request: string;
+    until: number;
+  }): Promise<ChatServicePlace | null>;
+  link(given: {
+    linkId: string;
+    engineId: string;
+    request: string;
+    placeId: string;
+    face: ChatFace;
+  }): Promise<boolean>;
+  face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
+  end(engineId: string, linkId: string): Promise<void>;
+  release(engineId: string, request: string): Promise<void>;
+  send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
+  /** Taken once it returns; the work goes on after. */
+  slackEvent(envelope: unknown): Promise<void>;
+  slackAction(payload: unknown): Promise<void>;
+}
+
+export const MINUTE = 60_000;
+/** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */
+export const KEEP_MS = (24 * 60 - 10) * MINUTE;
+
+/** At most `max` in each minute. Kept in memory: a room that rested starts at none. */
+export function minuteLimit(max: number, now: () => number): (key?: string) => boolean {
+  let start = now();
+  const counts = new Map<string, number>();
+  return (key = "") => {
+    if (now() - start >= MINUTE) {
+      start = now();
+      counts.clear();
+    }
+    const count = counts.get(key) ?? 0;
+    if (count >= max) return false;
+    counts.set(key, count + 1);
+    return true;
+  };
+}

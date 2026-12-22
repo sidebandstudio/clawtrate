@@ -1,0 +1,223 @@
+// Stand-ins for Slack and for an engine. Slack's refuses any method it doesn't know, keeps what it
+// was asked to post, and can be slow, silent or busy. Nothing here reaches a real service.
+import { createHmac, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import {
+  chatEngineId,
+  chatEnginePath,
+  chatSignInText,
+  type ChatAnswer,
+  type ChatDelivery,
+  type ChatFromService,
+  type ChatGot,
+  type ChatReady,
+} from "@clawtrate/core";
+import { WebSocket } from "ws";
+
+export const SIGNING_SECRET = "stand-in-signing-secret";
+export const BOT = "U0BOT";
+
+export interface Posted {
+  method: string;
+  body: Record<string, unknown>;
+  token: string;
+  at: number;
+}
+/** What Slack does with the next call of a method: its answer, or something worse than one. */
+export type Turn =
+  | { answer: Record<string, unknown> }
+  | { status: number; headers?: Record<string, string> }
+  | { slow: number }
+  /** Taken, and the connection is gone before the answer. */
+  | { drop: true };
+
+export function createSlackStandIn() {
+  const calls: Posted[] = [];
+  const turns = new Map<string, Turn[]>();
+  const codes = new Map<string, { team: string; name: string; user: string; token: string }>();
+  const unknown: string[] = [];
+  let ts = 1_800_000_000;
+
+  const answers: Record<string, (call: Posted) => Record<string, unknown>> = {
+    "oauth.v2.access": ({ body }) => {
+      const found = codes.get(String(body.code));
+      if (!found) return { ok: false, error: "invalid_code" };
+      codes.delete(String(body.code));
+      return {
+        ok: true,
+        access_token: found.token,
+        token_type: "bot",
+        bot_user_id: BOT,
+        team: { id: found.team, name: found.name },
+        authed_user: { id: found.user },
+        is_enterprise_install: false,
+      };
+    },
+    "auth.revoke": () => ({ ok: true, revoked: true }),
+    "chat.postMessage": ({ body }) => ({
+      ok: true,
+      channel: String(body.channel).replace(/^U/, "D"),
+      ts: `${(ts += 1)}.000100`,
+    }),
+    "chat.postEphemeral": () => ({ ok: true, message_ts: `${(ts += 1)}.000100` }),
+    "chat.delete": () => ({ ok: true }),
+    "agents.sessions.setStatus": ({ body }) => ({ ok: true, status: body.status }),
+    respond: () => ({ ok: true }),
+  };
+
+  const take = async (method: string, init: RequestInit): Promise<Response> => {
+    const known = answers[method];
+    if (!known) {
+      unknown.push(method);
+      return Response.json({ ok: false, error: "unknown_method" });
+    }
+    const headers = new Headers(init.headers);
+    const text = String(init.body);
+    const body = headers.get("content-type")?.startsWith("application/json")
+      ? (JSON.parse(text) as Record<string, unknown>)
+      : Object.fromEntries(new URLSearchParams(text));
+    const call = { method, body, token: headers.get("authorization") ?? "", at: performance.now() };
+    const turn = turns.get(method)?.shift();
+    if (turn && "status" in turn)
+      return new Response(null, { status: turn.status, headers: turn.headers ?? {} });
+    calls.push(call);
+    if (turn && "drop" in turn) throw new TypeError("fetch failed");
+    if (turn && "slow" in turn)
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, turn.slow);
+        init.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal!.reason);
+        });
+      });
+    return Response.json(turn && "answer" in turn ? turn.answer : known(call));
+  };
+
+  return {
+    calls,
+    unknown,
+    codes,
+    next: (method: string, ...given: Turn[]) =>
+      void turns.set(method, [...(turns.get(method) ?? []), ...given]),
+    of: (method: string) => calls.filter((call) => call.method === method),
+    fetch: (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      if (url.origin === "https://slack.com" && url.pathname.startsWith("/api/"))
+        return take(url.pathname.slice("/api/".length), init);
+      if (url.origin === "https://hooks.slack.com") return take("respond", init);
+      unknown.push(url.origin);
+      throw new TypeError("Nothing else may be called.");
+    }) as typeof fetch,
+  };
+}
+
+export function slackRequest(
+  path: "/slack/events" | "/slack/actions",
+  value: object,
+  now: number,
+  secret = SIGNING_SECRET,
+): { path: string; init: RequestInit } {
+  const json = JSON.stringify(value);
+  const body = path === "/slack/events" ? json : new URLSearchParams({ payload: json }).toString();
+  const timestamp = String(Math.floor(now / 1000));
+  const signature = `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
+  return {
+    path,
+    init: {
+      method: "POST",
+      body,
+      headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": signature },
+    },
+  };
+}
+
+export interface StandInEngine {
+  id: string;
+  ready: ChatReady;
+  frames: ChatFromService[];
+  deliveries: ChatDelivery[];
+  closed: Promise<number>;
+  socket: WebSocket;
+  call(body: Record<string, unknown>): Promise<ChatAnswer>;
+  send(frame: object | string): void;
+  /** Resolves with the first frame that matches, one that already came included. */
+  seen<T extends ChatFromService["t"]>(
+    t: T,
+    match?: (frame: Extract<ChatFromService, { t: T }>) => boolean,
+  ): Promise<Extract<ChatFromService, { t: T }>>;
+}
+export interface EngineKey {
+  id: string;
+  key: string;
+  privateKey: KeyObject;
+}
+export function engineKey(): EngineKey {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const key = publicKey.export({ format: "jwk" }).x!;
+  return { id: chatEngineId(key)!, key, privateKey };
+}
+
+export function connectEngine(
+  port: number,
+  own: EngineKey,
+  options: {
+    /** What it says to a delivery, or nothing at all. */
+    got?: (delivery: ChatDelivery) => ChatGot["result"] | null;
+    /** The address it connects to, when that isn't its own. */
+    as?: string;
+    signature?: (text: string) => string;
+  } = {},
+): Promise<StandInEngine> {
+  const { got = () => "running" as const } = options;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${chatEnginePath(options.as ?? own.id)}`);
+  const frames: ChatFromService[] = [];
+  const waiting = new Set<() => void>();
+  let calls = 0;
+  const closed = new Promise<number>((resolve) => socket.on("close", (code) => resolve(code)));
+  const engine: Omit<StandInEngine, "ready"> = {
+    id: own.id,
+    frames,
+    get deliveries() {
+      return frames.filter((frame): frame is ChatDelivery => frame.t === "event");
+    },
+    closed,
+    socket,
+    send: (frame) => socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)),
+    seen: (t, match = () => true) =>
+      new Promise((resolve) => {
+        const look = () => {
+          const found = frames.find((frame) => frame.t === t && match(frame as never));
+          if (!found) return;
+          waiting.delete(look);
+          resolve(found as never);
+        };
+        waiting.add(look);
+        look();
+      }),
+    async call(body) {
+      const id = `c${(calls += 1)}`;
+      engine.send({ t: "call", id, ...body });
+      return engine.seen("answer", (answer) => answer.id === id);
+    },
+  };
+  return new Promise((resolve, reject) => {
+    socket.on("error", reject);
+    void closed.then((code) => reject(new Error(`closed ${code}`)));
+    socket.on("message", (data) => {
+      const frame = JSON.parse(data.toString()) as ChatFromService;
+      frames.push(frame);
+      if (frame.t === "hello") {
+        const text = chatSignInText(frame);
+        const signature =
+          options.signature?.(text) ??
+          sign(null, Buffer.from(text), own.privateKey).toString("base64url");
+        engine.send({ t: "engine", protocol: frame.protocol, key: own.key, signature });
+      }
+      if (frame.t === "ready") resolve(Object.assign(engine, { ready: frame }) as StandInEngine);
+      if (frame.t === "event") {
+        const result = got(frame);
+        if (result) engine.send({ t: "got", linkId: frame.linkId, eventId: frame.eventId, result });
+      }
+      for (const look of [...waiting]) look();
+    });
+  });
+}
