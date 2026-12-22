@@ -236,6 +236,33 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
+  "#4582: a bot can type in Spotlight, and every prompt for a person still stops it",
+  () => {
+    const test = join(tempDir("person-dialog-"), "dialog");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      // The header's other checks aren't called here.
+      "-Wno-unused-function",
+      "-mmacosx-version-min=12.0",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "ApplicationServices",
+      "-framework",
+      "ScreenCaptureKit",
+      join(fixture, "person-dialog.m"),
+      "-o",
+      test,
+    ]);
+    execFileSync(test, [], { timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
   "#3348: the paired permission checks and preview compile on both Mac architectures",
   () => {
     // Exercise the code omitted from ordinary builds without creating a capture program.

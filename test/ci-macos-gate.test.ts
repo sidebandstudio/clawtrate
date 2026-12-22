@@ -52,6 +52,7 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/desktop/test/mac/link-channel.c",
       "apps/desktop/test/mac/link-policy.m",
       "apps/desktop/test/mac/paired-frame.m",
+      "apps/desktop/test/mac/person-dialog.m",
       "apps/desktop/test/mac/retire-host.m",
       "apps/desktop/test/mac/retire-host.ts",
       "packages/engine/src/mac/packaged.ts",
