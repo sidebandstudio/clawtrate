@@ -202,7 +202,8 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
  * runs while Pip still works at home, on `options.first` as its Codex when given. With a null set,
- * Pip keeps working at home. The bots `options.there` lists work on the machine too.
+ * Pip keeps working at home. The bots `options.there` lists work on the machine too. `options.record`
+ * is given the home's record while it is stopped.
  */
 async function machineAndHome(
   machineAgent: AgentAdapter,
@@ -213,6 +214,7 @@ async function machineAndHome(
     computerHost?: ComputerHost;
     there?: string[];
     name?: string;
+    record?: (db: DatabaseSync) => void;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -266,6 +268,7 @@ async function machineAndHome(
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
     for (const id of [botId, ...(options.there ?? [])])
       db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, id);
+    options.record?.(db);
     db.close();
   }
 
@@ -484,7 +487,12 @@ function proxyCall(
 }
 
 /** Pip and Ada, each with a finished task; with `adaThere`, Ada works on Pip's machine too, run by it. */
-async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAdapter) {
+async function withWork(
+  agent: ScriptedAgent,
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   let other = "";
   let own = "";
   const there: string[] = [];
@@ -528,16 +536,23 @@ async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAda
       ).toBeUndefined();
     }
   };
-  const at = await machineAndHome(machine, local ? null : undefined, setUp, { there });
+  const at = await machineAndHome(machine, local ? null : undefined, setUp, {
+    there,
+    ...(record && { record }),
+  });
   return { ...at, own, other };
 }
 
-async function reading(local = false, adaThere?: AgentAdapter) {
+async function reading(
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   const agent = scripted(
     [{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }],
     [{ type: "ask", id: "q2", kind: "question", prompt: "Done?" }],
   );
-  const at = await withWork(agent, local, adaThere);
+  const at = await withWork(agent, local, adaThere, record);
   await command(at.me, "message.send", {
     taskId: at.taskId,
     text: "Report.",
@@ -722,6 +737,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const full = await next.call("read_task", { message_id: returned });
     expect(JSON.parse(full.text)).toMatchObject({ id: taskId, messages: [{ text: long }] });
     expect((await next.call("read_task", { message_id })).error).toBe(true);
+  });
+
+  it("#4324: the full text of another bot's long answer counts by the words of the run that gave it", async () => {
+    const long = "A".repeat(9000) + "End.";
+    const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
+    // As if someone who may only send messages had spoken there: the record is the engine's alone
+    // while it runs.
+    const { call } = await reading(false, ada, (db) =>
+      db.exec(`CREATE TRIGGER visitor AFTER INSERT ON messages WHEN NEW.text = 'Details?'
+        BEGIN UPDATE messages SET allowed = 'operate' WHERE id = NEW.id; END`),
+    );
+    expect((await call("rename_bot", { name: "Rex" })).error).toBe(false);
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
+    expect((await call("read_task", { message_id })).text).toContain("End.");
+    expect(await call("rename_bot", { name: "Otto" })).toMatchObject({
+      error: true,
+      text: expect.stringContaining("Someone whose words you were given"),
+    });
   });
 
   it("#2531: a remote session has no tools for accounts connected at home", async () => {
