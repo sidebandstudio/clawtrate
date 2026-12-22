@@ -52,6 +52,13 @@ function rememberFold(id: string, open: boolean): void {
   while (openFolds.size > MAX_OPEN_FOLDS) openFolds.delete(openFolds.keys().next().value as string);
 }
 
+/**
+ * The pending card that held focus as it was drawn away, for its settled card drawn in the same
+ * commit. On the engine a settled card leaves the end of the conversation for where it arrived
+ * (`placeCards`), so a new component draws it (#4165).
+ */
+let focusLeaving: string | null = null;
+
 /** The list method whose items carry the same record as the requested event. */
 const LIST_NAMES: Record<Approval["kind"], string> = {
   exec: "exec.approval.list",
@@ -237,11 +244,22 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
 
   // When the card resolves while focus is inside it, focus moves to the resolved card's line.
   useLayoutEffect(() => {
-    if (wasPending.current && card.status !== "pending" && focusInside.current) {
+    const handed = focusLeaving === card.id;
+    if (card.status !== "pending" && (handed || (wasPending.current && focusInside.current))) {
       resolvedLine.current?.focus();
     }
     wasPending.current = card.status === "pending";
-  }, [card.status]);
+  }, [card.status, card.id]);
+  // Layout cleanups run before the card leaves the page, so focus is still inside it here. The
+  // handover lasts only to the end of this commit.
+  useLayoutEffect(
+    () => () => {
+      if (!wasPending.current || !focusInside.current) return;
+      focusLeaving = card.id;
+      queueMicrotask(() => (focusLeaving = null));
+    },
+    [card.id],
+  );
 
   const track = {
     onFocus: () => (focusInside.current = true),

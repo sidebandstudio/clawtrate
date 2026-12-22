@@ -173,10 +173,10 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-inset")).toBeHidden();
   });
 
-  test("F-163 F-325: Allow once goes through the gateway: Sending…, then Allowed once, with focus on the resolved line", async ({
+  test("F-163 F-325: Allow once goes through the engine: Sending…, then Allowed once, with focus on the resolved line", async ({
     page,
   }) => {
-    await openFixture(page, "gateway=on&commands=show&scene=approval-pending", "light");
+    await openFixture(page, "commands=show&scene=approval-pending", "light");
     await recordCommands(page);
     // The gateway's answer is held until the check has seen the decision on its way: that state
     // lasts only until the answer, so a fixed delay is never long enough on a loaded machine.
