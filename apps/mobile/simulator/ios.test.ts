@@ -8732,7 +8732,18 @@ describe("the iOS app", () => {
         ]);
         // The engine first: a press that never registered fails here, and a switch that shows an
         // older reading fails in the next steps.
-        await until("the engine keeps fast mode on", async () => (await kept()).fast);
+        try {
+          await until("the engine keeps fast mode on", async () => (await kept()).fast);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message === "Timed out waiting for the engine keeps fast mode on"
+          ) {
+            const raw = await screenText(AbortSignal.timeout(60_000)).catch(() => null);
+            saveScreen("engine-fast-on", raw);
+          }
+          throw error;
+        }
         await steps("engine-fast-shown", [
           waitFor({ ...fast, checked: true, enabled: true }, 30_000),
           notSee({ text: "Couldn.t change fast mode.*" }),
