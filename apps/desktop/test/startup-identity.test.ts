@@ -1823,6 +1823,105 @@ describe("quitting with bots on this Mac", () => {
   });
 });
 
+describe("the notifications a quit leaves on a Mac", () => {
+  it("#3938: the notification that opened the app and its own engine reach the notifications, which stop as a quit begins, before the computers go, and not when it is cancelled", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    let listening!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (listening = resolve));
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const opening = startWith("darwin", []);
+    await vi.waitFor(() => expect(recorded.events.has("ready")).toBe(true));
+    emit("ready", {}, { identifier: "the one clicked" });
+    listening();
+    await opening;
+    const [options] = start.mock.calls[0]!;
+    expect(options).toMatchObject({ openedWith: "the one clicked" });
+    expect(options).toHaveProperty("ownEngine");
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(stop).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+
+  /** The app started on `os`, with one question's notification to leave, and what it holds at a quit. */
+  async function leavingOne(os: NodeJS.Platform, packaged = true) {
+    const held = vi.fn();
+    const load = vi
+      .spyOn(await import("../src/main/notices.ts"), "loadNotices")
+      .mockReturnValue(held);
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => {
+      for (const spy of [load, start, updating]) spy.mockRestore();
+    });
+    await startWith(os, [], packaged);
+    const notifications = start.mock.results[0]!.value as { stop(): string[] };
+    vi.spyOn(notifications, "stop").mockReturnValue(["the question's"]);
+    const updates = (await updating.mock.results[0]!.value) as { readonly handedOff: boolean };
+    return { held, load, updates };
+  }
+
+  it("#3938: what a quit leaves is held once, at the quit's end, and not as it begins or when it is cancelled", async () => {
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const { held } = await leavingOne("darwin");
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    emit("quit");
+    expect(held).toHaveBeenCalledExactlyOnceWith(["the question's"]);
+  });
+
+  it("#3938: a quit that restarts the app for an update holds nothing", async () => {
+    const { held, updates } = await leavingOne("darwin");
+    Object.defineProperty(updates, "handedOff", { value: true });
+    emit("before-quit-for-update");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    emit("quit");
+    expect(held).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a development build", "darwin", false],
+    ["Windows", "win32", true],
+  ] as const)(
+    "#3938: %s never loads the module that holds notifications",
+    async (_name, os, packaged) => {
+      const { held, load } = await leavingOne(os, packaged);
+      emit("quit");
+      expect(load).not.toHaveBeenCalled();
+      expect(held).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#3938: on Windows the notifications stop at the quit's end, as before", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    await startWith("win32", []);
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(stop).not.toHaveBeenCalled();
+    emit("quit");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+});
+
 describe("the desktop window's size and position", () => {
   it("F-736: starts at the default size and reopens at the last normal bounds", async () => {
     const window = await startWith("darwin", []);

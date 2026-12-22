@@ -4,8 +4,10 @@
 // holds the one the person chose until the window takes it. The system's own notification is
 // behind `SystemNotifier`, so a test uses a stand-in and never shows a real one.
 
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";
+import type { Notification as ElectronNotification } from "electron";
 import {
   createNotifier,
   inQuietHours,
@@ -32,16 +34,27 @@ import {
   type TaskNotice,
   type TaskNotifyChoice,
 } from "@clawtrate/core";
+import type { AddedOnce } from "./login-item.ts";
 
 /**
  * One system notification: shown at once; the events say what became of it. Null when the
- * system shows nothing and will say nothing of it, so nothing is kept for it.
+ * system shows nothing and will say nothing of it, so nothing is kept for it. `id` names it in
+ * Notification Center, for the next launch to know it by.
  */
 export type SystemNotifier = {
   show(
-    text: { title: string; body: string },
+    text: { title: string; body: string; id?: string },
     events: { chosen(): void; shown(): void; failed(): void; closed(): void },
   ): { close(): void } | null;
+  /** On macOS, this app's notifications still in Notification Center. */
+  delivered?(): Promise<DeliveredNotification[]>;
+};
+
+/** One of this app's notifications in Notification Center, whichever launch showed it. */
+export type DeliveredNotification = {
+  id: string;
+  onChosen(listener: () => void): void;
+  close(): void;
 };
 
 /** A notice, with the home it came from when the host follows several. */
@@ -53,21 +66,48 @@ type RequestOf = Pick<
   "homeId" | "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"
 >;
 
+/** A request, with the card choosing its notification opens. */
+type RequestNotice = RequestOf & Pick<HomeNotice, "card">;
+
 const REQUEST_ID = "clawtrate-request:";
+
+const partsOf = (notice: RequestOf) => [
+  notice.homeId ?? "",
+  notice.gatewayId,
+  notice.botId,
+  notice.taskKey,
+  notice.sessionId,
+  notice.requestId,
+];
 
 /** What names `notice`'s request, here; none for a notice with no request. */
 const requestIdOf = (notice: RequestOf): string | undefined =>
+  notice.requestId === undefined ? undefined : REQUEST_ID + JSON.stringify(partsOf(notice));
+
+/**
+ * The id a question's or an approval's notification has in Notification Center: its request, by ids
+ * alone, and a part of its own, so closing one never takes another for the same request.
+ */
+const notificationIdOf = (notice: RequestNotice): string | undefined =>
   notice.requestId === undefined
     ? undefined
-    : REQUEST_ID +
-      JSON.stringify([
-        notice.homeId ?? "",
-        notice.gatewayId,
-        notice.botId,
-        notice.taskKey,
-        notice.sessionId,
-        notice.requestId,
-      ]);
+    : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card, randomUUID()]);
+
+/** The request a notification's id names (`notificationIdOf`); null for any other notification. */
+function requestIn(id: string): RequestNotice | null {
+  if (!id.startsWith(REQUEST_ID)) return null;
+  let parts: unknown;
+  try {
+    parts = JSON.parse(id.slice(REQUEST_ID.length));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parts) || parts.length !== 8) return null;
+  if (!parts.every((part) => typeof part === "string")) return null;
+  const [homeId, gatewayId, botId, taskKey, sessionId, requestId, card] = parts;
+  if (card !== "question" && card !== "approval") return null;
+  return { homeId, gatewayId, botId, taskKey, sessionId, requestId, card };
+}
 
 /**
  * A notification kept for its choice; `up` once it may be closed to make room, `made` once the
@@ -83,7 +123,13 @@ type Kept = {
    * On macOS a close before the system has delivered a notification misses it.
    */
   closing: boolean;
-  notice: HomeNotice;
+  /** Its id in Notification Center, for a question's or an approval's on macOS. */
+  id: string | undefined;
+  /** Shown by an earlier launch, and still in Notification Center when this one looked. */
+  earlier: boolean;
+  /** Left in Notification Center when the app quit. */
+  left: boolean;
+  notice: RequestNotice;
 };
 
 /** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
@@ -96,6 +142,41 @@ export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => null };
  */
 export function systemNotifierFor(launch: string, system: () => SystemNotifier): SystemNotifier {
   return launch === "production" ? system() : NO_SYSTEM_NOTIFICATIONS;
+}
+
+/**
+ * The system's notifications through Electron's. `asked` keeps that one with an id was shown:
+ * looking in Notification Center makes macOS ask whether Clawtrate may notify, so a launch looks
+ * only once an earlier one has shown such a notification, and the question comes when it always did.
+ */
+export function electronNotifier(
+  Notification: typeof ElectronNotification,
+  asked: Pick<AddedOnce, "added" | "mark">,
+): SystemNotifier {
+  let marked = false;
+  return {
+    show(text, events) {
+      // No notifications on this system: `show` would do nothing and say nothing.
+      if (!Notification.isSupported()) return null;
+      const shown = new Notification(text);
+      shown.on("click", events.chosen);
+      shown.on("show", events.shown);
+      shown.on("failed", events.failed);
+      shown.on("close", events.closed);
+      shown.show();
+      if (text.id !== undefined && !marked) marked = asked.mark();
+      return { close: () => shown.close() };
+    },
+    async delivered() {
+      if (!asked.added()) return [];
+      return (await Notification.getHistory()).map((each) => ({
+        id: each.id,
+        onChosen: (listener) => void each.on("click", () => listener()),
+        // Electron 45.7's `close` leaves one from its history in Notification Center.
+        close: () => Notification.remove(each.id),
+      }));
+    },
+  };
 }
 
 /** Where the switches are kept on this device: the file's text, or null when there is none. */
@@ -255,6 +336,12 @@ const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
 /** At most this many question and approval notifications are kept past the bound, on macOS. */
 export const MAX_REQUESTS_KEPT = 64;
 
+/**
+ * How long the choice of an earlier launch's notification waits for its computer to answer this
+ * one, in milliseconds; past it nothing opens, so the window never moves long after the click.
+ */
+export const MAX_CHOICE_WAIT_MS = 15_000;
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -267,6 +354,13 @@ export function startNotifications(options: {
     homeClients(): ReadonlyMap<string, { readonly state: NoticeState; handlingEvent(): boolean }>;
     useBotHome(id: string): boolean;
   };
+  /**
+   * The engine that stops when the app quits, by its id: an approval there closes with it. Absent,
+   * every approval's notification closes at a quit.
+   */
+  ownEngine?: string | null;
+  /** The notification that opened the app, by its id: macOS took it out of Notification Center. */
+  openedWith?: string | null;
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
   /** Whether a task's end is still being checked. */
@@ -382,9 +476,18 @@ export function startNotifications(options: {
     while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
   };
 
+  // The choice of an earlier launch's notification, made before its computer answered this launch:
+  // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`.
+  let waitingChoice: { notice: RequestNotice; timer: unknown } | null = null;
+  const dropChoice = () => {
+    if (waitingChoice) options.clearTimer(waitingChoice.timer);
+    waitingChoice = null;
+  };
+
   // A menu choice uses the same handoff even when the system shows no notifications.
   const choose = (target: NoticeTarget, homeId?: string) => {
     if (stopped) return;
+    dropChoice();
     if (options.homes) {
       const homes = options.homes.homeClients();
       // A menu action has no home id. It still has to name the exact engine, task and session.
@@ -399,6 +502,40 @@ export function startNotifications(options: {
     options.chosen();
   };
 
+  const targetOf = (notice: RequestNotice): NoticeTarget => ({
+    gatewayId: notice.gatewayId,
+    botId: notice.botId,
+    taskKey: notice.taskKey,
+    sessionId: notice.sessionId,
+    card: notice.card,
+    ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
+  });
+  const canOpen = (notice: RequestNotice) => {
+    const state = options.homes
+      ? options.homes.homeClients().get(notice.homeId ?? "")?.state
+      : options.current();
+    return state !== undefined && noticeStillOpens(targetOf(notice), state);
+  };
+  const chooseOnceRead = (notice: RequestNotice) => {
+    if (stopped) return;
+    if (canOpen(notice)) return choose(targetOf(notice), notice.homeId);
+    dropChoice();
+    waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
+  };
+  const openWaitingChoice = () => {
+    if (waitingChoice && canOpen(waitingChoice.notice)) chooseOnceRead(waitingChoice.notice);
+  };
+  const done = (kept: Kept) => {
+    kept.gone = true;
+    forget(kept);
+    ending.delete(kept);
+  };
+  const chosen = (kept: Kept) => {
+    done(kept);
+    if (kept.earlier) chooseOnceRead(kept.notice);
+    else choose(targetOf(kept.notice), kept.notice.homeId);
+  };
+
   const show = (notice: HomeNotice) => {
     if (stopped || !enabled) return;
     if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
@@ -407,14 +544,13 @@ export function startNotifications(options: {
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
     }
-    const target: NoticeTarget = {
-      gatewayId: notice.gatewayId,
-      botId: notice.botId,
-      taskKey: notice.taskKey,
-      sessionId: notice.sessionId,
-      card: notice.card,
-      ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
-    };
+    // One request, one notification: an earlier launch's gives way to this one.
+    const request = requestIdOf(notice);
+    for (const each of shown.filter((one) => one.earlier && requestIdOf(one.notice) === request)) {
+      forget(each);
+      each.handle!.close();
+    }
+    const id = mac ? notificationIdOf(notice) : undefined;
     // The events can come before `show` returns.
     // A new notification starts with no close of its own, whatever was meant for an earlier one.
     const kept: Kept = {
@@ -423,41 +559,36 @@ export function startNotifications(options: {
       made: false,
       gone: false,
       closing: false,
+      id,
+      earlier: false,
+      left: false,
       notice,
     };
-    const done = () => {
-      kept.gone = true;
-      forget(kept);
-      ending.delete(kept);
-    };
     const handle = options.system.show(
-      { title: notice.title, body: notice.body },
+      { title: notice.title, body: notice.body, ...(id === undefined ? {} : { id }) },
       {
-        chosen: () => {
-          done();
-          choose(target, notice.homeId);
-        },
+        chosen: () => chosen(kept),
         shown: () => {
           kept.up = true;
           kept.made = true;
           // Made after the host stopped, or once this one was to close (its request no longer
           // waits, or it was past the limit): closed now that a close reaches it.
-          if (stopped || kept.closing) {
-            done();
+          if (kept.closing || (stopped && !kept.left)) {
+            done(kept);
             kept.handle?.close();
-            if (stopped) return;
           }
+          if (stopped) return;
           setSystem("on");
           next();
         },
         failed: () => {
-          done();
+          done(kept);
           if (stopped) return;
           setSystem("off");
           next();
         },
         closed: () => {
-          if (!windows) done();
+          if (!windows) done(kept);
         },
       },
     );
@@ -483,6 +614,47 @@ export function startNotifications(options: {
       else endWhenMade(kept);
     }
   };
+
+  // What is still in Notification Center from an earlier launch, on macOS: a question's or an
+  // approval's is kept as one this launch shows, so it goes once its request no longer waits,
+  // however late its computer's tasks are read. Any other notification is left as it is.
+  const keepDelivered = (delivered: DeliveredNotification[]) => {
+    if (stopped) return;
+    const earlier: Kept[] = [];
+    for (const handle of delivered) {
+      const notice = requestIn(handle.id);
+      if (notice === null) continue;
+      // Shown by this launch while it looked: macOS may give its click to either.
+      const own = shown.find((each) => each.id === handle.id);
+      const kept: Kept = own ?? {
+        handle,
+        up: true,
+        made: true,
+        gone: false,
+        closing: false,
+        id: handle.id,
+        earlier: true,
+        left: false,
+        notice,
+      };
+      handle.onChosen(() => chosen(kept));
+      if (own === undefined) earlier.push(kept);
+    }
+    shown.unshift(...earlier);
+    for (const [id, { state }] of notifiers) withdraw(id, state);
+    keepRequests();
+  };
+
+  // Whether a notification stays in Notification Center when the app quits, on macOS: one whose
+  // request still waits then, on a computer this app knows, for the next launch to close or open. A
+  // question outlives a restart of its engine; an approval doesn't, so one on the engine that stops
+  // with the app goes.
+  const outlivesQuit = (notice: RequestNotice) =>
+    mac &&
+    requestIdOf(notice) !== undefined &&
+    (!options.homes || options.homes.homeClients().has(notice.homeId ?? "")) &&
+    (notice.card === "question" ||
+      (options.ownEngine != null && notice.gatewayId !== options.ownEngine));
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
   const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
@@ -516,8 +688,17 @@ export function startNotifications(options: {
   };
   let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {
-    if (stopped) return;
-    if (!options.homes) return update("", state, live);
+    if (stopped) {
+      // The app is quitting: one left for it still goes if its request stops waiting meanwhile.
+      if (!options.homes) withdraw("", state);
+      else for (const [id, client] of options.homes.homeClients()) withdraw(id, client.state);
+      return;
+    }
+    if (!options.homes) {
+      update("", state, live);
+      openWaitingChoice();
+      return;
+    }
     const focused = options.current().botHomeId;
     if (focused !== showingHome) {
       showingHome = focused;
@@ -531,6 +712,7 @@ export function startNotifications(options: {
       for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
+    openWaitingChoice();
   };
 
   const takeSettings = (settings: NotificationSettings) => {
@@ -574,6 +756,12 @@ export function startNotifications(options: {
       load(null);
     },
   );
+
+  if (mac) {
+    options.system.delivered?.().then(keepDelivered, () => {});
+    const opened = options.openedWith ? requestIn(options.openedWith) : null;
+    if (opened) chooseOnceRead(opened);
+  }
 
   // The change under way; the next one starts after it. The first waits for the read.
   let switching: Promise<unknown> = read;
@@ -683,8 +871,16 @@ export function startNotifications(options: {
       if (homeId && state.botHomeId !== homeId) return null;
       return noticeStillOpens(target, state) ? target : null;
     },
-    stop(): void {
+    /**
+     * The app quits: on macOS a waiting request's notification is left (`outlivesQuit`), and every
+     * other is closed. Gives the ids of those left now, since Electron takes them out as its
+     * process ends unless they are kept (`loadNotices`); asked again, those still left.
+     */
+    stop(): string[] {
+      const left = () => shown.flatMap((each) => (each.left && each.id ? [each.id] : []));
+      if (stopped) return left();
       stopped = true;
+      dropChoice();
       early = null;
       waiting.splice(0);
       for (const { notifier } of notifiers.values()) notifier.stop();
@@ -692,9 +888,12 @@ export function startNotifications(options: {
       ending.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.
       for (const kept of shown.filter((each) => each.up)) {
+        kept.left = outlivesQuit(kept.notice);
+        if (kept.left) continue;
         forget(kept);
         kept.handle!.close();
       }
+      return left();
     },
   };
 }
