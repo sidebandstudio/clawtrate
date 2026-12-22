@@ -119,6 +119,7 @@ function facts(
                 out: subscription.out,
               },
         ...(computer && { computer }),
+        ...(bot.worksOn !== undefined && { elsewhere: true as const }),
       },
       ...(turn && {
         turn: {
