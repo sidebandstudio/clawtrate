@@ -428,6 +428,31 @@ describe("a machine reached over SSH", () => {
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
   });
 
+  it("#4268: after the forward drops, a reply in a task a window only previews is still left unread, and one in the chat it shows is read", async () => {
+    const { fake, runtime } = await inUse({}, 20);
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    const ada = runtime.client.state.bots[0]!.id;
+    const chat = botMainConversation(ada, runtime.client.state.tasksByBot[ada] ?? []).key;
+    const { key: task } = await window.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await window.apply({ type: "closeSession", key: task });
+    await window.apply({ type: "openSession", key: chat });
+    // Search's preview of the other task, left open.
+    await window.apply({ type: "openSession", key: task, preview: true });
+
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    for (const key of [chat, task])
+      await window.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+    const done = await until(runtime.client.store, (state) => {
+      const tasks = state.tasksByBot[ada] ?? [];
+      const each = [chat, task].map((key) => tasks.find((row) => row.key === key));
+      return each.every((row) => row?.status === "done") && each;
+    });
+    expect(done.map((row) => row?.unread)).toEqual([false, true]);
+  });
+
   it("reconnects at once on Try now, not waiting for its next try", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
     const session = runtime.session({});

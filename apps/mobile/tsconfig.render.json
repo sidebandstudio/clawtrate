@@ -74,6 +74,7 @@
     "test/engine-question-chat.test.ts",
     "test/engine-sending.test.ts",
     "test/engine-task-read.test.ts",
+    "test/engine-waiting-unread.test.ts",
     "test/engine-system-line.test.ts",
     "test/fixtures/engine-chat.ts",
     "test/bot-lines.test.ts",
