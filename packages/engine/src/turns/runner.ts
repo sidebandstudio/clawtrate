@@ -98,7 +98,7 @@ export const SESSION_OPEN_WAIT_MS = 10_000;
  * timer does not count time the computer slept, the clock does.
  */
 export const TURN_LIMIT_CHECK_MS = 5000;
-/** While a reply streams, the record is written at most this often. */
+/** While a reply or a thought streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 /** A handoff is already committed. Give the program this long to identify its completed call. */
 const HANDOFF_RECEIPT_MS = 2000;
@@ -661,7 +661,7 @@ interface Running {
   skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill> };
   /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
   warnings: { said: number; more: number; agent?: string };
-  /** When each streaming message was last written to the record. */
+  /** When each streaming message, and each thought, was last written to the record. */
   readonly written: Map<string, number>;
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
@@ -1436,6 +1436,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
+        // A program may send a thought piece by piece, all of it so far each time. It is stored as
+        // a reply is: now and then while it goes on, and whole once it ends.
+        if (kind === "thinking" && status === "running") {
+          const last = turn.written.get(itemId);
+          if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
+          turn.written.set(itemId, clock.now());
+        }
         if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it.
