@@ -3,7 +3,7 @@
 // The host is the desktop app's on its engine, run in this process: this computer's engine, the
 // machines runtime over a box made up here (machine-box.ts), and the web host serving the built
 // renderer. Its machine and setup-code commands are answered as the desktop host answers them.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, BridgeSession } from "../packages/core/src/index.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -236,6 +236,31 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
   }
 });
 
+/** From Settings, This Mac in use again by Switch on its page; its row, on Computers' list. */
+async function toThisMac(
+  settings: Locator,
+  client: { state: { botHomes?: { current: boolean; kind?: string }[] } },
+) {
+  const computers = settings.getByRole("button", { name: /^Computers/ }).first();
+  await computers.click();
+  const here = settings.locator('[data-machine="here"]');
+  await here.locator(".mh-open").click();
+  await settings
+    .getByTestId("machine-away")
+    .getByRole("button", { name: /^Switch/ })
+    .click();
+  await expect.poll(() => client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
+  // The window goes to the computer now in use: Computers' list, opened again if it closed.
+  const back = settings.getByRole("button", { name: "Back to Computers" });
+  await expect(async () => {
+    if ((await settings.count()) === 0) await settings.page().keyboard.press("ControlOrMeta+,");
+    if (await back.isVisible()) await back.click({ timeout: 1_000 });
+    else if (!(await here.isVisible())) await computers.click({ timeout: 1_000 });
+    await expect(here).toContainText("Your bots", { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  return here;
+}
+
 test("#4082: Remove from the page of a computer that isn't in use removes it, and This Mac stays in use", async ({
   page,
 }) => {
@@ -254,17 +279,7 @@ test("#4082: Remove from the page of a computer that isn't in use removes it, an
     // Settings › Computers: back to This Mac, so box isn't in use.
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
-    await computers.click();
-    const here = settings.locator('[data-machine="here"]');
-    await here.getByRole("button", { name: /^Switch/ }).click();
-    await expect
-      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
-      .toBe("here");
-    // The window goes to the computer now in use: Computers, opened again if it closed.
-    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
-    if (!(await here.isVisible())) await computers.click();
-    await expect(here).toContainText("Your bots");
+    const here = await toThisMac(settings, made.machines.client);
 
     const row = settings.locator('[data-machine="ssh"]');
     await row.locator(".mh-open").click();
@@ -303,16 +318,7 @@ test("#4082: Connect again from the page of a computer that isn't in use connect
     // Settings › Computers: back to This Mac, so box isn't in use.
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
-    await computers.click();
-    const here = settings.locator('[data-machine="here"]');
-    await here.getByRole("button", { name: /^Switch/ }).click();
-    await expect
-      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
-      .toBe("here");
-    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
-    if (!(await here.isVisible())) await computers.click();
-    await expect(here).toContainText("Your bots");
+    await toThisMac(settings, made.machines.client);
 
     // box's engine lets this Mac go: box reads Not connected, on its row and its page.
     const devices = (await made.owner.read("devices.list", {})) as { id: string }[];

@@ -1,5 +1,5 @@
 /* Settings › Computers' list (ComputersPage.tsx): Add computer at the title row's end, and the
-   computers' rows, which keep their own press, state and Switch inside the shared card. Every
+   computers' rows, which keep their own press, state and Retry inside the shared card. Every
    colour is the theme's own. */
 
 .mh-add {

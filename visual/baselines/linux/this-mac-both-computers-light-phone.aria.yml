@@ -8,7 +8,6 @@
     - button "This Mac, while Clawtrate is openYour bots This device · Otto"
     - text: Running
     - button "This Mac Bots here keep working after you quit Clawtrate · Pip Connected"
-    - button "Switch to This Mac": Switch
   - group "Paired with this Mac":
     - heading "Paired with this Mac" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired
