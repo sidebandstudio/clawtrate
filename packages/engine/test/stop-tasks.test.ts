@@ -1,0 +1,206 @@
+// A Stop that waits for Claude Code's helpers to end (#4312), through the engine's runner, with the
+// real Claude Code adapter and a stand-in for the SDK's query that the test drives. The frames are
+// hand-made from the SDK's types; no real Claude Code has been seen doing this.
+import { randomUUID } from "node:crypto";
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ClaudeAdapter,
+  STOP_TASKS_WAIT_MS,
+  type ClaudeAdapterOptions,
+  type Clock,
+  type StartProgram,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createTurnRunner, Live, type EngineRecord } from "../src/index.ts";
+import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+type RunQuery = NonNullable<ClaudeAdapterOptions["run"]>;
+type Query = ReturnType<RunQuery>;
+type Frame = Record<string, unknown>;
+
+/** Waits that end only when the test passes their time. */
+class HeldClock implements Clock {
+  #waits: { ms: number; resolve: () => void }[] = [];
+  sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => this.#waits.push({ ms, resolve }));
+  }
+  pass(ms: number): void {
+    const due = this.#waits.filter((wait) => wait.ms === ms);
+    this.#waits = this.#waits.filter((wait) => wait.ms !== ms);
+    for (const wait of due) wait.resolve();
+  }
+}
+
+/** Values pushed now and read with `for await`. */
+function frames() {
+  const items: Frame[] = [];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  return {
+    push(frame: Frame) {
+      items.push(frame);
+      wake?.();
+    },
+    end() {
+      ended = true;
+      wake?.();
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        if (items.length > 0) yield items.shift()!;
+        else if (ended) return;
+        else await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  };
+}
+
+interface Opened {
+  readonly prompts: { uuid: string }[];
+  readonly stopped: string[];
+  closed: boolean;
+  say(frame: Frame): void;
+}
+
+/** Lets what is already settled run on, in turns of the event loop, never in time. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+}
+
+/** Turns of the event loop, never time. */
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setImmediate(r));
+  expect(check()).toBe(true);
+}
+
+function engine() {
+  const queries: Opened[] = [];
+  const run: RunQuery = ({ prompt }) => {
+    const out = frames();
+    const opened: Opened = {
+      prompts: [],
+      stopped: [],
+      closed: false,
+      say: (frame) => out.push({ session_id: "s1", uuid: randomUUID(), ...frame }),
+    };
+    queries.push(opened);
+    void (async () => {
+      for await (const message of prompt) opened.prompts.push({ uuid: message.uuid! });
+    })();
+    return {
+      [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
+      interrupt: async () => undefined,
+      stopTask: async (taskId: string) => {
+        opened.stopped.push(taskId);
+      },
+      setModel: async () => {},
+      applyFlagSettings: async () => {},
+      supportedModels: async () => [],
+      close: () => {
+        opened.closed = true;
+        out.end();
+      },
+    } as unknown as Query;
+  };
+  const folder = tempDir("stop-tasks-claude-");
+  writeFileSync(join(folder, "claude"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(folder, "claude"), 0o755);
+  // Naming a task starts no program here.
+  const startProgram: StartProgram = () => ({
+    ended: Promise.resolve({ code: 1, stdout: "", stderr: "" }),
+    stop() {},
+  });
+  const agentClock = new HeldClock();
+  const adapter = new ClaudeAdapter({ run, startProgram, clock: agentClock, newUuid: randomUUID });
+  const record: EngineRecord = testRecord(recordPath(), { newId: randomUUID });
+  const clock = manualClock();
+  clock.advance(10_000);
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["agent", adapter]]),
+    resolveBot: async () => ({
+      folder: tempDir("stop-tasks-bot-"),
+      agent: "agent",
+      instructions: "",
+    }),
+    live: new Live(),
+    clock,
+    env: { PATH: folder },
+  });
+  onTestFinished(() => runner.close());
+  record.startWorker({ handlers: runner.handlers, now: clock.now });
+  const taskId = taskIdOf(
+    record.commit({ id: randomUUID(), kind: "task.create", payload: { botId: "bot-1" }, at: 1 }),
+  );
+  const commit = (kind: string, payload: Record<string, unknown>) => {
+    const done = record.commit({ id: randomUUID(), kind, payload, at: clock.now() });
+    expect(done.receipt.status, `${kind}: ${done.receipt.error}`).toBe("accepted");
+    return done;
+  };
+  const turns = () => record.snapshot(taskId).turns;
+  return { record, taskId, queries, agentClock, commit, turns, query: () => queries.at(-1)! };
+}
+
+describe("a Stop that waits for Claude Code's helpers (#4312)", () => {
+  it("#4312: a message sent meanwhile waits as any queued one, Stop on it cancels it, and the next one opens the program again", async () => {
+    const e = engine();
+    e.commit("message.send", { taskId: e.taskId, text: "Research this" });
+    await until(() => e.queries.length === 1 && e.query().prompts.length === 1);
+    const first = e.query().prompts[0]!.uuid;
+    const turnId = e.turns()[0]!.id;
+    e.query().say({ type: "command_lifecycle", state: "started", command_uuid: first });
+    e.query().say({
+      type: "system",
+      subtype: "task_started",
+      task_id: "helper",
+      description: "helper",
+      task_type: "local_agent",
+      is_backgrounded: true,
+    });
+    await flush();
+    e.commit("turn.stop", { turnId });
+    await until(() => e.query().stopped.length === 1);
+    expect(e.query().stopped).toEqual(["helper"]);
+    e.query().say({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: [],
+      user_message_uuids: [first],
+    });
+    await flush();
+    // The run is still stopping: what the person sends now waits behind it.
+    expect(e.turns()[0]).toMatchObject({ id: turnId, status: "running" });
+    e.commit("message.send", { taskId: e.taskId, text: "Never mind" });
+    expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
+    e.commit("turn.stop", { turnId: e.turns()[1]!.id });
+    expect(e.turns().map((turn) => turn.id)).toEqual([turnId]);
+    e.commit("message.send", { taskId: e.taskId, text: "Try again" });
+    expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
+    // Claude Code never says the helper ended: its program is ended, and the run with it.
+    e.agentClock.pass(STOP_TASKS_WAIT_MS);
+    await until(() => e.turns()[0]!.status === "stopped");
+    expect(e.queries[0]!.closed).toBe(true);
+    // The message that waited opens the program again, and runs.
+    await until(() => e.queries.length === 2 && e.query().prompts.length === 1);
+    // Never given to the program that was closed.
+    expect(e.queries[0]!.prompts).toHaveLength(1);
+    const next = e.query().prompts[0]!.uuid;
+    e.query().say({ type: "command_lifecycle", state: "started", command_uuid: next });
+    e.query().say({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "ok",
+      user_message_uuids: [next],
+    });
+    await until(() => e.turns()[1]?.status === "finished");
+    expect(e.turns().map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+    expect(e.record.snapshot(e.taskId).messages.map((message) => message.text)).toContain(
+      "Try again",
+    );
+  });
+});
