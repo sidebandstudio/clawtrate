@@ -193,10 +193,17 @@ const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' A
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
-const SQL_LATE_REPLIES = `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
-               AND handed_at IS NULL AND ordinal < ?
-               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
-             ORDER BY ordinal`;
+// A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
+// retry finds those the attempt before it was given by its own message's mark.
+const SQL_LATE_REPLIES = `SELECT late.* FROM turns
+             JOIN messages AS asked ON asked.id = turns.message_id
+             JOIN messages AS late ON late.task_id = turns.task_id AND late.from_task IS NOT NULL
+           WHERE turns.id = ?
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = late.id)
+             AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
+               THEN late.handed_at IS NULL OR late.handed_at = asked.handed_at
+               ELSE late.handed_at IS NULL AND late.ordinal < asked.ordinal END
+           ORDER BY late.ordinal`;
 const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
@@ -264,8 +271,7 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
       const row = stmt(db, SQL_GIVEN).get(id);
       return row?.handed_at != null;
     },
-    lateReplies: (taskId, ordinal) =>
-      toMessages(db, stmt(db, SQL_LATE_REPLIES).all(taskId, ordinal)),
+    lateReplies: (turnId) => toMessages(db, stmt(db, SQL_LATE_REPLIES).all(turnId)),
     heldFile(taskId, id) {
       const row = stmt(db, SQL_HELD_FILE).get(id, taskId);
       return row === undefined ? undefined : toStored(row);

@@ -213,6 +213,16 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /**
+   * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
+   * proved them, that name none and were never done: in the order made, one that failed last.
+   */
+  startingCalls(turnId: string): {
+    id: string;
+    title: string;
+    detail: unknown;
+    startedTaskId: string | null;
+  }[];
   /** The task an item's call started, as its row keeps it: undefined for none. */
   itemStartedTask(turnId: string, itemId: string): string | undefined;
   /**
@@ -223,10 +233,11 @@ export interface StateView
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
   /**
-   * The replies that came back to the task with no turn of their own and that no turn has given
-   * the agent's program yet, before the message at `ordinal`, oldest first.
+   * The replies the turn gives the agent's program with its message, oldest first: those that came
+   * back to its task with no turn of their own, before its message, and that no turn gave yet. A
+   * retry is given every one there by now, and again those the attempt before it was given.
    */
-  lateReplies(taskId: string, ordinal: number): Message[];
+  lateReplies(turnId: string): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];

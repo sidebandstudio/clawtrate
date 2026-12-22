@@ -3,7 +3,7 @@ import { engineToolPrompt } from "@clawtrate/agents";
 import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { MAX_TASK_CHAIN } from "./record.ts";
+import { cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import type { StoredEvent } from "../types.ts";
 import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted, type ToolContext } from "./tool.ts";
 import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
@@ -71,6 +71,14 @@ function endedOf(
   return { kind: "turn.ended", payload: { turnId, status } };
 }
 
+/** Whether the reply of a started task came back to this one and started a turn here. */
+const hasItsTurn = (context: ToolContext, taskId: string): boolean =>
+  context.record.view((state) => {
+    const handoff = state.handoffOf(taskId);
+    const back = handoff && cameBack(state, handoff);
+    return back !== undefined && state.turnOfMessage(back.id) !== undefined;
+  });
+
 export const messageBot = defineTool({
   name: "message_bot",
   description:
@@ -107,12 +115,17 @@ export const messageBot = defineTool({
       const payload = { botId: target.id, text: message, replyBack: release === undefined };
       asked = startCounted(context, payload, "message_bot");
       const turnId = asked.firstTurnId;
-      // Found, its first turn may have ended already: the answer is the record's, with no wait.
-      if (asked.found) ended = endedOf(context, turnId);
+      // Found, its first turn may have ended already: the answer is the record's, with no wait. Not
+      // one whose reply has a turn of its own here, behind this one, which carries on from it.
+      if (asked.found && !hasItsTurn(context, asked.taskId)) ended = endedOf(context, turnId);
       // Found and coming back here by itself, its reply starts a turn that carries on from it:
       // waited for too, it would be answered twice.
-      if (ended === undefined && release !== undefined && !asked.comesBack) {
-        waited = true;
+      waited = ended === undefined && release !== undefined && !asked.comesBack;
+      // One the first call's wait gave up on is this call's to give, and comes back only once.
+      if (asked.found && (waited || ended !== undefined)) {
+        context.commit("handoff.take", { taskId: asked.taskId });
+      }
+      if (waited) {
         // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
         ended = await context.nextEvent(
           (event) =>
