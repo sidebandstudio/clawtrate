@@ -7,6 +7,7 @@ import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
 import { askedFrom } from "./asked.ts";
+import { ownWritten } from "./written.ts";
 import { wordsElsewhere } from "../briefs/commands.ts";
 
 /** `read_task` returns at most this many of a task's messages at a call. */
@@ -44,7 +45,8 @@ export const readTask = defineTool({
     "first (a message still waiting, or one that could not be started, is not shown), each " +
     "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
-    "bot's id and name (null once it is removed). A run of a check-in you scheduled has the role " +
+    "bot's id and name (null once it is removed); one you sent yourself with message_task from " +
+    "another task of yours has your own. A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
     "are none: call again with it as before to read them, as many again. " +
@@ -121,7 +123,14 @@ export const readTask = defineTool({
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
       if (!context.elsewhere) return message;
-      if (fromTask === undefined || message.role !== "person" || !message.text.endsWith("…"))
+      // A message the bot sent itself from another of its tasks is whole: never a cut reply.
+      const written = context.record.view((state) => ownWritten(state, message));
+      if (
+        fromTask === undefined ||
+        written ||
+        message.role !== "person" ||
+        !message.text.endsWith("…")
+      )
         return { ...message, text: wordsElsewhere(message, botId) };
       const reply = context.record.view((state) => state.messageBotReply(id, fromTask));
       return reply.length === 0 ? message : { ...message, text: replyWords(reply) };

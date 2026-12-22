@@ -16,6 +16,7 @@ import { isOffered } from "../wire/frames.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import { refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
 const OPTIONS: readonly RequestOption[] = [
@@ -43,23 +44,23 @@ const notAllowed = (why: string): never => {
 };
 
 /**
- * Whether a call of `tool` waits for a yes when its bot asks. `count`, for `start_task`: how many
- * of its calls the turn has made, this one included. A tool that isn't listed as free asks.
+ * Whether a call of `tool` waits for a yes when its bot asks. `count`, for a tool of
+ * `OWN_TASK_TOOLS`: how many of their calls the turn has made, this one included. A tool that isn't
+ * listed as free asks.
  */
 export const asksFirst = (tool: Tool, count?: number): boolean =>
   tool.ownCard !== true && !runsWithNoCard(tool.name, count);
 
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
- * whose effort changes, or the bot's own routine a change is for; or the subscription whose
- * sign-in opens.
+ * whose effort changes, or the bot's own routine a change is for or task a message goes to; or the
+ * subscription whose sign-in opens.
  */
 function cardWords(
   state: StateView,
   botId: string,
   tool: string,
   input: Record<string, unknown>,
-  count?: number,
 ): string {
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
@@ -68,6 +69,10 @@ function cardWords(
   }
   const routine =
     typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
+  const task =
+    tool === WRITE_TOOL && typeof input.task_id === "string"
+      ? state.task(input.task_id)
+      : undefined;
   const bot =
     tool === "message_bot"
       ? botNamed(state.bots(), String(input.bot))
@@ -75,16 +80,16 @@ function cardWords(
         ? state.bot(botId)
         : undefined;
   return engineToolPrompt(tool, input, {
-    count,
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
+    ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }
 
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
  * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker. A routine needs none: a call names it by its id.
+ * as it takes that from its maker. A routine or a task needs none: a call names it by its id.
  */
 function standsFor(
   state: StateView,
@@ -108,7 +113,6 @@ export async function askPerson(
   input: Record<string, unknown>,
   context: ToolContext,
   held: () => void,
-  count?: number,
 ): Promise<void> {
   const { record, botId, taskId, signal } = context;
   const turnId = runningTurn(context);
@@ -131,7 +135,7 @@ export async function askPerson(
     const refused = tool.refusal?.(input, context);
     if (refused !== undefined) return refuse(refused);
     return record.view((state) => ({
-      prompt: cardWords(state, botId, tool.name, input, count),
+      prompt: cardWords(state, botId, tool.name, input),
       meant: standsFor(state, botId, tool.name, input),
     }));
   };
@@ -165,5 +169,7 @@ export async function askPerson(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
   const now = checked();
-  if (now.prompt !== prompt || now.meant !== meant) return notAllowed(CHANGED);
+  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
+  const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
+  if (reworded || now.meant !== meant) return notAllowed(CHANGED);
 }
