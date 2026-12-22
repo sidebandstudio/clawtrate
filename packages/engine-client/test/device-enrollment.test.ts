@@ -62,6 +62,8 @@ function setup() {
     receipt: null as PromiseWithResolvers<void> | null,
     /** Holds back the phone's own connection once the computer has accepted it. */
     device: null as PromiseWithResolvers<void> | null,
+    /** Holds back the phone's word to keep it. */
+    sending: null as PromiseWithResolvers<void> | null,
     /** Holds back the computer's word that it kept the phone. */
     kept: null as PromiseWithResolvers<void> | null,
     devicePin: null as string | null,
@@ -166,6 +168,7 @@ function setup() {
         return {
           async settle() {
             net.log.push("settle");
+            await net.sending?.promise;
             const kept = own.settle() !== null;
             await net.kept?.promise;
             return kept;
@@ -660,20 +663,41 @@ it("#638: a scan needs a fresh connection to the pinned computer before reportin
 });
 
 it("#638: once the phone settles, only the computer's answer says whether it was added", async () => {
-  // Cancel comes too late to undo it, and doesn't pretend to.
-  {
+  // Cancel comes too late to undo it, whether the phone's word is still on its way or the answer is.
+  for (const way of ["sending", "kept"] as const) {
     const { net, computer, phone } = setup();
     const mac = computer("mac");
     const mine = phone("mine");
     const ask = mine.ask();
-    net.kept = Promise.withResolvers<void>();
+    const held = (net[way] = Promise.withResolvers<void>());
     const scan = mine.scan(mac.show(ask));
     await settle();
     expect(net.log.at(-1)).toBe("settle");
+    const told = net.seen.length;
     mine.cancel();
-    net.kept.resolve();
+    expect(net.seen).toHaveLength(told);
+    held.resolve();
     expect(await scan).toBe("joined");
     expect(mine.worksOn(mac)).toBe(true);
+  }
+  // The phone's word never arrives. The computer hasn't kept it, and drops it with the request,
+  // or at its deadline if that news is lost too.
+  for (const missed of [false, true]) {
+    const { clock, net, computer, phone } = setup();
+    const mac = computer("mac");
+    const mine = phone("mine");
+    const ask = mine.ask();
+    net.sending = Promise.withResolvers<void>();
+    const scan = mine.scan(mac.show(ask));
+    await settle();
+    if (missed) mac.online = false;
+    net.sending.reject(new Error("Connection lost."));
+    const result = await scan;
+    expect(result).toBe("refused");
+    expect(scanAdvice(result)).toBe(ADVICE);
+    expect(mine.joined() === null).toBe(true);
+    if (missed) clock.jump(REQUEST_MS);
+    expect(mac.works(ask.key)).toBe(false);
   }
   // Without an answer the computer may have kept it, so the phone says where to look, even when
   // the request's time ran out meanwhile.
