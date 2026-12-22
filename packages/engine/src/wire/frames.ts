@@ -2470,7 +2470,8 @@ export interface Shell {
 
 /**
  * Whether this computer has joined an engine as a machine, as its work home says, and the last move
- * of this engine's bots there since the engine started (`keep-work.ts`).
+ * of this engine's bots there since the engine started, or, as it starts, the bots that left here
+ * with no word yet that they arrived (`keep-work.ts`).
  */
 export interface ShellWork {
   /** It has joined an engine, and isn't leaving it. */

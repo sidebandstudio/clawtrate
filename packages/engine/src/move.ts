@@ -8,9 +8,10 @@
 // chosen, so it starts nothing, and its routines land off. Only once the home has confirmed every
 // part, and the bot here is still as the move read it, does this engine drop the bot: its folder
 // goes to where `work` runs the home's bots, less the files the home now keeps, and its row is
-// removed with no folder to put back. Then the home makes it work on this computer and turns on the
-// routines that were on here. A move stopped part way is moved again from the start: every part
-// lands once, and a drop a stop cut short is finished.
+// removed with no folder to put back, and kept as dropped until the home confirms it arrived. Then
+// the home makes it work on this computer and turns on the routines that were on here, and this
+// engine keeps that it did. A move stopped part way is moved again from the start: every part lands
+// once, and a drop a stop cut short is finished, after a restart too.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -170,6 +171,10 @@ export interface OwnBots {
    * Undefined once done, or the refusal; one refused puts the folder back.
    */
   drop(botId: string, to: string, digest: string): Promise<string | undefined>;
+  /** Keeps that its home confirmed the bot arrived: nothing of its move is left to finish. */
+  arrived(botId: string): void;
+  /** The bots dropped here whose home hasn't confirmed they arrived, oldest first. */
+  unconfirmed(): { id: string; name: string }[];
 }
 
 /** One bot's move: its id here and there. */
@@ -339,7 +344,7 @@ export function ownBots(options: {
 
   const look = (botId: string): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
-    const dropped = row?.status === "removed" && row.removedEntry === null;
+    const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
     // Its folder went to `work` in a try that stopped before the drop was kept here.
     const away = row?.status === "failed" && row.failure === "missing";
     if (
@@ -474,6 +479,21 @@ export function ownBots(options: {
       forget(to);
       return undefined;
     },
+
+    arrived(botId) {
+      record.commit({
+        id: `move-arrived:${randomUUID()}`,
+        kind: "move.confirmed",
+        payload: { botId },
+        at: now(),
+      });
+    },
+
+    unconfirmed: () =>
+      record
+        .view((state) => state.bots())
+        .filter((row) => row.status === "removed" && row.arrivalUnconfirmed)
+        .map(({ id, name }) => ({ id, name })),
   };
 }
 
@@ -499,14 +519,16 @@ export async function moveOut(
       throw new MoveRefused(OTHER_DISK);
     }
     const key = { from, born: leaving.born };
-    const landed = await ask({ part: "bot", ...key, bot: leaving.bot, tasks: leaving.tasks });
+    const { bot, tasks, dropped } = leaving;
+    const landed = await ask({ part: "bot", ...key, bot, tasks, ...(dropped && { dropped }) });
     const botId = isObject(landed) ? landed.botId : undefined;
     if (typeof botId !== "string" || !BOT_FOLDER.test(botId) || isDeviceName(botId)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
     }
+    const arrived = isObject(landed) && landed.arrived === true;
     // One that arrived in an earlier try takes nothing more; only its drop here may be left.
-    if (!isObject(landed) || landed.arrived !== true) {
-      if (!leaving.dropped) {
+    if (!arrived) {
+      if (!dropped) {
         for (const { name, bytes } of leaving.files()) {
           await ask({ part: "file", ...key, name, bytes: Buffer.from(bytes).toString("base64") });
         }
@@ -523,10 +545,15 @@ export async function moveOut(
       }
       for (const routine of leaving.routines) await ask({ part: "routine", ...key, routine });
     }
-    const refused = await own.drop(from, join(parent, botId), leaving.digest);
-    if (refused !== undefined) throw new MoveRefused(refused);
+    // Arrived after a drop that finished here, in a try whose answer never came: its folder has
+    // been the bot's own there since, and nothing of it is taken out again.
+    if (!(arrived && dropped)) {
+      const refused = await own.drop(from, join(parent, botId), leaving.digest);
+      if (refused !== undefined) throw new MoveRefused(refused);
+    }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
     await ask({ part: "arrived", ...key, on });
+    own.arrived(from);
     moved.push({ from, botId });
   }
   return moved;
@@ -642,8 +669,10 @@ export function moveLander(options: {
         if (!fits || typeof agent !== "string" || !isOffered(agent) || !agents.includes(agent)) {
           break;
         }
-        if (record.view((state) => state.botOfSource(source)) === undefined && !mayMake()) {
-          throw new MoveRefused(MOVE_TOO_MANY);
+        if (record.view((state) => state.botOfSource(source)) === undefined) {
+          // Dropped there once all of it landed here: never made again, empty.
+          if (body.dropped === true) break;
+          if (!mayMake()) throw new MoveRefused(MOVE_TOO_MANY);
         }
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
@@ -810,7 +839,8 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
 
   /**
    * On the machine's own engine: the bot is removed with no folder to put back, once its folder has
-   * gone to `work`. Never while it works; done already, nothing more.
+   * gone to `work`, and kept as left until its home confirms it arrived. Never while it works; done
+   * already, nothing more.
    */
   "move.dropped"(state, command) {
     const botId = String(command.payload.botId);
@@ -819,7 +849,14 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "ready" && row?.status !== "failed") return { refused: NOT_OURS };
     if (state.botTurnRunning(botId) || state.botWorkWaiting(botId)) return { refused: WORKING };
     const removed = { kind: "bot.settled", payload: { botId, status: "removed", entry: null } };
-    return { events: [removed], effects: [] };
+    return { events: [removed, { kind: "bot.left", payload: { botId } }], effects: [] };
+  },
+
+  /** On the machine's own engine: its home confirmed the bot arrived. Again, nothing more. */
+  "move.confirmed"(state, command) {
+    const botId = String(command.payload.botId);
+    if (state.bot(botId)?.arrivalUnconfirmed !== true) return { events: [], effects: [] };
+    return { events: [{ kind: "bot.arrival.confirmed", payload: { botId } }], effects: [] };
   },
 };
 
@@ -828,5 +865,15 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 1 WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
+  },
+  "bot.left"(db, event) {
+    db.prepare("UPDATE bots SET arrival_unconfirmed = 1 WHERE id = ?").run(
+      String(event.payload.botId),
+    );
+  },
+  "bot.arrival.confirmed"(db, event) {
+    db.prepare("UPDATE bots SET arrival_unconfirmed = 0 WHERE id = ?").run(
+      String(event.payload.botId),
+    );
   },
 };
