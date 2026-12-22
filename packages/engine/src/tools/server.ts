@@ -638,6 +638,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           isError = true;
           if (error instanceof ToolRefusal) {
             text = error.message;
+            title = error.title;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) refused = true;
@@ -663,9 +664,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                   name: "Started task",
                 },
               ];
-        // The title the record had at this call: only for a call that did what it was asked.
+        // The title the record had at this call: only for a call that did what it was asked, or that
+        // may have (`ToolRefusal.title`).
         const titled = {
-          ...(!isError && title !== undefined && title !== "" ? { title } : {}),
+          ...(title !== undefined && title !== "" ? { title } : {}),
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
         };

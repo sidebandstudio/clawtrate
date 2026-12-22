@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
@@ -14,7 +15,7 @@ import {
   MAX_MESSAGES,
 } from "../src/connections/google-api.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
-import { createToolEndpoint, MAX_TOOL_RESULT_CHARS } from "../src/index.ts";
+import { createToolEndpoint, MAX_TOOL_RESULT_CHARS, startEngine } from "../src/index.ts";
 import { NOTE_OPEN } from "../src/situation.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
@@ -23,7 +24,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame } from "./socket.ts";
+import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const CLUB = "club@example.com";
@@ -95,8 +96,8 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
   const call = async (botId: string, name: string, input: Frame) => {
     const context = { botId, taskId: "task", record, signal: new AbortController().signal };
     try {
-      const text = await tools[name]!.run(input as never, context as unknown as ToolContext);
-      return { text: String(text), refused: false };
+      const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
+      return { text: typeof result === "string" ? result : result.text, refused: false };
     } catch (error) {
       if (error instanceof ToolRefusal) return { text: error.message, refused: true };
       throw error;
@@ -1767,4 +1768,159 @@ it("#3617: words that join while a refused token is checked again leave the acco
     someoneElse("read Calendar"),
   );
   expect(s.fake.refreshes).toBe(1);
+});
+
+it("#4471: the engine's record keeps who a saved draft is to, and no one for a draft that couldn't be saved", async () => {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  const long = `${"harbour-office-".repeat(4)}a@example.com`;
+  const draft = (id: string, to: string[], cc?: string[]): ScriptStep => ({
+    type: "tool",
+    id,
+    tool: "save_gmail_draft",
+    input: { account: remote.fake.address, to, ...(cc && { cc }), subject: "Hi", body: "At six." },
+  });
+  const agent = new ScriptedAgent({
+    turns: [
+      [
+        draft("one", ["ferry@example.com"]),
+        // The same person twice is one person, whatever the case.
+        draft("two", ["Ferry@example.com", "ferry@example.com", "deck@example.com"]),
+        draft("same", ["ferry@example.com"], ["FERRY@example.com"]),
+        draft("three", ["ferry@example.com", "deck@example.com"], ["keeper@example.com"]),
+        draft("long", [long, "deck@example.com"]),
+        draft("not an address", ["the ferry office"]),
+      ],
+      [draft("no", ["ferry@example.com"])],
+      [draft("lost", ["ferry@example.com", "deck@example.com"])],
+      [draft("fault", ["ferry@example.com"])],
+    ],
+  });
+  const engine = await startEngine({
+    home: tempDir("saved-draft-"),
+    ownerSecret: SECRET,
+    agents: new Map([["codex", agent]]),
+    env: {},
+    google: { ...remote.google, groups: ["mail"] },
+  });
+  onTestFinished(() => engine.close());
+  const me = await owner(engine.port);
+  const until = async (match: (frame: Frame) => boolean) => {
+    for (;;) {
+      const frame = await me.next();
+      if (match(frame)) return frame;
+    }
+  };
+  let ids = 0;
+  const ask = async (t: "call" | "command", kind: string, payload: Frame) => {
+    const id = `ask-${++ids}`;
+    me.send({ t, id, kind, payload });
+    const answer = await until((frame) => frame.id === id && frame.t !== "events");
+    if (!answer.ok) throw new Error(String(answer.reason));
+    return answer;
+  };
+  const shell = async (match: (frame: Frame) => boolean) => {
+    me.send({ t: "follow", stream: "shell" });
+    const frame = await until((each) => each.t === "shell" && match(each));
+    me.send({ t: "unfollow", stream: "shell" });
+    return frame;
+  };
+  const signedIn = await signInGoogle(
+    { call: async (kind, payload) => (await ask("call", kind, payload)).value },
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    remote.browser,
+  );
+  if (signedIn.kind !== "connected") throw new Error(`sign-in ended ${signedIn.kind}`);
+  // It saves a draft without asking first.
+  const bot = { name: "Ada", job: "", agent: "codex", permissions: "full" };
+  const [botId] = (await ask("command", "bot.create", bot)).made as string[];
+  const { sequence } = await shell(({ bots }) =>
+    (bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+  );
+  const grant = { connectionId: signedIn.connectionId, botId, capability: "draft" };
+  await ask("command", "grant.set", { ...grant, mode: "allow", reviewed: sequence });
+  const [taskId] = (await ask("command", "task.create", { botId, title: "Ferry" }))
+    .made as string[];
+  /** The task's calls as an app reads them, once its turns have ended. */
+  const calls = async (turns: number) => {
+    await ask("command", "message.send", { taskId, text: "Go" });
+    for (;;) {
+      me.send({ t: "follow", stream: "task", taskId });
+      const shown = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      me.send({ t: "unfollow", stream: "task", taskId });
+      if ((shown.turns as Frame[]).filter(({ status }) => status === "finished").length === turns)
+        return (shown.items as Frame[]).map(({ id, status, engineTool, engineTitle }) => [
+          id,
+          status,
+          engineTool,
+          engineTitle,
+        ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const tool = "save_gmail_draft";
+  expect(await calls(1)).toEqual([
+    ["one", "completed", tool, "ferry@example.com"],
+    ["two", "completed", tool, "Ferry@example.com and 1 other"],
+    ["same", "completed", tool, "ferry@example.com"],
+    ["three", "completed", tool, "ferry@example.com and 2 others"],
+    // Within what a row shows, so the app never cuts off how many others there are.
+    ["long", "completed", tool, `${long.slice(0, 47)}… and 1 other`],
+    ["not an address", "failed", tool, undefined],
+  ]);
+  expect(remote.fake.drafts).toHaveLength(5);
+
+  // Gmail said no: nothing is saved, and the record names no one.
+  remote.fake.apiStatus = 403;
+  expect((await calls(2)).slice(6)).toEqual([["no", "failed", tool, undefined]]);
+  // It saved the draft and its answer was lost: a failed call that keeps who the draft is to.
+  Object.assign(remote.fake, { apiStatus: 200, dropDraft: true });
+  expect((await calls(3)).slice(7)).toEqual([
+    ["lost", "failed", tool, "ferry@example.com and 1 other"],
+  ]);
+  expect(remote.fake.drafts).toHaveLength(6);
+  // A fault at Gmail is no answer about the draft either.
+  Object.assign(remote.fake, { apiStatus: 503, dropDraft: false });
+  expect((await calls(4)).slice(8)).toEqual([["fault", "failed", tool, "ferry@example.com"]]);
+});
+
+it("#4471: a bot whose draft got no answer is told it may be saved and not to save it again, and one Gmail refused is told so", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "At six." };
+  const unconfirmed = {
+    refused: true,
+    text:
+      "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.\n" +
+      "Don't save it again unless the person asks.",
+  };
+  s.fake.dropDraft = true;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual(unconfirmed);
+  expect(s.fake.drafts).toHaveLength(1);
+  s.fake.dropDraft = false;
+  s.fake.apiStatus = 503;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual(unconfirmed);
+  s.fake.apiStatus = 403;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
+    refused: true,
+    text: `Google refused the request on ${DESK}.`,
+  });
+  // One request each: the engine never tries again by itself.
+  expect(s.fake.api).toEqual(Array(3).fill("POST /gmail/v1/users/me/drafts"));
+  expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(["failed", "failed", "failed"]);
+  // Held back because the owner turned drafts off meanwhile: it may be saved, so it keeps who too.
+  s.fake.apiStatus = 200;
+  s.fake.beforeApi = async () => {
+    expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
+  };
+  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const run = async () =>
+    s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
+  await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
+  // Off by now, so nothing reaches Gmail: no one.
+  await expect(run()).rejects.toMatchObject({ title: undefined });
+  expect(s.fake.drafts).toHaveLength(2);
 });
