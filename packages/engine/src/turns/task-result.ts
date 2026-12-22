@@ -89,6 +89,8 @@ export function taskResult(
   const events: NewEvent[] = [];
   let ordinal = state.lastOrdinal(source.id) + 1;
   const returned = new Map<string, string>();
+  // Each returned page's first version among those returned, by their ids in the source task.
+  const firsts = new Map<string, string>();
   // A document's formats returned together stay one document, under an id of the source task's own.
   const documents = new Map<string, string>();
   let room = MAX_TASK_FILE_BYTES - state.taskFileBytes(source.id);
@@ -103,6 +105,11 @@ export function taskResult(
     const id = newId();
     const updates = file.updates && returned.get(file.updates);
     returned.set(file.id, id);
+    const page =
+      updates && file.type === "application/vnd.clawtrate.page"
+        ? (firsts.get(updates) ?? updates)
+        : undefined;
+    if (page) firsts.set(id, page);
     const document = file.document && {
       id: documents.get(file.document.id) ?? newId(),
       name: file.document.name,
@@ -122,6 +129,7 @@ export function taskResult(
           type: file.type,
           size: file.size,
           ...(updates && { updates }),
+          ...(page && { page }),
           ...(document && { document }),
         },
         fromTask: turn.taskId,
