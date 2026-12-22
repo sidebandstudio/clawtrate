@@ -14,10 +14,15 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { ClaudeAdapter, type AgentEvent, type AgentSession, type Clock } from "../../src/index.ts";
+import {
+  ClaudeAdapter,
+  STOP_TASKS_WAIT_MS,
+  type AgentEvent,
+  type AgentSession,
+  type Clock,
+} from "../../src/index.ts";
 import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
-import { STOP_TASKS_WAIT_MS } from "../../src/claude/session.ts";
 import { claude } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.

@@ -11,27 +11,44 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { MAX_SUBSCRIPTION_WINDOWS, refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
+import {
+  MAX_SUBSCRIPTION_WINDOWS,
+  refusalNow,
+  STOP_TASKS_WAIT_MS,
+  UNHEARD_NOTICES,
+} from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
+import type {
+  ThreadBackgroundTerminal,
+  ThreadBackgroundTerminalsListParams,
+  ThreadBackgroundTerminalsListResponse,
+  ThreadBackgroundTerminalsTerminateParams,
+  ThreadBackgroundTerminalsTerminateResponse,
+} from "./background-terminals.ts";
 import { openConversation } from "./conversation.ts";
 import { codexLimits, DEFAULT_QUOTA, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
 import { turnInput } from "./items.ts";
 import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
+import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
-import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
+import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
 import { engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
-import { newTurn, type Turn } from "./turn.ts";
+import { newTurn, type Ending, type Turn } from "./turn.ts";
+
+/** Whether a command started during an earlier turn than `turn`; one not known to did not. */
+const earlier = (turn: Turn, startedIn: string | null | undefined): boolean =>
+  typeof startedIn === "string" && startedIn !== turn.id;
 
 export class CodexSession implements AgentSession {
   readonly #process: CodexProcess;
@@ -48,11 +65,21 @@ export class CodexSession implements AgentSession {
   /** The engine's receipts are given back on its done calls. */
   readonly #receipts: boolean;
   readonly #endedTurns = new Set<string>();
+  /**
+   * The bot's turn that was running when each command started, null when none was: by the thread it
+   * runs in, the conversation's or a helper's, then by its item. Let go once the command has ended.
+   */
+  readonly #commands = new Map<string, Map<string, string | null>>();
+  /** The turn each of the bot's helpers is running, by the helper's own thread. */
+  readonly #helpers = new Map<string, string>();
+  readonly #clock: Clock;
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
+  /** The turn that ended last: a helper that starts after its Stop, before the next turn, ends too. */
+  #lastTurn: Turn | null = null;
   /**
    * The program's snapshot of each quota by its `limitId`, for a refused turn, independent of the
    * readings shown in Usage. Each update is sparse, and folds only into its own quota's.
@@ -66,7 +93,13 @@ export class CodexSession implements AgentSession {
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
 
-  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock, receipts = false) {
+  constructor(
+    process: CodexProcess,
+    input: OpenSessionInput,
+    clock: Clock = SYSTEM_CLOCK,
+    receipts = false,
+  ) {
+    this.#clock = clock;
     this.#receipts = receipts;
     this.#process = process;
     this.#input = input;
@@ -177,9 +210,21 @@ export class CodexSession implements AgentSession {
     }
   }
 
+  /**
+   * Ends the turn, every helper's turn and the commands of either that started during this turn.
+   * Once the turn is over, whatever Codex has not answered for `STOP_TASKS_WAIT_MS` after the Stop
+   * goes with its program. One that never says the turn is over is the engine's to close.
+   */
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
     if (!turn) return;
+    if (!turn.stopping) {
+      turn.stopping = true;
+      void this.#clock.sleep(STOP_TASKS_WAIT_MS).then(() => {
+        turn.late = true;
+        this.#settle(turn);
+      });
+    }
     if (!turn.started) {
       // One Stop is sent however many are asked; each hears how it went.
       const earlier = turn.stopWanted;
@@ -190,7 +235,7 @@ export class CodexSession implements AgentSession {
         };
       });
     }
-    await this.#interrupt(turn);
+    await this.#stop(turn);
   }
 
   async respond(input: {
@@ -229,19 +274,130 @@ export class CodexSession implements AgentSession {
     return { type: "tools", tools: [...this.#toolServers].map((each) => `mcp__${each}`) };
   }
 
-  #interrupt(turn: Turn): Promise<void> {
-    return this.#rpc
-      .request<unknown>("turn/interrupt", { threadId: this.#threadId, turnId: turn.codexId })
-      .then(
-        () => {},
-        (error: unknown) => {
-          throw this.#error(error);
-        },
-      );
+  #stop(turn: Turn): Promise<void> {
+    return (turn.stop ??= this.#endWork(turn));
+  }
+
+  async #endWork(turn: Turn): Promise<void> {
+    turn.waiting += 1;
+    const answered = this.#interrupt(this.#threadId!, turn.codexId!).then(
+      () => undefined,
+      (error: unknown) => this.#error(error),
+    );
+    for (const [threadId, turnId] of this.#helpers) void this.#endHelper(turn, threadId, turnId);
+    // A helper that ended by itself may have left a command running too.
+    for (const [threadId, commands] of this.#commands) {
+      if (threadId === this.#threadId || this.#helpers.has(threadId)) continue;
+      if ([...commands.values()].some((startedIn) => !earlier(turn, startedIn)))
+        void this.#endHelper(turn, threadId);
+    }
+    const refused = await answered;
+    // Codex answers once the turn is over, so no command of it can start after this. It refuses
+    // when the turn had just ended by itself: what that left running still ends.
+    const over = refused === undefined || turn.over !== undefined;
+    if (over && this.#turn === turn) await this.#endCommands(turn, this.#threadId!);
+    turn.waiting -= 1;
+    this.#settle(turn);
+    // Refused as the turn had ended by itself, the Stop has nothing left to say.
+    if (refused && !turn.over) throw refused;
+  }
+
+  #interrupt(threadId: string, turnId: string): Promise<unknown> {
+    const params: TurnInterruptParams = { threadId, turnId };
+    return this.#rpc.request("turn/interrupt", params);
+  }
+
+  /** Ends a helper's running turn, when it has one, then its commands. */
+  async #endHelper(turn: Turn, threadId: string, turnId?: string): Promise<void> {
+    turn.waiting += 1;
+    // Refused, its turn has ended already.
+    if (turnId !== undefined) await this.#interrupt(threadId, turnId).catch(() => {});
+    await this.#endCommands(turn, threadId);
+    turn.waiting -= 1;
+    this.#settle(turn);
+  }
+
+  /**
+   * Ends each command Codex still runs in a thread, by Codex's own ids, but one that started during
+   * an earlier turn of the bot's. One never seen starting is ended. An older Codex refuses the list,
+   * and nothing more is asked.
+   */
+  async #endCommands(turn: Turn, threadId: string): Promise<void> {
+    const running: ThreadBackgroundTerminal[] = [];
+    try {
+      let cursor: string | null = null;
+      do {
+        const params: ThreadBackgroundTerminalsListParams = { threadId, cursor };
+        const page: ThreadBackgroundTerminalsListResponse =
+          await this.#rpc.request<ThreadBackgroundTerminalsListResponse>(
+            "thread/backgroundTerminals/list",
+            params,
+          );
+        running.push(...page.data);
+        cursor = page.nextCursor;
+      } while (cursor);
+    } catch {
+      // What was listed before it still ends.
+    }
+    const started = this.#commands.get(threadId);
+    await Promise.allSettled(
+      running
+        .filter(({ itemId }) => !earlier(turn, started?.get(itemId)))
+        .map(({ processId }) => {
+          const params: ThreadBackgroundTerminalsTerminateParams = { threadId, processId };
+          return this.#rpc.request<ThreadBackgroundTerminalsTerminateResponse>(
+            "thread/backgroundTerminals/terminate",
+            params,
+          );
+        }),
+    );
+  }
+
+  /**
+   * The turn ends once Codex has said it is over and answered for all a Stop asked; or, said over
+   * but not all answered past `STOP_TASKS_WAIT_MS`, by ending the program.
+   */
+  #settle(turn: Turn) {
+    if (this.#turn !== turn || !turn.over) return;
+    if (turn.waiting === 0) this.#end(turn, turn.over);
+    else if (turn.late) void this.close();
+  }
+
+  /**
+   * Keeps during which of the bot's turns each command started, and which turn each helper runs. A
+   * thread other than the conversation's is a helper's: Codex tells this connection of no others.
+   */
+  #follow(method: string, params: unknown) {
+    const { threadId, turn, item } = (params ?? {}) as {
+      threadId?: unknown;
+      turn?: { id?: unknown };
+      item?: { type?: unknown; id?: unknown };
+    };
+    if (typeof threadId !== "string" || this.#threadId === null) return;
+    if (item?.type === "commandExecution") {
+      const id = String(item.id);
+      const commands = this.#commands.get(threadId) ?? new Map<string, string | null>();
+      if (method === "item/started") {
+        this.#commands.set(threadId, commands.set(id, this.#turn?.id ?? null));
+      } else if (method === "item/completed" && commands.delete(id) && commands.size === 0) {
+        this.#commands.delete(threadId);
+      }
+      return;
+    }
+    if (threadId === this.#threadId || typeof turn?.id !== "string") return;
+    if (method === "turn/started") {
+      this.#helpers.set(threadId, turn.id);
+      // Started while the Stop is under way, or after it and before the next turn: it ends too.
+      const stopped = this.#turn ?? this.#lastTurn;
+      if (stopped?.stop) void this.#endHelper(stopped, threadId, turn.id);
+    } else if (method === "turn/completed" && this.#helpers.get(threadId) === turn.id) {
+      this.#helpers.delete(threadId);
+    }
   }
 
   #onNotification(method: string, params: unknown) {
     if (method === "mcpServer/startupStatus/updated") this.#toolServerSeen(params);
+    this.#follow(method, params);
     const effect = notificationEffect(method, params, {
       threadId: this.#threadId,
       turn: this.#turn,
@@ -278,19 +434,26 @@ export class CodexSession implements AgentSession {
     const wanted = effect.started ? turn.stopWanted : undefined;
     if (wanted !== undefined) {
       turn.stopWanted = undefined;
-      // After the frames that arrived with the start signal.
+      // After the frames that arrived with the start signal; the turn's end, should it be one of
+      // them, waits for the Stop.
+      turn.waiting += 1;
       void Promise.resolve()
-        .then(() => this.#interrupt(turn))
+        .then(() => {
+          turn.waiting -= 1;
+          return this.#stop(turn);
+        })
         .then(wanted.resolve, wanted.reject);
     }
     if (effect.ended) {
       const { status, error } = effect.ended;
-      if (status === "completed") this.#end(turn, { outcome: "finished" });
-      else if (status === "interrupted") this.#end(turn, { outcome: "stopped" });
-      else
-        this.#end(turn, {
-          failure: turnFailure(error ?? turn.lastError, [...this.#limits.values()]),
-        });
+      const ending: Ending =
+        status === "completed"
+          ? { outcome: "finished" }
+          : status === "interrupted"
+            ? { outcome: "stopped" }
+            : { failure: turnFailure(error ?? turn.lastError, [...this.#limits.values()]) };
+      turn.over = ending;
+      this.#settle(turn);
     }
   }
 
@@ -308,8 +471,12 @@ export class CodexSession implements AgentSession {
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
-    // Nobody can answer a request outside the running turn, so it is declined at once.
-    if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
+    const { threadId } = (params ?? {}) as { threadId?: unknown };
+    const helper = typeof threadId === "string" && threadId !== this.#threadId;
+    // Nobody can answer a request outside the running turn, a helper's included, or one of a turn
+    // being stopped, so it is declined at once.
+    if (!turn || turn.stopping || elsewhere || helper)
+      return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
     // In ask, a change to the bot's own settings files is refused before the person sees it.
     const refused =
       own === undefined
@@ -334,15 +501,17 @@ export class CodexSession implements AgentSession {
     if (this.#turn) {
       const message = exit.status === "success" ? undefined : programEndedWords("Codex", exit);
       const failure: TurnFailure = { kind: "process_ended", ...(message ? { message } : {}) };
-      this.#end(this.#turn, { failure });
+      // Codex may have said how it ended already, with only a Stop's answers to come.
+      this.#end(this.#turn, this.#turn.over ?? { failure });
     }
     this.#rpc.detach();
     this.#emit({ ...this.#state, status: "closed" });
   }
 
-  #end(turn: Turn, ending: { outcome: "finished" | "stopped" } | { failure: TurnFailure }) {
+  #end(turn: Turn, ending: Ending) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    this.#lastTurn = turn;
     // Ended before Codex had it: nothing is left running to stop.
     turn.stopWanted?.resolve();
     turn.stopWanted = undefined;
