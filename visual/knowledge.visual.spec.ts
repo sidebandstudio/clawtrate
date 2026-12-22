@@ -13,7 +13,8 @@ const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notif
 const TRIP = "Trip: Harbour Line.\nDeparts 9:15 AM from platform 4.\nSeat: coach C, aisle.\n";
 const ADDED = "Added to Otto's files. Otto gets it with your next message.";
 /** A file name with no break in it, as long as the page gives one. */
-const LONG = "harbour-line-summer-timetable-with-every-platform-change-and-replacement-bus-for-the-coast.txt";
+const LONG =
+  "harbour-line-summer-timetable-with-every-platform-change-and-replacement-bus-for-the-coast.txt";
 
 const knowledge = (page: Page) => page.getByTestId("knowledge-page");
 

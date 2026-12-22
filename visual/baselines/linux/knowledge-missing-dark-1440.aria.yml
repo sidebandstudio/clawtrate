@@ -160,7 +160,7 @@
       - textbox "File name": notes.txt
       - paragraph: Otto may use what it says. It can't change what Otto is allowed to do.
       - button "Add to Otto"
-      - status: Added to Otto's files.
+      - status: Added to Otto's files. Otto gets it with your next message.
     - region "What Otto has":
       - heading "What Otto has" [level=4]
       - list:
@@ -173,5 +173,5 @@
             - paragraph: This takes it off the list. Nothing in Otto's files changes.
             - button "Cancel"
             - button "Remove file"
-  - status: Added to Otto's files.
+  - status: Added to Otto's files. Otto gets it with your next message.
 - status

@@ -205,7 +205,13 @@ export function KnowledgePage({
   // A Remove card for a file closes once the list shows that file changed or gone.
   useEffect(() => {
     if (confirm?.kind !== "file" || read === null) return;
-    if (!sameFile(read.files.find((each) => each.name === confirm.name), confirm)) setConfirm(null);
+    if (
+      !sameFile(
+        read.files.find((each) => each.name === confirm.name),
+        confirm,
+      )
+    )
+      setConfirm(null);
   }, [read, confirm]);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
@@ -328,7 +334,12 @@ export function KnowledgePage({
         // The file is read again first: one changed or put back since the card opened stays.
         const now = await bridge.invoke({ type: "listBotReferences", botId });
         setRead(now);
-        if (!sameFile(now.files.find((each) => each.name === what.name), what)) {
+        if (
+          !sameFile(
+            now.files.find((each) => each.name === what.name),
+            what,
+          )
+        ) {
           setConfirm(null);
           return;
         }

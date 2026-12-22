@@ -142,7 +142,7 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await addFile(page, "trip.txt", TRIP);
   await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
   await expect(knowledge(page).getByRole("status")).toHaveText(ADDED);
-  await expect(page.getByTestId("b-announcer")).toHaveText(ADDED);
+  await expect(page.getByTestId("work-announcer")).toHaveText(ADDED);
   expect(existsSync(join(folder, "references", "trip.txt"))).toBe(true);
   await expect(row(page, "trip.txt")).toHaveText(/^trip\.txtFile · For Otto/);
   await expect(has(page)).not.toContainText("with your next message");
