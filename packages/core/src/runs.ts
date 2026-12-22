@@ -865,6 +865,11 @@ export type OutgoingMessage = {
   attachments: OutgoingAttachmentInfo[];
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
+  /**
+   * On the engine, a waiting reply: the id of the command that sent it, which its row had as its
+   * own `id` while it was on its way (`TranscriptItem.idempotencyKey` once it is no longer waiting).
+   */
+  idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or

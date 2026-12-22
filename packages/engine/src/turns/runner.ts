@@ -67,7 +67,7 @@ import {
   type ContextPart,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
-import { withQuotes } from "./quotes.ts";
+import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -76,7 +76,7 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import { MACHINE_GONE, type MachineHub } from "../remote.ts";
+import { KEPT_A_TURN, MACHINE_GONE, SENT_TOO_MUCH, type MachineHub } from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -683,6 +683,8 @@ interface Running {
   sending: boolean;
   /** Its stop at the engine's time limit has been asked for. */
   limitReached?: boolean;
+  /** The bytes its reports have written, counted for a turn on a machine (`KEPT_A_TURN`). */
+  kept: number;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -714,6 +716,7 @@ function newRunning(id: string, taskId: string): Running {
     engine: new Map(),
     reported: new Map(),
     answer: new TaskAnswer(),
+    kept: 0,
   };
 }
 
@@ -731,6 +734,12 @@ const engineFields = (
         ...(call.title === undefined ? {} : { engineTitle: call.title }),
         ...(call.existed === true ? { engineExisted: true } : {}),
       };
+
+/** Whether a message is a person's own, and runs one of the commands the bot's agent offers. */
+const isCommand = (state: StateView, message: Message, botId: string) =>
+  !message.quotes?.length &&
+  state.sentByClient(message.id) &&
+  runsCommand(state, botId, message.text);
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -809,8 +818,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     deleted(taskId)
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
-  const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+  /** A turn on a machine past `KEPT_A_TURN` writes nothing more: it ends, and its session. */
+  const report = (turn: Running, kind: string, payload: Payload) => {
+    const held = turn.session;
+    if (held?.machine !== undefined && !turn.ended) {
+      turn.kept += Buffer.byteLength(JSON.stringify(payload));
+      if (turn.kept > KEPT_A_TURN) {
+        finish(turn, "failed", { kind: "other" }, SENT_TOO_MUCH);
+        void closeSession(turn.taskId, held);
+        return undefined;
+      }
+    }
+    return commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, {
+      turnId: turn.id,
+      ...payload,
+    });
+  };
 
   /**
    * A call of the engine's own tool, proved for an item of the turn: kept, the first tool and the
@@ -1574,6 +1597,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       before: messageId,
       timeZone,
       readTask: granted !== undefined,
+      elsewhere,
     });
     const opened = adapter.openSession({
       cwd: bot.folder,
@@ -1867,11 +1891,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // with no note ahead: the program takes it as the command only at the start. How the message
       // came into the record decides, never how it reads: a task a bot started, a bot's message and
       // a check-in's run are never the person's command.
-      const command =
-        !message.quotes?.length &&
-        record.view(
-          (state) => state.sentByClient(message.id) && runsCommand(state, task.botId, message.text),
-        );
+      const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
       const note = command ? undefined : situation?.note(task, held.told, elsewhere);
       if (note !== undefined) turn.told = note.told;
@@ -1881,7 +1901,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message.fromBot === null
           ? undefined
           : record.view((state) => state.bot(message.fromBot as string));
-      const body = guardMark(withQuotes(message.text, message.quotes));
+      const quoted = withQuotes(message.text, message.quotes);
+      const body = guardMark(
+        command ? quoted : record.view((state) => withRepliedPage(state, message, quoted)),
+      );
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
@@ -2043,7 +2066,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(record, held, message?.links ?? []);
-            const words = guardMark(withQuotes(text, message?.quotes));
+            const quoted = withQuotes(text, message?.quotes);
+            const botId = record.view((state) => state.task(turn.taskId)?.botId);
+            // A command keeps its words as written here too. The program runs none mid-turn, but a
+            // message it doesn't take gets a turn of its own.
+            const words = guardMark(
+              message === undefined ||
+                (botId !== undefined && record.view((state) => isCommand(state, message, botId)))
+                ? quoted
+                : record.view((state) => withRepliedPage(state, message, quoted)),
+            );
             const input = {
               // A steer said on a call carries the same note its turn would.
               text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,

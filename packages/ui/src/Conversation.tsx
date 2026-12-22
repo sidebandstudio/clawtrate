@@ -73,6 +73,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
+import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { offerScope } from "./bots/setup-offers.ts";
@@ -1872,7 +1873,7 @@ export function buildLive(
     // Read as the status line reads it: with what the gateway said of the task's tools.
     const reading = { ...options.reading, ...readingContextOf(transcript) };
     const running = status.callId;
-    // The gateway reports a wait this tier is not sent: say so, and how to see it.
+    // A wait this tier can't answer. The gateway doesn't send it the request; the engine does.
     if (
       active.state === "waiting" &&
       options.connected &&
@@ -1884,8 +1885,10 @@ export function buildLive(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
-            {bot.name} is waiting for an approval or an answer. This device can't see it on a
-            read-only connection.
+            {bot.name} is waiting for an approval or an answer.{" "}
+            {options.engine
+              ? "This device can read it but not answer it."
+              : "This device can't see it on a read-only connection."}
           </p>
         </div>,
       );
@@ -2185,6 +2188,7 @@ export function Conversation({
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
+  const pageRequest = useRef<PageRequest>(null);
   // A file held over the conversation, while it has a composer to take it (F-074).
   const [fileOver, setFileOver] = useState(false);
   const carriesFiles = (event: DragEvent) =>
@@ -3011,7 +3015,12 @@ export function Conversation({
           notice: addNotice,
         }}
       >
-        <ReplyCache.Provider value={replyCache}>{body}</ReplyCache.Provider>
+        <ReplyCache.Provider value={replyCache}>
+          {/* A page's edits go to the bot through this task's composer, while it has one. */}
+          <PageRequestContext.Provider value={task && bot && hasComposer ? pageRequest : null}>
+            {body}
+          </PageRequestContext.Provider>
+        </ReplyCache.Provider>
       </SentLinkActionsContext.Provider>
       {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
@@ -3067,6 +3076,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              pageRequest={pageRequest}
               holding={held}
             />,
             composerHost,

@@ -38,12 +38,19 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { isDeviceName } from "@clawtrate/engine/wire";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { pairingId, savedBot, savedTask } from "./saved-view.ts";
 import { windowSession } from "./engine-runtime.ts";
 import type { DevicesOn } from "./paired-devices.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 
+/**
+ * How many copies of a file that couldn't be opened wait beside it. At this many, nothing is
+ * removed: a file that couldn't be opened stays where it is, and saves are kept only while the app
+ * runs, as without secure storage.
+ */
+export const UNOPENED_COPIES = 8;
 /** A code lasts five minutes from when its computer made it: one held longer has surely expired. */
 export const ENGINE_CODE_MS = 5 * 60_000;
 /** How long a pairing waits for the hello to go, and then for the engine's welcome. */
@@ -137,7 +144,11 @@ const listOf = <T extends object>(kept: Listed<T> | null): T[] => {
  * data folder, never in plain text. Without secure storage they are kept only while the app runs.
  * An entry that can't be used is set aside and saved back as it was. A file a launch passed over,
  * secure storage not available then, is read at the first write once it is, and the computers in it
- * are kept, none of them in use. `marks`: what says two entries are the same computer, any one of
+ * are kept, none of them in use. A file that is there but couldn't be opened is moved aside, exactly
+ * as it was, to a copy's name beside it, by the write that takes its place. Each copy is tried once
+ * a run, when secure storage first answers: the computers of one that opens come back, none of them
+ * in use, in the list the first load reads, or kept as that passed-over file's are. The copy goes
+ * once a write lands after that. `marks`: what says two entries are the same computer, any one of
  * them. `fields`: only what is kept of an entry this run saves.
  */
 export function sealedListStore<T extends { current: boolean }>(
@@ -165,14 +176,63 @@ export function sealedListStore<T extends { current: boolean }>(
   let carried: T[] = [];
   // Bound: the marks of each computer this run saved, written or not: none of them is carried back.
   const saves = new Set<string>();
+  /** The file is there and couldn't be opened: the write that takes its place moves it aside. */
+  let unopened = false;
+  // Bound: the copies that opened this run; a write that lands removes them and empties it.
+  const opened: string[] = [];
+  // Bound: the computers the first load found in copies; a write that lands empties it.
+  let restored: T[] = [];
   const sealed = async () => box !== null && (await box.available().catch(() => false));
-  /** The file's entries, the usable ones and the ones set aside; none when it can't be read. */
-  const unseal = async () => {
+  const prefix = `${basename(path)}.unopened-`;
+  const copyAt = (n: number) => `${path}.unopened-${n}`;
+  /** The numbers of the copies beside the file, newest first; null if the folder can't be listed. */
+  const copies = async () => {
+    const names = await readdir(dirname(path)).catch(() => null);
+    return (
+      names
+        ?.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)))
+        .map((name) => Number(name.slice(prefix.length)))
+        .sort((a, b) => b - a) ?? null
+    );
+  };
+  /**
+   * The entries of the file at `at`, the usable ones and the ones set aside; none when nothing is
+   * there, and null when it is there and couldn't be opened.
+   */
+  const unseal = async (at: string) => {
+    let data: Buffer;
     try {
-      return entriesOf(JSON.parse(await box!.decrypt(await readFile(path))), usable);
-    } catch {
-      return { kept: [], aside: [] };
+      data = await readFile(at);
+    } catch (error) {
+      // Only "not found" says no file is there; any other error is a file that couldn't be opened.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kept: [], aside: [] };
+      return null;
     }
+    try {
+      return entriesOf(JSON.parse(await box!.decrypt(data)), usable);
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Tries each copy once, newest first: the computers of those that open, none of them in use, but
+   * none with a mark of one in `known` or of one before it. What they can't use is set aside.
+   */
+  const openCopies = async (known: readonly T[]) => {
+    const found: T[] = [];
+    const seen = new Set(known.flatMap(marks));
+    for (const n of (await copies()) ?? []) {
+      const read = await unseal(copyAt(n));
+      if (read === null) continue;
+      opened.push(copyAt(n));
+      for (const each of read.kept) {
+        if (marks(each).some((mark) => seen.has(mark))) continue;
+        for (const mark of marks(each)) seen.add(mark);
+        found.push({ ...each, current: false });
+      }
+      aside.push(...read.aside);
+    }
+    return found;
   };
   return {
     async load() {
@@ -188,15 +248,20 @@ export function sealedListStore<T extends { current: boolean }>(
           () => false,
           (error: NodeJS.ErrnoException) => error.code === "ENOENT",
         );
-        if (missing) return null;
+        // A copy waiting at the first load is there to be tried.
+        if (missing && !(first && (await copies())?.length)) return null;
       }
       if (!(await sealed())) {
         if (first) skipped = true;
         return held;
       }
-      const read = await unseal();
-      aside = read.aside;
-      const [one, ...others] = read.kept;
+      const read = await unseal(path);
+      if (first) {
+        aside = read?.aside ?? [];
+        unopened = read === null;
+        restored = await openCopies(read?.kept ?? []);
+      }
+      const [one, ...others] = [...(read?.kept ?? []), ...restored];
       if (one === undefined) return null;
       return { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
     },
@@ -211,21 +276,42 @@ export function sealedListStore<T extends { current: boolean }>(
         if (!(await sealed())) return false;
         if (skipped) {
           // Read as a launch reads it: what it can't use is set aside, and kept as it was.
-          const read = await unseal();
-          carried = read.kept.map((each) => ({ ...each, current: false }));
-          aside = read.aside;
+          const read = await unseal(path);
+          carried = (read?.kept ?? []).map((each) => ({ ...each, current: false }));
+          aside = read?.aside ?? [];
+          unopened = read === null;
           skipped = false;
+          carried.push(...(await openCopies(carried)));
+        }
+        let copy: string | null = null;
+        if (unopened) {
+          // Not known which names are taken: moving the file could replace a copy.
+          const numbers = await copies();
+          if (numbers === null) return false;
+          // One this run opened isn't waiting: this write removes it.
+          const waiting = numbers.filter((n) => !opened.includes(copyAt(n)));
+          if (waiting.length >= UNOPENED_COPIES) return false;
+          copy = copyAt((numbers[0] ?? 0) + 1);
         }
         // One this run saved takes the place of a carried one that is the same computer for good,
         // even when it was since forgotten. Any other stays.
         carried = carried.filter((each) => !marks(each).some((mark) => saves.has(mark)));
         const saved = savedOf([...here.map(fields), ...carried], aside);
-        if (saved === null) await rm(path, { force: true });
-        else {
-          const next = `${path}.next`;
+        const next = `${path}.next`;
+        if (saved !== null)
           await writeFile(next, await box!.encrypt(JSON.stringify(saved)), { mode: 0o600 });
-          await rename(next, path);
+        // Moved only now that the new list is ready beside it, so a write that fails before this
+        // leaves the file as it was. One list never has two names.
+        if (copy !== null) {
+          await rename(path, copy);
+          unopened = false;
         }
+        if (saved !== null) await rename(next, path);
+        else if (copy === null) await rm(path, { force: true });
+        // The computers of the copies that opened are in the file now, those still kept: they go.
+        // One that can't be removed is tried again at the next launch, and adds nothing kept.
+        restored = [];
+        for (const at of opened.splice(0)) await rm(at, { force: true }).catch(() => {});
         return true;
       };
       const written = writes.then(write);

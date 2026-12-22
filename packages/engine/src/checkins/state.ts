@@ -180,6 +180,17 @@ export interface CheckInView {
   checkInSourceRemoved(sourceId: string): boolean;
   /** The brief routine, not deleted, whose runs stay in the task; undefined for none. */
   briefOfTask(taskId: string): CheckIn | undefined;
+  /** What the bot's last change to the routine through its tools replaced; undefined for none. */
+  undoOf(checkInId: string): KeptUndo | undefined;
+}
+
+/**
+ * What a bot's own change to a routine replaced, kept with that change's id for the Undo on its
+ * line: the schedule or the text.
+ */
+export interface KeptUndo {
+  changeId: string;
+  before: { schedule?: Schedule; text?: string };
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -232,6 +243,13 @@ export function checkInView(db: DatabaseSync): CheckInView {
          WHERE task_id = ? AND purpose = 'brief' AND target = 'one-task' AND removed_at IS NULL
          ORDER BY rowid LIMIT 1`,
         taskId,
+      ),
+    undoOf: (checkInId) =>
+      one(
+        (row) =>
+          row.undo_json === null ? undefined : (JSON.parse(String(row.undo_json)) as KeptUndo),
+        "SELECT undo_json FROM check_ins WHERE id = ?",
+        checkInId,
       ),
     botMadeCheckIns: (botId) =>
       Number(
@@ -389,6 +407,25 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   "checkin.changed"(db, event) {
     setFields(db, idOf(event), event.payload.fields as Payload);
+  },
+  /** Its bot's own change, undone from the line in its task (`checkin.line.undo`). */
+  "checkin.line.undone"(db, event) {
+    db.prepare(
+      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
+    ).run(String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
+    );
+  },
+  /** What a bot's own change replaced, for the Undo on its line: only the last is kept. */
+  "checkin.undo.kept"(db, event) {
+    const { changeId, before } = event.payload;
+    db.prepare("UPDATE check_ins SET undo_json = ? WHERE id = ?").run(
+      JSON.stringify({ changeId, before }),
+      idOf(event),
+    );
   },
   /** Deleted, but kept with its runs for an hour, so Undo can put it back (`checkin.restored`). */
   "checkin.removed"(db, event) {
