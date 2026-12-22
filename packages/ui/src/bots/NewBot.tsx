@@ -1005,6 +1005,9 @@ export function NewBot({
     // Once each time it comes due: the try lists the new bot as seen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finishing]);
+  // Its note is for its own engine: with the window on another one, nothing is told of it there.
+  const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
+  const unconfirmed = held && !preparing && !finishing && !elsewhere;
 
   let head: ReactNode;
   let body: ReactNode;
@@ -1239,7 +1242,7 @@ export function NewBot({
             Try again
           </button>
         )}
-        {held && !preparing && !finishing && (
+        {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
           </Note>
@@ -1608,7 +1611,7 @@ export function NewBot({
             </p>
           </Note>
         )}
-        {held && !preparing && !finishing && (
+        {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
           </Note>
