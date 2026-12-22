@@ -469,8 +469,9 @@ export interface AgentWork {
   /**
    * Ends the sign-in the engine started for subscription `id`, if one runs, and waits up to
    * `SIGN_IN_END_WAIT_MS` for its program to exit, also when that sign-in was ended before this:
-   * true once it has, or when none runs; false when it had not by then. Nothing is looked at after.
-   * For a subscription being removed.
+   * true once it has, or when none runs; false when it had not by then. A sign-in with Codex's code
+   * that ended before Codex gave the code is not waited for. Nothing is looked at after. For a
+   * subscription being removed.
    */
   endSignInOf(id: string): Promise<boolean>;
   /**
@@ -571,7 +572,10 @@ interface SignIn {
   readonly tell: (outcome: SignInOutcome | { line: string }) => void;
 }
 
-/** The program of a sign-in that is over, while it may still run. */
+/**
+ * The program of a sign-in that is over, while it may still run; none for one with Codex's code
+ * that ended before Codex gave the code.
+ */
 interface Leaving {
   /** Settles once it has exited. */
   readonly exited: Promise<unknown>;
