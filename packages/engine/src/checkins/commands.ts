@@ -9,7 +9,7 @@ import {
 } from "../turns/commands.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { carriedRoutine } from "../turns/speaker.ts";
+import { carriedRoutine, SENDER } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -259,7 +259,7 @@ function run(
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
     // Its words are those of whoever made it or last changed it, never the owner's own.
-    const speaker = carriedRoutine(state.checkInSpeaker(checkIn.id));
+    const speaker = carriedRoutine(state, state.checkInSpeaker(checkIn.id));
     const sent = sendToTask(state, task(), checkIn.text, newId, {
       checkInId: checkIn.id,
       ...from,
@@ -595,10 +595,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     };
     const receipt = proposalReceipt(state, command, "changed", after);
     if (receipt !== undefined && "refused" in receipt) return receipt;
-    return {
-      events: [changed(checkIn, fields), ...(receipt ? [receipt.event] : [])],
-      effects: [],
-    };
+    // Words sent along as they are change nothing of who wrote them (`SENDER`), and neither does
+    // the order of what a brief reads.
+    const plain = (value: unknown) =>
+      JSON.stringify(
+        Array.isArray(value) ? value.map((each) => JSON.stringify(each)).sort() : (value ?? null),
+      );
+    const same = (key: string) =>
+      plain((given as Payload)[key]) === plain((checkIn as unknown as Payload)[key]);
+    const reworded = ["text", "purpose", "reads"].some((key) => key in given && !same(key));
+    const event = changed(checkIn, fields);
+    if (reworded) event.payload.speaker = SENDER;
+    return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
   },
 
   /**

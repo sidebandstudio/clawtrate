@@ -2380,3 +2380,57 @@ it("#4177: a write the record tries again later stops once it takes, after its l
   vi.advanceTimersByTime(10);
   expect(closed).toBe(0);
 });
+
+it("#3617: once someone else's words are in the turn, what the bot is told of its email never names the account", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  expect(s.record.view((state) => state.connector(s.desk))).not.toBeNull();
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, note);
+  // Someone else's words come into the turn while the card waits. A stand-in written into the
+  // turn's message, as no team exists yet and this agent takes no message mid-turn.
+  const { messageId } = s.record.snapshot(taskId).turns.at(-1)!;
+  const db = new DatabaseSync(s.path);
+  db.prepare("UPDATE messages SET person_id = 'someone-else' WHERE id = ?").run(messageId);
+  db.close();
+  asked.approve();
+  asked.learn();
+  expect(await asked.reply).toEqual({
+    text: "Sent the email from the account. Gmail confirmed it.",
+    error: false,
+  });
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+it("#3617: once someone else's words are in the turn, a sentence starts with “The account”", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const approved = s.direct(taskId, note);
+  // A stand-in for someone else's words, written into the turn's message.
+  const { messageId } = s.record.snapshot(taskId).turns.at(-1)!;
+  const db = new DatabaseSync(s.path);
+  db.prepare("UPDATE messages SET person_id = 'someone-else' WHERE id = ?").run(messageId);
+  db.close();
+  approved.approve();
+  const asked = await s.question();
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  approved.learn();
+  await signIn.reading;
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  signIn.release();
+  expect(await approved.reply).toEqual({
+    text: "The account is not connected any more, so this email was not sent.",
+    error: true,
+  });
+  answered.resolve();
+  await confirmed;
+  expect(s.fake.sent).toHaveLength(0);
+});
