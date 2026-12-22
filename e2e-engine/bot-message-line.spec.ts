@@ -162,3 +162,29 @@ test("#3844: a message no bot was given says Couldn't message and why, live and 
   await last.locator(":scope > summary").click();
   await expect(last).toContainText("June was removed.");
 });
+
+test("#4355: search names Pip as the sender of its message to June and of the brief of a task it started, and the person's own message as theirs", async ({
+  page,
+}) => {
+  const pip = await e.bot("Pip");
+  const june = await e.bot("June");
+  await openMain(page, e, "Pip");
+  const source = e.mainTask(pip);
+  await send(
+    page,
+    "Steps: message June about the kestrel nest count; start a task about the kestrel feeder; reply Both asked.",
+  );
+  await expect(said(page, "Both asked.")).toHaveCount(1);
+  for (const botId of [june, pip]) await startedTask(e, source, botId);
+
+  const palette = page.getByTestId("search-palette");
+  await page.keyboard.press("ControlOrMeta+K");
+  await palette.getByRole("combobox", { name: "Search" }).fill("kestrel");
+  await expect(palette.getByTestId("search-announcer")).not.toHaveText("");
+  const found = palette.getByTestId("search-group-messages").getByRole("option");
+  const row = (name: RegExp) => found.and(page.getByRole("option", { name }));
+  await expect(found).toHaveCount(3);
+  await expect(row(/^Message in .+, from Pip, .+: the kestrel nest count$/)).toHaveCount(1);
+  await expect(row(/^Message in .+, from Pip, .+: the kestrel feeder$/)).toHaveCount(1);
+  await expect(row(/^Message in Main, from you to Pip, .+: Steps: message June/)).toHaveCount(1);
+});

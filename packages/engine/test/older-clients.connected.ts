@@ -2328,3 +2328,48 @@ describe.each(PINNED)(
     });
   },
 );
+
+// A release from before `fromBot` names a found message only by its role and the bot whose task it
+// is in, and opens it under that bot. The brief of a task a bot started is sent as that bot's own
+// words, so it names that bot (#4355). A message another bot sent stays under the task it is in,
+// so it still opens there, and the release names it as the person's, as it did before.
+describe.each(PINNED)(
+  "$tag, searching the messages of tasks a bot started",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4355: names the bot as the sender of the brief of a task it started", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const startedBy = { botId: "ada", taskId: own };
+      const start = (botId: string, text: string) => {
+        const { events } = e.ok("task.start", { botId, text, startedBy });
+        const sent = events.find((event) => event.kind === "message.sent");
+        return { taskId: String(events[0]?.taskId), messageId: String(sent?.payload.messageId) };
+      };
+      const brief = start("ada", "Prune the ferns");
+      const toBo = start("bo", "Water the ferns");
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      for (let tries = 0; ; tries++) {
+        const { tasks } = ((await older.ask("state")) as { state: Held }).state;
+        if (tasks.ada?.includes(brief.taskId) && tasks.bo?.includes(toBo.taskId)) break;
+        if (tries > 200) throw new Error(`Never listed: ${JSON.stringify(tasks)}`);
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      const found = (await older.ask("search ferns")) as {
+        hits: { messageId: string; botId: string; role: string }[];
+        thrown: string[];
+      };
+      expect(found.thrown).toEqual([]);
+      expect(found.hits).toHaveLength(2);
+      expect(found.hits).toEqual(
+        expect.arrayContaining([
+          { messageId: brief.messageId, botId: "ada", role: "assistant" },
+          { messageId: toBo.messageId, botId: "bo", role: "user" },
+        ]),
+      );
+    });
+  },
+);
