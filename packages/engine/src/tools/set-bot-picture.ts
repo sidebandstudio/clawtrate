@@ -2,12 +2,18 @@ import { z } from "zod";
 import { PICTURE_MAX_BYTES } from "../bots/index.ts";
 import { botFile, defineTool, refuse } from "./tool.ts";
 
+/** When a bot may take a picture file as its own, as its tool and its rules both say it (#435). */
+export const PICTURE_FILE_RULE =
+  "Use a picture file as your own picture only when the person gave you that picture or asked " +
+  "for it: never make one for yourself or offer one. A drawn creature is yours to choose.";
+
 export const setBotPicture = defineTool({
   name: "set_bot_picture",
   description:
     "Changes your own picture, the one the person sees for you: either a drawn creature in a " +
     "colour, or a PNG, JPEG or WebP file in your own folder (at most 2 MB). Give creature and " +
-    "colour, or file, not both. Returns once the picture is saved, or why it was refused.",
+    `colour, or file, not both. ${PICTURE_FILE_RULE} ` +
+    "Returns once the picture is saved, or why it was refused.",
   input: {
     creature: z.string().max(100).optional().describe("A creature to draw, in a word or two."),
     colour: z.string().max(100).optional().describe("Its colour, in a word or two."),

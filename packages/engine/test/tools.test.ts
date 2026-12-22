@@ -3288,6 +3288,18 @@ if (process.argv[2] === "serve") {
     expect(e.record.shell().bots.find((each) => each.id === "bo")?.picture).toBeNull();
   });
 
+  it("#435: tells a bot, in its rules and on the tool, that a picture file is only one the person gave or asked for", async () => {
+    const e = await engine();
+    const { input, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const { tools } = await mcp.listTools();
+    const rule =
+      "Use a picture file as your own picture only when the person gave you that picture or asked " +
+      "for it: never make one for yourself or offer one. A drawn creature is yours to choose.";
+    expect(input.instructions).toContain(rule);
+    expect(tools.find((tool) => tool.name === "set_bot_picture")?.description).toContain(rule);
+  });
+
   it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
     const e = await engine();
     const mine = await e.working("ada");
