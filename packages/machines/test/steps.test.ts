@@ -793,6 +793,17 @@ describe("remove", () => {
     expect(runs(refused)).toEqual([TUNNEL_OFF, UNINSTALL]);
   });
 
+  it("#4227: says no answer came when ssh couldn't reach the box, never that its service stayed", async () => {
+    for (const uninstall of [
+      { code: 255, stderr: "ssh: connect to host box.example port 22: Connection refused\n" },
+      { code: null, timedOut: true },
+    ]) {
+      const away = fakeTransport(removeTable(uninstall));
+      expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+      expect(runs(away)).toEqual([TUNNEL_OFF, UNINSTALL]);
+    }
+  });
+
   it("removes nothing while an engine still answers after its service is gone", async () => {
     const uninstalled = json({ installed: false, unit: "/x", removed: true });
     const running = fakeTransport(removeTable(uninstalled, undefined, { stdout: `${RUNNING}\n` }));

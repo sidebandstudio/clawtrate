@@ -1009,6 +1009,41 @@ test.describe("question cards", () => {
     await expect(next.getByText("0 of 3 answered")).toBeVisible();
   });
 
+  test("#4281: a typed answer to a late question stays while another bot is open, and goes once it is sent", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=late-question-needs", "light");
+    const card = page.getByTestId("late-question-card");
+    const field = card.getByPlaceholder("Type your own answer");
+    const bots = page.getByTestId("bot-list");
+    const awayAndBack = async () => {
+      await bots.getByRole("button", { name: /^Pip(,|$)/ }).click();
+      await expect(card).toHaveCount(0);
+      await bots.getByRole("button", { name: /^Otto(,|$)/ }).click();
+      await page
+        .getByTestId("task-list")
+        .getByRole("button", { name: /transcode/i })
+        .first()
+        .click();
+    };
+    await field.fill("Ten days");
+    await awayAndBack();
+    await expect(field).toHaveValue("Ten days");
+
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const { invoke } = clawtrateFixture;
+      clawtrateFixture.invoke = async (command) =>
+        command.type === "answerLateQuestion" ? { messageId: "m-late" } : invoke(command);
+    });
+    await card.getByRole("button", { name: "Send this answer" }).click();
+    await expect(card).not.toHaveAttribute("aria-busy", "true");
+    await awayAndBack();
+    await expect(field).toHaveValue("");
+  });
+
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);

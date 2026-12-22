@@ -1124,7 +1124,8 @@ export const Rail = memo(function Rail({
     };
   }, [arranged, botHomes, bots]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
-  const offlineHomes = botHomes?.filter((home) => !home.connected) ?? [];
+  // One whose session ended isn't offline: no retry works, and its card or page connects it again.
+  const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;

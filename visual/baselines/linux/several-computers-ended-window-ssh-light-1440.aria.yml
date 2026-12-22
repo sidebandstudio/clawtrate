@@ -1,0 +1,44 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Show all chats"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats, This Mac"
+          - button "Otto, working, 14 tasks, unread, home server operations, This Mac": Otto home server operations This Mac
+          - button "New task with Otto, This Mac"
+        - listitem:
+          - button "Juniper's chats, This Mac"
+          - button "Juniper, 3 tasks, unread, research, This Mac": Juniper research This Mac
+          - button "New task with Juniper, This Mac"
+        - listitem:
+          - button "Marlow's chats, This Mac"
+          - button "Marlow, editing, This Mac": Marlow editing This Mac
+          - button "New task with Marlow, This Mac"
+        - listitem:
+          - button "Pip's chats, This Mac"
+          - button "Pip, a run failed, 4 tasks, unread, planning, This Mac": Pip planning This Mac
+          - button "New task with Pip, This Mac"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats, This Mac"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics, This Mac": Quartermaster of the Family Calendar and Errands This Mac
+          - button "New task with Quartermaster of the Family Calendar and Errands, This Mac"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "box, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status: This Mac is no longer connected to box It was removed there, or went unused for 30 days.
+- button "Connect again"
+- status
+- status
