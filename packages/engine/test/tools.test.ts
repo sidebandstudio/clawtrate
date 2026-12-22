@@ -79,7 +79,12 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
-import { CALL_TURN_HEADER, NOT_ITS_TURN, PROGRESS_MS } from "../src/tools/server.ts";
+import {
+  CALL_TURN_HEADER,
+  MAX_CALLS_HELD,
+  NOT_ITS_TURN,
+  PROGRESS_MS,
+} from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -2511,6 +2516,31 @@ if (process.argv[2] === "serve") {
       answer: { text: "Nine." },
     });
     expect(await kept).toEqual({ text: "The person answered: Nine.", error: false });
+  });
+
+  it("#4255: calls that wait leave room for the bot's other tools, and past the most a session holds a call given up still frees its place", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp, call } = await e.client(token);
+    const open = () => e.record.snapshot(taskId).requests.filter(({ status }) => status === "open");
+    const stop = new AbortController();
+    const works = async () => (await call("list_routines", {})).error === false;
+    for (let n = 0; n < MAX_CALLS_HELD; n += 1) {
+      mcp
+        .callTool(
+          { name: "ask_question", arguments: { question: `Question ${n}?` } },
+          undefined,
+          n === 0 ? { signal: stop.signal } : undefined,
+        )
+        .catch(() => {});
+      await vi.waitFor(() => expect(open()).toHaveLength(n + 1));
+      // The request that brings the first past the four that may be at work, and one more.
+      if (n === 4 || n === 5) expect(await works()).toBe(true);
+    }
+    await expect(works()).rejects.toThrow("429");
+    stop.abort();
+    await vi.waitFor(async () => expect(await works()).toBe(true));
+    expect(open()).toHaveLength(MAX_CALLS_HELD);
   });
 
   it("#4255: a wait for another bot's reply ends with the turn that asked, though its program never closes the call", async () => {

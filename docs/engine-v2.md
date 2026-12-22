@@ -1476,6 +1476,7 @@ A task's saved conversation belongs to the folder too. Its agent session id is k
 - `/mcp` answers with an event stream. While a call is under way, the engine sends progress on it every 20 seconds (`PROGRESS_MS`) to a program that asked for progress. Such a program starts its own limit again each time.
 - Claude Code and Codex are given a limit of a day (`TOOL_CALL_LIMIT_MS`) for the `clawtrate` server alone, in their start options. A person's own limits stay as they are.
 - A call ends when its connection closes, when its session ends, and when its program sends `notifications/cancelled` for it and leaves the connection open. It also ends with the turn it was made in. A question then stays open, and its answer goes to the task as a message. A card for an email or for computer use closes.
+- A session has at most 4 requests at work at once. A call that waits doesn't count, so the bot's other tools stay usable; with those that wait, a session holds at most 32 (`MAX_CALLS_HELD`). A note that a call was given up is read even then.
 - A session on another computer still gets one whole JSON answer, because its link carries a call's answer in one piece. OpenCode gives up a call there after a minute.
 
 #### A bot's settings tools
