@@ -392,7 +392,9 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return changeLine("runs-on-changed", changeId);
     },
     runSettingLine(changeId) {
-      return changeLine("run-setting-changed", changeId);
+      return (
+        changeLine("run-setting-changed", changeId) ?? changeLine("run-limit-lowered", changeId)
+      );
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
@@ -1584,16 +1586,27 @@ function markReplaced(db: DatabaseSync, id: string, set: Payload, commandId: str
   for (const setting of ["effort", "fast"]) {
     if (!(setting in set)) continue;
     if ("model" in set && SETTING_COLUMNS[setting]!(set[setting]) === was?.[setting]) continue;
-    db.prepare(
-      `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
-       WHERE task_id IN (${TASKS}) AND line_json IS NOT NULL
-         AND json_extract(line_json, '$.kind') = 'run-setting-changed'
-         AND json_extract(line_json, '$.setting') = ?
-         AND json_extract(line_json, '$.undone') = 0
-         AND json_extract(line_json, '$.replacedBy') IS NULL`,
-    ).run(commandId, id, setting);
+    markLines(db, id, "run-setting-changed", commandId, setting);
   }
   if (MOVED.some((setting) => setting in set)) markMovesReplaced(db, id, commandId);
+}
+
+/** Marks the bot's lines of `kind`, for `setting` where the kind has several, as before `commandId`. */
+function markLines(
+  db: DatabaseSync,
+  id: string,
+  kind: string,
+  commandId: string,
+  setting: string | null = null,
+): void {
+  db.prepare(
+    `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
+     WHERE task_id IN (${TASKS}) AND line_json IS NOT NULL
+       AND json_extract(line_json, '$.kind') = ?
+       AND json_extract(line_json, '$.setting') IS ?
+       AND json_extract(line_json, '$.undone') = 0
+       AND json_extract(line_json, '$.replacedBy') IS NULL`,
+  ).run(commandId, id, kind, setting);
 }
 
 /**
@@ -1750,9 +1763,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
-  /** A person's `bot.update` naming `runsADay`: with a new bot's, the only writes of it. */
+  /**
+   * A person's `bot.update` naming `runsADay`, or the bot's own that lowers it: with a new bot's, the
+   * only writes of it. The lines of the bot's own changes before it are marked as `markReplaced`'s are.
+   */
   "bot.limited"(db, event) {
     const { botId, runsADay } = event.payload;
+    markLines(db, String(botId), "run-limit-lowered", event.commandId);
     db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(
       typeof runsADay === "number" ? runsADay : null,
       String(botId),

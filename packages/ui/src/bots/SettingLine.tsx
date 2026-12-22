@@ -3,8 +3,14 @@
 // subscription or model, with Undo that names what it puts back; a named subscription it added,
 // with Undo while it is unused; a subscription it signed in or whose models it read again, which
 // has nothing to undo; a change to its own job, instructions or Ask before changes, with Undo; and
-// a change to how hard it thinks or its fast mode turned off, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
-import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
+// a change to how hard it thinks, its fast mode turned off or its daily run limit lowered, with
+// Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
+import {
+  gatewayStamp,
+  refusedUndoUnfinished,
+  type EngineLine,
+  type LimitLowered,
+} from "@clawtrate/core";
 import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -12,6 +18,7 @@ import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
+  limitLineWords,
   runSettingLineWords,
   runsOnLineWords,
   runsOnUndoWords,
@@ -198,24 +205,32 @@ export function SubscriptionLine({
 /**
  * A bot's change to its own settings from its chat (#4094): its job, with the new job in grey under
  * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
- * off (#3873). Undo, while this connection may change bots, puts back what was there; once the
+ * off (#3873), or its daily run limit lowered (#4319). Undo, while this connection may change bots, puts back what was there; once the
  * record says so, the line says what it did, on every device. A refusal is said after the line, and
- * Undo goes; it stays after a failure that may pass. While the bot's model doesn't offer the level
+ * Undo goes; it stays after a failure that may pass, and comes back once the limit changes, since an
+ * older line's holds again when a newer one is undone. While the bot's model doesn't offer the level
  * Undo would set, Undo isn't there.
  */
 export function SettingLine({
   line,
   bot,
 }: {
-  line: Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" }>;
+  line: Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" }> | LimitLowered;
   bot: string;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  type Pressed = LineUndo & { changeId: string; limit?: number | null | undefined };
+  const [pressed, setPressed] = useState<Pressed | null>(null);
+  const limit =
+    line.kind === "run-limit-lowered"
+      ? state.bots.find((each) => each.id === line.botId)?.runsADay
+      : undefined;
+  const stands =
+    pressed?.changeId === line.changeId && (pressed.refused === null || pressed.limit === limit);
   const shows = skillLineShows(
     line,
-    pressed?.changeId === line.changeId ? pressed : null,
+    stands ? pressed : null,
     canChangeBots(state.connection) &&
       !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
@@ -224,7 +239,7 @@ export function SettingLine({
     setPressed({ changeId, refused: null });
     bridge
       .invoke({
-        type: line.kind === "run-setting-changed" ? "undoRunSetting" : "undoBotSetting",
+        type: line.kind === "bot-setting-changed" ? "undoBotSetting" : "undoRunSetting",
         botId: line.botId,
         changeId,
         stamp: gatewayStamp(state.connection),
@@ -236,15 +251,18 @@ export function SettingLine({
             changeId,
             refused: error instanceof Error ? error.message : String(error),
             again: refusedUndoUnfinished(error),
+            limit,
           }),
       );
   };
   const words =
     line.kind === "run-setting-changed"
       ? runSettingLineWords(line, bot, shows.undoing)
-      : settingLineWords(line, bot, shows.undoing);
+      : line.kind === "run-limit-lowered"
+        ? limitLineWords(line, bot, shows.undoing)
+        : settingLineWords(line, bot, shows.undoing);
   const job =
-    line.kind === "run-setting-changed" || line.undone || shows.undoing
+    line.kind !== "bot-setting-changed" || line.undone || shows.undoing
       ? null
       : settingJobWords(line);
   return (

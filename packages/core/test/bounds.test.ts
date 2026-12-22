@@ -339,3 +339,16 @@ it("#4319: the runs a chat's line says are used stay with it", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
   expect(kept.items[0]?.runsUsed).toBe(20);
 });
+
+it("#4319: a bot's own change to its run limit stays with its line", () => {
+  const limitLowered = {
+    kind: "run-limit-lowered",
+    botId: "otto",
+    changeId: "c1",
+    from: 20,
+    to: 10,
+    undone: false,
+  };
+  const kept = enforce(TRANSCRIPT, { items: [{ limitLowered }] });
+  expect(kept.items[0]?.limitLowered).toEqual(limitLowered);
+});

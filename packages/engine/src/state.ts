@@ -133,6 +133,13 @@ function handedFile(json: unknown): TaskFile | null {
   return file;
 }
 
+/** A message's line as its row keeps it; a lowered run limit's is its own field of the message. */
+function keptLine(row: Row): Pick<Message, "line" | "limitLowered"> {
+  if (row.line_json == null) return { line: lineOf(row) };
+  const line = JSON.parse(String(row.line_json)) as TaskLine | NonNullable<Message["limitLowered"]>;
+  return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
+}
+
 const toMessage = (
   row: Row,
   states: ReadonlyMap<string, LinkState>,
@@ -159,7 +166,7 @@ const toMessage = (
           ...(link.unlinkedAt === undefined ? {} : { unlinkedAt: link.unlinkedAt }),
         })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
-  line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
+  ...keptLine(row),
   ...(row.missed_run_json == null
     ? {}
     : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
@@ -413,7 +420,8 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { line, missedRun, runsUsed } = event.payload;
+    const { missedRun, runsUsed } = event.payload;
+    const line = event.payload.line ?? event.payload.limitLowered;
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)

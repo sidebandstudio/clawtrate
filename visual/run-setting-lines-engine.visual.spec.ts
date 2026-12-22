@@ -3,9 +3,10 @@
 // hard it thinks from Medium to High and turned off fast mode, each line with Undo and a gap
 // between the two; then each undone, as the record says it. Undo says what it is doing while it
 // runs, sends the line's change, and says a refusal in the engine's words. The items are the engine
-// client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's.
+// client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's. Then its
+// own daily run limit (#4319), lowered and set for the first time, the same way.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
+import type { ClawtrateState, EngineLine, LimitLowered } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES, type Theme } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
@@ -22,8 +23,17 @@ const lines = (undone: boolean): EngineLine[] => [
   { kind: "run-setting-changed", botId: "otto", changeId: "c2", setting: "fast", undone },
 ];
 
+/** Otto lowered its limit from 20 to 10; and, in another chat, set a first one of 10. */
+const limits = (undone: boolean): LimitLowered[] => {
+  const line = { kind: "run-limit-lowered" as const, botId: "otto", to: 10, undone };
+  return [
+    { ...line, changeId: "c3", from: 20 },
+    { ...line, changeId: "c4" },
+  ];
+};
+
 /** The lines after the task's last message. */
-async function withLines(page: Page, shown: EngineLine[], theme: Theme = "dark") {
+async function withLines(page: Page, shown: (EngineLine | LimitLowered)[], theme: Theme = "dark") {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -32,14 +42,14 @@ async function withLines(page: Page, shown: EngineLine[], theme: Theme = "dark")
       clawtrateFixture.setState((state: ClawtrateState) => {
         const transcript = state.transcripts[task]!;
         const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
-        const items = lines.map((engineLine, n) => ({
+        const items = lines.map((line, n) => ({
           id: `run-setting-${n}`,
           role: "system" as const,
           timestamp: at,
           blocks: [],
           model: null,
           messageId: `run-setting-${n}`,
-          engineLine,
+          ...(line.kind === "run-limit-lowered" ? { limitLowered: line } : { engineLine: line }),
         }));
         return {
           ...state,
@@ -123,6 +133,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ]);
         await expect(found.getByRole("button")).toHaveCount(0);
         await shoot(page, found, `engine-run-setting-lines-undone-${theme}-${size.name}.png`);
+      });
+
+      test("#4319: a daily run limit the bot lowered, or set for the first time, is Clawtrate's line with Undo, and says so once undone", async ({
+        page,
+      }) => {
+        const found = await withLines(page, limits(false), theme);
+        await expect(found.getByRole("status")).toHaveText([
+          "Otto lowered its daily run limit from 20 to 10.",
+          "Otto set its daily run limit to 10.",
+        ]);
+        await expect(found.getByRole("button")).toHaveText(["Undo", "Undo"]);
+        await shoot(page, found, `engine-run-limit-lines-${theme}-${size.name}.png`);
+        const undone = await withLines(page, limits(true), theme);
+        await expect(undone.getByRole("status")).toHaveText([
+          "Otto's daily run limit is 20 again.",
+          "Otto's daily run limit is off again.",
+        ]);
+        await expect(undone.getByRole("button")).toHaveCount(0);
+        await shoot(page, undone, `engine-run-limit-lines-undone-${theme}-${size.name}.png`);
       });
     });
   }

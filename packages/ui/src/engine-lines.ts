@@ -1,6 +1,6 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine, RunsOnSide } from "@clawtrate/core";
+import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
 import { blockedWords } from "./bots/rule-words.ts";
@@ -170,6 +170,20 @@ export function runSettingLineWords(line: RunSettingChanged, bot: string, workin
   if (line.undone) return `${bot} thinks at ${from} again.`;
   if (working) return `Putting back how hard ${bot} thinks…`;
   return `${bot} changed how hard it thinks from ${from} to ${levelWord(line.to ?? null)}.`;
+}
+
+/** A bot's own change to its daily run limit, as `runSettingLineWords` says its effort's. */
+export function limitLineWords(line: LimitLowered, bot: string, working = false): string {
+  const { from, to } = line;
+  if (line.undone) return `${bot}'s daily run limit is ${from ?? "off"} again.`;
+  if (working) {
+    return from === undefined
+      ? `Turning off ${bot}'s daily run limit…`
+      : `Putting back ${bot}'s limit of ${from}…`;
+  }
+  return from === undefined
+    ? `${bot} set its daily run limit to ${to}.`
+    : `${bot} lowered its daily run limit from ${from} to ${to}.`;
 }
 
 /**

@@ -1,6 +1,6 @@
 // Undo on a bot's change to its own settings, pressed on the real line over a stand-in bridge: it
 // stays after a failure that may pass, and goes after a refusal that won't. A skill's line does too.
-import type { ClawtrateBridge, EngineLine } from "@clawtrate/core";
+import type { ClawtrateBridge, EngineLine, LimitLowered } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,7 @@ const { create, act } = createRequire(import.meta.url)(
 const state = {
   connection: { status: "connected", canManage: true, gatewayId: "engine-a", target: 1 },
   accounts: { bindings: [] as { botId: string; levels?: string[] }[] },
+  bots: [{ id: "ada", runsADay: 10 }],
 };
 /** Each Undo sent, held until the test answers it. */
 const sent: { command: unknown; answer(): void; refuse(words: string, kind?: string): void }[] = [];
@@ -182,4 +183,67 @@ it("#4491: Undo of a skill stays on its line after a failure that may pass, and 
   await act(async () => sent[1]!.refuse("That skill is too large to undo."));
   expect(said()).toContain("too large to undo");
   expect(button()).toBeUndefined();
+});
+
+describe("#4319: a bot's own change to its daily run limit", () => {
+  const lowered: LimitLowered = {
+    kind: "run-limit-lowered",
+    botId: "ada",
+    changeId: "c3",
+    from: 20,
+    to: 10,
+    undone: false,
+  };
+  const { from: _from, ...first } = lowered;
+  const draw = (line: LimitLowered) => {
+    const element = createElement(SettingLine, { line, bot: "Ada" });
+    return act(() => {
+      if (tree === null) tree = create(element);
+      else tree.update(element);
+    });
+  };
+
+  it.each([
+    [
+      lowered,
+      "Ada lowered its daily run limit from 20 to 10.",
+      "Putting back Ada's limit of 20…",
+      "Ada's daily run limit is 20 again.",
+    ],
+    [
+      first,
+      "Ada set its daily run limit to 10.",
+      "Turning off Ada's daily run limit…",
+      "Ada's daily run limit is off again.",
+    ],
+  ])("#4319: says what changed, what Undo does and what it did: %#", async (line, ...words) => {
+    await draw(line);
+    expect(said()).toBe(words[0]);
+    await press();
+    expect(sent[0]!.command).toMatchObject({
+      type: "undoRunSetting",
+      botId: "ada",
+      changeId: "c3",
+    });
+    expect(said()).toBe(words[1]);
+    expect(button()).toBeUndefined();
+    await act(async () => sent[0]!.answer());
+    await draw({ ...line, undone: true });
+    expect(said()).toBe(words[2]);
+    expect(button()).toBeUndefined();
+  });
+
+  it("#4319: an older line's Undo, refused while a newer change stands, is back once that is undone", async () => {
+    state.bots = [{ id: "ada", runsADay: 5 }];
+    await draw(lowered);
+    await press();
+    await act(async () => sent[0]!.refuse("That setting was changed since."));
+    expect(button()).toBeUndefined();
+    await draw({ ...lowered });
+    expect(button()).toBeUndefined();
+    state.bots = [{ id: "ada", runsADay: 10 }];
+    await draw({ ...lowered });
+    expect(button()).toBeDefined();
+    expect(said()).toBe("Ada lowered its daily run limit from 20 to 10.");
+  });
 });

@@ -392,6 +392,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   pause_routine: { routine_id: "routine-1" },
   remove_routine: { routine_id: "routine-1" },
   set_fast_mode: { on: false },
+  set_run_limit: { runs_a_day: 10 },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

@@ -102,3 +102,46 @@ describe("Undo of a bot's own effort in an open task", () => {
     });
   });
 });
+
+describe("a bot's own change to its daily run limit in an open task", () => {
+  const TEXT = "Otto lowered its daily run limit from 20 to 10.";
+  const LOWERED = {
+    kind: "run-limit-lowered",
+    botId: "otto",
+    changeId: "c1",
+    from: 20,
+    to: 10,
+    undone: false,
+    replacedBy: "c2",
+  };
+  const shown = (record: ReturnType<typeof fromSnapshot>) =>
+    transcriptOf("t1", record, 0).items.find((item) => item.limitLowered !== undefined);
+  const sent = (limitLowered: object): StoredEvent => ({
+    sequence: 11,
+    eventId: "e11",
+    commandId: "c1",
+    taskId: "t1",
+    kind: "message.sent",
+    occurredAt: 100,
+    payload: {
+      messageId: "m2",
+      role: "system",
+      text: TEXT,
+      status: "whole",
+      ordinal: 2,
+      limitLowered,
+    },
+  });
+
+  it("#4319: its line has what was there and what it set, with the engine's words for an app that draws none, and Undo marks it", () => {
+    const line = { kind: "run-limit-lowered", botId: "otto", changeId: "c1", to: 10 };
+    const open = applyEvents(snapshot(LINE), [sent(LOWERED)]);
+    expect(shown(open)).toMatchObject({ role: "system", blocks: [{ kind: "text", text: TEXT }] });
+    expect(shown(open)?.limitLowered).toEqual({ ...line, from: 20, undone: false });
+    const after = applyEvents(open, [{ ...undone({}), sequence: 12, eventId: "e12" }]);
+    expect(shown(after)?.limitLowered).toEqual({ ...line, from: 20, undone: true });
+    // A first limit: none was there.
+    const first = applyEvents(snapshot(LINE), [sent({ ...LOWERED, from: null })]);
+    expect(shown(first)?.limitLowered).toEqual({ ...line, undone: false });
+  });
+});

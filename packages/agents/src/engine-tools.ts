@@ -143,6 +143,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Turns the bot's own fast mode off, with a line in the task the person can undo: it only uses
   // less of the person's plan. It never turns it on, and changing its effort asks.
   "set_fast_mode",
+  // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
+  // person can undo. It never raises it or turns it off.
+  "set_run_limit",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
