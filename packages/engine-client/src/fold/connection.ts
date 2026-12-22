@@ -69,6 +69,7 @@ export function welcomed(
     briefs: frame.briefs === true,
     briefRoutines: frame.briefRoutines === true,
     proposalReceipts: frame.proposalReceipts === true,
+    pageRevisions: frame.pageRevisions === true,
     canAnswer: operate,
     canApprove: operate,
     canAdmin: frame.scopes.includes("manage"),

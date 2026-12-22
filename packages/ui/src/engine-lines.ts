@@ -65,6 +65,56 @@ function backToWords(side: RunsOnSide): string {
   return side.model === null ? where : `${side.model} on ${where}`;
 }
 
+type RoutineLine = Extract<EngineLine, { kind: "routine-changed" }>;
+
+/** A routine's name as a line says it, in quotes, apart so a screen can isolate it. */
+export type RoutineLineParts = { before: string; name: string; after: string };
+
+/**
+ * A bot's own change to its routine, the same on every screen: what the bot did, what Undo is
+ * doing, or what it did once the record says so. `bot` is the task's bot's name.
+ */
+export function routineLineParts(
+  line: RoutineLine,
+  bot: string,
+  working = false,
+): RoutineLineParts {
+  const at = (before: string, after: string) => ({ before, name: line.name, after });
+  if (line.undone) {
+    switch (line.change) {
+      case "paused":
+        return at("“", "” is on again.");
+      case "resumed":
+        return at("“", "” is paused again.");
+      case "schedule":
+        return at("“", "” runs as it did before.");
+      case "message":
+        return at("“", "” has its earlier message again.");
+      case "removed":
+        return at("“", "” is back.");
+    }
+  }
+  if (working) return at("Putting back “", "”…");
+  switch (line.change) {
+    case "paused":
+      return at(`${bot} paused the routine “`, "”.");
+    case "resumed":
+      return at(`${bot} resumed the routine “`, "”.");
+    case "schedule":
+      return at(`${bot} changed when the routine “`, "” runs.");
+    case "message":
+      return at(`${bot} changed the message of the routine “`, "”.");
+    case "removed":
+      return at(`${bot} removed the routine “`, "”.");
+  }
+}
+
+/** The routine line's words whole. */
+export const routineLineWords = (line: RoutineLine, bot: string, working = false): string => {
+  const { before, name, after } = routineLineParts(line, bot, working);
+  return `${before}${name}${after}`;
+};
+
 type SettingChanged = Extract<EngineLine, { kind: "bot-setting-changed" }>;
 
 /**
@@ -190,6 +240,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "routine-changed":
+      return plain(routineLineWords(line, bot, working));
     default:
       return null;
   }

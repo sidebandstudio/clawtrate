@@ -1,34 +1,38 @@
 // Edits a person marks on an interactive page (#3866): each a note on a part of the page they
-// pointed at, listed and counted before anything is sent. The notes are kept per version for this
-// window, as a draft is, so a view that changes keeps them.
+// pointed at, listed and counted before anything is sent, then applied together as one message to
+// the bot, sent as a reply to the version on screen. Nothing starts until Apply.
+//
+// A page is all its versions: the first, and each the bot revised it into. The notes, and the one
+// still being written, belong to the page and are kept for this window, so they are there on
+// whichever version is drawn: they go only when the person removes or sends them. Each remembers
+// the version it was written on, the only one its part can be pointed out in: on another, the same
+// part may be gone, or be something else.
+//
+// What became of a request is read from the conversation's record (`followEditRuns`). Its notes
+// are held as sent until then: gone once a page that answers it starts, back in the list otherwise.
 
+import {
+  activeRun,
+  isActive,
+  randomId,
+  type ChatFile,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
-
-/**
- * Whether "Mark an edit" is shown on a page. Off until the edits can be applied: nobody marks an
- * edit they can't send. The fixture mode and the end-to-end build turn it on for their checks
- * (`markEditsForChecks`).
- */
-export const MARK_EDITS = false;
-let forChecks = false;
-/** Shows "Mark an edit" in a build made for checks, never in one a person runs. */
-export function markEditsForChecks(): void {
-  forChecks = true;
-}
-export const markEditsShown = () => MARK_EDITS || forChecks;
 
 /** What the person pointed at: the page's own element, its kind and its words, cut short. */
 export type PagePart = { id: number; kind: "heading" | "figure" | "row" | "part"; label: string };
 export type PageEdit = { part: PagePart; text: string };
+/** A note in this window: `on` is the version it was written on. */
+export type MarkedEdit = PageEdit & { id: number; on: string };
 
-/** Edits one page holds; past it, Add edit waits until one is removed. */
+/** Edits one page holds; past it, no part can be picked until one is applied or removed. */
 export const MAX_PAGE_EDITS = 12;
 /** Characters of one edit's note. */
 export const MAX_PAGE_EDIT_CHARS = 1000;
-/** Characters of a part's words that the list names it by. */
+/** Characters of a part's words that the list and the request name it by. */
 export const MAX_PART_LABEL_CHARS = 80;
-/** Versions whose edits one window keeps; past it, the one changed longest ago goes. */
-const MAX_EDITED_PAGES = 16;
 
 export const PAGE_EDIT_WORDS = {
   mark: "Mark an edit",
@@ -40,6 +44,14 @@ export const PAGE_EDIT_WORDS = {
   pending: (count: number) => `Pending edits · ${count}`,
   remove: (n: number) => `Remove edit ${n}`,
   removeAll: "Remove all",
+  full: `This page has ${MAX_PAGE_EDITS} edits, the most it can hold. Remove one to add another.`,
+  apply: (count: number) => `Apply ${count} ${count === 1 ? "edit" : "edits"}`,
+  applying: (count: number) => `Applying ${count} ${count === 1 ? "edit" : "edits"} to this page…`,
+  applied: (count: number) => `${count} ${count === 1 ? "edit" : "edits"} applied.`,
+  noPage: "No revised page came back. Your edits are still here.",
+  notStarted: "The revised page didn't start. This is the last version that worked.",
+  revisedHere: (title: string) => `Revised “${title}” in place.`,
+  show: "Show page",
 } as const;
 
 const KIND_WORDS: Record<PagePart["kind"], string> = {
@@ -61,50 +73,355 @@ export function partLabel(words: string): string {
     : line;
 }
 
-/** How the list names a part: its kind, then its words in quotes. */
+/** How the list and the request name a part: its kind, then its words in quotes. */
 export const partName = (part: PagePart) =>
   part.label ? `${KIND_WORDS[part.kind]} “${part.label}”` : KIND_WORDS[part.kind];
 
-// The edits waiting on each version, in the order each was last changed.
-const held = new Map<string, readonly PageEdit[]>();
+/**
+ * The one message Apply sends: the page by its title, then each edit with the part it was marked
+ * on, in the order they were added. The person's own words only: the version goes with it as the
+ * message it replies to, and the page tool tells the bot how to revise.
+ */
+export function editRequest(title: string, edits: readonly PageEdit[]): string {
+  const count = edits.length === 1 ? "this edit" : `these ${edits.length} edits`;
+  return [
+    `Revise “${title}” with ${count}:`,
+    ...edits.map((edit, n) => `${n + 1}. ${partName(edit.part)}: ${edit.text.trim()}`),
+  ].join("\n");
+}
+
+// The notes listed, the notes being written, and the page each version revises, as met here.
+let listed: readonly MarkedEdit[] = [];
+let drafts: readonly MarkedEdit[] = [];
+const revised = new Map<string, string>();
+let lastId = 0;
+
 const listeners = new Set<() => void>();
-const NONE: readonly PageEdit[] = [];
-
-function store(version: string, edits: readonly PageEdit[]) {
-  held.delete(version);
-  if (edits.length > 0) held.set(version, edits);
-  while (held.size > MAX_EDITED_PAGES) held.delete(held.keys().next().value!);
+const tell = () => {
   for (const listener of [...listeners]) listener();
-}
-
-export const editsOf = (version: string): readonly PageEdit[] => held.get(version) ?? NONE;
-
-/** Adds an edit, false when the page holds the most it can or the note is empty. */
-export function addEdit(version: string, part: PagePart, text: string): boolean {
-  const note = text.trim().slice(0, MAX_PAGE_EDIT_CHARS);
-  const edits = editsOf(version);
-  if (!note || edits.length >= MAX_PAGE_EDITS) return false;
-  store(version, [...edits, { part: { ...part, label: partLabel(part.label) }, text: note }]);
-  return true;
-}
-
-export const removeEdit = (version: string, at: number) =>
-  store(
-    version,
-    editsOf(version).filter((_, n) => n !== at),
-  );
-
-export const clearEdits = (version: string) => store(version, NONE);
-
+};
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
 
-/** The edits waiting on `version`, kept up to date. */
-export const usePageEdits = (version: string) =>
+/**
+ * The page a version is of, named by the earliest version this window has met. An earlier one no
+ * longer loaded still counts, so its notes are still found.
+ */
+function pageOf(version: string): string {
+  let at = version;
+  const seen = new Set<string>();
+  for (;;) {
+    seen.add(at);
+    const before = revised.get(at);
+    if (before === undefined || seen.has(before)) return at;
+    at = before;
+  }
+}
+const samePage = (a: string, b: string) => pageOf(a) === pageOf(b);
+
+/** The edits listed on the page `version` is of, in the order they were added. */
+export const editsOf = (version: string): readonly MarkedEdit[] =>
+  listed.filter((note) => samePage(note.on, version));
+
+/** Adds an edit, false when the page holds the most it can or the note is empty. */
+export function addEdit(version: string, part: PagePart, text: string): boolean {
+  const note = text.trim().slice(0, MAX_PAGE_EDIT_CHARS);
+  if (!note || editsOf(version).length >= MAX_PAGE_EDITS) return false;
+  const label = partLabel(part.label);
+  listed = [...listed, { id: ++lastId, on: version, part: { ...part, label }, text: note }];
+  tell();
+  return true;
+}
+
+export function removeEdit(id: number) {
+  listed = listed.filter((note) => note.id !== id);
+  tell();
+}
+
+export function clearEdits(version: string) {
+  listed = listed.filter((note) => !samePage(note.on, version));
+  tell();
+}
+
+/** The note being written on the page `version` is of. */
+export const draftOf = (version: string): MarkedEdit | null =>
+  drafts.find((note) => samePage(note.on, version)) ?? null;
+
+/**
+ * Opens the note field on a part just picked. A note with words in it stays as it is, and a page
+ * that holds the most edits it can opens none.
+ */
+export function pickPart(version: string, part: PagePart) {
+  const open = draftOf(version);
+  if (open?.text.trim() || editsOf(version).length >= MAX_PAGE_EDITS) return;
+  const label = partLabel(part.label);
+  drafts = [
+    ...drafts.filter((note) => note !== open),
+    { id: ++lastId, on: version, part: { ...part, label }, text: "" },
+  ];
+  tell();
+}
+
+export function writeDraft(version: string, text: string) {
+  const open = draftOf(version);
+  if (!open) return;
+  drafts = drafts.map((note) => (note === open ? { ...note, text } : note));
+  tell();
+}
+
+/** Adds the note being written to the list. One the list doesn't take stays in its field. */
+export function addDraft(version: string) {
+  const open = draftOf(version);
+  if (open && addEdit(open.on, open.part, open.text)) dropDraft(version);
+}
+
+export function dropDraft(version: string) {
+  const open = draftOf(version);
+  if (!open) return;
+  drafts = drafts.filter((note) => note !== open);
+  tell();
+}
+
+/** Closes the note field when nothing is written in it. */
+export function dropEmptyDraft(version: string) {
+  if (!draftOf(version)?.text.trim()) dropDraft(version);
+}
+
+/** The page files of a conversation, in its order. */
+export function pageFiles(items: readonly TranscriptItem[]): ChatFile[] {
+  return items.flatMap((item) =>
+    (item.files ?? []).filter(
+      (file) => file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null,
+    ),
+  );
+}
+
+/** Keeps which page each of `files` revises, so a page's notes are found on all its versions. */
+export function meetVersions(files: readonly ChatFile[]): readonly ChatFile[] {
+  for (const { artifactId, updates } of files)
+    if (artifactId && updates) revised.set(artifactId, updates);
+  return files;
+}
+
+/**
+ * The page `id` revises at the start of its line: the earliest page in `files` its `updates`
+ * reach. Itself when it revises none, or none this conversation has loaded.
+ */
+export function firstVersion(files: readonly ChatFile[], id: string): string {
+  const byId = new Map(files.map((file) => [file.artifactId!, file]));
+  let at = id;
+  const seen = new Set<string>();
+  for (;;) {
+    seen.add(at);
+    const before = byId.get(at)?.updates;
+    if (!before || !byId.has(before) || seen.has(before)) return at;
+    at = before;
+  }
+}
+
+/** The versions of the page that starts at `first`, oldest first. */
+export function versionsOf(files: readonly ChatFile[], first: string): ChatFile[] {
+  return files.filter((file) => firstVersion(files, file.artifactId!) === first);
+}
+
+/** A request sent: the version it was sent from and the notes it carries. */
+export type EditRun = {
+  version: string;
+  notes: Set<number>;
+  /** The id it was sent under: its row's while it goes, and its message's `idempotencyKey`. */
+  sendId: string;
+  /** Its message's own id, once the send or the record has said it. */
+  messageId: string | null;
+  /**
+   * Its notes are held as sent. Not while its send was never confirmed: the person has them back,
+   * and it is only followed, in case it turns out to have arrived.
+   */
+  held: boolean;
+  /** The page's versions from before the bot was given it. */
+  before: Set<string>;
+  /** Its row or its message has been seen in the conversation. */
+  seen: boolean;
+};
+
+let runs: readonly EditRun[] = [];
+/** What became of a request, by the page's latest version then. */
+export type EditOutcome = { kind: "applied" | "no-page"; count: number };
+const outcomes = new Map<string, EditOutcome>();
+
+const runsOf = (version: string) => runs.filter((run) => samePage(run.version, version));
+/** The request whose notes are held for the page `version` is of. */
+export const editRunOf = (version: string) => runsOf(version).find((run) => run.held) ?? null;
+/** How many of the page's notes are held as sent. */
+export const heldEdits = (version: string) => {
+  const held = runsOf(version).filter((run) => run.held);
+  return listed.filter((note) => held.some((run) => run.notes.has(note.id))).length;
+};
+/** What became of the last request, while `latest` is still the page's latest version. */
+export const editOutcomeOf = (latest: string) => outcomes.get(latest) ?? null;
+
+type Conversation = Pick<Transcript, "status" | "items" | "outbox" | "runs">;
+const versionsIn = (items: readonly TranscriptItem[], page: string) =>
+  pageFiles(items)
+    .map((file) => file.artifactId!)
+    .filter((version) => samePage(version, page));
+
+/**
+ * Holds every note listed on the page as sent from `version`. Null when there are none, or others
+ * are held already.
+ */
+export function startEditRun(
+  version: string,
+  { items }: Pick<Conversation, "items">,
+): EditRun | null {
+  const notes = new Set(editsOf(version).map((note) => note.id));
+  if (notes.size === 0 || editRunOf(version)) return null;
+  const versions = versionsIn(items, version);
+  const run: EditRun = {
+    version,
+    notes,
+    sendId: randomId(),
+    messageId: null,
+    held: true,
+    before: new Set(versions),
+    seen: false,
+  };
+  runs = [...runs, run];
+  outcomes.delete(versions.at(-1) ?? version);
+  tell();
+  return run;
+}
+
+/**
+ * What the send said: null when it didn't go, its message's id, or a null id when no answer came.
+ * Sent again, a note is this request's: an earlier one that turns out to have arrived leaves it.
+ */
+export function settleEditRun(run: EditRun, sent: { messageId: string | null } | null) {
+  if (sent === null) return endEditRun(run);
+  for (const other of runs)
+    if (other !== run) for (const note of run.notes) other.notes.delete(note);
+  runs = runs.filter((other) => other === run || other.notes.size > 0);
+  if (run.messageId === null) {
+    run.messageId = sent.messageId;
+    run.held = sent.messageId !== null;
+  }
+  tell();
+}
+
+/** The request is over: its notes are listed again, unless it was applied. */
+export function endEditRun(run: EditRun, outcome?: { kind: EditOutcome["kind"]; latest: string }) {
+  if (!runs.includes(run)) return;
+  runs = runs.filter((each) => each !== run);
+  // A note on its way again in another request is that one's.
+  const own = ({ id }: MarkedEdit) =>
+    run.notes.has(id) && !runs.some((other) => other.notes.has(id));
+  const count = listed.filter(own).length;
+  if (outcome?.kind === "applied") listed = listed.filter((note) => !own(note));
+  if (outcome && count > 0) outcomes.set(outcome.latest, { kind: outcome.kind, count });
+  tell();
+}
+
+function hold(run: EditRun, held: boolean) {
+  if (run.held === held) return;
+  run.held = held;
+  tell();
+}
+
+/**
+ * Follows the page's requests in the conversation's record, `shown` the version drawn. `reopened`:
+ * the conversation was opened again since they were sent.
+ */
+export function followEditRuns(shown: string, conversation: Conversation, reopened = false) {
+  if (conversation.status !== "ready") return;
+  for (const run of runsOf(shown)) follow(run, shown, conversation, reopened);
+}
+
+/**
+ * One request, known by its ids and never by its words. It is applied once a page that answers it,
+ * or one after that, has started: a page from a turn its own message began or joined, never a
+ * version made for anything else. Its turn ending with no page that starts gives its notes back,
+ * and so does its message being neither waiting nor in the record: taken back before the bot had
+ * it, or, in a long conversation opened much later, further back than what is loaded.
+ */
+function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
+  const { items, outbox } = conversation;
+  const versions = versionsIn(items, shown);
+  const names = (id: string, key: string | undefined) => id === run.messageId || key === run.sendId;
+  const row = outbox.find((each) => each.id === run.sendId || names(each.id, each.idempotencyKey));
+  const at = items.findIndex((item) => item.role === "user" && names(item.id, item.idempotencyKey));
+  const asked = items[at];
+  if (row || asked) run.seen = true;
+  if (row?.unanswered) return hold(run, false);
+  if (row || asked?.steerWaiting) {
+    // The bot hasn't been given it: no page so far answers it.
+    for (const version of versions) run.before.add(version);
+    return hold(run, true);
+  }
+  if (!asked) {
+    if (run.held && (run.seen || (reopened && run.messageId !== null))) endEditRun(run);
+    return;
+  }
+  run.messageId = asked.id;
+
+  const after = items.slice(at + 1);
+  // The turns that answer it: its own, or the one it joined, which had begun by then.
+  const joined = asked.steered ? after.find((item) => item.runId)?.runId : undefined;
+  const turns = conversation.runs.filter((turn) =>
+    asked.steered
+      ? turn.id === joined && !((turn.startedAt ?? 0) > (asked.timestamp ?? Infinity))
+      : turn.anchorItemId === asked.id,
+  );
+  const answers = versionsIn(
+    after.filter(({ runId }) => turns.some((turn) => turn.id === runId)),
+    shown,
+  ).filter((version) => !run.before.has(version));
+  const drawable = answers.filter((version) => !failed.has(version));
+  const latest = versions.at(-1) ?? shown;
+  if (
+    versionStarted(shown) &&
+    drawable.some((version) => versions.indexOf(version) <= versions.indexOf(shown))
+  )
+    return endEditRun(run, { kind: "applied", latest });
+  const over = turns.length
+    ? !turns.some((turn) => isActive(turn.state))
+    : activeRun(conversation as Transcript) === undefined;
+  if (over && drawable.length === 0)
+    return endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
+  hold(run, true);
+}
+
+/** Versions that started, and versions that stopped before they started, here, in this window. */
+const started = new Set<string>();
+const failed = new Set<string>();
+const MAX_VERSIONS = 256;
+const add = (set: Set<string>, version: string) => {
+  set.add(version);
+  if (set.size > MAX_VERSIONS) set.delete(set.values().next().value!);
+};
+export const versionStarted = (version: string) => started.has(version);
+export const versionFailed = (version: string) => failed.has(version);
+export function startVersion(version: string) {
+  if (started.has(version)) return;
+  add(started, version);
+  tell();
+}
+/**
+ * A revision that stopped before it started: never drawn again in this window. One that started
+ * here before stays, and its frame offers to try again.
+ */
+export function failVersion(version: string) {
+  if (started.has(version)) return;
+  add(failed, version);
+  tell();
+}
+
+/** A tick that changes with any of the above, for a component that reads them directly. */
+let tick = 0;
+listeners.add(() => void tick++);
+export const useEditsTick = () =>
   useSyncExternalStore(
     subscribe,
-    () => editsOf(version),
-    () => NONE,
+    () => tick,
+    () => 0,
   );

@@ -9,7 +9,9 @@
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
 // - `page-budget`: a budget page with one switch, which keeps what the person set on it.
-// - `page-frames`: five small pages in one message, more than are drawn at once.
+// - `page-budget-failed`: the budget, then the person's edits and the bot's revision of it, which
+//   doesn't start. `answerBudgetEdits` answers edits sent on `page-budget` while the checks watch.
+// - `page-frames`: five small pages in one reply, more than are drawn at once.
 // - `page-heavy`: two pages of the most that is drawn (256 KiB): a form with as many children as
 //   fit, and styles that open an address and never close it, over and over.
 
@@ -22,13 +24,14 @@ import {
 import { OPEN_TASK } from "./data.ts";
 import { exchanged, type Exchange } from "./engine-task.ts";
 
-import { budgetHtml } from "../../../../tools/budget-page.ts";
+import { BUDGET, budgetHtml } from "../../../../tools/budget-page.ts";
 import { STUDY_PAGE } from "./study-page.ts";
 export { ROUTE_SCRIPT, TRAIL_PAGE };
 
 export const BOT_PAGE_SCENES = [
   "page-study",
   "page-budget",
+  "page-budget-failed",
   "page-static",
   "bot-pages",
   "page-fence",
@@ -134,6 +137,16 @@ const FILES: Record<
     mimeType: "application/vnd.clawtrate.page",
     text: budgetHtml(),
   },
+  [id(43)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: budgetHtml(true),
+  },
+  [id(44)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: `<p>Seedlings</p><script>throw new Error("The seedlings don't add up.")</script>`,
+  },
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
   [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
   // Over the most a frame draws: its size is the engine's, and nothing is read.
@@ -169,7 +182,15 @@ const attachment = (n: number, size?: number): TaskFile => {
   return { id: id(n), name: file.name, type: file.mimeType, size: size ?? file.text?.length ?? 0 };
 };
 
-function exchanges(scene: BotPageScene, start: number): Exchange[] {
+const BUDGET_WORDS = "Here is the budget. The switch counts the deposit the hall owes.";
+
+/** What the bot answers edits sent on the budget: its revision, a reply with none, or a revision that doesn't start. */
+export type BudgetAnswer = "revised" | "no-page" | "failed";
+
+/** Edits sent on the budget, as the bot is given them: `key`, the id of the command that sent them. */
+type BudgetEdits = { text: string; answer: BudgetAnswer; key?: string };
+
+function exchanges(scene: BotPageScene, start: number, edits?: BudgetEdits): Exchange[] {
   const at = (n: number) => start + n * SECOND;
   const exchange = (
     seq: number,
@@ -197,17 +218,41 @@ function exchanges(scene: BotPageScene, start: number): Exchange[] {
         [attachment(scene === "page-study" ? 40 : 41)],
       ),
     ];
-  if (scene === "page-budget")
+  if (scene === "page-budget-failed")
+    edits = {
+      text: `Revise “${BUDGET.title}” with this edit:\n1. The heading “${BUDGET.title}”: Call it “Can we buy seedlings?”`,
+      answer: "failed",
+    };
+  if (scene === "page-budget" || edits) {
+    const budget = exchange(
+      2,
+      0,
+      "What's left in the garden club budget? Show it with and without the deposit.",
+      3,
+      BUDGET_WORDS,
+      [attachment(42)],
+    );
+    if (!edits) return [budget];
     return [
-      exchange(
-        2,
-        0,
-        "What's left in the garden club budget? Show it with and without the deposit.",
-        3,
-        "Here is the budget. The switch counts the deposit the hall owes.",
-        [attachment(42)],
-      ),
+      budget,
+      {
+        ask: edits.text,
+        at: at(60),
+        // The edits go as a reply to the page's message, which the engine previews by its words.
+        replyTo: { messageId: "run-pages-2-reply", text: BUDGET_WORDS, from: "Otto" },
+        ...(edits.key && { commandId: edits.key }),
+        turn: "run-pages-4",
+        reply:
+          edits.answer === "no-page" ? "I couldn't make that change." : "I've revised the page.",
+        repliedAt: at(70),
+        // A revision names the page it revises.
+        files:
+          edits.answer === "no-page"
+            ? []
+            : [{ ...attachment(edits.answer === "revised" ? 43 : 44), updates: id(42) }],
+      },
     ];
+  }
   if (scene === "page-heavy")
     return [
       exchange(2, 0, "Make two heavy pages.", 2, "Two heavy pages.", [
@@ -292,6 +337,31 @@ export function botPageScene(
     transcripts: {
       ...base.transcripts,
       [OPEN_TASK]: exchanged(OPEN_TASK, "otto", exchanges(scene, now - 20 * 60 * SECOND), now),
+    },
+  };
+}
+
+/**
+ * The open task of `page-budget` once the bot has answered the edits sent on it, for a check: the
+ * page's own message stays as it was, so its sheet stays where it is.
+ */
+export function answerBudgetEdits(
+  state: ClawtrateState,
+  answer: BudgetAnswer,
+  now: number,
+): ClawtrateState {
+  const sent = state.transcripts[OPEN_TASK]!.outbox.at(-1);
+  const edits = { text: sent?.text ?? "", answer, ...(sent && { key: sent.id }) };
+  return {
+    ...state,
+    transcripts: {
+      ...state.transcripts,
+      [OPEN_TASK]: exchanged(
+        OPEN_TASK,
+        "otto",
+        exchanges("page-budget", now - 20 * 60 * SECOND, edits),
+        now,
+      ),
     },
   };
 }

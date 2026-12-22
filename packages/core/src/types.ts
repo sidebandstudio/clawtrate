@@ -168,6 +168,12 @@ export type ConnectionState = {
    * and leave the card without one: the card offers no press there.
    */
   proposalReceipts?: boolean;
+  /**
+   * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
+   * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
+   * marked on a page would come back as a separate page: marking isn't offered there.
+   */
+  pageRevisions?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -1322,6 +1328,21 @@ export type EngineLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `routine-changed`: the task's bot changed its own routine `checkInId`, named `name` then: it
+   * `paused` or `resumed` it, changed its `schedule` or its `message`, or `removed` it.
+   * `undoRoutineChange` naming the line's message, `messageId`, puts it back while the change is
+   * still the routine's last; a removed one only until `until`. `undone` once the record says so.
+   */
+  | {
+      kind: "routine-changed";
+      checkInId: string;
+      messageId: string;
+      name: string;
+      change: "paused" | "resumed" | "schedule" | "message" | "removed";
+      until?: number;
       undone: boolean;
     }
   /**

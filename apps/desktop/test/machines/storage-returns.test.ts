@@ -2,14 +2,23 @@
 // files as they are. Secure storage can answer again later in that run, and the person can pair a
 // computer then. These check that the computers kept before are still kept after that save: the
 // computers' store on its own, then the app's host over real engines in this process, which stand
-// in for computers paired by setup code and for a machine reached over SSH. Every box here is a
-// made-up sealing that can be told to say no: no real secure storage is touched.
+// in for computers paired by setup code and for a machine reached over SSH. Both lists' stores are
+// also checked when secure storage answers but can't open the file. Every box here is a made-up
+// sealing that can be told to say no: no real secure storage is touched.
 import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -21,6 +30,7 @@ import {
 } from "../../src/host/machines.ts";
 import {
   sealedComputerStore,
+  UNOPENED_COPIES,
   withOtherComputer,
   type ComputerStore,
   type KeptComputer,
@@ -29,7 +39,10 @@ import { startHostRuntime } from "../../src/host/runtime.ts";
 import { savedViews } from "../../src/host/saved-view.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
 
-/** A sealing by XOR with `key` that secure storage says is there while `state.available` says so. */
+/**
+ * A sealing by XOR with `key` that secure storage says is there while `state.available` says so.
+ * It refuses to open the next `state.unopenable` files it is given, whatever they hold.
+ */
 function switchable(key = 0x5a) {
   const state = {
     available: true,
@@ -38,6 +51,7 @@ function switchable(key = 0x5a) {
     decrypted: 0,
     encrypted: 0,
     refuseFrom: Infinity,
+    unopenable: 0,
     hold: Promise.resolve() as Promise<unknown>,
   };
   const waiting: { n: number; started: () => void }[] = [];
@@ -58,6 +72,10 @@ function switchable(key = 0x5a) {
     },
     decrypt: async (data) => {
       state.decrypted += 1;
+      if (state.unopenable > 0) {
+        state.unopenable -= 1;
+        throw new Error("Secure storage couldn't open it.");
+      }
       const text = Buffer.from(Buffer.from(data).map((byte) => byte ^ key)).toString("utf8");
       // Another key's file reads as no JSON: refused, as a box refuses data that isn't its own.
       JSON.parse(text);
@@ -337,6 +355,307 @@ describe("the store of the machines over SSH, after a launch that couldn't read 
     });
   });
 });
+
+/** A list's store, either kind, as the tests below use it. */
+type ListStore = { load(): Promise<unknown>; save(kept: unknown): Promise<boolean> };
+
+const lists = [
+  {
+    what: "computers paired by setup code",
+    file: "other-computer",
+    make: sealedComputerStore as unknown as (path: string, box: SecretBox | null) => ListStore,
+    entry: computer as (n: number, current?: boolean) => object,
+  },
+  {
+    what: "machines over SSH",
+    file: "machine",
+    make: sealedMachineStore as unknown as (path: string, box: SecretBox | null) => ListStore,
+    entry: machine as (n: number, current?: boolean) => object,
+  },
+] as const;
+
+/** A list as its store hands it over: the first entry, with the others under it. */
+const listed = (first: object, ...others: object[]) => ({
+  ...first,
+  ...(others.length === 0 ? {} : { others }),
+});
+
+/** The copies kept beside the file at `path`, oldest first. */
+const copiesOf = (path: string) =>
+  readdirSync(dirname(path))
+    .filter((name) => name.startsWith(`${basename(path)}.unopened-`))
+    .sort((a, b) => Number(a.split("-").pop()) - Number(b.split("-").pop()))
+    .map((name) => join(dirname(path), name));
+
+describe.each(lists)(
+  "the store of the $what, when its file is there and can't be opened",
+  (list) => {
+    const { make, entry } = list;
+    /** Two entries kept, the first in use, sealed by the box every launch here shares. */
+    async function kept() {
+      const path = join(tempDir("kept-"), list.file);
+      const sealer = switchable();
+      await make(path, sealer.box).save(listed(entry(1, true), entry(2)));
+      return { path, before: readFileSync(path), ...sealer };
+    }
+    /** What a launch's first load reads, with its store. */
+    async function launch(path: string, box: SecretBox) {
+      const store = make(path, box);
+      return { store, read: await store.load() };
+    }
+
+    it("#4191: opening fails once at the first load, a new one is saved, and the next launch has them all", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      const first = await launch(path, box);
+      expect(first.read).toBeNull();
+      expect(await first.store.save(entry(3, true))).toBe(true);
+      // The file as it was is kept beside the new one, exactly.
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(entry(3, true));
+      const next = await launch(path, box);
+      // This launch's in use, the earlier ones after it, none of them in use.
+      expect(next.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+    });
+
+    it("#4191: opening fails once at the first save after a launch without secure storage, and the next launch has them all", async () => {
+      const { path, before, state, box } = await kept();
+      state.available = false;
+      const first = await launch(path, box);
+      expect(first.read).toBeNull();
+      expect(await first.store.save(entry(3, true))).toBe(false);
+      expect(readFileSync(path)).toEqual(before);
+      state.available = true;
+      state.unopenable = 1;
+      expect(await first.store.save(entry(3, true))).toBe(true);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(entry(3, true));
+      expect((await launch(path, box)).read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+    });
+
+    it("#4191: a file that never opens stays beside the new one, byte for byte, tried once at each launch", async () => {
+      const path = join(tempDir("kept-"), list.file);
+      // Sealed with a key that is gone: it never opens again.
+      await make(path, switchable(0x33).box).save(listed(entry(1, true), entry(2)));
+      const before = readFileSync(path);
+      const { box, state } = switchable();
+      let n = 3;
+      for (const launchNo of [1, 2, 3]) {
+        const tries = state.decrypted;
+        const { store, read } = await launch(path, box);
+        expect(read, `launch ${launchNo}`).toEqual(launchNo === 1 ? null : entry(n - 1, true));
+        // The file, then the copy from the second launch on: each tried once, and only at the load.
+        expect(state.decrypted - tries).toBe(launchNo === 1 ? 1 : 2);
+        await store.save(entry(n, true));
+        await store.save(listed(entry(n)));
+        await store.save(entry(n, true));
+        expect(state.decrypted - tries).toBe(launchNo === 1 ? 1 : 2);
+        expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+        expect(onDisk(path)).toEqual(entry(n, true));
+        n += 1;
+      }
+    });
+
+    it("#4191: a write refused, failing on the disk, or cut off by a quit leaves the file as it was, with no copy", async () => {
+      const ways = {
+        refused: (state: ReturnType<typeof switchable>["state"]) => {
+          state.refuse = true;
+          return () => (state.refuse = false);
+        },
+        "the disk": (_: unknown, path: string) => {
+          // The new file can't be written beside it, as on a full disk.
+          mkdirSync(`${path}.next`);
+          return () => rmSync(`${path}.next`, { recursive: true });
+        },
+        "a quit": (state: ReturnType<typeof switchable>["state"]) => {
+          state.hold = new Promise(() => {});
+          return () => (state.hold = Promise.resolve());
+        },
+      };
+      for (const [way, cut] of Object.entries(ways)) {
+        const { path, before, state, box, encrypting } = await kept();
+        state.unopenable = 1;
+        const { store } = await launch(path, box);
+        const after = cut(state, path);
+        const started = encrypting(state.encrypted + 1);
+        const saving = store.save(entry(3, true));
+        await started;
+        // A quit: that write never lands, and the next launch reads what is on disk.
+        if (way !== "a quit") await expect(saving, way).rejects.toThrow();
+        after();
+        // The file is as it was, under its own name only.
+        expect(readFileSync(path), way).toEqual(before);
+        expect(copiesOf(path), way).toEqual([]);
+        // The next launch opens it.
+        const next = await launch(path, box);
+        expect(next.read, way).toEqual(listed(entry(1, true), entry(2)));
+        await next.store.save(listed(entry(4, true), entry(1), entry(2)));
+        expect(copiesOf(path), way).toEqual([]);
+        expect((await launch(path, box)).read, way).toEqual(
+          listed(entry(4, true), entry(1), entry(2)),
+        );
+      }
+    });
+
+    it("#4191: after a write that failed, the next one in the same run keeps exactly one copy", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      expect(readFileSync(path)).toEqual(before);
+      expect(copiesOf(path)).toEqual([]);
+      state.refuse = false;
+      expect(await store.save(entry(3, true))).toBe(true);
+      expect(await store.save(listed(entry(4, true), entry(3)))).toBe(true);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(listed(entry(4, true), entry(3)));
+    });
+
+    it("#4191: after a write that failed and a relaunch, one removed stays removed, and an entry that can't be used is saved once", async () => {
+      const { path, state, box } = await kept();
+      const odd = { odd: "kept as it is" };
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify(listed(entry(1, true), entry(2), odd))),
+      );
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      state.refuse = false;
+      // The file fails to open once more. Then the first entry is removed once it is listed again.
+      state.unopenable = 1;
+      let removed = false;
+      for (const launchNo of [1, 2, 3, 4]) {
+        const next = await launch(path, box);
+        const { others = [], ...first } = (next.read ?? {}) as { others?: object[] };
+        const list = [first, ...others].filter((each) => Object.keys(each).length > 0);
+        const isFirst = (each: object) =>
+          JSON.stringify({ ...each, current: true }) === JSON.stringify(entry(1, true));
+        if (removed) expect(list.some(isFirst), `launch ${launchNo}`).toBe(false);
+        else removed = list.some(isFirst);
+        const left = list.filter((each) => !isFirst(each));
+        await next.store.save(left.length > 0 ? listed(left[0]!, ...left.slice(1)) : entry(4));
+      }
+      expect(removed).toBe(true);
+      expect(copiesOf(path)).toEqual([]);
+      expect(JSON.stringify(onDisk(path)).split(odd.odd)).toHaveLength(2);
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "#4191: with the folder impossible to list, a save says it wasn't kept and every file is as it was",
+      async () => {
+        const { path, state, box } = await kept();
+        // A copy already waits, and the file can't be opened either.
+        state.unopenable = 1;
+        await (await launch(path, box)).store.save(entry(3, true));
+        const [copy] = copiesOf(path);
+        const was = [readFileSync(path), readFileSync(copy!)];
+        state.unopenable = 2;
+        const { store } = await launch(path, box);
+        const folder = dirname(path);
+        // Files in it can still be written and moved, but not listed.
+        chmodSync(folder, 0o300);
+        try {
+          expect(await store.save(entry(4, true))).toBe(false);
+        } finally {
+          chmodSync(folder, 0o700);
+        }
+        expect(readdirSync(folder).sort()).toEqual([basename(path), basename(copy!)].sort());
+        expect([readFileSync(path), readFileSync(copy!)]).toEqual(was);
+        // Listed again, the next save goes through and keeps the file too.
+        expect(await store.save(entry(4, true))).toBe(true);
+        expect(copiesOf(path)).toHaveLength(2);
+      },
+    );
+
+    it("#4191: a second file that can't be opened while a copy waits is kept too, and both come back", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const second = readFileSync(path);
+      // The file and the copy both fail to open at the next launch.
+      state.unopenable = 2;
+      const next = await launch(path, box);
+      expect(next.read).toBeNull();
+      await next.store.save(entry(4, true));
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before, second]);
+      const third = await launch(path, box);
+      // The newest file's first, then the copies', the newer one first.
+      expect(third.read).toEqual(listed(entry(4, true), entry(3), entry(1), entry(2)));
+      await third.store.save(listed(entry(4, true), entry(3), entry(1), entry(2)));
+      expect(copiesOf(path)).toEqual([]);
+    });
+
+    it(`#4191: at ${UNOPENED_COPIES} copies waiting, a file that can't be opened stays as it is and nothing is removed`, async () => {
+      const { path, before, state, box } = await kept();
+      for (let i = 0; i < UNOPENED_COPIES; i += 1) {
+        state.unopenable = 1 + i;
+        const { store } = await launch(path, box);
+        await store.save(entry(10 + i, true));
+      }
+      const copies = copiesOf(path).map((at) => readFileSync(at));
+      expect(copies).toHaveLength(UNOPENED_COPIES);
+      expect(copies[0]).toEqual(before);
+      const last = readFileSync(path);
+      state.unopenable = 1 + UNOPENED_COPIES;
+      const { store } = await launch(path, box);
+      // Kept only while the app runs, as without secure storage.
+      expect(await store.save(entry(99, true))).toBe(false);
+      expect(readFileSync(path)).toEqual(last);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual(copies);
+    });
+
+    it("#4191: no file is an empty list, and its first save keeps no copy", async () => {
+      const path = join(tempDir("kept-"), list.file);
+      const { box, state } = switchable();
+      const { store, read } = await launch(path, box);
+      expect(read).toBeNull();
+      expect(state.asked).toBe(0);
+      await store.save(entry(3, true));
+      expect(copiesOf(path)).toEqual([]);
+      expect(readdirSync(dirname(path))).toEqual([list.file]);
+    });
+
+    it("#4191: with every entry forgotten and no file left, a waiting copy is still tried at the next launch", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(null);
+      expect(existsSync(path)).toBe(false);
+      expect(copiesOf(path)).toHaveLength(1);
+      expect((await launch(path, box)).read).toEqual(listed(entry(1), entry(2)));
+    });
+
+    it("#4191: a copy goes only once a save after it came back lands, and one removed then stays removed", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const next = await launch(path, box);
+      expect(next.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // Its first computer forgotten; the write refused, then landing.
+      state.refuse = true;
+      await expect(next.store.save(listed(entry(3, true), entry(2)))).rejects.toThrow();
+      expect(copiesOf(path)).toHaveLength(1);
+      state.refuse = false;
+      await next.store.save(listed(entry(3, true), entry(2)));
+      expect(copiesOf(path)).toEqual([]);
+      expect((await launch(path, box)).read).toEqual(listed(entry(3, true), entry(2)));
+    });
+
+    it("#4191: the copy and the new file are both sealed, and only this user can read them", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      expect(copiesOf(path)).toHaveLength(1);
+      for (const at of [path, ...copiesOf(path)]) {
+        expect(readFileSync(at).toString("utf8"), at).not.toContain("token");
+        if (process.platform !== "win32") expect(statSync(at).mode & 0o777, at).toBe(0o600);
+      }
+    });
+  },
+);
 
 const SECRET = "owner-secret-3872-5d1e-8a0c-4f6b";
 

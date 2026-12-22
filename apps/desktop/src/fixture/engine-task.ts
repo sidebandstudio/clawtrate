@@ -7,6 +7,7 @@ import type {
   AgentRequest,
   LivePiece,
   Message,
+  MessageReply,
   Task,
   TaskFile,
   Turn,
@@ -119,6 +120,9 @@ export interface Exchange {
   /** The person's words, and when they were sent. */
   ask: string;
   at: number;
+  /** The bot's message the person's replies to, and the id of the command that sent it. */
+  replyTo?: MessageReply;
+  commandId?: string;
   /** The turn's id. */
   turn: string;
   /** What the turn did before it replied, each a finished work item. */
@@ -140,7 +144,9 @@ export function exchanged(
   const messages: Omit<Message, "taskId">[] = [];
   const turns: Omit<Turn, "taskId">[] = [];
   const items: Omit<WorkItem, "taskId">[] = [];
-  for (const { ask, at: asked, turn: id, work = [], reply, repliedAt, files = [] } of exchanges) {
+  for (const exchange of exchanges) {
+    const { ask, at: asked, replyTo, commandId = null, turn: id, work = [] } = exchange;
+    const { reply, repliedAt, files = [] } = exchange;
     const messageId = `${id}-ask`;
     messages.push(
       message({
@@ -149,6 +155,8 @@ export function exchanged(
         text: ask,
         createdAt: asked,
         ordinal: messages.length + 1,
+        commandId,
+        ...(replyTo && { replyTo }),
       }),
     );
     turns.push(

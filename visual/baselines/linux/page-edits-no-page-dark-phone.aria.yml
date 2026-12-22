@@ -1,0 +1,61 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: What's left in the garden club budget? Show it with and without the deposit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the budget. The switch counts the deposit the hall owes.
+    - group "Garden club budget":
+      - text: Garden club budget
+      - status
+      - button "Save Garden club budget.html"
+      - button "Mark an edit"
+      - button "Restart page"
+      - button "Expand page"
+      - iframe
+      - img "Edit 1, The heading “Garden club budget”": "1"
+      - status: No revised page came back. Your edits are still here.
+      - button "Apply 1 edit"
+      - region "Pending edits · 1":
+        - heading "Pending edits · 1" [level=3]
+        - list:
+          - listitem:
+            - text: The heading “Garden club budget” Shorter, please.
+            - button "Remove edit 1"
+        - button "Remove all"
+    - button "1 reply"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - 'button "Replying to Otto: Here is the budget. The switch counts the deposit the hall owes.. Open the thread"': "Otto: Here is the budget. The switch counts the deposit the hall owes."
+    - group "You":
+      - paragraph: "Revise “Garden club budget” with this edit:"
+      - list:
+        - listitem: "The heading “Garden club budget”: Shorter, please."
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: I couldn't make that change.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: I couldn't make that change."
+- status

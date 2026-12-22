@@ -153,6 +153,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.locator(".composer-input")).toBeVisible();
       await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
       await expect(page.locator(".title-pill-machine")).toBeVisible();
+      // This Mac's Otto is no longer the open bot, so its list folds: wait out the fade.
+      await expect(page.getByRole("list", { name: "Otto's tasks, This Mac" })).toHaveCount(0);
       await picture(page, `bot-home-chat-dark-${size.name}.png`);
       await showList(page);
       await expect(selected(page)).toHaveAccessibleName(/Studio/);

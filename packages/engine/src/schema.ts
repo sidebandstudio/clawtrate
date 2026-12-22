@@ -1309,6 +1309,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN instructions_rev INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 78,
+    // What a bot's own change to a routine replaced, with that change's id, so the Undo on its line
+    // can put it back. A routine changed before has none, and its changes had no line.
+    sql: "ALTER TABLE check_ins ADD COLUMN undo_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

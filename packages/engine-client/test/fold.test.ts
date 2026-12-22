@@ -7,6 +7,7 @@ import {
   HELD_MARK,
   initialState,
   isPersonsOwn,
+  kindPhrase,
   lineOf,
   recentActions,
   replyRow,
@@ -799,6 +800,22 @@ describe("steps", () => {
       state: "running",
     });
     expect([running.status, running.partial]).toEqual(["running", "1 passing"]);
+  });
+
+  it("#4209: reads Claude Code's Read as reading its file, named by the path it holds", () => {
+    const path = "/var/log/backup/backup-2026-11-15.log";
+    const running = callFromStep(stepOf(item("tool_call", "Read", "running", path)), {
+      ...ended,
+      state: "running",
+    });
+    expect(kindPhrase(running)).toBe("Reading files");
+    expect(lineOf(running).running).toBe("Reading backup-2026-11-15.log");
+    expect(running.partial).toBeNull();
+    const done = lineOf(callFromStep(stepOf(item("tool_call", "Read", "completed", path)), ended));
+    expect([done.verb, done.object, done.detail]).toEqual(["Read", "backup-2026-11-15.log", ""]);
+    // A failed one holds its error instead: the file is not known.
+    const failed = callFromStep(stepOf(item("tool_call", "Read", "failed", "No such file")), ended);
+    expect([lineOf(failed).kind, failed.args, failed.text]).toEqual(["read", {}, "No such file"]);
   });
 });
 
