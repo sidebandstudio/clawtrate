@@ -8,6 +8,7 @@
 
 import { cellsWhere, MAX_QUOTE_CHARS, quoteOf, type Quote } from "@clawtrate/core";
 import { createContext } from "react";
+import type { KeptCells } from "./read-places.ts";
 import { rectOf, type CellRange } from "./table-copy.ts";
 
 /**
@@ -18,6 +19,16 @@ import { rectOf, type CellRange } from "./table-copy.ts";
 export const AskCells = createContext<{
   title: string;
   ask: (quote: Quote) => "added" | "full" | "nowhere";
+} | null>(null);
+
+/**
+ * Where a table in the reader keeps its selected cells (#3864), each sheet of a spreadsheet its
+ * own: the cells kept for it when the file was last open, kept through expanding and closing the
+ * viewer, and what keeps the selection as it changes. Null where nothing is kept.
+ */
+export const KeptRange = createContext<{
+  kept: (sheet: string | null) => KeptCells | null;
+  keep: (sheet: string | null, cells: KeptCells | null) => void;
 } | null>(null);
 
 /** A cell on one line: its line breaks and tabs as spaces, so each row stays one line. */

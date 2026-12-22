@@ -30,7 +30,9 @@ export type OtherComputerAnswer =
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
-  | { kind: "failed"; name: string; reason?: string };
+  | { kind: "failed"; name: string; reason?: string }
+  /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
+  | { kind: "added"; name: string };
 
 /**
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over

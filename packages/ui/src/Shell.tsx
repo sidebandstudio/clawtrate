@@ -114,6 +114,17 @@ import {
 } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
+  askBecame,
+  askTaken,
+  createsLeftFor,
+  draftHere,
+  heldAskFor,
+  madeBotNow,
+  madeBotOf,
+  type HeldAsk,
+  type HeldDraft,
+} from "./bots/first-request.ts";
+import {
   askAnswered,
   askGoing,
   dropTakenOffers,
@@ -516,15 +527,22 @@ export function Shell({
     target: number;
   } | null>(null);
   // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
-  // conversation is open, on the connection New bot was read on; or the line that it wasn't.
-  const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  // conversation is open, on the connection New bot was read on; or the line that it wasn't. Each
+  // with the engine it was made on: another gateway on the same home, even one listing the same
+  // bot id, never shows or sends it. The same engine back, on another port, keeps it. A first
+  // request not sent yet is kept for its engine and bot (#3734): another bot never clears it.
+  const [setupAsks, setSetupAsks] = useState<readonly HeldAsk[]>([]);
+  // Words typed in New bot's request that no press sent: put in that conversation's message field
+  // once, never sent (#3734). Kept for the bot as its engine made it, as the asks are.
+  const [heldDraft, setHeldDraft] = useState<HeldDraft | null>(null);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
   // Another home can have the same bot and task ids before the first message goes out.
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
-    setSetupAsk(null);
+    setSetupAsks([]);
+    setHeldDraft(null);
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });
@@ -532,23 +550,27 @@ export function Shell({
   useEffect(
     () =>
       setSetupAskHandler((ask) => {
-        setSetupAsk(ask);
+        const now = setupBridge.getState();
+        const on = ask.stamp?.gatewayId ?? now.connection.gatewayId;
+        setSetupAsks((held) => askTaken(held, ask, madeBotOf(ask.botId, on, now)));
         selection.selectBot(ask.botId);
       }),
     // The selection's own functions change with it; the latest is the one registered.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection.selectBot],
   );
-  const askSetup = (key: string, ask: SetupAsk) => {
+  const askSetup = (key: string, { ask, bot }: HeldAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
+    // Only to the bot it was made for, on its engine, as that engine made it.
+    if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
     // Once per ask: a second call for the same one, or one already going, sends nothing.
     if (setupTaken.current === ask || ask.state === "sending") return;
     setupTaken.current = ask;
     // An offer already answered, here or in another window, sends nothing.
     const going = askGoing(ask);
-    if (!going) return setSetupAsk(null);
+    if (!going) return setSetupAsks((held) => askBecame(held, ask, null));
     const sending: SetupAsk = { ...going, state: "sending" };
-    setSetupAsk(sending);
+    setSetupAsks((held) => askBecame(held, ask, sending));
     void sendSetup(
       going,
       key,
@@ -558,9 +580,20 @@ export function Shell({
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
-      setSetupAsk((now) => (now === sending ? kept : now));
+      setSetupAsks((held) => askBecame(held, sending, kept));
     });
   };
+  // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
+  // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
+  // and nothing of first setup's goes into it.
+  const engineNow = state.connection.gatewayId;
+  useEffect(() => {
+    if (engineNow !== null) createsLeftFor(engineNow);
+  }, [engineNow]);
+  // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
+  // on this engine. One for a bot removed, or made again under its id, is never offered.
+  const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
+  const setupAsk = heldAsk?.ask ?? null;
   // An offer stands only for a bot the gateway still lists, as it made it. A list cut at its bound
   // doesn't say a bot past it is gone.
   const botsRead = state.discovery.botsRead;
@@ -2159,17 +2192,19 @@ export function Shell({
                           firstConversation?.target === firstTarget
                         }
                         setupAsk={
-                          setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                          setupAsk && heldAsk && task && task.isMain === true
                             ? {
                                 state: setupAsk.state,
-                                ask: () => askSetup(task.key, setupAsk),
+                                ask: () => askSetup(task.key, heldAsk),
                                 refused: setupAsk.refused,
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }
                                   : {}),
+                                ...(setupAsk.request ? { request: setupAsk.text } : {}),
                               }
                             : null
                         }
+                        unsentDraft={task?.isMain ? draftHere(heldDraft, bot?.id, state) : null}
                       />
                     </WorkLinksContext.Provider>
                   </ThreadLinksContext.Provider>
@@ -2289,12 +2324,15 @@ export function Shell({
               setNewBot(null);
               setDeleting(each);
             }}
-            onCreated={(id, key, setup) => {
+            onCreated={(id, key, setup, unsent, made) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
               // On the gateway's own computer, this Mac not set up yet: the step that offers it.
               if (newBot === "first" && state.computer?.thisMac.status === "off")
                 setBotComputer(id);
-              setSetupAsk(setup ?? null);
+              const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
+              const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
+              setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
+              setHeldDraft(unsent ? { draft: unsent, bot: madeBot } : null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);

@@ -1,0 +1,7 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Not connected
+  - status
+- status

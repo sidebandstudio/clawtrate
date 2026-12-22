@@ -10,7 +10,9 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
+  type KeptMachineEntry,
   type KeptMachineState,
   type MachineCheck,
   type MachineRun,
@@ -256,6 +258,7 @@ import type {
   GoogleAccount,
   EngineUpdateState,
   EngineLine,
+  ProposalReceipt,
   MissedRun,
   MessageReaction,
   PairingRequest,
@@ -947,6 +950,11 @@ const skillNote = object<SkillNote>()({
   agentId: id(MAX_SKILL_NOTE_AGENT_CHARS + 2),
   after: NUMBER,
 });
+const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
+// A proposed brief's days (0 to 6, each once), its time ("HH:MM", quoted) and its zone (quoted).
+const PROPOSED_DAYS = list(7, scalar(1));
+const PROPOSED_TIME = text(7);
+const PROPOSED_ZONE = text(MAX_TIME_ZONE_CHARS + 2);
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
@@ -1000,8 +1008,26 @@ const engineLine = union<EngineLine, "kind">("kind")({
     change: ENUM,
     undone: FLAG,
   }),
+  // Its ids are the engine's own (a bot's at most 128 characters, the rest UUIDs), its days at
+  // most seven, its time HH:MM, its zone a name the engine knows; its receipt the same.
+  "brief-proposed": object<Extract<EngineLine, { kind: "brief-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    routineId: BRIEF_ID,
+    change: BRIEF_ID,
+    days: PROPOSED_DAYS,
+    time: PROPOSED_TIME,
+    timeZone: PROPOSED_ZONE,
+    phone: FLAG,
+    receipt: object<ProposalReceipt>()({
+      did: ENUM,
+      days: PROPOSED_DAYS,
+      time: PROPOSED_TIME,
+      timeZone: PROPOSED_ZONE,
+    }),
+  }),
 });
-const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({
     kind: ENUM,
@@ -1259,6 +1285,7 @@ const connection = object<ConnectionState>()({
   calls: FLAG,
   briefs: FLAG,
   briefRoutines: FLAG,
+  proposalReceipts: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -1291,13 +1318,26 @@ const connection = object<ConnectionState>()({
       revoked: FLAG,
       removal: json(MAX_MACHINE_RESULTS_CHARS),
     }),
+    list: list(
+      MAX_KEPT_MACHINES,
+      object<KeptMachineEntry>()({
+        id: ID,
+        target: NAME,
+        name: NAME,
+        current: FLAG,
+        revoked: FLAG,
+        removal: json(MAX_MACHINE_RESULTS_CHARS),
+      }),
+    ),
     run: object<MachineRun>()({
       name: NAME,
       step: ENUM,
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
+      opened: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
+    setup: object<{ by?: string }>()({ by: ID }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

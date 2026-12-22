@@ -71,7 +71,7 @@ import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
 import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
-import { AskCells } from "./cells-quote.ts";
+import { AskCells, KeptRange } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -107,7 +107,7 @@ import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
-import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
+import { keepCells, keepPlayed, keepZoom, keptCells, keptPlayed, keptZoom } from "./read-places.ts";
 
 import type { ArtifactRequest } from "./artifact-request.ts";
 export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
@@ -125,7 +125,8 @@ function readBack(body: HTMLElement | null, top: number) {
 /** Where an opened file is: what the pane shows for it. */
 export type ArtifactPhase =
   | { status: "loading" }
-  | { status: "failed"; message: string }
+  /** `gone`: its content is no longer kept, so there is nothing to try again (#3864). */
+  | { status: "failed"; message: string; gone?: true }
   | { status: "unsupported" }
   | { status: "not-handed-over" }
   /** `url` is null when the address carries a sign-in: then it is never a link. */
@@ -262,7 +263,7 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
-        return { status: "failed", message: read.message };
+        return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes);
     if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
@@ -471,14 +472,14 @@ export function ArtifactReader({
     () => ({ gatewayId: openedOn.gatewayId, taskKey }),
     [openedOn.gatewayId, taskKey],
   );
-  const asked = useCallback(() => onWide(false), [onWide]);
+  // Asking keeps the person with the file (#3864): in the whole window the conversation's own
+  // composer floats over the file, and the passage waits in it there.
   const { action: ask, ask: askQuote } = useAskAboutThis({
     bridge,
     bodyRef,
     title: file.name,
     place,
     announce,
-    onAsked: asked,
   });
 
   // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
@@ -592,124 +593,140 @@ export function ArtifactReader({
     () => (askQuote ? { title: file.name, ask: askQuote } : null),
     [askQuote, file.name],
   );
+  // And kept with the file's place as they change, for this content (#3864): the file opens again,
+  // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
+  // drawn, so a table drawn again (Source, then Preview, or another sheet and back) finds them.
+  const keptRange = useMemo(
+    () =>
+      version === null
+        ? null
+        : {
+            kept: (sheet: string | null) => keptCells(zoomWhere, version, sheet),
+            keep: (sheet: string | null, kept: Parameters<typeof keepCells>[3]) =>
+              keepCells(zoomWhere, version, sheet, kept),
+          },
+    [version, zoomWhere],
+  );
   return (
     <AskCells.Provider value={cells}>
-      <div
-        ref={rootRef}
-        className="reader artifact-reader"
-        tabIndex={wide ? -1 : undefined}
-        data-testid="artifact-reader"
-        data-state={phase.status}
-        data-body={content?.body}
-        data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
-        onKeyDown={(event) => {
-          // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
-          const key = content?.body === "pdf" ? zoomKey(event) : null;
-          if (key) {
-            event.preventDefault();
-            setZoom((now) => zoomAfter(now, scale, key));
-            return;
-          }
-          if (tools.onKeyDown(event)) return;
-          // The reading view's keys: the previous and next file; select-all takes the page's
-          // text, never the bar's words (rule 7).
-          if (wide) {
-            const step = stepKey(event);
-            const off =
-              step &&
-              stepper &&
-              (step === "previous" ? stepper.place.previous : stepper.place.next) === null;
-            if (step && stepper && !off) {
+      <KeptRange.Provider value={keptRange}>
+        <div
+          ref={rootRef}
+          className="reader artifact-reader"
+          tabIndex={wide ? -1 : undefined}
+          data-testid="artifact-reader"
+          data-state={phase.status}
+          data-body={content?.body}
+          data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
+          onKeyDown={(event) => {
+            // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+            const key = content?.body === "pdf" ? zoomKey(event) : null;
+            if (key) {
               event.preventDefault();
-              stepper.onStep(step);
+              setZoom((now) => zoomAfter(now, scale, key));
               return;
             }
-            if (selectAllKey(event) && !editable(event.target)) {
+            if (tools.onKeyDown(event)) return;
+            // The reading view's keys: the previous and next file; select-all takes the page's
+            // text, never the bar's words (rule 7).
+            if (wide) {
+              const step = stepKey(event);
+              const off =
+                step &&
+                stepper &&
+                (step === "previous" ? stepper.place.previous : stepper.place.next) === null;
+              if (step && stepper && !off) {
+                event.preventDefault();
+                stepper.onStep(step);
+                return;
+              }
+              if (selectAllKey(event) && !editable(event.target)) {
+                event.preventDefault();
+                selectPageText(bodyRef.current);
+                return;
+              }
+            }
+            // Escape closes the strip of pages first, then gives the window back; Back is the next.
+            if (event.key === "Escape" && wide && stripOpen) {
               event.preventDefault();
-              selectPageText(bodyRef.current);
+              event.stopPropagation();
+              setStripOpen(false);
               return;
             }
-          }
-          // Escape closes the strip of pages first, then gives the window back; Back is the next.
-          if (event.key === "Escape" && wide && stripOpen) {
-            event.preventDefault();
-            event.stopPropagation();
-            setStripOpen(false);
-            return;
-          }
-          if (event.key === "Escape" && wide) {
-            event.preventDefault();
-            event.stopPropagation();
-            onWide(false);
-          }
-        }}
-      >
-        <ArtifactView
-          file={file}
-          bot={bot}
-          sentAt={request.sentAt}
-          phase={phase}
-          view={view}
-          onView={setView}
-          wide={wide}
-          backLabel={backLabel}
-          actionNote={actionNote}
-          headingRef={headingRef}
-          bodyRef={bodyRef}
-          onBack={onBack}
-          onWide={onWide}
-          onDownload={() => void download()}
-          savesByIds={savesByIds}
-          onCopy={() => void copy()}
-          copied={copied}
-          onRetry={load}
-          pdfZoom={pdfZoom}
-          {...(picturePlace ? { picturePlace } : {})}
-          {...(mediaPlace ? { mediaPlace } : {})}
-          pdfScale={scale}
-          pdfPlace={pdfPlace}
-          onPdfSlot={setSlot}
-          onShowInChat={() =>
-            onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
-          }
-          tools={tools}
-          steps={steps}
-          reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
-          composerSlot={setComposerSlot}
-          {...(canCompare ? { onCompare: startCompare } : {})}
-          compare={
-            comparing && content?.preview ? (
-              <ReaderCompare
-                bridge={bridge}
-                request={request}
-                text={content.preview.cut ? null : content.preview.text}
-                others={others}
-                rootRef={compareRef}
-                onClose={closeCompare}
-              />
-            ) : null
-          }
-          onCannotDraw={() =>
-            setPhase((now) =>
-              now.status === "content"
-                ? {
-                    ...now,
-                    body: "none",
-                    text: null,
-                    preview: null,
-                    sourceOnly: false,
-                    table: null,
-                    layout: null,
-                    ...(now.body === "picture" || now.body === "svg"
-                      ? { why: ARTIFACT_WORDS.pictureNotDrawn }
-                      : {}),
-                  }
-                : now,
-            )
-          }
-        />
-        {ask}
-      </div>
+            if (event.key === "Escape" && wide) {
+              event.preventDefault();
+              event.stopPropagation();
+              onWide(false);
+            }
+          }}
+        >
+          <ArtifactView
+            file={file}
+            bot={bot}
+            sentAt={request.sentAt}
+            phase={phase}
+            view={view}
+            onView={setView}
+            wide={wide}
+            backLabel={backLabel}
+            actionNote={actionNote}
+            headingRef={headingRef}
+            bodyRef={bodyRef}
+            onBack={onBack}
+            onWide={onWide}
+            onDownload={() => void download()}
+            savesByIds={savesByIds}
+            onCopy={() => void copy()}
+            copied={copied}
+            onRetry={load}
+            pdfZoom={pdfZoom}
+            {...(picturePlace ? { picturePlace } : {})}
+            {...(mediaPlace ? { mediaPlace } : {})}
+            pdfScale={scale}
+            pdfPlace={pdfPlace}
+            onPdfSlot={setSlot}
+            onShowInChat={() =>
+              onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
+            }
+            tools={tools}
+            steps={steps}
+            reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
+            composerSlot={setComposerSlot}
+            {...(canCompare ? { onCompare: startCompare } : {})}
+            compare={
+              comparing && content?.preview ? (
+                <ReaderCompare
+                  bridge={bridge}
+                  request={request}
+                  text={content.preview.cut ? null : content.preview.text}
+                  others={others}
+                  rootRef={compareRef}
+                  onClose={closeCompare}
+                />
+              ) : null
+            }
+            onCannotDraw={() =>
+              setPhase((now) =>
+                now.status === "content"
+                  ? {
+                      ...now,
+                      body: "none",
+                      text: null,
+                      preview: null,
+                      sourceOnly: false,
+                      table: null,
+                      layout: null,
+                      ...(now.body === "picture" || now.body === "svg"
+                        ? { why: ARTIFACT_WORDS.pictureNotDrawn }
+                        : {}),
+                    }
+                  : now,
+              )
+            }
+          />
+          {ask}
+        </div>
+      </KeptRange.Provider>
     </AskCells.Provider>
   );
 }
@@ -979,7 +996,7 @@ export function ArtifactView({
             <HeadActions actions={headActions} width={headWidth} />
             {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
             {(phase.status === "loading" ||
-              phase.status === "failed" ||
+              (phase.status === "failed" && !phase.gone) ||
               (content && content.body !== "none")) && (
               <button
                 type="button"
@@ -1112,9 +1129,11 @@ function ArtifactState({
           <span>
             {ARTIFACT_WORDS.failed(name)} {phase.message}
           </span>
-          <button type="button" className="button" onClick={onRetry}>
-            Try again
-          </button>
+          {!phase.gone && (
+            <button type="button" className="button" onClick={onRetry}>
+              Try again
+            </button>
+          )}
         </div>
       );
     case "unsupported":

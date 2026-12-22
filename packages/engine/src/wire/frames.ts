@@ -659,6 +659,33 @@ export type TaskLine =
       kind: "blocked";
       what: string;
       rule: string;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule (`propose_brief`): the `days`
+   * it comes (0 Sunday to 6 Saturday, each once, in order), at `time` (HH:MM) in `timeZone`, and
+   * `phone` when the bot chose whether the phone is told too. Nothing is scheduled by it: the
+   * person turns it on from its card with the routine commands. `routineId` and `change` are the
+   * task's brief routine and its last change when proposed, for a change to it; null for a new one.
+   * `receipt`: what a press on its card wrote (a brief turned on, or the brief changed, to those
+   * days at that time in that zone), set once by the write it came with (`brief.proposal.receipt`);
+   * null, or absent on a line written before receipts, until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt?: {
+        did: "turned-on" | "changed";
+        days: number[];
+        time: string;
+        timeZone: string;
+      } | null;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -1308,9 +1335,18 @@ export function missingFolderWords(name: string, path: string) {
 /** Where a memory is kept: the person's profile, the bot's own files, or one task's notes. */
 export type MemoryScope = "personal" | "bot" | "task";
 
-/** Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier"). */
+/**
+ * Where a reference a person gave a bot came from (#3857): a file of theirs, by its name, or text
+ * they pasted.
+ */
+export type ReferenceOrigin = { kind: "file"; name: string } | { kind: "passage" };
+
+/**
+ * Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier").
+ * `from`: the reference the person saved it from, when they gave one.
+ */
 export type MemorySource =
-  | { by: "person" }
+  | { by: "person"; from?: ReferenceOrigin }
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
@@ -1360,6 +1396,25 @@ export interface TurnContext {
   skills: { name: string; source: "bot" | "agent" }[] | null;
   /** For a task with no name yet: the text standing where its name goes, in `parts` and `note`. */
   placeholder?: string;
+}
+
+/**
+ * What `bot.references` answers (#3857): what a bot has of the references a person gave it.
+ * Each file the person gave and hasn't taken back, with `missing` once it is gone from its
+ * `references/`, can't be read, or isn't what they gave; its memory items saved from a reference;
+ * and its own skills made from one, each from what is there now.
+ */
+export interface BotReferences {
+  files: { name: string; size: number; addedAt: number; missing?: true }[];
+  memory: {
+    id: string;
+    scope: MemoryScope;
+    taskId?: string;
+    text: string;
+    from: ReferenceOrigin;
+    updatedAt: number;
+  }[];
+  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
 }
 
 /** A memory file `bot.memory` could not read, beside the items of those it could. */
@@ -2255,6 +2310,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
+       * were pressed on, and write its receipt on its line or refuse whole. An engine without it
+       * ignores one, so an app offers a proposal's Turn on and Save change only after this.
+       */
+      proposalReceipts?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */

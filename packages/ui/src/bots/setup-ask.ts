@@ -33,6 +33,11 @@ export type SetupAsk = {
    * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
    */
   job?: string;
+  /**
+   * The person's own first request from New bot's Create and ask (`first-request.ts`), not an ask
+   * to set up: a line that it wasn't sent says so in its own words, and shows it.
+   */
+  request?: true;
 };
 
 export const JOB_PROMPT = "What is it for?";

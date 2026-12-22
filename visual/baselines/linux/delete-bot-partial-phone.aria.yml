@@ -24,7 +24,7 @@
       - heading "Instructions" [level=3]
       - term: What it's for
       - definition:
-        - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
+        - 'button "What it''s for: Helps me find things out and keeps the other bots on track. Change"': Helps me find things out and keeps the other bots on track.
       - button "How it works"
       - button "Personality"
     - region "Memory":

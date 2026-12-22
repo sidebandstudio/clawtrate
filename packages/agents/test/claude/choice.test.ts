@@ -1,6 +1,11 @@
 // What Claude Code is told of a turn's model, effort and speed, and what its model report becomes.
 // A stand-in for the SDK's query answers each prompt at once; no recording and no program is used.
-import type { ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ModelInfo,
+  Options,
+  SDKControlInitializeResponse,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type * as FsPromises from "node:fs/promises";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
@@ -53,6 +58,8 @@ function standIn(
   options: {
     models?: ModelInfo[] | "never";
     refuseModel?: boolean;
+    initializing?: Promise<void>;
+    gone?: boolean;
     rejects?: readonly ("setModel" | "applyFlagSettings")[];
     /** The program ends when a live change is asked, which then rejects. */
     endsOnChange?: boolean;
@@ -72,7 +79,13 @@ function standIn(
     const out = new AsyncQueue<SDKMessage>();
     void (async () => {
       for await (const message of prompt) {
+        if (options.initializing && !given.resume) await options.initializing;
         calls.push("prompt");
+        if (options.gone && given.resume) {
+          given.stderr?.("No conversation found with session ID: old");
+          out.end();
+          return;
+        }
         const uuid = message.uuid!;
         const said = { session_id: "s1", parent_tool_use_id: null, uuid };
         if (options.refuseModel) {
@@ -106,6 +119,14 @@ function standIn(
     };
     return {
       [Symbol.asyncIterator]: () => out,
+      ...(options.initializing && !given.resume
+        ? {
+            initializationResult: async () => {
+              await options.initializing;
+              return { commands: [] } as unknown as SDKControlInitializeResponse;
+            },
+          }
+        : {}),
       interrupt: async () => undefined,
       setModel: async (model) => live("setModel", model ?? null),
       applyFlagSettings: async (settings) => live("applyFlagSettings", settings),
@@ -139,6 +160,104 @@ async function turn(session: AgentSession, turnId: string, choice?: TurnChoice) 
   await session.startTurn({ turnId, text: "hi", files: [], ...(choice ? { choice } : {}) });
   return ended;
 }
+
+describe("a machine that can no longer act", () => {
+  it.each(["first", "replacement"])(
+    "#2531: Claude sends no held prompt or steer after leaving during %s initialization",
+    async (which) => {
+      const ready = Promise.withResolvers<void>();
+      const gone = which === "replacement";
+      const stand = standIn({ initializing: ready.promise, gone });
+      let left = false;
+      const session = await stand.open({
+        ...(gone && { resumeSessionId: "old" }),
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      });
+      const events: AgentEvent[] = [];
+      session.subscribe((event) => events.push(event));
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+      if (gone) await new Promise((resolve) => setImmediate(resolve));
+      expect(stand.opened).toHaveLength(gone ? 2 : 1);
+      await session.steerTurn({ text: "again" });
+      left = true;
+      ready.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(stand.calls).toEqual(gone ? ["prompt"] : []);
+      expect(events.slice(-2)).toMatchObject([
+        { type: "turn_ended", outcome: "failed", failure: { message: "Left" } },
+        { type: "session", status: "closed" },
+      ]);
+      expect(stand.closed).toEqual([gone ? 2 : 1]);
+    },
+  );
+
+  it("#2531: Claude checks each queued steer even after delivering the prompt", async () => {
+    const ready = Promise.withResolvers<void>();
+    const stand = standIn({ initializing: ready.promise });
+    const session = await stand.open({
+      beforeActing: () => {
+        if (stand.calls.length) throw new Error("Left");
+      },
+    });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await session.steerTurn({ text: "again" });
+    ready.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stand.calls).toEqual(["prompt"]);
+    expect(stand.closed).toEqual([1]);
+  });
+
+  it("#2531: Claude denies an approval that resolves after switch-off", async () => {
+    const stand = standIn();
+    let off = false;
+    const session = await stand.open({
+      permissionMode: "ask",
+      beforeActing: () => {
+        if (off) throw new Error("Off");
+      },
+    });
+    const started = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const decision = stand.opened[0]!.canUseTool!(
+      "Bash",
+      { command: "pwd" },
+      {
+        signal: new AbortController().signal,
+        requestId: "r",
+        toolUseID: "tool",
+      },
+    );
+    const answered = session.respond({ requestId: "tool", answer: { optionId: "allow_once" } });
+    off = true;
+    await Promise.all([started, answered]);
+    expect(await decision).toMatchObject({ behavior: "deny" });
+    await session.close();
+  });
+
+  it("#2531: Claude ends the turn and session when a replacement is refused", async () => {
+    const stand = standIn({ gone: true });
+    let left = false;
+    const session = await stand.open({
+      resumeSessionId: "old",
+      beforeActing: () => {
+        if (left) throw new Error("Left");
+      },
+    });
+    const events: AgentEvent[] = [];
+    session.subscribe((event) => {
+      events.push(event);
+      if (event.type === "session" && event.conversationGone) left = true;
+    });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stand.opened).toHaveLength(1);
+    expect(events.slice(-2)).toMatchObject([
+      { type: "turn_ended", outcome: "failed" },
+      { type: "session", status: "closed" },
+    ]);
+  });
+});
 
 describe("a turn's model, effort and speed, as Claude Code is told them", () => {
   it("starts at standard speed with no choice, and names only what is chosen", async () => {

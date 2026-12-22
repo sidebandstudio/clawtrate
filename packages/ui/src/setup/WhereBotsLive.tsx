@@ -9,7 +9,13 @@ import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { isTailscaleHost, Line, useOpenOtherComputer } from "../OtherComputer.tsx";
+import {
+  isTailscaleHost,
+  Line,
+  OTHER_WORDS,
+  THIS_WINDOW,
+  useOpenOtherComputer,
+} from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import {
@@ -500,10 +506,12 @@ export function WhereBotsLive({
     if (run?.status === "running" && run.name !== given)
       return setView({ at: "run", name: run.name });
     setView({ at: "run", name: given });
-    void bridge.send({ type: "machineAdd", name: given });
+    void bridge.send({ type: "machineAdd", name: given, by: THIS_WINDOW });
   };
   const mine = view.at === "run" && run?.name === view.name ? run : null;
-  const done = adding && mine?.status === "done";
+  // Kept, but not switched to: said here, as Switch says it, and the sheet stays.
+  const unopened = mine?.status === "done" && mine.opened === false;
+  const done = adding && mine?.status === "done" && !unopened;
   useEffect(() => {
     if (done) onClose();
   }, [done, onClose]);
@@ -577,7 +585,13 @@ export function WhereBotsLive({
                   </h2>
                 </div>
                 <RunSteps run={shown} here={here} />
-                <p className="fr-line wbl-fine">{W.leave}</p>
+                {unopened ? (
+                  <p className="form-error" role="alert">
+                    {OTHER_WORDS.cantOpen(shown.name)}
+                  </p>
+                ) : (
+                  <p className="fr-line wbl-fine">{W.leave}</p>
+                )}
               </>
             )}
           </div>

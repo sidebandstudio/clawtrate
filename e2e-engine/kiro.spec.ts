@@ -47,7 +47,10 @@ async function picture(page: Page, name: string) {
   await theme(was);
 }
 
-/** A bot made from first run's Start, on the subscription `account`; `chosen` sees it chosen. */
+/**
+ * A bot made from first run's Start, on the subscription `account`, asked one first request;
+ * `chosen` sees it chosen.
+ */
 async function makeBot(
   page: Page,
   name: string,
@@ -61,7 +64,9 @@ async function makeBot(
   const choice = dialog.locator(`[data-value="${account}"]`);
   await choice.click();
   await chosen(choice);
-  await dialog.getByTestId("create").click();
+  // A first request with Create and ask, so the bot answers once as it opens (#3734).
+  await dialog.getByRole("textbox", { name: "First request" }).fill("Say hello.");
+  await dialog.getByRole("button", { name: "Create and ask" }).click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 

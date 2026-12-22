@@ -15,9 +15,18 @@ export type MemoryDocument = MemoryFile & { content: string };
 /** On the engine: where a memory item is kept, the person's profile, the bot's files or a task's notes. */
 export type MemoryScope = "personal" | "bot" | "task";
 
-/** Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier"). */
+/**
+ * Where a reference a person gave a bot came from (#3857): a file of theirs, by its name, or text
+ * they pasted.
+ */
+export type ReferenceOrigin = { kind: "file"; name: string } | { kind: "passage" };
+
+/**
+ * Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier").
+ * `from`: the reference the person saved it from, when they gave one.
+ */
 export type MemorySource =
-  | { by: "person" }
+  | { by: "person"; from?: ReferenceOrigin }
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
@@ -32,6 +41,24 @@ export type MemoryEntry = {
   source: MemorySource;
   updatedAt: number;
 };
+/**
+ * On the engine, what `bot.references` answers (#3857): what a bot has of the references a person gave it.
+ * Each file the person gave and hasn't taken back, with `missing` once it is gone from its
+ * `references/`, can't be read, or isn't what they gave; its memory items saved from a reference;
+ * and its own skills made from one, each from what is there now.
+ */
+export interface BotReferences {
+  files: { name: string; size: number; addedAt: number; missing?: true }[];
+  memory: {
+    id: string;
+    scope: MemoryScope;
+    taskId?: string;
+    text: string;
+    from: ReferenceOrigin;
+    updatedAt: number;
+  }[];
+  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+}
 /** On the engine: a memory file it couldn't read, and why, as a sentence. */
 export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
 /** On the engine: the items of the files it read, and those it couldn't. */

@@ -22,7 +22,9 @@ const SCENE = `scene=artifact-earlier&${OTTO_DISK}&panel=open&tab=files&files=lo
 
 const open = async (page: Page, theme: Theme = "dark", query = SCENE) => {
   await openFixture(page, query, theme);
-  await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+  await expect(
+    page.getByRole("searchbox", { name: "Search file names and folders" }),
+  ).toBeVisible();
 };
 const library = (page: Page) => page.locator("#work-tabpanel-files");
 const pinned = (page: Page) => page.getByTestId("library-pinned");
@@ -288,11 +290,13 @@ test.describe("library pins behaviour", () => {
     ]);
     await expect(library(page).getByRole("status")).toHaveText(/^2 of \d+ files$/);
     // With a kind's search: only the pinned among what it finds.
-    await library(page).getByRole("searchbox", { name: "Search library" }).fill("plan");
+    await library(page)
+      .getByRole("searchbox", { name: "Search file names and folders" })
+      .fill("plan");
     await expect(library(page).locator(".file-list:not(.files-workspace) .file-name")).toHaveText([
       "plan.json",
     ]);
-    await library(page).getByRole("searchbox", { name: "Search library" }).fill("");
+    await library(page).getByRole("searchbox", { name: "Search file names and folders" }).fill("");
     // Unpinned under the filter: the next pin takes the focus; with none left, the empty state.
     await unpin(page, "plan.json").click();
     await expect(unpin(page, "receipts.pdf")).toBeFocused();
@@ -311,7 +315,9 @@ test.describe("library pins behaviour", () => {
     await pin(page, "media-box.md").click();
     await pin(page, "plan.json").click();
     await page.reload();
-    await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+    await expect(
+      page.getByRole("searchbox", { name: "Search file names and folders" }),
+    ).toBeVisible();
     await expect(pinned(page).locator(".file-name")).toHaveText(["plan.json", "media-box.md"]);
     await expect(unpin(page, "plan.json")).toHaveAttribute("aria-pressed", "true");
   });

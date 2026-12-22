@@ -157,6 +157,23 @@ describe("memory provenance", () => {
 });
 
 describe("an item the person adds", () => {
+  it("#3857: the same text saved again from a reference takes that reference as its source", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Likes an aisle seat.", undefined, 1000);
+    const from = { kind: "file", name: "trip.txt" } as const;
+    addItem(place, id, "bot", "Likes an aisle seat.", undefined, 2000, from);
+    expect(listMemory(place, id).items).toEqual([
+      expect.objectContaining({
+        text: "Likes an aisle seat.",
+        source: { by: "person", from },
+        updatedAt: 2000,
+      }),
+    ]);
+    expect(readFileSync(join(place.botsRoot, id, "MEMORY.md"), "utf8")).toBe(
+      "- Likes an aisle seat.\n",
+    );
+  });
+
   it("#3546: goes to the profile, the bot's memory or one of its conversations, as the person's", () => {
     const { place, id } = setUp();
     addItem(place, id, "personal", "Started an internship.", undefined, 1000);

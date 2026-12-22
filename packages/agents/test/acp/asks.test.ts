@@ -8,7 +8,7 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { openCodeQuestions, OPENCODE } from "../../src/acp/opencode.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
-async function turn() {
+async function turn(beforeActing = () => {}) {
   const acp = new ScriptedAcp();
   const adapter = new AcpAdapter({
     agent: OPENCODE,
@@ -17,6 +17,7 @@ async function turn() {
     clock: new ManualClock(),
   });
   const session = await adapter.openSession({
+    beforeActing,
     cwd: "/work",
     instructions: "",
     env: {},
@@ -38,6 +39,21 @@ const PERMISSION = {
 };
 
 describe("a permission request", () => {
+  it("#2531: ACP sends no approval after switch-off", async () => {
+    let off = false;
+    const { acp, session } = await turn(() => {
+      if (off) throw new Error("Off");
+    });
+    void acp.ask("session/request_permission", PERMISSION, 7);
+    await flush();
+    off = true;
+    await expect(
+      session.respond({ requestId: "acp:7", answer: { optionId: "once" } }),
+    ).rejects.toThrow("Off");
+    expect(acp.answered(7)).toBe(false);
+    await session.close();
+  });
+
   it("shows the call with the agent's own options and sends the person's choice", async () => {
     const { acp, session, heard } = await turn();
     const answered = acp.ask("session/request_permission", PERMISSION, 7);

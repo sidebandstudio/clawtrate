@@ -18,6 +18,7 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type BotReferences,
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
@@ -182,7 +183,7 @@ const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
 export const BOT_COMMANDS = {
   async createBot(command, { client }) {
     heldTo(client, command.stamp);
-    const { made: ids } = await client.command("bot.create", {
+    const payload = {
       name: command.name,
       job: command.job ?? "",
       ...runsOn(client, command.account, command.provider),
@@ -190,13 +191,20 @@ export const BOT_COMMANDS = {
       effort: command.effort,
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
-    });
+    };
+    // Under the Create's own id (#3734), the engine answers a second try with the first one's
+    // receipt: the bot it made, or its refusal.
+    const { made: ids } =
+      command.commandId === undefined
+        ? await client.command("bot.create", payload)
+        : await client.commandOnce("bot.create", payload, command.commandId);
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
     await made(client, botId).catch((error: Error) => {
       throw Object.assign(error, { made: ids });
     });
-    return { botId, missing: [] };
+    const createdAt = client.bot(botId)?.createdAt;
+    return { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) };
   },
   /** Held to `seen`, the name the field opened on; a second Enter sends the name it was shown. */
   async renameBot(command, { client }) {
@@ -334,13 +342,33 @@ export const BOT_COMMANDS = {
   },
   async addMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, scope, taskId, text } = command;
+    const { botId, scope, taskId, text, from } = command;
     await client.call("bot.memory.add", {
       botId,
       scope,
       text,
       ...(taskId === undefined ? {} : { taskId }),
+      ...(from === undefined ? {} : { from }),
     });
+  },
+  // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
+  // from one.
+  async listBotReferences(command, { client }) {
+    return (await client.read("bot.references", { botId: command.botId })) as BotReferences;
+  },
+  async readBotReference(command, { client }) {
+    const { botId, name } = command;
+    return (await client.read("bot.reference", { botId, name })) as { name: string; text: string };
+  },
+  async addBotReference(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, text } = command;
+    await client.call("bot.reference.add", { botId, name, text });
+  },
+  async removeBotReference(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name } = command;
+    await client.call("bot.reference.remove", { botId, name });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
@@ -373,8 +401,14 @@ export const BOT_COMMANDS = {
   },
   async addBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name, description, text } = command;
-    await client.call("bot.skill.add", { botId, name, description, text });
+    const { botId, name, description, text, from } = command;
+    await client.call("bot.skill.add", {
+      botId,
+      name,
+      description,
+      text,
+      ...(from === undefined ? {} : { from }),
+    });
   },
   async saveBotSkill(command, { client }) {
     heldTo(client, command.stamp);

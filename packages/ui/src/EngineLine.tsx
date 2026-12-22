@@ -1,11 +1,13 @@
 // A line the engine wrote in a task (`engineLine`), drawn in place from its fields: a quiet
 // centred line that wraps, a path in the code face, a name in quotes, neither a link.
 // A bot's own lines (one it made, its own rename) are notes with their buttons (`MadeLine`,
-// `OwnRenameLine`); a skill it learned is a tool row with Undo (`SkillLine`).
+// `OwnRenameLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief it proposed is
+// a card to turn on (`BriefProposal`).
 import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { computerLabel } from "./format.ts";
 import { missedRunWords } from "./routines/schedule.ts";
@@ -23,10 +25,21 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   );
 }
 
-export function EngineLine({ line, bot }: { line: Line; bot: string }) {
+/** `messageId`: the message the line is in, which a press on a proposal's card names. */
+export function EngineLine({
+  line,
+  bot,
+  messageId,
+}: {
+  line: Line;
+  bot: string;
+  messageId?: string | undefined;
+}) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
+  if (line.kind === "brief-proposed")
+    return <BriefProposal line={line} bot={bot} messageId={messageId} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
     const words = freshStartWords(line.product, line.at, bot);

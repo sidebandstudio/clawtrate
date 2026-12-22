@@ -29,7 +29,8 @@ export type ChatFileRead =
    * (never passed on); `host` is its host name.
    */
   | { status: "elsewhere"; url: string | null; host: string; message: string }
-  | { status: "failed"; message: string };
+  /** `gone`: the file's content is no longer kept anywhere, so trying again finds nothing. */
+  | { status: "failed"; message: string; gone?: true };
 
 /**
  * The most of a page a bot handed over that is drawn in a frame (256 KiB), in the conversation or

@@ -584,7 +584,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
   await settled(page);
   expect((await sent(page)).map((each) => each.type)).not.toContain("createBot");
   await expect(page.getByTestId("new-bot")).toBeVisible();
-  await expect(page.getByTestId("create")).toHaveText("Create and set up");
+  await expect(page.getByTestId("create")).toHaveText("Create");
 });
 
 test("F-034: a Create answered after its dialog closed doesn't close or clear the draft opened since", async ({
