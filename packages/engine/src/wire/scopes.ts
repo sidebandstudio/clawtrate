@@ -199,6 +199,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  "device.owner.set": "owner",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",
