@@ -6,17 +6,44 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - strong: No bots
+      - list "Bot list":
+        - listitem:
+          - button "Juniper's chats" [expanded]
+          - button "Juniper"
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow"
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip"
+          - button "New task with Pip"
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - heading "No bots to show" [level=1]
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Juniper" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
+  - region "What Juniper is for":
+    - paragraph: Juniper has no job yet.
+    - button "Set what it's for"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
   - status
 - dialog "Undo stopped":
   - heading "Undo stopped" [level=2]

@@ -1,5 +1,6 @@
 // A machine bots work on: it joins an engine, its home, with a work code and its own switch; either
 // side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -17,7 +18,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
 import { createDevices, deviceCalls } from "../src/devices/devices.ts";
-import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
+import { lanMaterial } from "../src/lan/key.ts";
 import { runServe } from "../src/serve.ts";
 import {
   DEVICE_SESSION_TTL_MS,
@@ -48,7 +49,7 @@ import {
 } from "../src/work.ts";
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import { ARCHIVED } from "../src/turns/commands.ts";
-import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const NAME = "Spare laptop";
@@ -153,7 +154,12 @@ const closing = (session: AgentSession) =>
  * A whole engine in `engineHome`, whose scripted agents are kept in `agents`, and its owner. Codex
  * is signed in there, and Claude Code is signed out.
  */
-async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named: string[] = []) {
+async function engineAt(
+  engineHome: string,
+  agents: ScriptedAgent[] = [],
+  named: string[] = [],
+  remoteTurns = true,
+) {
   const adapter = (signedIn: boolean): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -168,7 +174,7 @@ async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named:
   const clock = manualClock();
   const running = await startEngine({
     home: engineHome,
-    remoteTurns: true,
+    remoteTurns,
     ownerSecret: SECRET,
     agents: new Map([
       ["codex", adapter(true)],
@@ -872,11 +878,7 @@ describe("either side ends it", () => {
   });
 
   it("F-710 on the local network, only the home whose key matches the pin hears anything", async () => {
-    const made = await makeLanMaterial({
-      home: tempDir("engine-lan-"),
-      openssl: () => findOpenssl(process.env.PATH ?? "", process.platform),
-      signal: new AbortController().signal,
-    });
+    const made = lanMaterial(tempDir("engine-lan-"), true);
     if ("refused" in made) throw new Error(made.refused);
     const server = createServer({ key: made.key, cert: made.cert });
     const sockets = new WebSocketServer({ server });
@@ -954,8 +956,10 @@ describe("what the machine keeps for itself", () => {
         instructions: "Helps.",
         env: { PATH: "/usr/bin", HOME: "/machine/own" },
         beforeActing: expect.any(Function),
+        workSettings: expect.objectContaining({ folder: cwd }),
       },
     ]);
+    expect(agent.opened[0]!.workSettings!.path(join(work, "work.json"))).toBe(true);
     expect(statSync(cwd).isDirectory()).toBe(true);
     for (const other of ["../pip", "pip/files", "", "Pip", "con"]) {
       await expect(running.open({ ...asked, botId: other })).rejects.toThrow(
@@ -1344,9 +1348,11 @@ describe("after a machine is removed", () => {
       schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
     });
     const checkInId = (created.made as string[])[0]!;
-    // Quince moves to Codex, which is signed in here, with no subscription named.
+    // Quince can't move to Codex, which is signed in here, but by a move: it stays on Claude Code.
     expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
-      ok: true,
+      ok: false,
+      reason:
+        "Quince works on another machine, so what it runs on there changes only in its settings, under Where it works.",
     });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
@@ -1421,5 +1427,391 @@ describe("after a machine is removed", () => {
     });
     expect(await waiting(last.me)).toEqual([]);
     expect(agents).toHaveLength(2);
+  });
+
+  const shellOf = async (me: Peer) => {
+    me.send({ t: "follow", stream: "shell" });
+    const shell = await until(me, (frame) => frame.t === "shell");
+    me.send({ t: "unfollow", stream: "shell" });
+    return shell as Frame & { bots: Frame[]; machines?: Frame[]; subscriptions: Frame[] };
+  };
+
+  /**
+   * Pip at home on Codex, and a machine joined and linked: there Claude Code is signed in and Codex
+   * isn't (`codexThere`: is too), and at home Codex is and Claude Code isn't. `signedIn` is what a
+   * look finds there from then on; with `looks` false the machine never looks, as an older build.
+   * `opened` names each agent a session opened on there.
+   */
+  async function movable(options: { codexThere?: boolean; looks?: boolean } = {}) {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const at = await engineAt(engineHome);
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const address = `ws://127.0.0.1:${at.running.port}`;
+    const code = await codeOf(at.me, "machine.code.create");
+    await joinHome(work, { address, engineId: at.running.engineId }, code, NAME);
+    const machineId = readWork(work).home!.id;
+    const opened: string[] = [];
+    const permissionModes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
+    const signedIn: Record<string, boolean> = { claude: true, codex: options.codexThere === true };
+    const there = (agent: string): AgentAdapter => ({
+      kind: agent,
+      capabilities: () =>
+        new ScriptedAgent({ turns: [], capabilities: { permissionModes } }).capabilities(),
+      ...(options.looks !== false && {
+        look: async () => ({ found: true, signedIn: signedIn[agent] === true }),
+      }),
+      openSession: (input) => {
+        opened.push(agent);
+        const turns = [[{ type: "say" as const, pieces: ["There"] }]];
+        return new ScriptedAgent({ turns }).openSession(input);
+      },
+    });
+    const agents = new Map([
+      ["claude", there("claude")],
+      ["codex", there("codex")],
+    ]);
+    const run = working(work, { agents });
+    const pip = await newBot(at.me, "Pip");
+    const move = (subscription: string, worksOn: string | null = machineId) =>
+      command(at.me, "bot.relocate", { botId: pip.botId, worksOn, subscription });
+    const bot = async () => (await shellOf(at.me)).bots.find((each) => each.id === pip.botId)!;
+    // Linked, with each of its agents' own sign-ins said.
+    const codex = options.codexThere === true ? "ready" : "not-signed-in";
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).machines).toEqual([
+        {
+          id: machineId,
+          name: NAME,
+          createdAt: expect.any(Number),
+          lastSeenAt: expect.any(Number),
+          connected: true,
+          ...(options.looks !== false && {
+            agents: [
+              { agent: "claude", state: "ready" },
+              { agent: "codex", state: codex },
+            ],
+          }),
+        },
+      ]),
+    );
+    // This engine has looked at its own.
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).subscriptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "codex", state: "ready" }),
+          expect.objectContaining({ id: "claude", state: "not-signed-in" }),
+        ]),
+      ),
+    );
+    return { ...at, ...pip, engineHome, work, run, machineId, opened, signedIn, move, bot };
+  }
+
+  it("F-046: a bot moves onto a sign-in on the machine itself, never one that only shares its name, from its next task", async () => {
+    const at = await movable();
+    expect(await at.move("codex")).toMatchObject({
+      ok: false,
+      reason: "Codex isn't signed in on Spare laptop now, so Pip stayed where it was.",
+    });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    const moved = await at.bot();
+    expect(moved).toMatchObject({ worksOn: at.machineId, agent: "claude", subscription: "claude" });
+    expect(moved).not.toHaveProperty("needsSubscription");
+    expect(await at.move("claude")).toMatchObject({ ok: false, reason: "Nothing to change." });
+    // Its next task's turn runs there.
+    await command(at.me, "message.send", { taskId: at.taskId, text: "Plan the launch." });
+    await vi.waitFor(() => expect(at.opened).toEqual(["claude"]));
+    // Home again only onto a subscription signed in here.
+    expect(await at.move("claude", null)).toMatchObject({
+      ok: false,
+      reason: "Claude Code isn't signed in here now, so Pip stayed where it was.",
+    });
+    expect(await at.move("codex", null)).toMatchObject({ ok: true });
+    expect(await at.bot()).toMatchObject({ agent: "codex", subscription: "codex" });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+  });
+
+  it("F-046: a move to a machine that stopped being connected, or was removed, changes nothing and says why", async () => {
+    const at = await movable();
+    at.run.stop();
+    await at.run.done;
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).machines).toEqual([
+        expect.objectContaining({ connected: false, lastSeenAt: expect.any(Number) }),
+      ]),
+    );
+    expect((await shellOf(at.me)).machines![0]).not.toHaveProperty("agents");
+    expect(await at.move("claude")).toMatchObject({
+      ok: false,
+      reason: "Spare laptop isn't connected, so Pip stayed where it was.",
+    });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    expect(await at.move("claude")).toMatchObject({
+      ok: false,
+      reason: "That machine no longer works for this engine.",
+    });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect((await shellOf(at.me)).machines).toEqual([]);
+  });
+
+  it("F-046: a bot back from a removed machine with nothing signed in here for it needs a subscription chosen, and one chosen lets it work", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    await vi.waitFor(async () => expect(await at.bot()).toMatchObject({ needsSubscription: true }));
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect(await command(at.me, "message.send", { taskId: at.taskId, text: "Go" })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    expect(
+      await command(at.me, "bot.update", {
+        botId: at.botId,
+        agent: "codex",
+        subscription: "codex",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await at.bot()).not.toHaveProperty("needsSubscription");
+  });
+
+  it("F-046: a bot back from a machine needs a subscription chosen here, though one here has the name of the one it ran on there, and naming that one chooses it", async () => {
+    const at = await movable({ codexThere: true });
+    expect(await at.move("codex")).toMatchObject({ ok: true });
+    expect(await at.bot()).toMatchObject({ worksOn: at.machineId, subscription: "codex" });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    await vi.waitFor(async () => expect(await at.bot()).toMatchObject({ needsSubscription: true }));
+    expect(await command(at.me, "message.send", { taskId: at.taskId, text: "Go" })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    expect(await at.move("codex", null)).toMatchObject({ ok: true });
+    expect(await at.bot()).not.toHaveProperty("needsSubscription");
+    expect(await at.move("codex", null)).toMatchObject({ ok: false, reason: "Nothing to change." });
+  });
+
+  it("F-046: what a bot on a machine runs on changes only by a move, which checks the sign-in there", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    const update = (payload: Frame) =>
+      command(at.me, "bot.update", { botId: at.botId, ...payload });
+    const refused = {
+      ok: false,
+      reason:
+        "Pip works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+    };
+    expect(await update({ agent: "codex", subscription: "codex" })).toMatchObject(refused);
+    expect(await update({ agent: "codex" })).toMatchObject(refused);
+    // The one it runs on, named again, changes nothing.
+    expect(await update({ subscription: "claude" })).toMatchObject({
+      ok: false,
+      reason: "Nothing to change.",
+    });
+    expect(await at.bot()).toMatchObject({
+      worksOn: at.machineId,
+      agent: "claude",
+      subscription: "claude",
+    });
+  });
+
+  it("F-046: a machine that hasn't said what is signed in there, as one on an older build, takes no move, and isn't shown with nothing signed in", async () => {
+    const at = await movable({ looks: false });
+    await vi.waitFor(async () =>
+      expect(await at.move("claude")).toMatchObject({
+        ok: false,
+        reason: "Spare laptop hasn't said what is signed in there, so Pip stayed where it was.",
+      }),
+    );
+    expect((await shellOf(at.me)).machines![0]).not.toHaveProperty("agents");
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+  });
+
+  it("F-046: a move asks the machine to look at its sign-ins again first, so one signed out there since is seen", async () => {
+    const at = await movable();
+    at.signedIn.claude = false;
+    expect(await at.move("claude")).toMatchObject({
+      ok: false,
+      reason: "Claude Code isn't signed in on Spare laptop now, so Pip stayed where it was.",
+    });
+    expect((await shellOf(at.me)).machines![0]!.agents).toEqual([
+      { agent: "claude", state: "not-signed-in" },
+      { agent: "codex", state: "not-signed-in" },
+    ]);
+    at.signedIn.claude = true;
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+  });
+
+  it("F-046: a message sent to a bot on a machine names the machine its turn is bound to", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    at.me.send({ t: "follow", stream: "task", taskId: at.taskId });
+    await until(at.me, (frame) => frame.t === "task.snapshot" && frame.taskId === at.taskId);
+    at.me.send({
+      t: "command",
+      id: "c-bound",
+      kind: "message.send",
+      payload: { taskId: at.taskId, text: "Plan the launch." },
+    });
+    const events = await until(
+      at.me,
+      (frame) =>
+        frame.t === "task.events" &&
+        (frame.events as Frame[]).some((event) => event.kind === "message.sent"),
+    );
+    const sent = (events.events as Frame[]).find((event) => event.kind === "message.sent")!;
+    expect(sent.payload).toMatchObject({ startsTurn: expect.any(String), worksOn: at.machineId });
+  });
+
+  /** The shells `peer` is sent until a ping of its own is answered, once `machine`'s one is. */
+  const shellsAfter = async (machine: Peer, peer: Peer) => {
+    machine.send({ t: "ping" });
+    await until(machine, (frame) => frame.t === "pong");
+    peer.send({ t: "ping" });
+    const shells: Frame[] = [];
+    for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next())
+      if (frame.t === "shell") shells.push(frame);
+    return shells;
+  };
+  /** A machine's own word on its agents: Claude Code, signed in there as `claude` says. */
+  const agentsSaid = (machine: Peer, claude: string) =>
+    machine.send({
+      t: "work",
+      body: {
+        kind: "agents",
+        agents: { claude: new ScriptedAgent({ turns: [] }).capabilities() },
+        signIns: { claude },
+      },
+    });
+
+  it("F-046: what a machine says of its agents sends the shell again only when its sign-ins change, and only so often", async () => {
+    const at = await movable();
+    at.run.stop();
+    await at.run.done;
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).machines).toMatchObject([{ connected: false }]),
+    );
+    at.me.send({ t: "follow", stream: "shell" });
+    const { peer: machine } = await hello(at.running.port, {
+      credential: readWork(at.work).home!.token,
+    });
+    await shellsAfter(machine, at.me);
+    const claudeIs = (state: string) => [
+      expect.objectContaining({
+        machines: [expect.objectContaining({ agents: [{ agent: "claude", state }] })],
+      }),
+    ];
+    agentsSaid(machine, "ready");
+    expect(await shellsAfter(machine, at.me)).toEqual(claudeIs("ready"));
+    for (let i = 0; i < 5; i++) agentsSaid(machine, "ready");
+    expect(await shellsAfter(machine, at.me)).toEqual([]);
+    agentsSaid(machine, "not-signed-in");
+    expect(await shellsAfter(machine, at.me)).toEqual(claudeIs("not-signed-in"));
+    // Every list changes it now: only so many a minute are taken.
+    for (let i = 0; i < 60; i++) agentsSaid(machine, i % 2 === 0 ? "ready" : "not-signed-in");
+    const shells = await shellsAfter(machine, at.me);
+    expect(shells.length).toBeGreaterThan(0);
+    expect(shells.length).toBeLessThan(30);
+  });
+
+  it("F-046: with remote turns off, a bot on a machine still has its machine listed and can be brought back here, and nothing the machine says sends the shell", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    at.run.stop();
+    await at.run.done;
+    await at.running.close();
+    const off = await engineAt(at.engineHome, [], [], false);
+    const shell = await shellOf(off.me);
+    expect(shell.machines).toEqual([expect.objectContaining({ id: at.machineId, name: NAME })]);
+    expect(shell.bots.find((bot) => bot.id === at.botId)).toMatchObject({
+      worksOn: at.machineId,
+    });
+    off.me.send({ t: "follow", stream: "shell" });
+    const { peer: machine } = await hello(off.running.port, {
+      credential: readWork(at.work).home!.token,
+    });
+    expect((await shellsAfter(machine, off.me)).at(-1)).toMatchObject({
+      machines: [{ id: at.machineId, connected: true }],
+    });
+    for (const claude of ["ready", "not-signed-in", "ready"]) agentsSaid(machine, claude);
+    expect(await shellsAfter(machine, off.me)).toEqual([]);
+    off.me.send({ t: "unfollow", stream: "shell" });
+    expect(
+      await command(off.me, "bot.relocate", {
+        botId: at.botId,
+        worksOn: null,
+        subscription: "codex",
+      }),
+    ).toMatchObject({ ok: true });
+    expect((await shellOf(off.me)).bots.find((bot) => bot.id === at.botId)).not.toHaveProperty(
+      "worksOn",
+    );
+  });
+
+  it("F-046: which machine a bot works on, or a run waits for, goes only to a connection that manages", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const token = randomBytes(32).toString("base64url");
+    record.deviceRows().setSharing(true);
+    record.deviceRows().insert({
+      id: randomUUID(),
+      name: "Operator",
+      scopes: ["read", "operate"],
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      host: null,
+      createdAt: 0,
+      lastSeenAt: 0,
+      claimed: true,
+      pushAddress: null,
+      pushChoices: null,
+      pushKey: null,
+    });
+    // A machine that works for it, so the bot on it isn't taken back as from one gone.
+    record.deviceRows().insert({
+      id: SESSION.id,
+      name: NAME,
+      scopes: ["work"],
+      tokenHash: createHash("sha256").update(SESSION.token).digest("hex"),
+      host: null,
+      createdAt: 0,
+      lastSeenAt: 0,
+      claimed: true,
+      pushAddress: null,
+      pushChoices: null,
+      pushKey: null,
+    });
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 1 WHERE id = 'bot-1'").run(
+      SESSION.id,
+    );
+    db.close();
+    const taskId = taskIdOf(createTask(record));
+    expect(sendMessage(record, taskId, "send-1").receipt.status).toBe("accepted");
+    const server = await serve(record, { clock: manualClock() });
+    const me = await owner(server.port);
+    const { peer: operator } = await hello(server.port, { credential: token });
+    const shellTo = async (peer: Peer) => {
+      peer.send({ t: "follow", stream: "shell" });
+      return (await until(peer, (frame) => frame.t === "shell")) as Frame & {
+        bots: Frame[];
+        tasks: Frame[];
+      };
+    };
+    const managed = await shellTo(me);
+    expect(managed.bots).toContainEqual(
+      expect.objectContaining({ id: "bot-1", worksOn: SESSION.id }),
+    );
+    expect(managed.tasks).toContainEqual(
+      expect.objectContaining({ id: taskId, waitsFor: SESSION.id }),
+    );
+    const operated = await shellTo(operator);
+    expect(operated.bots.find((bot) => bot.id === "bot-1")).not.toHaveProperty("worksOn");
+    expect(operated.tasks.find((task) => task.id === taskId)).not.toHaveProperty("waitsFor");
+    expect(operated).not.toHaveProperty("machines");
   });
 });

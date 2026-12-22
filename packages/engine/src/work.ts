@@ -24,7 +24,7 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import { checkRules } from "@clawtrate/agents";
+import { checkRules, engineToolPrompt, OwnSettings, RulesNotHeldError } from "@clawtrate/agents";
 import type {
   AgentAdapter,
   BotRules,
@@ -32,6 +32,7 @@ import type {
   AgentSession,
   OpenSessionInput,
   PermissionMode,
+  RequestAction,
   RequestAnswer,
   SteerInput,
   TurnChoice,
@@ -42,10 +43,21 @@ import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
+import {
+  MOVE_LOST,
+  MOVE_NOT_JOINED,
+  MOVE_NOT_LINKED,
+  MOVE_TOO_OLD,
+  moveOut,
+  type Moved,
+  type OwnBots,
+} from "./move.ts";
 import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
+import { setEffort } from "./tools/run-settings.ts";
+import { processStartedAt } from "./update.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
@@ -63,6 +75,13 @@ const LOCK_STALE_MS = 10_000;
 /** How long a change waits for another process's before it is refused. */
 const LOCK_WAIT_MS = 1_000;
 export const BUSY = "Another clawtrate-engine work is changing this computer's place. Try again.";
+/**
+ * Names the one program keeping this computer's link to the home it joined, by its pid. Two would
+ * each take the home's turns and moves on the same session.
+ */
+export const HOLDER_FILE = "work.pid";
+export const WORK_HELD =
+  "Another program on this computer, such as Clawtrate moving bots, is already working for the engine it joined. Try again once it stops.";
 /** A dial, or an answer on it, that has not come by then is given up. */
 export const DIAL_MS = 10_000;
 /** A link that has heard nothing from the home this long, its pings included, is cut and dialled again. */
@@ -142,6 +161,9 @@ export const OPEN_WAIT_MS = 5 * 60_000;
 /** Why a turn there ended when its program asked something too long to send home. */
 export const ASKED_TOO_MUCH =
   "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
+/** Why a turn there ended when its program asked to change this computer's own work settings. */
+export const CHANGES_WORK =
+  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
@@ -158,22 +180,27 @@ const HIDDEN = "[hidden]";
  * A refusal in this file's own words, which the home may be told. Anything else, such as a
  * program's error naming a path here, reaches the home only as a fixed line.
  */
-class Said extends Error {}
+export class Said extends Error {}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
-/** One link's turns, as `serve` makes them. */
+/** One link's turns, as `serve` makes them, and a move's parts it sends. */
 interface Served {
   receive(body: Record<string, unknown>): void;
+  /** Sends the home a part of a move: its answer, or the home's refusal. */
+  move(body: Record<string, unknown>): Promise<unknown>;
   close(): void;
 }
 
 /** A session the home opened on the link, and the turn it runs now, the only one its proxy takes. */
 interface Serving {
   session?: AgentSession;
+  readonly requests: Map<string, () => boolean>;
   turnId: string | undefined;
   /** The mode it opened at, held to the limit as it is now before each turn. */
   mode?: PermissionMode | undefined;
+  /** Its bot's name, as the home sent it with its last turn; none from a home before that. */
+  botName?: string;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -280,6 +307,22 @@ const realFolder = (folder: string): string | undefined => {
   }
 };
 
+/** A grant with no targets, or only part of one, can't rule out a change to this computer. */
+function changesWork(settings: OwnSettings, action: RequestAction | undefined): boolean {
+  if (action === undefined || action.kind === "tool") return false;
+  if (action.kind === "access") return true;
+  settings.refresh();
+  if (action.kind === "command") {
+    return (
+      !action.command?.trim() || settings.command(action.command, [settings.folder]) !== "none"
+    );
+  }
+  return (
+    !action.paths?.length ||
+    action.paths.some((path) => !path.trim() || path.includes("…") || settings.path(path))
+  );
+}
+
 /**
  * An event as the home is sent it: a file a work item names inside the bot's folder here is named
  * from that folder, and the folder is taken out of its detail. No path here names the home's.
@@ -295,12 +338,14 @@ function outward(event: AgentEvent, folders: readonly (string | undefined)[]): A
     }
     return path;
   };
-  let { detail } = event;
+  // What it read is this computer's, and the home reads nothing of it.
+  const { reads: _reads, ...rest } = event;
+  let { detail } = rest;
   for (const folder of folders) {
     if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
   }
   return {
-    ...event,
+    ...rest,
     ...(detail !== undefined && { detail }),
     ...(event.changes && {
       changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
@@ -367,6 +412,57 @@ function locked<T>(home: string, change: () => T): T {
   }
 }
 
+/**
+ * Whether the holder still runs: process `pid`, asked with signal 0, which sends nothing (another
+ * user's answers too), started when `startedAt` says. After a restart the system can give its pid
+ * to another program, whose start differs. A holder that wrote no start, or one `ps` can't read,
+ * is taken by its pid alone.
+ */
+function running(pid: number, startedAt: number | undefined): boolean {
+  if (pid < 2) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  const now = startedAt === undefined ? undefined : processStartedAt(pid);
+  return now === undefined || Math.abs(now - startedAt!) <= 2_000;
+}
+
+/**
+ * Takes this computer's link for this process (`HOLDER_FILE`), under `work.lock`: refused while
+ * another program that still runs holds it. Gives what lets it go.
+ */
+function holdLink(home: string): () => void {
+  const path = join(home, HOLDER_FILE);
+  const holder = (): { pid: number; startedAt?: number } | undefined => {
+    try {
+      return readKept<{ pid: number; startedAt?: number }>(
+        path,
+        (kept) =>
+          Number.isSafeInteger(kept.pid) &&
+          (kept.startedAt === undefined || Number.isSafeInteger(kept.startedAt)),
+      );
+    } catch {
+      return undefined;
+    }
+  };
+  locked(home, () => {
+    const held = holder();
+    if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
+      throw new Said(WORK_HELD);
+    const startedAt = processStartedAt(process.pid);
+    writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
+  });
+  return () => {
+    try {
+      locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
+    } catch {
+      // Left for the next to take over, as one this process held or whose process ended.
+    }
+  };
+}
+
 /** The engine's socket at a home's address; plain text only to this computer's own loopback. */
 function socketUrl(address: string, pin?: string): string {
   let url: URL | undefined;
@@ -398,6 +494,8 @@ const isJoined = (kept: Record<string, unknown>): boolean => {
 /** The same join: a link or a session made for one is never another's. */
 const sameJoin = (a: Joined | undefined, b: Joined): boolean =>
   a?.id === b.id && a.engineId === b.engineId;
+
+export const joinKey = (joined: Joined) => `${joined.engineId}/${joined.id}`;
 
 const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
   const kept = readKept<WorkState>(
@@ -486,7 +584,7 @@ const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
 
 /**
  * Whether the home says this computer's session there has ended: it names its own engine and that
- * session. Any other refusal, as from another engine at the address, ends nothing here.
+ * session. Any other refusal ends only the link and leaves the join in place.
  */
 function endedThere(frame: Record<string, unknown> | undefined, joined: Joined): boolean {
   const ended = frame?.ended as Record<string, unknown> | null | undefined;
@@ -723,6 +821,8 @@ export interface WorkOptions {
   signal: AbortSignal;
   clock?: WorkClock;
   log?: (line: string) => void;
+  /** This computer's own engine, whose bots `move` takes to the home. */
+  own?: OwnBots;
 }
 
 export interface Work {
@@ -747,30 +847,81 @@ export interface Work {
     limited: boolean;
     /** The bot's folder here, which every turn starts in. */
     folder: string;
+    workSettings: OwnSettings;
     /**
      * Keeps what the session says of itself: given each of its events by the one listener that
      * sends them home, so neither misses one the session held for its first.
      */
     heard(event: AgentEvent): void;
   }>;
+  /**
+   * Moves these of this computer's own engine's bots to the home it joined, over the link, one at a
+   * time (`move.ts`). Refused before it has joined, while it leaves, and while the link is down.
+   */
+  move(botIds: readonly string[]): Promise<Moved[]>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
 
 /**
+ * Each offered agent's own sign-in on this computer, as a look of its program finds it, by kind:
+ * an agent whose adapter can't look is left out. A look never rejects.
+ */
+async function signInsHere(
+  agents: ReadonlyMap<string, AgentAdapter>,
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+  signal: AbortSignal,
+): Promise<Record<string, string>> {
+  const looks = [...agents]
+    .filter(([kind, adapter]) => isOffered(kind) && adapter.look !== undefined)
+    .map(async ([kind, adapter]) => {
+      const look = await adapter.look!({ env, cwd, signal });
+      const state = !look.found
+        ? "not-found"
+        : "couldNotLook" in look
+          ? "unchecked"
+          : look.signedIn === true
+            ? "ready"
+            : look.signedIn === false
+              ? "not-signed-in"
+              : "unknown";
+      return [kind, state] as const;
+    });
+  return Object.fromEntries(await Promise.all(looks));
+}
+
+/**
  * Keeps this computer linked to the home it joined while its switch is on, dialling again by
  * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
- * read again whenever its home folder changes, and on each of the home's pings.
+ * read again whenever its home folder changes, and on each of the home's pings. Throws `WORK_HELD`
+ * while another program on this computer keeps the link.
  */
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
+  const workFiles = [
+    home,
+    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE].map((name) =>
+      join(home, name),
+    ),
+  ];
+  const letGo = holdLink(home);
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
   let opening = 0;
   /** The link, once the home has welcomed it. */
-  let link: { socket: WebSocket; joined: Joined; leaving: boolean } | undefined;
+  let link:
+    | {
+        socket: WebSocket;
+        joined: Joined;
+        leaving: boolean;
+        served: Served;
+        /** The home said in its welcome that it takes a move of this computer's bots. */
+        moves: boolean;
+      }
+    | undefined;
   let wake = (): void => {};
 
   /**
@@ -781,6 +932,7 @@ export function startWork(options: WorkOptions): Work {
   const serve = (out: (body: object) => void, joined: Joined): Served => {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
+    const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     let ended = false;
     /**
      * A session's own frames, either way, pass only while it may act: the switch on and its mode
@@ -803,7 +955,10 @@ export function startWork(options: WorkOptions): Work {
             kind: "answer",
             id,
             ok: false,
-            reason: error instanceof Said ? error.message : otherwise,
+            reason:
+              error instanceof Said || error instanceof RulesNotHeldError
+                ? error.message
+                : otherwise,
           }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
@@ -855,7 +1010,7 @@ export function startWork(options: WorkOptions): Work {
       if (rules !== null && "refused" in rules) throw new Said(REFUSED);
       if (rules !== null) asked.rules = rules;
       // Its id is taken before anything waits, so a second open with it is refused.
-      const held: Serving = { turnId: undefined };
+      const held: Serving = { turnId: undefined, requests: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       let made: Awaited<ReturnType<Work["open"]>>;
@@ -881,7 +1036,13 @@ export function startWork(options: WorkOptions): Work {
               },
             },
             secrets: [proxy.server.bearerToken],
-            engineToolCard: (tool, input) => engineCard(names!, tool, input),
+            // A change to the bot's own effort names it, as at home (`card` in `tools/server.ts`).
+            engineToolCard: (tool, input) =>
+              tool === setEffort.name
+                ? held.botName === undefined
+                  ? undefined
+                  : engineToolPrompt(tool, input, { botName: held.botName })
+                : engineCard(names!, tool, input),
           },
           { joined, alive: () => !ended, held },
         );
@@ -890,10 +1051,23 @@ export function startWork(options: WorkOptions): Work {
         opened.delete(sid);
         throw error;
       }
-      const { session, folder } = made;
+      const { session, folder, workSettings } = made;
       held.session = session;
       const folders = [folder, realFolder(folder)];
       const secret = proxy?.server.bearerToken;
+      // Its program waits on what the home never heard: the turn ends, and the session with it.
+      const stopFor = (turnId: string, message: string): void => {
+        delete held.session;
+        held.turnId = undefined;
+        held.requests.clear();
+        const failure = { kind: "other" as const, message };
+        send({
+          kind: "event",
+          sid,
+          event: { type: "turn_ended", turnId, outcome: "failed", failure },
+        });
+        void session.close().catch(() => {});
+      };
       // Hidden here too, whatever the program does with it: the secret never goes home.
       const hide = (event: AgentEvent): AgentEvent =>
         secret === undefined
@@ -901,20 +1075,31 @@ export function startWork(options: WorkOptions): Work {
           : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
         made.heard(event);
-        if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
+        if (event.type === "turn_ended" && event.turnId === held.turnId) {
+          held.turnId = undefined;
+          held.requests.clear();
+        }
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
           opened.delete(sid);
+          // The home needs the close even when the session may no longer send its details.
+          return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
+        }
+        if (held.session === undefined) return;
+        if (event.type === "request") {
+          if (event.status === "open") {
+            // A link can change while the home decides. Check again before taking its answer.
+            const allowed = () => {
+              if (!changesWork(workSettings, event.action)) return true;
+              stopFor(event.turnId, CHANGES_WORK);
+              return false;
+            };
+            if (!allowed()) return;
+            held.requests.set(event.id, allowed);
+          } else held.requests.delete(event.id);
         }
         if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
-        // Its program waits on what the home never heard: the turn ends, and the session with it.
-        const failure = { kind: "other" as const, message: ASKED_TOO_MUCH };
-        send({
-          kind: "event",
-          sid,
-          event: { type: "turn_ended", turnId: event.turnId, outcome: "failed", failure },
-        });
-        void session.close().catch(() => {});
+        stopFor(event.turnId, ASKED_TOO_MUCH);
       });
       // The link ended while it opened.
       if (ended) void session.close().catch(() => {});
@@ -959,6 +1144,8 @@ export function startWork(options: WorkOptions): Work {
         case "start": {
           const turn = turnInputOf(input);
           held.turnId = turn.turnId;
+          const { botName } = input as Record<string, unknown>;
+          if (isText(botName)) held.botName = botName;
           try {
             await session.startTurn(turn);
           } catch (error) {
@@ -972,8 +1159,11 @@ export function startWork(options: WorkOptions): Work {
           return session.steerTurn(steerInputOf(input));
         case "interrupt":
           return session.interruptTurn();
-        case "respond":
-          return session.respond(responseOf(input));
+        case "respond": {
+          const response = responseOf(input);
+          if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
+          return session.respond(response);
+        }
         case "close":
           return session.close();
         default:
@@ -982,8 +1172,29 @@ export function startWork(options: WorkOptions): Work {
     };
 
     return {
+      move: (body) =>
+        new Promise((resolve, reject) => {
+          if (ended) return reject(new Said(MOVE_LOST));
+          const id = randomUUID();
+          const cancel = clock.after(OPEN_WAIT_MS, () => {
+            if (moving.delete(id)) reject(new Said(MOVE_LOST));
+          });
+          moving.set(id, {
+            resolve: (value) => (cancel(), resolve(value)),
+            reject: (error) => (cancel(), reject(error)),
+          });
+          out({ ...body, kind: "move", id });
+        }),
       receive(body) {
         const { kind, id, sid } = body;
+        if (kind === "move.answer") {
+          const waiting = isText(id) ? moving.get(id) : undefined;
+          if (waiting === undefined) return;
+          moving.delete(id as string);
+          if (body.ok === true) return waiting.resolve(body.value);
+          const { reason } = body;
+          return waiting.reject(new Said(isText(reason) ? reason.slice(0, 500) : MOVE_LOST));
+        }
         if (kind === "tool.answer") {
           const waiting = isText(id) ? toolCalls.get(id) : undefined;
           if (waiting === undefined) return;
@@ -1018,6 +1229,8 @@ export function startWork(options: WorkOptions): Work {
         ended = true;
         for (const { resolve } of toolCalls.values()) resolve({ status: 502, body: "" });
         toolCalls.clear();
+        for (const { reject } of moving.values()) reject(new Said(MOVE_LOST));
+        moving.clear();
         // A turn the home can no longer hear is never left running here.
         for (const { session } of opened.values()) void session?.close().catch(() => {});
       },
@@ -1111,8 +1324,9 @@ export function startWork(options: WorkOptions): Work {
       } catch {
         return resolve("lost");
       }
-      let ended = false;
+      let refused: "ended" | "lost" | undefined;
       let serving: Served | undefined;
+      let look = (): void => {};
       const unlink = (): void => {
         if (link?.socket === socket) link = undefined;
         serving?.close();
@@ -1138,12 +1352,11 @@ export function startWork(options: WorkOptions): Work {
         check();
       });
       socket.on("message", (data) => {
-        if (ended) return;
+        if (refused !== undefined) return;
         heard();
         const frame = frameOf(data);
         if (frame?.t === "refused") {
-          if (!endedThere(frame, joined)) return;
-          ended = true;
+          refused = endedThere(frame, joined) ? "ended" : "lost";
           unlink();
           return socket.terminate();
         }
@@ -1151,8 +1364,9 @@ export function startWork(options: WorkOptions): Work {
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
           else if (frame.t === "work" && isObject(frame.body)) {
-            if (refusal(joined) === undefined) serving?.receive(frame.body);
-            else check();
+            if (refusal(joined) !== undefined) check();
+            else if (frame.body.kind === "look") look();
+            else serving?.receive(frame.body);
           }
           return;
         }
@@ -1161,15 +1375,28 @@ export function startWork(options: WorkOptions): Work {
           log?.("The engine there is not the one this computer joined; it was not linked.");
           return socket.terminate();
         }
-        link = { socket, joined, leaving: false };
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         serving = serve(out, joined);
+        link = { socket, joined, leaving: false, served: serving, moves: frame.moves === true };
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
         out({ kind: "agents", agents: Object.fromEntries(offered) });
+        // Then what each one's own sign-in here is, once looked at, and again whenever the home
+        // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
+        let looking = false;
+        look = () => {
+          if (looking) return;
+          looking = true;
+          void signInsHere(agents, env, home, signal).then((signIns) => {
+            looking = false;
+            if (link?.socket === socket && Object.keys(signIns).length > 0)
+              out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
+          });
+        };
+        look();
         welcomed();
         check();
       });
@@ -1177,7 +1404,7 @@ export function startWork(options: WorkOptions): Work {
         cancel();
         signal.removeEventListener("abort", stop);
         unlink();
-        resolve(ended ? "ended" : "lost");
+        resolve(refused ?? "lost");
       });
     });
 
@@ -1221,10 +1448,29 @@ export function startWork(options: WorkOptions): Work {
   const done = run().finally(() => {
     watcher?.close();
     closeSessions();
+    letGo();
   });
 
   const work: Work = {
     done,
+    async move(botIds) {
+      if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
+      const joined = now()?.home;
+      if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
+      const linked = link;
+      if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
+      // A home from before moves would leave every part unanswered.
+      if (!linked.moves) throw new Said(MOVE_TOO_OLD);
+      // Where this computer runs the home's bots, as `open` names each one's folder.
+      const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
+      return moveOut(
+        options.own,
+        (body) => linked.served.move(body),
+        parent,
+        joinKey(joined),
+        botIds,
+      );
+    },
     async open(asked, own = {}, link) {
       const state = readWork(home);
       if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
@@ -1242,6 +1488,7 @@ export function startWork(options: WorkOptions): Work {
       // its conversations. The engine's id is a UUID, which a folder's name takes as it is.
       const { engineId } = state.home;
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
+      const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME);
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
@@ -1272,6 +1519,7 @@ export function startWork(options: WorkOptions): Work {
       opening += 1;
       let session: AgentSession;
       try {
+        let timedOut = false;
         const pending = adapter.openSession({
           cwd,
           instructions: asked.instructions,
@@ -1284,7 +1532,9 @@ export function startWork(options: WorkOptions): Work {
           ...(fast !== undefined && { fast }),
           ...(rules !== undefined && { rules }),
           ...own,
+          workSettings,
           beforeActing: () => {
+            if (timedOut) throw new Said(COULD_NOT_START);
             const why = refused();
             if (why !== undefined) throw new Said(why);
           },
@@ -1293,6 +1543,7 @@ export function startWork(options: WorkOptions): Work {
         // opens after that is closed as it comes, and runs nothing.
         session = await new Promise<AgentSession>((resolve, reject) => {
           const cancel = clock.after(OPEN_WAIT_MS, () => {
+            timedOut = true;
             reject(new Said(COULD_NOT_START));
             void pending.then(
               (late) => late.close().catch(() => {}),
@@ -1321,7 +1572,14 @@ export function startWork(options: WorkOptions): Work {
         if (id !== undefined && id !== reported) keepConversation(home, whose, (reported = id));
       };
       const limited = permissionMode !== asked.permissionMode;
-      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd, heard };
+      return {
+        session,
+        ...(permissionMode && { permissionMode }),
+        limited,
+        folder: cwd,
+        workSettings,
+        heard,
+      };
     },
   };
   return work;

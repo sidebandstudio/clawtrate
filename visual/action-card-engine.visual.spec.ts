@@ -417,6 +417,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         exact: true,
       });
       const closed = transcript(page).getByText("Mac access closed", { exact: true });
+      const ready = transcript(page).getByText("Getting Studio Mac ready…", { exact: true });
       // The answer can arrive well before a download or final inspection finishes.
       for (const status of ["answered", "closed"] as const) {
         await turnIs(page, {
@@ -425,6 +426,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
         await expect(success).toHaveCount(0);
         await expect(closed).toHaveCount(status === "closed" ? 1 : 0);
+        await expect(ready).toHaveCount(status === "answered" ? 1 : 0);
+        if (status === "answered") await picture(ready, `mac-paired-ready-dark-${size.name}.png`);
       }
       await turnIs(page, {
         ...held,
@@ -438,6 +441,58 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ],
       });
       await expect(success).toBeVisible();
+    });
+
+    test("#4292: focus on Allow goes to the line that says the Mac is getting ready, and stays", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request: TaskRecord["requests"][number] = {
+        id: "consent",
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval",
+        status: "open",
+        createdAt: AT,
+        prompt: "Otto wants to use this Mac",
+        answer: null,
+        action: { kind: "access", computer: "consent", macAccess: "checking" },
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+      };
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, { ...held, requests: [request] });
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
+        };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+        // The press stays out: the engine's record of the answer comes before the answer to it.
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
+      });
+      const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await allow.focus();
+      await page.keyboard.press("Enter");
+      await expect(allow).toBeDisabled();
+      // Time for the browser to drop the focus of a button that can't hold it.
+      await settle(page);
+      const answered = { ...request, status: "answered", answer: { optionId: "allow_once" } };
+      await turnIs(page, { ...held, requests: [answered as typeof request] });
+      const line = (words: string) => transcript(page).getByText(words, { exact: true });
+      await expect(line("Getting this Mac ready…")).toBeFocused();
+      const granted = { ...answered, action: { ...request.action!, macAccess: "granted" } };
+      await turnIs(page, { ...held, requests: [granted as typeof request] });
+      await expect(line("Mac access allowed for this task")).toBeFocused();
     });
 
     test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
@@ -503,6 +558,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(
             transcript(page).getByText("Computer use stopped.", { exact: true }),
           ).toHaveCount(status === "skipped" ? 1 : 0);
+          await expect(
+            transcript(page).getByText(`Getting ${mac} ready…`, { exact: true }),
+          ).toHaveCount(status === "answered" ? 1 : 0);
           await expect(done).toHaveCount(0);
         }
         await show({
@@ -729,19 +787,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-cold-dark-${size.name}.png`);
     });
 
-    test("with commands hidden, the run line stays after the reply and its list opens under it", async ({
+    test("#3888: with commands hidden, the reply has no run line after it and none of its actions", async ({
       page,
     }) => {
       await onTurn(page, record(true), "hide");
-      const line = transcript(page).getByTestId("run-line");
-      await line.locator("summary").first().click();
-      const listed = line.getByText("Ran a command");
-      await expect(listed).toBeVisible();
       const reply = transcript(page).locator(".bubble", { hasText: REPLY });
       await expect(reply).toHaveCount(1);
-      const replyEnd = await reply.evaluate((node) => node.getBoundingClientRect().bottom);
-      const lineTop = await line.evaluate((node) => node.getBoundingClientRect().top);
-      expect(lineTop).toBeGreaterThan(replyEnd);
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+      await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
@@ -772,8 +825,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
       page,
     }) => {
+      // With commands hidden there is no run line (#3888): the failed call the run ended on stays
+      // in view on its own.
       await onTurn(page, refused(REFUSED), "hide");
-      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
       const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
       await card.locator(":scope > summary").click();
       const open = card.getByRole("button", { name: "Open chat with Otto" });
@@ -1237,7 +1292,7 @@ for (const [size, theme] of [
       await expect(card).toContainText("The reason is under Details.");
     });
 
-    test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({
+    test("#3888: a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold under a line with no failed count", async ({
       page,
     }) => {
       await onTurn(page, titledTools("failed"), "show", theme);
@@ -1250,7 +1305,8 @@ for (const [size, theme] of [
       await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
       await expect(transcript(page).getByRole("button", { name: "Try again" })).toBeVisible();
       const summary = transcript(page).locator("details.run-line[data-fold] > summary");
-      await expect(summary).toHaveAccessibleName("2 actions · 0:04 · 1 failed");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04");
+      await expect(summary).not.toContainText("failed");
       await shot(page, `engine-tool-row-failed-${theme}-${size.name}.png`);
       await summary.click();
       await expect(

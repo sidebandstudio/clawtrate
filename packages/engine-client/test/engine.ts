@@ -93,6 +93,8 @@ export async function engine(
     update?: StartEngineOptions["update"];
     /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
     google?: StartEngineOptions["google"];
+    remoteTurns?: boolean;
+    workHome?: string;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -113,6 +115,8 @@ export async function engine(
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
+    ...(options.remoteTurns && { remoteTurns: true }),
+    ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
@@ -301,11 +305,15 @@ export const stamp = (client: EngineClient) => ({
   target: client.state.connection.target,
 });
 
-/** A ready bot on `codex`, made through the session. */
+/**
+ * A ready bot on `codex`, made through the session: it asks before changes, or with `full` works
+ * without asking.
+ */
 export async function bot(
   peer: Peer,
   name = "Ada",
   job = "Helps with the garden.",
+  permissions?: "full",
 ): Promise<string> {
   await connected(peer.client);
   const { botId } = await peer.apply({
@@ -317,6 +325,7 @@ export async function bot(
     model: "",
     effort: null,
     job,
+    ...(permissions && { permissions }),
     stamp: stamp(peer.client),
   });
   return botId;

@@ -4,6 +4,7 @@
 //
 // The address picks what to show:
 //   ?scene=main            one of SCENES in bridge-fixture.ts, or of CARD_SCENES in cards.ts
+//   &gateway=on            an OpenClaw gateway's read-only pairing instead of this Mac's engine
 //   &bot=otto&task=<key>   the bot and task to open (stored as the app stores them)
 //   &panel=open            the Work pane
 //   &theme=dark            the app's own theme override
@@ -30,17 +31,11 @@
 //   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import {
-  App,
-  BridgeProvider,
-  markEditsForChecks,
-  requestUsagePage,
-  rosterKey,
-  rosterScope,
-} from "@clawtrate/ui";
+import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -205,7 +200,10 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   fullPairing: params.get("full") === "1",
   phone: params.get("phone"),
   other: params.get("other"),
+  background: params.get("background"),
+  backgroundAnswer: params.get("backgroundanswer"),
   engine: params.get("engine") === "on",
+  gateway: params.get("gateway") === "on",
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
@@ -309,11 +307,12 @@ if (params.has("calls"))
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
-// "Mark an edit" on a page, for the checks of marking before it ships (page-edits.ts).
-markEditsForChecks();
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
+  clawtrateBudgetEdits: (answer: BudgetAnswer) =>
+    bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,

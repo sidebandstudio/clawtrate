@@ -6,10 +6,13 @@
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
 import {
+  CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
+  tokensUsed,
+  usageCount,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -22,9 +25,12 @@ import type {
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
+import { LOOK_DEADLINE_MS } from "./agents/setup.ts";
+import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
-import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
+import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES, NAME_CHARS } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
+import type { AgentState } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -48,12 +54,72 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /**
+   * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
+   * that is ready; undefined while none is, or while it has said none, as an older build. An
+   * agent it said nothing of is left out.
+   */
+  signIns(machineId: string): Readonly<Record<string, SignInState>> | undefined;
+  /**
+   * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
+   * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
+   * `signIns`. At once for a machine not linked or that says none.
+   */
+  look(machineId: string): Promise<void>;
+  /**
+   * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
+   * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
+   * `MOVE_ALLOW_MAX_MS` from now. False when it isn't linked.
+   */
+  allowMoves(machineId: string, bots: number): boolean;
+  /**
+   * The machine brings its own engine's bots here now: a part has landed on the link it has now,
+   * in an allowing that hasn't run out. It ends with the link, which a move closes once it ends or
+   * stops, and with this engine.
+   */
+  bringing(machineId: string): boolean;
+  /** `listener` is called when `bringing` may have changed. */
+  subscribe(listener: () => void): () => void;
+  /**
+   * The runner's: the socket `session` was opened on closed while it was open, so how its turn
+   * ended there can't be known, even when its machine has linked again since.
+   */
+  dropped(session: AgentSession): boolean;
 }
+
+/** A sign-in's state on a machine, as its own look of its program found it. */
+export type SignInState = Exclude<AgentState, "looking">;
+const SIGN_IN_STATES: readonly string[] = [
+  "ready",
+  "not-signed-in",
+  "not-found",
+  "unchecked",
+  "unknown",
+] satisfies SignInState[];
+
+export { REMOTE_TURNS_OFF } from "./bots/bot.ts";
+/** How long a person's allowing a machine to bring bots lasts, from it and from each part since. */
+export const MOVE_ALLOW_MS = 15 * 60_000;
+/** How long it lasts at most, however many parts land. */
+export const MOVE_ALLOW_MAX_MS = 60 * 60_000;
+/** The most bots one allowing lets a machine bring. */
+export const MOVE_BOTS_MAX = 100;
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** Why a call there ended without its answer. */
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
+/** A call there that ended as its machine's link closed, before it was answered. */
+export class MachineGoneError extends Error {
+  constructor() {
+    super(MACHINE_GONE);
+  }
+}
+/** A machine bots work on whose name isn't known any more. */
+export const ITS_MACHINE = "The machine this bot works on";
+/** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
+export const cutOffLine = (machine = ITS_MACHINE): string =>
+  `${machine} disconnected. We couldn't confirm how this run ended.`;
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** Why a turn there failed that its machine said finished, never having said it took it. */
@@ -80,13 +146,31 @@ const TOOL_HEADERS = ["content-type", "accept", "mcp-protocol-version"] as const
 const TICKETS_WAITING = 64;
 /** At most this many events wait for a session's first listener. */
 const UNHEARD_EVENTS = 64;
-/** An id or a name a machine reports is at most this long, and a line or a description this. */
-export const NAME_CHARS = 256;
+/** A line or a description a machine reports is at most this long, and an id or a name `NAME_CHARS`. */
+export { NAME_CHARS };
 export const LINE_CHARS = 4096;
 /** An approval's prompt and command are shown whole up to this long, and refused past it. */
 export const APPROVAL_CHARS = 32 * 1024;
 /** A work item's detail is cut to this long. */
 export const DETAIL_CHARS = 64 * 1024;
+/** A message is at most this long, past the longest reply a program writes. */
+export const MESSAGE_CHARS = 1024 * 1024;
+/**
+ * A turn takes at most this many messages, work items, approvals and questions, each counted once
+ * however often it changes: one every 9 seconds for a whole day.
+ */
+export const SHOWN_A_TURN = 10_000;
+/** At most this many of a turn's approvals and questions wait at once. */
+export const OPEN_ASKS = 64;
+/**
+ * The runner writes at most this much of a turn to the record: what the machine sent, a streaming
+ * reply each time it is written. A reply rewritten every 2 seconds as it streams counts each time,
+ * so this sits far above what a turn's own words take.
+ */
+export const KEPT_A_TURN = 128 * 1024 * 1024;
+/** Why a turn ended when its machine sent more than a turn takes, here or in the runner. */
+export const SENT_TOO_MUCH =
+  "The machine this bot works on sent more than a run can take, so the run was stopped.";
 /** At most this many commands in one list, and options in one request. */
 const MOST_COMMANDS = 512;
 const MOST_OPTIONS = 16;
@@ -174,7 +258,10 @@ function fitsEvent(event: Members): boolean {
         isText(event.prompt) &&
         listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
-        ["open", "answered", "dismissed"].includes(event.status as string)
+        ["open", "answered", "dismissed"].includes(event.status as string) &&
+        maybe(event.itemId, isName) &&
+        maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
+        maybe(event.textCut, (cut) => cut === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -186,9 +273,20 @@ function fitsEvent(event: Members): boolean {
         FAILURES.has(failure.kind as string) &&
         ["message", "resetsAt", "choice"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
+        maybe(failure.tooLong, (flag) => flag === true) &&
+        maybe(failure.acted, (flag) => flag === true) &&
+        maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
+    case "usage":
+      return (
+        isText(turnId) &&
+        (event.of === "turn" || event.of === "conversation") &&
+        usageCount(event.count) !== undefined &&
+        maybe(event.atLeast, (tokens) => tokensUsed(tokens) !== undefined) &&
+        maybe(event.covers, (covers) => covers === "whole" || covers === "part")
+      );
     case "commands":
       return (
         listOf(
@@ -201,8 +299,8 @@ function fitsEvent(event: Members): boolean {
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
     case "tools":
-      return (
-        Array.isArray(event.tools) && event.tools.length <= TOOLS_MAX && event.tools.every(isName)
+      return [event.tools, event.unheld ?? []].every(
+        (names) => Array.isArray(names) && names.length <= TOOLS_MAX && names.every(isName),
       );
     case "notice": {
       const { notice } = event;
@@ -265,6 +363,15 @@ function heardEvent(event: Members): AgentEvent | undefined {
       ...(isText(detail) && { detail: detail.slice(0, DETAIL_CHARS) }),
     } as unknown as AgentEvent;
   }
+  if (event.type === "usage") {
+    // The record keeps it: the counts alone, and nothing sent along with them.
+    const { type, turnId, of, count, atLeast, covers } = event;
+    const said = { type, turnId, of, count: usageCount(count), covers };
+    return {
+      ...said,
+      ...(atLeast !== undefined && { atLeast: tokensUsed(atLeast) }),
+    } as unknown as AgentEvent;
+  }
   if (event.type !== "request") return event as unknown as AgentEvent;
   const { action: _action, options, ...rest } = event;
   const action = event.action === undefined ? undefined : actionOf(event.action);
@@ -281,6 +388,38 @@ function heardEvent(event: Members): AgentEvent | undefined {
     prompt: event.kind === "approval" ? prompt : prompt.slice(0, LINE_CHARS),
     ...(action && { action }),
   } as unknown as AgentEvent;
+}
+
+/** The turn a session runs now, as this side holds it. */
+interface Turn {
+  readonly id: string;
+  readonly calls: AbortController;
+  taken: boolean;
+  /** What it has taken of the machine's, by kind and id, and the approvals and questions open. */
+  readonly shown: Set<string>;
+  readonly open: Set<string>;
+}
+
+/**
+ * Whether `event` takes `turn` past what a turn takes (`MESSAGE_CHARS`, `SHOWN_A_TURN`,
+ * `OPEN_ASKS`); what it doesn't is counted. Another turn's goes on to the runner, which drops it.
+ */
+function pastLimits(turn: Turn | undefined, event: AgentEvent): boolean {
+  if (event.type !== "message" && event.type !== "work_item" && event.type !== "request") {
+    return false;
+  }
+  if (event.turnId !== turn?.id) return false;
+  if (event.type === "message" && event.text.length > MESSAGE_CHARS) return true;
+  const key = `${event.type}:${event.id}`;
+  if (!turn.shown.has(key)) {
+    if (turn.shown.size >= SHOWN_A_TURN) return true;
+    turn.shown.add(key);
+  }
+  if (event.type !== "request") return false;
+  if (event.status !== "open") return (turn.open.delete(event.id), false);
+  if (!turn.open.has(event.id) && turn.open.size >= OPEN_ASKS) return true;
+  turn.open.add(event.id);
+  return false;
 }
 
 /** A machine's capabilities for one agent, as it said them; none that don't fit. */
@@ -305,7 +444,7 @@ interface Remote {
    * The turn it runs now: only a tool call for it reaches this engine, and its calls in flight end
    * with it.
    */
-  turn: { readonly id: string; readonly calls: AbortController; taken: boolean } | undefined;
+  turn: Turn | undefined;
   /** The last turn the machine said ended. */
   ran?: string;
   readonly toolServer: ToolServer | undefined;
@@ -317,19 +456,43 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
-  /** Its program asked in `turnId` something that can't be shown, or not whole. */
-  unshown(turnId: unknown): void;
+  retire(): void;
+  /**
+   * Ends `turnId`, the turn it runs now, failed in `message`, and the session, there as here: its
+   * program asked something that can't be shown, or not whole, or sent more than a turn takes.
+   */
+  stop(turnId: unknown, message: string): void;
 }
 
 interface Link {
+  readonly machineId: string;
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
+  /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
+  signIns: Record<string, SignInState> | undefined;
+  /** Each look asked of it, waiting for the next sign-ins it says. */
+  readonly looks: Set<() => void>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
   readonly calls: Map<string, Call>;
   closed: boolean;
+  /**
+   * Until when a person here lets the machine bring bots on this link, the latest that can be,
+   * how many bots, and the bots and parts taken since.
+   */
+  moves?: {
+    until: number;
+    ends: number;
+    bots: number;
+    sources: Set<string>;
+    parts: Set<string>;
+    /** A part has landed in it: the machine brings bots now. */
+    landed?: true;
+    /** Says `bringing` changed once it runs out. */
+    lapse?: ReturnType<typeof setTimeout>;
+  };
 }
 
 export interface MachineHubOptions {
@@ -337,7 +500,23 @@ export interface MachineHubOptions {
    * The id and name now of each bot `botId` can message: a session given the engine's tools is
    * sent them for its cards, and no others.
    */
-  names(botId: string): readonly { id: string; name: string }[];
+  names(botId: string, machineId: string): readonly { id: string; name: string }[];
+  /**
+   * Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`.
+   * `mayBring` counts each source once, even if the allowance changed between parts.
+   * `once` is false for a part already named in this allowance.
+   */
+  land?(
+    machineId: string,
+    body: Members,
+    agents: readonly string[],
+    mayBring: (source: string) => boolean,
+    once: (part: string) => boolean,
+  ): Promise<Payload>;
+  /** A link is ready, its machine having said what its agents can do: once a link. */
+  back?(machineId: string): void;
+  /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
+  name?(botId: string): string | undefined;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -346,8 +525,65 @@ const unanswered = (error: unknown): boolean =>
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
+  const bringing = (link: Link | undefined): boolean =>
+    link?.moves?.landed === true && link.moves.until >= Date.now();
+  /** Ends an allowing, and says so when the machine was bringing bots in it. */
+  const endMoves = (link: Link): void => {
+    const was = bringing(link);
+    clearTimeout(link.moves?.lapse);
+    delete link.moves;
+    if (was) changed();
+  };
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
+  /** A part of a move the machine sends, landed only while a person here allows it. */
+  const move = async (machineId: string, link: Link, body: Members): Promise<void> => {
+    const { id } = body;
+    if (!isText(id)) return;
+    const answer = (reply: { value: Payload } | { reason: string }): void => {
+      if (!link.closed) link.send({ kind: "move.answer", id, ok: "value" in reply, ...reply });
+    };
+    const { land } = options;
+    const allowed = link.moves;
+    if (land === undefined || allowed === undefined || allowed.until < Date.now()) {
+      return answer({ reason: MOVE_NOT_ALLOWED });
+    }
+    const mayBring = (source: string): boolean => {
+      if (allowed.sources.has(source)) return true;
+      if (allowed.sources.size === allowed.bots) return false;
+      allowed.sources.add(source);
+      return true;
+    };
+    const once = (part: string): boolean => {
+      if (allowed.parts.has(part)) return false;
+      allowed.parts.add(part);
+      return true;
+    };
+    try {
+      const value = await land(machineId, body, Object.keys(link.agents), mayBring, once);
+      // Only a part that lands keeps it open: a machine can't hold it open with refused ones.
+      const was = bringing(link);
+      allowed.until = Math.min(Date.now() + MOVE_ALLOW_MS, allowed.ends);
+      if (link.moves === allowed) {
+        allowed.landed = true;
+        clearTimeout(allowed.lapse);
+        allowed.lapse = setTimeout(changed, allowed.until - Date.now() + 1);
+        allowed.lapse.unref?.();
+        if (!was) changed();
+      }
+      answer({ value });
+    } catch (error) {
+      // Only the move's own words reach the machine.
+      answer({ reason: error instanceof MoveRefused ? error.message : MOVE_NOT_TAKEN });
+    }
+  };
+
+  /** The socket each session opened there runs on. */
+  const linkOf = new WeakMap<AgentSession, Link>();
 
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
@@ -364,19 +600,17 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     answered?: () => void,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      if (link.closed) return reject(new Error(MACHINE_GONE));
+      if (link.closed) return reject(new MachineGoneError());
       if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
-      const closed = (): void => {
-        if (link.calls.delete(id)) settle();
-        reject(new Error(SESSION_CLOSED));
-      };
-      const timer = setTimeout(() => {
-        ended?.removeEventListener("abort", closed);
+      const stopWaiting = (reason: string) => {
         if (!link.calls.delete(id)) return;
+        settle();
         if (late !== undefined) link.calls.set(id, { resolve: late, reject: () => {} });
-        reject(new Error(NO_ANSWER_THERE));
-      }, wait);
+        reject(new Error(reason));
+      };
+      const closed = () => stopWaiting(SESSION_CLOSED);
+      const timer = setTimeout(() => stopWaiting(NO_ANSWER_THERE), wait);
       ended?.addEventListener("abort", closed, { once: true });
       const settle = () => {
         clearTimeout(timer);
@@ -477,6 +711,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      */
     let conversation: string | undefined;
     let replaced = false;
+    let retiring = false;
     const endTurn = (): void => {
       remote.turn?.calls.abort();
       remote.turn = undefined;
@@ -526,14 +761,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           return;
         }
         for (const listener of [...listeners]) listener(event);
+        if (retiring && event.type === "turn_ended") remote.retire();
       },
-      unshown(turnId) {
-        if (!isText(turnId) || turnId !== remote.turn?.id) return;
-        const failure = { kind: "other" as const, message: ASK_UNSHOWN };
-        remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
-        // Its program waits on that approval there: the session ends, there as here.
+      retire() {
+        // A run already sent can still finish on its own socket. No later run may reuse it.
+        retiring = true;
+        if (remote.turn !== undefined || state.status === "closed") return;
         closeThere();
         remote.emit({ type: "session", status: "closed" });
+      },
+      stop(turnId, message) {
+        if (!isText(turnId) || turnId !== remote.turn?.id) return;
+        const failure = { kind: "other" as const, message };
+        remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
+        remote.retire();
       },
     };
     /** Asks the machine to close the session, whether or not it answers. */
@@ -560,14 +801,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
           // The cards' words come from these there; the token stays here.
-          ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
+          ...(input.toolServer !== undefined && {
+            names: options.names(asked.botId, link.machineId),
+          }),
         },
         CALL_WAIT_MS,
         // Opened there after this side stopped waiting: nothing here runs it.
         closeThere,
+        remote.calls.signal,
       );
     } catch (error) {
       link.sessions.delete(sid);
+      if (retiring) throw new MachineGoneError();
       if (unanswered(error)) closeThere();
       throw error;
     }
@@ -607,10 +852,17 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         return () => listeners.delete(listener);
       },
       async startTurn(turn) {
+        if (retiring) throw new MachineGoneError();
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
         const calls = new AbortController();
-        remote.turn = { id: turn.turnId, calls, taken: false };
+        remote.turn = {
+          id: turn.turnId,
+          calls,
+          taken: false,
+          shown: new Set(),
+          open: new Set(),
+        };
         // Its start ends with the turn, or the session: one the machine ran to its end took it,
         // answered or not.
         // Taken as its answer is heard: its end may come in the same moment.
@@ -618,9 +870,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (remote.turn?.id === turn.turnId) remote.turn.taken = true;
         };
         const ended = AbortSignal.any([remote.calls.signal, calls.signal]);
-        await ask("start", turn, ended, taken).catch((error: unknown) => {
+        // A machine from before the name takes the turn without it.
+        const botName = remote.toolServer && options.name?.(asked.botId);
+        const given = botName === undefined ? turn : { ...turn, botName };
+        await ask("start", given, ended, taken).catch((error: unknown) => {
           if (remote.ran === turn.turnId) return;
           endTurn();
+          // Let the runner record the refusal before it hears that the session closed.
+          if (retiring) setImmediate(() => remote.retire());
           throw error;
         });
       },
@@ -646,14 +903,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await call(link, { kind: "call", sid, call: "close" }).catch(() => {});
       },
     };
+    linkOf.set(session, link);
     return session;
   };
 
   return {
     link(machineId, send) {
       const link: Link = {
+        machineId,
         send,
         agents: {},
+        signIns: undefined,
+        looks: new Set(),
         ready: false,
         sessions: new Map(),
         calls: new Map(),
@@ -668,12 +929,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         heard.push(now);
         return true;
       };
+      const previous = links.get(machineId);
       links.set(machineId, link);
+      if (previous) for (const remote of previous.sessions.values()) remote.retire();
       return {
         receive(body) {
           if (link.closed) return;
           switch (body.kind) {
             case "agents": {
+              // Counted as a list is: what it says goes to every app that follows the shell.
+              if (link.ready && !heardNow()) return;
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
                 Object.entries(said).flatMap(([agent, value]) => {
@@ -681,7 +946,19 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              if (isObject(body.signIns)) {
+                link.signIns = Object.fromEntries(
+                  Object.entries(body.signIns).filter(
+                    ([agent, state]) =>
+                      Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
+                  ),
+                ) as Record<string, SignInState>;
+                for (const settle of link.looks) settle();
+              }
+              // What waits for it is started once a link is ready: another list only says it again.
+              if (link.ready) return;
               link.ready = true;
+              options.back?.(machineId);
               return;
             }
             case "answer": {
@@ -700,10 +977,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (event === undefined) {
                 const { type, turnId } = body.event;
                 // Its program waits on an answer to what nobody here can see.
-                if (type === "request") remote.unshown(turnId);
+                if (type === "request") remote.stop(turnId, ASK_UNSHOWN);
                 return;
               }
               if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;
+              if (pastLimits(remote.turn, event)) {
+                return remote.stop(body.event.turnId, SENT_TOO_MUCH);
+              }
               remote.emit(event);
               return;
             }
@@ -724,12 +1004,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             }
             case "tool":
               return void tool(link, body);
+            case "move":
+              return void move(machineId, link, body);
           }
         },
         close() {
           link.closed = true;
+          for (const settle of link.looks) settle();
+          endMoves(link);
           if (links.get(machineId) === link) links.delete(machineId);
-          for (const waiting of link.calls.values()) waiting.reject(new Error(MACHINE_GONE));
+          for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
             remote.emit({ type: "session", status: "closed" });
@@ -738,13 +1022,49 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    signIns(machineId) {
+      const link = links.get(machineId);
+      return link?.ready === true ? link.signIns : undefined;
+    },
+    look(machineId) {
+      const link = links.get(machineId);
+      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(settle, LOOK_DEADLINE_MS);
+        function settle(): void {
+          clearTimeout(timer);
+          link!.looks.delete(settle);
+          resolve();
+        }
+        link.looks.add(settle);
+        link.send({ kind: "look" });
+      });
+    },
+    allowMoves(machineId, bots) {
+      const link = links.get(machineId);
+      if (link?.ready !== true) return false;
+      const now = Date.now();
+      const ends = now + MOVE_ALLOW_MAX_MS;
+      endMoves(link);
+      link.moves = { until: now + MOVE_ALLOW_MS, ends, bots, sources: new Set(), parts: new Set() };
+      return true;
+    },
+    bringing: (machineId) => bringing(links.get(machineId)),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true) return undefined;
       return {
         kind: asked.agent,
         capabilities: () => link.agents[asked.agent] ?? NO_CAPABILITIES,
-        openSession: (input) => open(link, asked, input),
+        openSession: (input) =>
+          links.get(machineId) === link
+            ? open(link, asked, input)
+            : Promise.reject(new MachineGoneError()),
       };
     },
   };

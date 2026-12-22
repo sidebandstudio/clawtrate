@@ -99,7 +99,7 @@ type Drawn = {
   connection?: Partial<ConnectionState>;
   taskCount?: number;
   firstConversation?: boolean;
-  setupAsk?: { state: "unasked"; ask: () => void } | null;
+  setupAsk?: { state: "unasked"; ask: () => void; drop: () => void } | null;
 };
 
 /** The real Conversation, as HTML. */
@@ -108,7 +108,7 @@ function drawn(options: Drawn): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     ...options.connection,
   };
   const transcript = options.transcript;
@@ -206,7 +206,10 @@ describe("with a task open, its name is the conversation's one H1 in every state
     ],
     [
       "the set-up ask",
-      { transcript: transcriptOf("ready"), setupAsk: { state: "unasked", ask: () => {} } },
+      {
+        transcript: transcriptOf("ready"),
+        setupAsk: { state: "unasked", ask: () => {}, drop: () => {} },
+      },
       "Otto hasn't been asked to set itself up yet.",
       true,
     ],

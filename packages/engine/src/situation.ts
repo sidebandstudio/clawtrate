@@ -3,6 +3,7 @@
 // whatever changed since the session was last told.
 import { join } from "node:path";
 import { isClosedTo } from "./bots/bot.ts";
+import type { BotRow } from "./bots/record.ts";
 import {
   BOT_ENGINE_FILES,
   BOT_OWN_FILES,
@@ -68,6 +69,8 @@ export interface SituationFacts extends Told {
   readonly imported?: { readonly taskId: string };
   /** How the bot's program runs it: in `ask`, it is told what it may do without asking. */
   readonly permissions?: PermissionMode;
+  /** The agent program it runs on. */
+  readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
 }
@@ -81,6 +84,11 @@ export const ASKS_FIRST_TEXT =
   "Before you change anything or run a command that changes something, the person is asked " +
   `first. ${OWN_SETTINGS_RULE}`;
 
+/** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
+export const CODEX_DECLINED_TEXT =
+  "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+  "refused before anyone was asked, so don't say the person declined it.";
+
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =
   "Save a correction or preference with remember when you get it, in the narrowest scope that fits.";
@@ -89,7 +97,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4400;
+export const SITUATION_MAX_BYTES = 4600;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -107,7 +115,7 @@ export const NOTE_CLOSE = mark("clawtrate-note").close;
 export const guardMark = guardMarks;
 
 /** A fact as one line of data: spaces for line breaks, no control or format character, no mark. */
-const data = (text: string): string =>
+export const data = (text: string): string =>
   guardMark(
     text
       .replace(/\s+/gu, " ")
@@ -213,7 +221,10 @@ export function buildSituation(facts: SituationFacts): string {
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
   );
-  if (facts.permissions === "ask") lines.push(ASKS_FIRST_TEXT);
+  if (facts.permissions === "ask") {
+    lines.push(ASKS_FIRST_TEXT);
+    if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
+  }
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
@@ -310,17 +321,27 @@ export function usableTimeZone(zone: string | undefined): string {
   return "UTC";
 }
 
+/** The same recipients go in the session's instructions, later notes and approval cards. */
+export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: string | undefined) =>
+  bots.filter(
+    (bot) =>
+      bot.id !== botId &&
+      bot.status !== "removed" &&
+      !isClosedTo(bot.closedTo, botId) &&
+      (machine === undefined || bot.worksOn === machine),
+  );
+
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
   /**
    * The session's start text, the bot's own text first, in its parts, and what it tells.
-   * `elsewhere`: the bot works on another machine.
+   * `machine`: where this turn runs, absent at home.
    */
   start(
     task: Task,
     messages: readonly Message[],
     bot: BotSetup,
-    elsewhere?: boolean,
+    machine?: string,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -330,6 +351,7 @@ export interface Situation {
   note(
     task: Task,
     told: Told | undefined,
+    machine: string | undefined,
     title?: string,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
@@ -351,12 +373,9 @@ export function createSituation(options: {
       return "";
     }
   };
-  const told = (task: Task): Told => {
-    const bots = record.view((state) => state.bots()).filter((bot) => bot.status !== "removed");
-    // A bot closed to this one is not told of, so it is not asked to message it.
-    const others = bots.filter(
-      (bot) => bot.id !== task.botId && !isClosedTo(bot.closedTo, task.botId),
-    );
+  const told = (task: Task, machine: string | undefined): Told => {
+    const bots = record.view((state) => state.bots());
+    const others = botsToAsk(bots, task.botId, machine);
     return {
       name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
       title: task.title,
@@ -364,7 +383,7 @@ export function createSituation(options: {
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,
-        job: index < OTHERS_SHOWN ? jobOf(bot.id) : "",
+        job: machine === undefined && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
       })),
     };
   };
@@ -382,8 +401,9 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   return {
-    start(task, messages, bot, elsewhere = false) {
-      const facts = told(task);
+    start(task, messages, bot, machine) {
+      const elsewhere = machine !== undefined;
+      const facts = told(task, machine);
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -392,6 +412,7 @@ export function createSituation(options: {
         startedBy: startedBy(task, messages),
         rules: bot.rules ?? "",
         ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
+        agent: bot.agent,
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
           bot.botRules === undefined ||
@@ -415,11 +436,15 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, title) {
+    note(task, last, machine, title) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
-      const current = told(title === undefined ? now : { ...now, title });
-      const unlinked = record.view((state) => state.untoldUnlinks(task.id));
+      const current = told(title === undefined ? now : { ...now, title }, machine);
+      const unlinked = record.view((state) =>
+        state
+          .untoldUnlinks(task.id)
+          .filter((link) => machine === undefined || state.task(link.taskId)?.botId === task.botId),
+      );
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,

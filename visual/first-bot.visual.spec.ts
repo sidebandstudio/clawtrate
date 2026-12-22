@@ -33,6 +33,7 @@ const madeAndAsked = (page: Page) =>
 async function setup(page: Page, query = "") {
   await openFixture(page, `${FIRST}${query}`);
   await onEngine(page);
+  await page.getByRole("button", { name: "Get started" }).click();
   const dialog = page.getByTestId("new-bot");
   await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
   await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
@@ -215,7 +216,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         };
         clawtrateFixture.setState((state) => ({
           ...state,
-          connection: { ...state.connection, canAdmin: false },
+          connection: { ...state.connection, canManage: false },
         }));
       });
       await expect(dialog.getByRole("group", { name: "Add starter bots too" })).toHaveCount(0);

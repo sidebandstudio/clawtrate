@@ -23,6 +23,22 @@ it("#3828: Codex reports busy only for the serverOverloaded code", () => {
   expect(turnFailure({ ...error, codexErrorInfo: "internalServerError" }, []).kind).toBe("other");
 });
 
+it("#4332: Codex marks a conversation too long only for the contextWindowExceeded code", () => {
+  const message = "Codex ran out of room in the model's context window.";
+  const error = { ...limit, message, codexErrorInfo: "contextWindowExceeded" } as const;
+  expect(turnFailure(error, [])).toEqual({ kind: "other", tooLong: true, message });
+  expect(turnFailure(error, [], true)).toEqual({
+    kind: "other",
+    tooLong: true,
+    acted: true,
+    message,
+  });
+  // The same words under another code, and with none, are any other failure.
+  for (const codexErrorInfo of ["badRequest", "sessionBudgetExceeded", null] as const) {
+    expect(turnFailure({ ...error, codexErrorInfo }, [])).toEqual({ kind: "other", message });
+  }
+});
+
 describe("a Codex turn that failed on a usage limit", () => {
   it("gives an ordinary reset time as a date", () => {
     expect(turnFailure(limit, [exhausted(1790310000)])).toEqual({

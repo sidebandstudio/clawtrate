@@ -7,6 +7,7 @@ import {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,
@@ -57,6 +58,37 @@ describe("an engine's link", () => {
       expect(parseEngineLink(bad), bad).toBeNull();
     expect(isEngineLink("  CLAWTRATE://pair?host=x")).toBe(true);
     expect(isEngineLink("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toBe(false);
+  });
+
+  it("#4364: a link for a newer Clawtrate is told by its start alone", () => {
+    for (const newer of [
+      "clawtrate://enroll?",
+      "clawtrate://enroll?v=9&anything=at%20all#x",
+      `clawtrate://enroll?host=studio.example.com&code=${CODE}`,
+      "  CLAWTRATE://Enroll?%zz\n",
+    ]) {
+      expect(isNewerLink(newer), newer).toBe(true);
+      // It is none of today's links.
+      expect(isEngineLink(newer), newer).toBe(false);
+      expect(parseEngineLink(newer), newer).toBeNull();
+    }
+    for (const other of [
+      pairLink("studio.example.com:443", CODE),
+      "clawtrate://enroll",
+      "clawtrate://enroll/x?a=b",
+      "clawtrate://enrolled?a=b",
+      "clawtrate://chat?bot=ada",
+      "https://example.com/?next=clawtrate://enroll?",
+      "",
+    ])
+      expect(isNewerLink(other), other).toBe(false);
+  });
+
+  it("#4216: a long pasted link still checks the last field for a repeated pin", () => {
+    const pin = Buffer.alloc(32, 0xa7).toString("base64url");
+    const link = pairLink("garden.example.com:4410", CODE, pin) + "&extra=x".repeat(10_000);
+    expect(parseEngineLink(link)?.pin).toBe(pin);
+    expect(parseEngineLink(`${link}&p%69n=${pin}`)).toBeNull();
   });
 
   it("carries the engine's pin for the local network, exactly as the engine writes one", () => {

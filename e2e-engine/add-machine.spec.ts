@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeCommand, BridgeSession } from "../packages/core/src/index.ts";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +212,7 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     // Added again from Machines; this time its service won't go.
     made.box.removes = false;
     await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
     await add.getByRole("button", { name: "Add" }).click();
@@ -229,6 +230,107 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     await sheet.getByRole("button", { name: /^Only remove it from/ }).click();
     await expect(sheet).toHaveCount(0);
     await expect(row).toHaveCount(0);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#4082: Remove from the page of a computer that isn't in use removes it, and This Mac stays in use", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const made = await openHost(page, dir, stops);
+    made.install.open();
+    await addBox(page);
+    const first = page.getByTestId("first-run");
+    await expect(first.getByText("On box", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(first).toHaveCount(0);
+
+    // Settings › Computers: back to This Mac, so box isn't in use.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
+    await computers.click();
+    const here = settings.locator('[data-machine="here"]');
+    await here.getByRole("button", { name: /^Switch/ }).click();
+    await expect
+      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
+      .toBe("here");
+    // The window goes to the computer now in use: Computers, opened again if it closed.
+    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
+    if (!(await here.isVisible())) await computers.click();
+    await expect(here).toContainText("Your bots");
+
+    const row = settings.locator('[data-machine="ssh"]');
+    await row.locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from box…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await expect(sheet.getByRole("heading", { name: "Remove Clawtrate from box?" })).toBeVisible();
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+    await expect(settings.getByTestId("machine-removed")).toContainText(
+      "Removed Clawtrate from box. Your bots and their files stay there.",
+    );
+    await expect(row).toHaveCount(0);
+    await expect(here).toContainText("Your bots");
+    expect(made.machines.client.state.connection.machine?.list ?? []).toEqual([]);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#4082: Connect again from the page of a computer that isn't in use connects it, and This Mac stays in use", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const made = await openHost(page, dir, stops);
+    made.install.open();
+    await addBox(page);
+    const first = page.getByTestId("first-run");
+    await expect(first.getByText("On box", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(first).toHaveCount(0);
+
+    // Settings › Computers: back to This Mac, so box isn't in use.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
+    await computers.click();
+    const here = settings.locator('[data-machine="here"]');
+    await here.getByRole("button", { name: /^Switch/ }).click();
+    await expect
+      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
+      .toBe("here");
+    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
+    if (!(await here.isVisible())) await computers.click();
+    await expect(here).toContainText("Your bots");
+
+    // box's engine lets this Mac go: box reads Not connected, on its row and its page.
+    const devices = (await made.owner.read("devices.list", {})) as { id: string }[];
+    for (const device of devices) await made.owner.call("device.revoke", { deviceId: device.id });
+    const row = settings.locator('[data-machine="ssh"]');
+    await expect(row).toContainText("Not connected", { timeout: 30_000 });
+    await row.locator(".mh-open").click();
+    const away = settings.getByTestId("machine-away");
+    await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+    await away.getByRole("button", { name: "Connect again" }).click();
+    // Paired there again: connected, still not in use.
+    await expect(away.getByTestId("machine-state")).toHaveText("Connected", { timeout: 30_000 });
+    await expect(away.getByRole("button")).toHaveText(["Switch", "Rename"]);
+    expect(made.machines.client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
+    expect(made.machines.client.state.connection.machine?.list).toEqual([
+      expect.objectContaining({ target: "box", current: false, revoked: false }),
+    ]);
+    expect(await made.owner.read("devices.list", {})).toHaveLength(1);
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
@@ -276,9 +378,10 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
       .first()
       .click();
 
-    // Add a machine › Have a setup code?, the code pasted, Connect.
+    // Add a machine › Set up over SSH › Have a setup code?, the code pasted, Connect.
     const addButton = settings.getByRole("button", { name: /^Add a computer/ });
     await addButton.click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("button", { name: /^Have a setup code/ }).click();
     const sheet = page.getByTestId("other-computer");
@@ -298,6 +401,103 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     expect(devices.map(({ id, connected }) => ({ id, connected }))).toEqual([
       { id: machines.devicesOn()!.self!, connected: true },
     ]);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#4082: a computer added with a setup code stays listed once its engine ends the pairing, through a relaunch, and a new code on its page connects it again", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  /** Sealed by a stand-in: what the first launch wrote is what the second reads. */
+  const disk = () =>
+    sealedComputerStore(join(dir, "other"), {
+      available: async () => true,
+      encrypt: async (text) => Buffer.from(text).map((byte) => byte ^ 0x5a),
+      decrypt: async (bytes) =>
+        Buffer.from(bytes)
+          .map((byte) => byte ^ 0x5a)
+          .toString(),
+    });
+  try {
+    const secret = randomBytes(32).toString("base64url");
+    const studio = await startEngine({
+      home: join(dir, "studio"),
+      ownerSecret: secret,
+      agents: lookingAgents(),
+      env: {},
+      computer: { host: "studio", os: "test", arch: "arm64" },
+    });
+    stops.push(() => studio.close());
+    const owner = createEngineClient({
+      credential: secret,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    stops.unshift(async () => owner.stop());
+    await owner.connect({ url: `ws://127.0.0.1:${studio.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+    const link = async () => {
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      return engineLink(`127.0.0.1:${studio.port}`, code);
+    };
+    const devices = async () => (await owner.read("devices.list", {})) as { id: string }[];
+    const settings = settingsPage(page);
+    const row = settings.locator('[data-machine="code"]');
+    const away = settings.getByTestId("machine-away");
+    const state = away.getByTestId("machine-state");
+    /** Settings › Computers. No first run opens over a list with another computer in it. */
+    const computers = async () => {
+      await expect(async () => {
+        if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
+        await expect(settings.first()).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 30_000 });
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+    };
+
+    // The first launch: studio is added by a code, and this computer is in use again.
+    for (const launch of ["a", "b"]) mkdirSync(join(dir, launch));
+    const first: (() => Promise<unknown>)[] = [];
+    stops.unshift(async () => {
+      for (const stop of first) await stop().catch(() => {});
+    });
+    const { machines } = await openHost(page, join(dir, "a"), first, disk());
+    expect((await machines.connect(await link())).kind).toBe("connected");
+    await machines.use("this");
+    await page.reload();
+    await computers();
+    await expect(row).toContainText("studio");
+    await expect(row).toContainText("Connected");
+
+    // Its engine ends the pairing: it stays, not connected, on its row and its page.
+    for (const device of await devices())
+      await owner.call("device.revoke", { deviceId: device.id });
+    await expect(row).toContainText("Not connected", { timeout: 30_000 });
+    await row.locator(".mh-open").click();
+    await expect(state).toHaveText("Not connected");
+    await machines.written();
+    for (const stop of first.splice(0)) await stop().catch(() => {});
+
+    // A relaunch keeps it so. A new code on its page connects it again, still not in use.
+    const { machines: again } = await openHost(page, join(dir, "b"), stops, disk());
+    await computers();
+    await expect(row).toContainText("Not connected");
+    await row.locator(".mh-open").click();
+    await away.getByRole("button", { name: "Paste a setup code" }).click();
+    const sheet = page.getByTestId("other-computer");
+    await sheet.getByRole("textbox", { name: "Setup code" }).fill(await link());
+    await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+    await expect(state).toHaveText("Connected");
+    await expect(away.getByRole("button")).toHaveText(["Switch", "Rename"]);
+    expect(again.client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
+    expect(await devices()).toHaveLength(1);
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
@@ -355,7 +555,7 @@ test("#3973: while one window adds a computer with a setup code, Add a computer 
     });
     const second = await context.newPage();
     await second.goto(page.url());
-    /** Settings › Computers in `window`, past the first run: its Add a computer button. */
+    /** Settings › Computers › Add a computer in `window`, past the first run: its Set up over SSH. */
     const computers = async (window: Page) => {
       const firstRun = window.getByTestId("where-bots-live");
       await expect(firstRun).toBeVisible();
@@ -367,7 +567,8 @@ test("#3973: while one window adds a computer with a setup code, Add a computer 
         .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
-      return settings.getByRole("button", { name: /^Add a computer/ });
+      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      return settings.getByRole("button", { name: /^Set up over SSH/ });
     };
     const addHere = await computers(page);
     const addThere = await computers(second);

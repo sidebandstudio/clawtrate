@@ -64,8 +64,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   target: 1,
   connectedAt: 9,
   serverVersion: "2026.10.6",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 
@@ -131,18 +131,39 @@ beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
   it("#3706: lists Your plan first and Subscriptions after it, names the Gateway section Machines, and opens Machines for it; a gateway's list keeps its own names", () => {
-    const gateway = ["Accounts", "Usage", "Gateway", "General", "Appearance", "Updates"];
+    const gateway = [
+      "Accounts",
+      "Usage",
+      "Gateway",
+      "General",
+      "Appearance",
+      "Updates",
+      "Advanced",
+    ];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
       "Your plan",
       "Subscriptions",
+      "Allowed without asking",
       "Computers",
       "Your iPhone",
       "General",
       "Appearance",
       "Updates",
+      "Advanced",
     ]);
     expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Computers');
+  });
+
+  it("#4315: Allowed without asking is there with nothing in it yet, and search finds it by the button's words", () => {
+    const words = draw("allowed", true).replace(/<[^>]*>/g, " ");
+    // The line on removing one waits until there is one.
+    expect(words).not.toContain("Remove one and that bot asks again.");
+    expect(words).toContain("Nothing yet. When you answer Always allow, it shows here.");
+    expect(nav(draw("general", false))).not.toContain("Allowed without asking");
+    const found = settingEntries(true).find(([section]) => section === "allowed")!;
+    expect(found[1]).toBe("Allowed without asking");
+    expect(found[3]).toContain("always allow");
   });
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
@@ -167,15 +188,14 @@ describe("Settings on the engine", () => {
     // The engine stops every turn at it, whichever device started it.
     expect(html).toContain("For every bot, whichever device started the reply.");
     expect(gateway).toContain("For replies started on this device.");
-    // Bots has no row left on the engine, so no card; the two switches are for experts.
-    expect(groups(html)).toEqual(["Conversation", "For experts"]);
+    // Bots has no row left on the engine, so no card; the two switches are in Advanced (#3888).
+    expect(groups(html)).toEqual(["Conversation"]);
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
-    // The bots live here, and there are none yet.
-    expect(html).toContain("<small>No bots yet. Bots here work while this Mac is on.</small>");
+    expect(html).toContain("<small>Your bots live here</small>");
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
     expect(html).toContain("Add a computer");
     expect(html).toContain("Connect a phone to this Mac");
@@ -190,18 +210,18 @@ describe("Settings on the engine", () => {
     expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
   });
 
-  it("Usage: the limits, and apart from them the runs counted, with no tokens or budgets", () => {
+  it("Usage: the limits, and apart from them what used the plans, with no tokens or budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
     expect(groups(html)).toEqual(["Limits"]);
-    // Apart from them, the runs counted: closed until a press, so Settings asks for no count itself.
+    // Apart from them, what used the plans: closed until a press, so Settings asks for none of it itself.
     expect(html).toMatch(
-      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?Recorded runs<\/button><\/h4>/,
+      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?What used your plans<\/button><\/h4>/,
     );
-    expect(html).not.toContain('data-testid="run-row"');
+    expect(html).not.toMatch(/data-testid="(run|use)-row"/);
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
     expect(html).not.toContain("Tokens");
@@ -313,21 +333,40 @@ describe("Settings on the engine", () => {
 });
 
 describe("#3737: Settings in plain words", () => {
-  it("#3737: General says when a reply stops, and keeps Show thinking and Show commands under For experts", () => {
+  it("#3737: General says when a reply stops", () => {
     for (const engine of [true, false]) {
       const html = draw("general", engine);
       expect(html).toContain(">Stop a reply that runs longer than</label>");
       expect(html).not.toMatch(/turn time limit/i);
-      expect(groups(html)).toEqual(["Conversation", "For experts"]);
-      const experts = html.slice(html.indexOf(">For experts<"));
-      expect(experts).toContain('data-testid="show-thinking"');
-      expect(experts).toContain('data-testid="show-commands"');
-      expect(experts).not.toContain('data-testid="turn-limit"');
+      expect(groups(html)).toEqual(["Conversation"]);
+    }
+  });
+
+  it("#3888: Show thinking and Show commands are a section of their own, Advanced, right after Updates, both off, with Credits and licenses; General and Updates hold neither", () => {
+    for (const engine of [true, false]) {
+      const names = nav(draw("general", engine));
+      expect(names.at(-1)).toBe("Advanced");
+      expect(names.at(-2)).toBe("Updates");
+      const html = draw("advanced", engine);
+      expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Advanced');
+      for (const id of ["show-thinking", "show-commands"])
+        expect(html).toMatch(new RegExp(`aria-checked="false"[^>]*data-testid="${id}"`));
+      expect(html.indexOf('data-testid="show-thinking"')).toBeLessThan(
+        html.indexOf('data-testid="show-commands"'),
+      );
+      expect(html).toContain('data-testid="credits-open"');
+      expect(html).toContain("Credits and licenses");
+      for (const section of ["general", "updates"] as const) {
+        const other = draw(section, engine);
+        expect(other).not.toContain('data-testid="show-thinking"');
+        expect(other).not.toContain('data-testid="show-commands"');
+        expect(other).not.toContain('data-testid="credits-open"');
+      }
     }
   });
 
   it("#3737: Computers, with Your iPhone after it, and no Machines anywhere in Settings", () => {
-    expect(nav(draw("general", true)).slice(2, 4)).toEqual(["Computers", "Your iPhone"]);
+    expect(nav(draw("general", true)).slice(3, 5)).toEqual(["Computers", "Your iPhone"]);
     expect(draw("general", true)).toContain('data-testid="settings-your-phone"');
     // A gateway has no computers, so no row to its phone. Ids keep their names; the words don't.
     expect(nav(draw("general", false))).not.toContain("Your iPhone");
@@ -351,8 +390,8 @@ describe("#3737: Settings in plain words", () => {
   );
 
   it.each([
-    ["thinking", "general"],
-    ["commands", "general"],
+    ["thinking", "advanced"],
+    ["commands", "advanced"],
     ["quiet hours", "general"],
     ["notifications", "general"],
     ["long replies", "general"],

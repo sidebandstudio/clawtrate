@@ -41,7 +41,8 @@ export type HandedRead =
   /** Over what is drawn: its size when known; null when only the host's refusal says so. */
   | { status: "too-large"; bytes: number | null }
   | { status: "not-text" }
-  | { status: "failed"; message: string }
+  /** `gone`: the file's content is no longer kept, so reading it again finds nothing. */
+  | { status: "failed"; message: string; gone?: true }
   /** The row's gateway isn't the one connected: nothing of it is read or drawn, as for a row with no file. */
   | { status: "unreadable" };
 
@@ -75,7 +76,12 @@ async function readText(
   const stamp = await screenStamp(bridge, shown);
   const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
   if (read.status === "too-large") return { status: "too-large", bytes: null };
-  if (read.status !== "content") return { status: "failed", message: read.message };
+  if (read.status !== "content")
+    return {
+      status: "failed",
+      message: read.message,
+      ...(read.status === "failed" && read.gone && { gone: true as const }),
+    };
   if (read.bytes > MAX_DRAWN_PAGE_BYTES) {
     if (read.transfer.id) void bridge.send({ type: "releaseFile", id: read.transfer.id });
     return { status: "too-large", bytes: read.bytes };
@@ -176,22 +182,25 @@ export function useHandedText(
   const from = previewFrom(row, connection).status;
   const on = from === "read" ? connectionOf(connection) : null;
   const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
-  const [held, setHeld] = useState<{ on: string; read: HandedRead } | null>(null);
+  const [held, setHeld] = useState<{ on: string; id: string; read: HandedRead } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // The connection and attempt whose read has finished: a block back on screen isn't read again.
+  // What was read before Try again is no answer to it.
+  const asked = on === null ? null : `${on}\n${attempt}`;
+  // The connection, attempt and file whose read has finished: a block back on screen isn't read
+  // again, and another file in its place (a page's revision) is.
   const settled = useRef<string | null>(null);
   const artifactId = file.artifactId;
   useEffect(() => {
-    if (tooLarge || !artifactId || !onScreen || on === null) return;
-    const key = `${on}\n${attempt}`;
+    if (tooLarge || !artifactId || !onScreen || asked === null) return;
+    const key = `${asked}\n${artifactId}`;
     if (settled.current === key) return;
     let current = true;
     const settle = (next: HandedRead) => {
       if (!current) return;
       settled.current = key;
-      setHeld({ on, read: next });
+      setHeld({ on: asked, id: artifactId, read: next });
     };
-    setHeld({ on, read: { status: "loading" } });
+    setHeld({ on: asked, id: artifactId, read: { status: "loading" } });
     readHanded(bridge, taskKey, artifactId, row).then(settle, (error: unknown) =>
       settle({
         status: "failed",
@@ -202,13 +211,13 @@ export function useHandedText(
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, on, row]);
+  }, [bridge, taskKey, artifactId, tooLarge, onScreen, asked, row]);
   const read: HandedRead =
     from === "elsewhere"
       ? { status: "unreadable" }
       : tooLarge
         ? { status: "too-large", bytes: file.sizeBytes! }
-        : held !== null && held.on === on
+        : held !== null && held.on === asked && held.id === artifactId
           ? held.read
           : { status: "waiting" };
   return [read, () => setAttempt((n) => n + 1), shownStamp(connection)];

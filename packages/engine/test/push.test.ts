@@ -434,6 +434,21 @@ describe("pushKindOf", () => {
     expect(routineEnd(reply, brief(false), "failed")).toBe("failed");
     expect(routineEnd(reply, { deliver: { chat: true, phone: false } })).toBe("routine");
   });
+
+  it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {
+    const ended = (failureKind: string) =>
+      pushKindOf(
+        {
+          kind: "turn.ended",
+          payload: { turnId: "turn", status: "failed", failureKind },
+        } as unknown as StoredEvent,
+        {} as StateView,
+      );
+    expect(ended("machine-away")).toBe("disconnected");
+    expect(ended("process-ended")).toBe("failed");
+    expect(pushAllowed({ offKinds: ["failed"] }, "disconnected", "bot", "task", 0)).toBe(false);
+    expect(pushAllowed({ offKinds: ["finished"] }, "disconnected", "bot", "task", 0)).toBe(true);
+  });
 });
 
 describe("sealBrief", () => {
@@ -555,8 +570,14 @@ describe("briefOf", () => {
     expect(approval({ kind: "file_change", paths: ["a", "b"] })).toBe("Wants to change 2 files");
     expect(approval({ kind: "file_change", paths: ["a\u202eb"] })).toBe("Wants to edit a file");
     expect(approval({ kind: "tool", tool: "Private arguments" })).toBe("Wants to use a tool");
-    expect(approval({ kind: "access", computer: "consent" })).toBe("Wants to use this Mac");
     expect(approval()).toBe("Needs your approval.");
+  });
+
+  it("#4445: a request to use the Mac says it is the one the bot runs on", () => {
+    const mac = { kind: "access", computer: "consent" };
+    expect(asked("Ada wants to use this Mac", "approval", mac)).toBe(
+      "Wants to use the Mac it runs on",
+    );
   });
 
   it("F-709: sends no brief for a failure", () => {

@@ -144,7 +144,7 @@ test("the decorative Connect avatars stay still while the connected gateway load
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await openFixture(page, "scene=discovering", "dark");
+  await openFixture(page, "gateway=on&scene=discovering", "dark");
   const ensemble = page.locator(".ensemble");
   await expect(ensemble).toBeVisible();
   await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");

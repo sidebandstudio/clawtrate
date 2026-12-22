@@ -174,7 +174,7 @@ test.describe("This Mac's own engine away", () => {
     page,
   }) => {
     await page.clock.install({ time: NOW });
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+    await openFixture(page, `scene=main&access=read&${OTTO_DISK}&panel=closed`);
     await thisMac(page, { status: "reconnecting", retryAt: null });
     await waiting(page, "Connecting to this Mac…");
     await page.clock.runFor(14_000);
@@ -199,7 +199,7 @@ test.describe("This Mac's own engine away", () => {
         page,
       }) => {
         await page.clock.install({ time: NOW });
-        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+        await openFixture(page, `scene=main&access=read&${OTTO_DISK}&panel=closed`);
         await thisMac(page, { status: "reconnecting", retryAt: null });
         await page.clock.runFor(GIVE_UP_MS - 1_000);
         await waiting(page, "Still connecting to this Mac…");

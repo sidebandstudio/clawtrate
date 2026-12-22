@@ -15,9 +15,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  carriedOnLine,
   openRecord,
   SESSION_OPEN_WAIT_MS,
   startEngine,
@@ -30,6 +31,7 @@ import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
@@ -42,10 +44,20 @@ const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
 /**
  * The scripted agent as the bots' `codex`, counting the sessions it opened and turns it started;
- * `open`, when given, is waited on before a session opens.
+ * `open`, when given, is waited on before a session opens, and `sessionId` names its conversation.
  */
-function scripted(turns: (readonly ScriptStep[])[], open?: () => Promise<void>) {
-  const agent = new ScriptedAgent({ turns });
+function scripted(
+  turns: (readonly ScriptStep[])[],
+  open?: () => Promise<void>,
+  sessionId?: string,
+) {
+  // A pause ends once everything already under way has run.
+  const clock = { sleep: () => new Promise<void>((wake) => setImmediate(wake)) };
+  const agent = new ScriptedAgent({
+    turns,
+    clock,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
   const counts = { opened: 0, started: 0 };
   const adapter: AgentAdapter = {
     kind: agent.kind,
@@ -140,7 +152,7 @@ function queued(home: string, taskId: string, texts: string[], at = Date.now()):
 }
 
 /** An engine of its own process, killed by its handle at `cut` (`resume-child.ts`). */
-async function cutAt(home: string, cut: "taken" | "opening" | "giving"): Promise<void> {
+async function cutAt(home: string, cut: "taken" | "opening" | "giving" | "afresh"): Promise<void> {
   const child = spawn(process.execPath, [CHILD, home, cut], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -166,6 +178,7 @@ interface Kept {
   attempts: { turn_id: string; generation: number; phase: string; recovered_at: number | null }[];
   people: { text: string }[];
   bots: { text: string }[];
+  lines: { text: string }[];
 }
 
 /** What the home's record keeps, read while no engine holds it. */
@@ -184,6 +197,7 @@ function kept(home: string): Kept {
       ),
       people: all("SELECT text FROM messages WHERE role = 'person' ORDER BY ordinal"),
       bots: all("SELECT text FROM messages WHERE role = 'bot' ORDER BY ordinal"),
+      lines: all("SELECT text FROM messages WHERE role = 'system' ORDER BY ordinal"),
     };
   } finally {
     db.close();
@@ -378,6 +392,99 @@ describe("a restart after the engine was killed", () => {
     expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
   }, 30_000);
 
+  it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
+    const { home, taskId } = await seeded();
+    queued(home, taskId, ["First", "Second"]);
+    await cutAt(home, "giving");
+    // As the kill leaves a message on its way into the run: given as far as the record can tell,
+    // its delivery taken and never answered.
+    queued(home, taskId, ["Third"]);
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE messages SET handed_at = ? WHERE text = 'Third' AND status = 'steered'").run(
+      Date.now(),
+    );
+    const taken = db
+      .prepare("UPDATE effects SET status = 'running', attempt_count = 1 WHERE kind = 'turn.steer'")
+      .run();
+    db.close();
+    expect(taken.changes).toBe(1);
+
+    const again = scripted([say("Second back"), say("Third back")]);
+    const engine = await start(home, again.agents);
+    await allEnded(engine, taskId, 3);
+    await engine.close();
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual([
+      "stopped",
+      "finished",
+      "finished",
+    ]);
+    // The new conversation is told of the first, and of the third only by its own run.
+    const [second, third] = again.agent.prompts;
+    expect(second).toContain(HISTORY_OPEN);
+    expect(second).toContain("First");
+    expect(second).not.toContain("Third");
+    expect(third?.endsWith("Third")).toBe(true);
+    expect(again.agent.prompts).toHaveLength(2);
+  }, 30_000);
+
+  it.each<[string, readonly ScriptStep[], string, string | null]>([
+    ["runs it once in a new one, handed what was said", say("Second back"), "finished", null],
+    [
+      "shows its card when that one is too long as well, and opens no other",
+      // It takes the turn first, and only then says so.
+      [
+        { type: "pause", ms: 1 },
+        { type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } },
+      ],
+      "failed",
+      "other",
+    ],
+  ])(
+    "#4332: with its conversation too long and a new one opening: %s",
+    async (_, script, status, kind) => {
+      const { home, taskId } = await seeded();
+      queued(home, taskId, ["First", "Second"]);
+      await cutAt(home, "afresh");
+      // As the kill left it: the second turn out of the full conversation, its input not given again.
+      const left = kept(home);
+      expect(left.turns.map((turn) => turn.status)).toEqual(["finished", "running"]);
+      const second = left.turns[1]!.id;
+      const of = (record: Kept) =>
+        record.attempts
+          .filter((each) => each.turn_id === second)
+          .map((each) => [each.generation, each.phase]);
+      expect(of(left)).toEqual([
+        [1, "ended"],
+        [2, "claimed"],
+      ]);
+
+      const again = scripted([script], undefined, "conversation-new");
+      const engine = await start(home, again.agents);
+      await allEnded(engine, taskId, 2);
+      await engine.close();
+      const after = kept(home);
+      expect(again.counts).toEqual({ opened: 1, started: 1 });
+      expect(again.agent.opened[0]).not.toHaveProperty("resumeSessionId");
+      expect(again.agent.prompts[0]).toContain("From the child");
+      expect(again.agent.prompts[0]?.endsWith("Second")).toBe(true);
+      expect(after.turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
+        ["finished", null],
+        [status, kind],
+      ]);
+      // Said only above an answer: never above the card.
+      expect(after.lines.map((each) => each.text)).toEqual(
+        status === "finished" ? [carriedOnLine("codex")] : [],
+      );
+      expect(of(after)).toEqual([
+        [1, "ended"],
+        [2, "claimed"],
+        [3, "ended"],
+      ]);
+      expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
+    },
+    30_000,
+  );
+
   it("with its message marked handed by a steer that never reached the agent, its own turn never given: still runs it once", async () => {
     const { home, taskId } = await seeded();
     queued(home, taskId, ["First"]);
@@ -463,7 +570,11 @@ describe("a restart after the engine was killed", () => {
   }, 30_000);
 });
 
-const ASK: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }];
+/** A turn that works on and never ends by itself: its command runs on while it asks. */
+const WORKS: ScriptStep[] = [
+  { type: "work", id: "w1", kind: "command", title: "make", status: "running" },
+  { type: "ask", id: "q1", kind: "question", prompt: "Which one?" },
+];
 
 /** Commits `kind` to the home's record while no engine runs, as a client would. */
 function committed(home: string, kind: string, payload: Frame, at: number): void {
@@ -508,9 +619,9 @@ describe("a turn put back by a restart", () => {
     const { home, taskId } = await quitWhileOpening(clock);
     // Back two minutes before the 50 minutes from its begin run out.
     clock.jump(48 * 60_000);
-    const again = scripted([ASK]);
+    const again = scripted([WORKS]);
     const engine = await start(home, again.agents, { clock });
-    await shownWhen(engine, taskId, (shown) => (shown.requests as Frame[]).length === 1);
+    await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
     expect(again.counts.started).toBe(1);
     // Three minutes on: past the limit from its first begin, though not from its restart.
     for (let step = 0; step < (3 * 60_000) / TURN_LIMIT_CHECK_MS; step += 1) {
@@ -909,13 +1020,33 @@ describe("a start that does not end up the engine", () => {
 });
 
 describe("an attempt's phase", () => {
-  it("is on disk once its commit returns: the record flushes each commit (synchronous FULL)", () => {
-    const db = openDatabase(join(tempDir("engine-durable-"), "record.sqlite"), { exclusive: true });
-    try {
-      expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
-      expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-    } finally {
-      db.close();
-    }
-  });
+  it.each([
+    ["on a Mac into the drive itself, checkpoints too (fullfsync)", "darwin", 1],
+    ["elsewhere by fsync, which reaches the drive there", "linux", 0],
+  ] as const)(
+    "#4286: is on disk once its commit returns: the record flushes each commit (synchronous FULL), %s",
+    (_, platform, full) => {
+      const path = join(tempDir("engine-durable-"), "record.sqlite");
+      // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { platform: { value: platform }, env: { value: {} } }),
+      );
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const db = openDatabase(path, { exclusive: true });
+      try {
+        // The connection's own settings, so every commit and checkpoint on it uses them.
+        expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
+        expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+        expect(db.prepare("PRAGMA fullfsync").get()).toEqual({ fullfsync: full });
+        expect(db.prepare("PRAGMA checkpoint_fullfsync").get()).toEqual({
+          checkpoint_fullfsync: full,
+        });
+      } finally {
+        db.close();
+      }
+    },
+  );
 });

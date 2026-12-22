@@ -23,8 +23,10 @@ import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
-import { rulesOffered } from "./rule-words.ts";
+import { RunLimit } from "./RunLimit.tsx";
+import { allowedRemoved, rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
+import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
@@ -38,6 +40,8 @@ import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
+import { KnowledgePage } from "./BotKnowledge.tsx";
+import { KNOWLEDGE } from "./knowledge-words.ts";
 import {
   BOT_SETTINGS_SECTIONS,
   HOW_IT_WORKS,
@@ -69,7 +73,8 @@ type View =
   | "AGENTS.md"
   | "SOUL.md"
   | "skill"
-  | "skill-add";
+  | "skill-add"
+  | "knowledge";
 
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
@@ -119,7 +124,7 @@ export function BotSettings({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const { engineAgents } = state;
+  const { engineAgents, workMachines = [] } = state;
   const [view, setView] = useState<View>("main");
   // The instructions' page was opened by "View personality": its sheet starts on the preview.
   const [previewAsked, setPreviewAsked] = useState(false);
@@ -147,7 +152,7 @@ export function BotSettings({
     };
   }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const computer = connection.computer ?? "this computer";
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // The bot's model, and Change account's provider: each read when opened and held by this
@@ -276,6 +281,8 @@ export function BotSettings({
   // shown once. "Connect an account" was the gateway's sign-in: the Account page stands for it.
   const request = useBotSettingsRequest();
   const [requestShown, setRequestShown] = useState(0);
+  // The file the Knowledge page opens once it is drawn, from under an answer that read it (#3867).
+  const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -285,12 +292,16 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      request.part === "model" || request.part === "job"
+      request.part === "model" ||
+        request.part === "job" ||
+        request.part === "runs-on" ||
+        request.part === "run-limit"
         ? "main"
-        : request.part === "rules"
-          ? "rules"
+        : request.part === "rules" || request.part === "knowledge"
+          ? request.part
           : "account",
     );
+    setKnowledgeFile(request.file === undefined ? null : { name: request.file });
     setError(null);
     setPick(null);
   }
@@ -344,6 +355,29 @@ export function BotSettings({
       </div>
     );
   }
+
+  // Giving the bot a reference, and what it has of each (#3857): only the engine keeps them.
+  if (view === "knowledge" && connection.engine)
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <KnowledgePage
+          key={`${bot.id}\n${connection.gatewayId ?? ""}`}
+          botId={bot.id}
+          name={name}
+          usesProfile={bot.usesProfile === true}
+          visible={visible}
+          activity={tasks
+            .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
+            .join("\n")}
+          admin={admin}
+          connection={connection}
+          announce={announce}
+          show={knowledgeFile}
+          onShow={() => setKnowledgeFile(null)}
+          onBack={() => go("main", "[data-bs='knowledge']")}
+        />
+      </div>
+    );
 
   // The agent program the bot runs on, by the name the app shows, for the Skills group.
   const agentName = binding?.provider ? providerName(binding.provider) : "The agent";
@@ -468,6 +502,11 @@ export function BotSettings({
     <section className="b-section" aria-label={MEMORY}>
       <MemoryRow onOpen={() => go("memory")} />
       {profileSwitch}
+      {connection.engine && (
+        <dl className="facts b-solo">
+          <OpenRow label={KNOWLEDGE} bs="knowledge" value={null} onOpen={() => go("knowledge")} />
+        </dl>
+      )}
     </section>
   );
   const notifications = bridge.notifications && (
@@ -587,7 +626,7 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(`${name} asks again next time`);
+            announce(allowedRemoved(name, bot.permissions !== "full"));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -654,11 +693,26 @@ export function BotSettings({
       }
     };
     const row = rowFor(accounts, provider, model);
+    // Changes with each run of the bot's that starts, waits or ends, and with each connection.
+    const ranKey = [
+      `${connection.gatewayId} ${connection.connectedAt}`,
+      ...tasks
+        .filter((task) => task.botId === bot.id)
+        .map((task) => `${task.key} ${task.status} ${task.updatedAt}`),
+    ].join("\n");
+    const runsOnRow = (
+      <SubscriptionRow
+        account={account}
+        bindings={accounts.bindings}
+        siblings={accounts.accounts}
+        onOpen={() => setMoving(true)}
+      />
+    );
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructions}
         {memory}
-        {(asksFirst || computerSwitch || rulesShown) && (
+        {(asksFirst || computerSwitch || rulesShown || bot.runsADay !== undefined) && (
           <section className="b-section" aria-label={PERMISSIONS}>
             <h3 className="b-tabgroup">{PERMISSIONS}</h3>
             {asksFirst && (
@@ -697,20 +751,53 @@ export function BotSettings({
               />
             )}
             {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
+            {bot.runsADay !== undefined && (
+              <RunLimit
+                key={`run-limit-${bot.id}`}
+                name={name}
+                runsADay={bot.runsADay}
+                admin={admin}
+                ranKey={ranKey}
+                now={now}
+                read={() =>
+                  bridge.invoke({
+                    type: "readBotRuns",
+                    botId: bot.id,
+                    stamp: shownStamp(connection),
+                  })
+                }
+                save={async (runsADay) => {
+                  await bridge.invoke({
+                    type: "setBotRunLimit",
+                    botId: bot.id,
+                    runsADay,
+                    stamp: await screenStamp(bridge, shownOn),
+                  });
+                  announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
+                }}
+              />
+            )}
           </section>
+        )}
+        {workMachines.length > 0 && (
+          <WhereItWorks
+            bot={bot}
+            machines={workMachines}
+            accounts={accounts}
+            connection={connection}
+            announce={announce}
+            homeRunsOn={runsOnRow}
+          />
         )}
         <section className="b-section" aria-label={MODEL}>
           <h3 className="b-tabgroup">{MODEL}</h3>
           {/* What it runs on and what is left there; pressing it moves the bot. A request for the
               model menu (`settlement`) waits for this group to be drawn. */}
-          <dl className="facts" data-bs="account">
-            <SubscriptionRow
-              account={account}
-              bindings={accounts.bindings}
-              siblings={accounts.accounts}
-              onOpen={() => setMoving(true)}
-            />
-          </dl>
+          {workMachines.length === 0 && (
+            <dl className="facts" data-bs="account">
+              {runsOnRow}
+            </dl>
+          )}
           {moving && (
             <RunsOnSheet
               botId={bot.id}
@@ -721,6 +808,7 @@ export function BotSettings({
               admin={admin}
               announce={announce}
               onClose={() => setMoving(false)}
+              chosen={bot.needsSubscription !== true}
             />
           )}
           {provider && model && (

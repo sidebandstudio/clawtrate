@@ -22,6 +22,9 @@ import { TASK, type Fixture } from "./link-chips-helpers.ts";
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&access=admin`;
+/** A task whose question waits for its answer. */
+const QUESTION =
+  "scene=question-single&bot=otto&task=agent:otto:transcode-cache&panel=closed&access=admin";
 /** What the person says, and how long the scripted listener takes to settle it. */
 const FREE = "How much space is free on the media box";
 const SAY_MS = FREE.split(" ").length * 240 + 600;
@@ -248,7 +251,8 @@ test.describe("a call", () => {
   }) => {
     await open(page, "&calls=history&callspeech=on&speech=words");
     await callButton(page).click();
-    await expect(page.getByTestId("call-calling")).toContainText("Calling…");
+    await expect(page.getByTestId("call-calling")).toContainText("One moment…");
+    await expect(page.getByTestId("call-calling")).toContainText("Turning the microphone on…");
     // The microphone is asked for first; the engine only once it is on.
     expect(await sent(page)).toEqual([]);
     await run(page, 200);
@@ -308,6 +312,33 @@ test.describe("a call", () => {
     expect(await voice(page)).toMatchObject({ speaking: false, stops: 0 });
   });
 
+  test("#3665: while Otto works and reads his reply the line says the call isn't listening; Stop reading ends it and the call listens", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    const stop = page.getByRole("button", { name: "Stop reading" });
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(hears(page)).toHaveText("Not listening · Otto is answering");
+    await expect(stop).toHaveCount(0);
+    expect(await say(page, "Ignored")).toBe(false);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    await expect(hears(page)).toHaveText("Not listening · Otto is answering");
+    await run(page, 1_000);
+    await stop.focus();
+    await page.keyboard.press("Enter");
+    await expect(stop).toHaveCount(0);
+    await expect(state(page)).toContainText("Listening");
+    await expect(hears(page)).toHaveText("Mic on · only Otto hears you");
+    // Focus stays on the strip, so the keyboard isn't sent back to the top of the page.
+    await expect(strip(page).getByRole("button", { name: "Transcript" })).toBeFocused();
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    expect((await sent(page)).at(-1)).toMatchObject({ type: "heard" });
+    expect(await listener(page)).toMatchObject({ microphoneOn: true, listens: 1 });
+  });
+
   test("#3535: two replies waiting are read one after the other, then the call listens", async ({
     page,
   }) => {
@@ -347,6 +378,12 @@ test.describe("a call", () => {
     await expect(mute(page)).toHaveAttribute("title", "Unmute");
     expect(await say(page)).toBe(false);
     await mute(page).click();
+    // On its way: the strip says so, and a screen reader hears only that it is on.
+    expect(await listener(page)).toMatchObject({ microphoneOn: false, listens: 2 });
+    await expect(state(page)).toContainText("One moment…");
+    await expect(hears(page)).toHaveText("Turning the microphone on…");
+    await expect(page.getByTestId("call-meter")).toHaveAttribute("data-rest", "true");
+    expect(await hears(page).ariaSnapshot()).toBe("- status");
     await run(page, 200);
     expect(await listener(page)).toMatchObject({ microphoneOn: true, listens: 2 });
     await expect(hears(page)).toHaveText("Mic on · only Otto hears you");
@@ -839,6 +876,7 @@ for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
           expect(band.firstTop).toBeGreaterThanOrEqual(band.clear - 1);
         }
         await mute(page).click();
+        await run(page, 200);
       }
       // Measure the message on screen. Releasing the space above the first message
       // changes the scroll offset even when the reader stays on exactly the same line.
@@ -1063,7 +1101,7 @@ test("#3535: losing the connection while Calling cancels even before a record ex
   await open(page);
   await callButton(page).click();
   await expect(page.getByTestId("call-calling")).toBeVisible();
-  await connect(page, { status: "reconnecting", canWrite: false, calls: false });
+  await connect(page, { status: "reconnecting", canOperate: false, calls: false });
   await run(page, 300);
   expect(await listener(page)).toMatchObject({ microphoneOn: false, cancels: 1 });
   expect(await sent(page)).toEqual([]);
@@ -1312,8 +1350,8 @@ test("#3535: Escape closes the send menu above the transcript before the sheet",
   expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
 });
 
-// The records of each state of a call, wide and at phone width, dark and light: on, muted, ended
-// with its row in the chat, and the microphone refused with the field still there to type in.
+// The records of each state of a call, wide and at phone width, dark and light: on, reading a reply,
+// with a question open, muted, ended with its row in the chat, and the microphone refused with the field still there to type in.
 for (const theme of THEMES)
   for (const size of [WIDE, PHONE])
     test.describe(`a call's states, ${theme} at ${size.name}`, () => {
@@ -1338,6 +1376,47 @@ for (const theme of THEMES)
         await mute(page).click();
         await expect(hears(page)).toHaveText("You're muted · Otto waits for you");
         await shoot(page, "muted");
+      });
+
+      test(`#3665: a call reading a reply aloud, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await toSpeaking(page);
+        await expect(hears(page)).toHaveText("Not listening · Otto is answering");
+        await expect(page.getByRole("button", { name: "Stop reading" })).toBeInViewport({
+          ratio: 1,
+        });
+        await shoot(page, "speaking");
+      });
+
+      test(`#3665: a call with a question open, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, undefined, QUESTION, theme);
+        await callButton(page).click();
+        await run(page, 200);
+        await expect(state(page)).toContainText("Waiting for you");
+        await expect(hears(page)).toHaveText("Not listening · answer on the card");
+        expect(await listener(page)).toMatchObject({ microphoneOn: false });
+        await expect(page.getByTestId("question-card")).toBeVisible();
+        await shoot(page, "asking");
+      });
+
+      // Its words are checked with Unmute above: pictures only.
+      test(`#3665: the microphone on its way, at the start and after Unmute, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await open(page, undefined, SCENE, theme);
+        await callButton(page).click();
+        await page.mouse.move(0, 0);
+        await expect(page.getByTestId("call-calling")).toContainText("Turning the microphone on…");
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(name("starting"));
+        await run(page, 200);
+        await mute(page).click();
+        await mute(page).click();
+        await page.mouse.move(0, 0);
+        await expect(hears(page)).toHaveText("Turning the microphone on…");
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(name("unmuting"));
       });
 
       // The same words as muted, but for the line: a picture only. The turn's end, and the line

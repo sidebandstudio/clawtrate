@@ -6,41 +6,27 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Allowed without asking"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
-  - button "127.0.0.1:18789, reconnecting. Open the gateway menu."
+  - button "This Mac, connecting to this Mac."
   - button "Settings"
 - separator "Sidebar width"
-- region "Accounts":
-  - heading "Accounts" [level=3]
-  - heading "Subscriptions About Accounts" [level=4]:
-    - text: Subscriptions
-    - button "About Accounts"
-  - list:
-    - listitem:
-      - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI work · Marlow, Otto Connected
-    - listitem:
-      - button "OpenAI · home, Subscription, Pip. Open.": OpenAI home · Pip Connected
-    - listitem:
-      - button "xAI, Subscription, Not used yet. Open.": xAI Not used yet Connected
-    - listitem:
-      - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Not used yet Expires in 3 days
-  - heading "API keys" [level=4]
-  - list:
-    - listitem:
-      - button "Anthropic · manual, API key, Not used yet. Open.": Anthropic manual · Not used yet Connected
-  - heading "Kept by one bot" [level=4]
-  - list:
-    - listitem:
-      - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic pip · Only Pip can use it Connected
-  - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
-  - heading "New bots" [level=4]
-  - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
+- region "Your plan":
+  - heading "Your plan" [level=3]
+  - heading "Limits" [level=4]
+  - text: openai · Work Can't reach this Mac, so no limits are shown now. openai · Home Can't reach this Mac, so no limits are shown now. xai · Personal Can't reach this Mac, so no limits are shown now. github-copilot Can't reach this Mac, so no limits are shown now. anthropic · Lab key Can't reach this Mac, so no limits are shown now. anthropic · Pip's key Can't reach this Mac, so no limits are shown now.
+  - paragraph: Routines run on these plans too, and use the same limits.
+  - region "What used your plans":
+    - heading "What used your plans" [level=4]:
+      - button "What used your plans"
   - status
 - status

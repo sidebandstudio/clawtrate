@@ -8,39 +8,50 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
           - button "Pip's chats" [expanded]
           - button "Pip, a run failed, 4 tasks, planning": Pip planning
+          - button "New task with Pip"
           - list "Pip's tasks":
             - listitem:
               - button "Main"
             - listitem:
               - button "Plan the week"
+              - button "Settle Plan the week"
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
+              - button "Settle Trip to the coast in March"
             - listitem:
               - button "Birthday dinner"
+              - button "Settle Birthday dinner"
             - listitem:
               - button "Show 1 more"
+            - listitem:
+              - button "Settled"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -99,10 +110,9 @@
             - cell "Dinner out"
             - cell "Birthday dinner"
             - cell "Plan next week"
-    - group: 2 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
   - status
 - status

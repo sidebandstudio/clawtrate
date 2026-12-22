@@ -30,9 +30,12 @@ import {
   WarningIcon,
   type RawContent,
 } from "./parts.tsx";
+import { MailCardView } from "./MailCard.tsx";
 import { settlingRaw } from "./raw.ts";
-import { availableMac, engineMachine, machineName } from "../format.ts";
+import { copyWhat } from "./raw-format.ts";
+import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -50,6 +53,13 @@ function rememberFold(id: string, open: boolean): void {
   openFolds.set(id, open);
   while (openFolds.size > MAX_OPEN_FOLDS) openFolds.delete(openFolds.keys().next().value as string);
 }
+
+/**
+ * The pending card that held focus as it was drawn away, for its settled card drawn in the same
+ * commit. On the engine a settled card leaves the end of the conversation for where it arrived
+ * (`placeCards`), so a new component draws it (#4165).
+ */
+let focusLeaving: string | null = null;
 
 /** The list method whose items carry the same record as the requested event. */
 const LIST_NAMES: Record<Approval["kind"], string> = {
@@ -115,7 +125,7 @@ function ExactBlock({ label, text }: { label: string; text: string }) {
   return (
     <div className="command-line">
       <code ref={code}>{text}</code>
-      <CopyButton what={label.toLowerCase()} text={text} selectTarget={() => code.current} />
+      <CopyButton what={copyWhat(label)} text={text} selectTarget={() => code.current} />
     </div>
   );
 }
@@ -196,11 +206,14 @@ function FullRequest({
   );
 }
 
-function macResult(card: Approval, machine: string): string | null {
+function macResult(card: Approval, machine: string, checking: boolean): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
-  // Allow can precede installation or the final Mac check. Neither has succeeded yet.
-  if (card.status === "allowed" && macAccess === "checking") return null;
+  // Allow can precede installation or the final Mac check. Neither has succeeded yet. A restart
+  // leaves such a card as it is for good, so the line shows only while its turn can still be
+  // running the check.
+  if (card.status === "allowed" && macAccess === "checking")
+    return checking ? `Getting ${machine} ready…` : null;
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
@@ -236,11 +249,22 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
 
   // When the card resolves while focus is inside it, focus moves to the resolved card's line.
   useLayoutEffect(() => {
-    if (wasPending.current && card.status !== "pending" && focusInside.current) {
+    const handed = focusLeaving === card.id;
+    if (card.status !== "pending" && (handed || (wasPending.current && focusInside.current))) {
       resolvedLine.current?.focus();
     }
     wasPending.current = card.status === "pending";
-  }, [card.status]);
+  }, [card.status, card.id]);
+  // Layout cleanups run before the card leaves the page, so focus is still inside it here. The
+  // handover lasts only to the end of this commit.
+  useLayoutEffect(
+    () => () => {
+      if (!wasPending.current || !focusInside.current) return;
+      focusLeaving = card.id;
+      queueMicrotask(() => (focusLeaving = null));
+    },
+    [card.id],
+  );
 
   const track = {
     onFocus: () => (focusInside.current = true),
@@ -251,6 +275,17 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     },
   };
 
+  if (card.action?.mail)
+    return (
+      <MailCardView
+        card={card}
+        mail={card.action.mail}
+        domId={domId}
+        track={track}
+        resultRef={resolvedLine}
+      />
+    );
+
   if (card.action?.computer) {
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
@@ -259,7 +294,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const reinstallFor = card.action.reinstallFor;
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
-      const result = macResult(card, machine);
+      const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
+      const result = macResult(card, machine, checking);
       if (!result) return null;
       return (
         <p
@@ -288,8 +324,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       >
         <header className="request-head">
           <h2 className="request-title mac-title" id={`${domId}-title`}>
-            {remote && consent
-              ? card.plugin?.title?.replace(/this Mac$/, () => remote)
+            {consent
+              ? macAsk(card.plugin?.title ?? "", allowedOn(env.connection))
               : card.plugin?.title}
           </h2>
           {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}
@@ -377,7 +413,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             {outcome.winner ? ` ${outcome.winner}` : ""}
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
-          <FullRequest view={view} card={card} whole={null} open />
+          {!view.stopAsking && <FullRequest view={view} card={card} whole={null} open />}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
       </details>
@@ -408,8 +444,11 @@ function ComputerActions({
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const disabled = busy || !env.connected;
+  // A press leaves the buttons focusable: turning one off drops the focus it has, and the card's
+  // line then has none to take.
+  const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
   const send = async (decision: ApprovalDecision) => {
+    if (busy) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -437,7 +476,7 @@ function ComputerActions({
           type="button"
           className="button"
           data-variant="primary"
-          disabled={disabled}
+          {...off}
           onClick={() => void send("allow-once")}
         >
           {reinstall
@@ -452,7 +491,7 @@ function ComputerActions({
           <button
             type="button"
             className="button"
-            disabled={disabled}
+            {...off}
             onClick={() => void send(reinstall ? "deny" : "allow-always")}
           >
             {reinstall ? "Stop" : "Always allow"}
@@ -499,7 +538,12 @@ function PendingApproval({
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const phase = decisionPhase(card);
-  const sendable = sendableDecisions(card, whole !== null && fullOpen);
+  // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
+  const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
+  // Turning a bot's asking off is a change to its settings: only who may change them may allow it.
+  const notHere = view.stopAsking && !env.connection.canManage ? view.stopAsking.notHere : null;
+  const sendable: ReadonlySet<ApprovalDecision> =
+    elsewhere || notHere ? new Set(["deny"]) : sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -696,7 +740,7 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}. Needs approval.`}
+      aria-label={`${view.title}${view.stopAsking ? " Needs your answer." : ". Needs approval."}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}
@@ -740,7 +784,9 @@ function PendingApproval({
           {name}'s run has ended. This request is still open, and you can still answer it.
         </p>
       )}
-      <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
+      {!view.stopAsking && (
+        <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
+      )}
       {readOnly ? (
         <>
           <p className="request-ended">
@@ -782,6 +828,10 @@ function PendingApproval({
               </span>
             </div>
           )}
+          {elsewhere && (
+            <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
+          )}
+          {notHere && <p className="request-ended">{notHere}</p>}
           {!formShown && (
             <>
               {failureOrSending && outcomeLine(null)}

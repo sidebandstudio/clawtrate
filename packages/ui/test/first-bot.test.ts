@@ -150,8 +150,8 @@ it("first setup on the engine, with every account unavailable, doesn't open or o
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
     gatewayId: "engine-1",
     connectedAt: 1,
   };

@@ -8,39 +8,50 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
               - button "Main"
             - listitem:
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
               - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
             - listitem:
               - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -53,12 +64,18 @@
     - group "You":
       - paragraph: Put both trail reviews in one PDF and attach it.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Both reviews are in this two-page draft.
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
@@ -67,27 +84,33 @@
     - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
-    - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
-    - group: Worked 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
-    - button "Save route.csv": Save
-    - status
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
     - group "You":
       - paragraph: Send the moss essay, the work list, the readings tables and the crew rota.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here they are.
     - button "moss-essay.docx, Word document, 6.6 KB. Open in the Work pane.": moss-essay.docx Word document · 6.6 KB
     - button "Save moss-essay.docx": Save
     - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "work-list.docx, Word document, 6 KB. Open in the Work pane.": work-list.docx Word document · 6 KB
     - button "Save work-list.docx": Save
     - status
@@ -97,24 +120,22 @@
     - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
     - button "Save crew-rota.docx": Save
     - status
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "work-list.docx" [level=3]

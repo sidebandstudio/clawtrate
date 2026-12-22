@@ -23,7 +23,8 @@ const NEEDS: Record<GoogleAbility, ConnectionScope> = {
  * none. Each holds one entry for each of `bots`, the listed bots, with any grant on it, so one
  * bot's grants never push out another's. Ask counts as off: a bot is never asked at use. A stale
  * Allow, set before the bot last changed, is off too, kept apart so Settings can ask for a fresh
- * one. The same accounts keep their object.
+ * one. Sending is apart from these: Ask or a stale Ask, as recorded, on a connected, confirmed
+ * account whose sign-in may send, and anything else is off. The same accounts keep their object.
  */
 export function connectionsOf(
   state: ClawtrateState,
@@ -36,6 +37,8 @@ export function connectionsOf(
       row.state === "connected"
         ? GOOGLE_ABILITIES.filter((a) => row.scopes.includes(NEEDS[a]))
         : [];
+    const maySend =
+      row.state === "connected" && row.confirmed === true && row.scopes.includes("gmail.compose");
     const access = bots.flatMap((bot): GoogleAccount["bots"] => {
       const grants = row.grants.filter((grant) => grant.botId === bot.id);
       if (grants.length === 0) return [];
@@ -49,7 +52,18 @@ export function connectionsOf(
               offered.includes(ability),
           ),
         );
-      return [{ botId: bot.id, allowed: allowedAs(false), renew: allowedAs(true), stored: true }];
+      const send = maySend
+        ? grants.find((grant) => grant.capability === "send" && grant.mode === "ask")
+        : undefined;
+      return [
+        {
+          botId: bot.id,
+          allowed: allowedAs(false),
+          renew: allowedAs(true),
+          ...(send && { send: send.stale === true ? ("stale" as const) : ("ask" as const) }),
+          stored: true,
+        },
+      ];
     });
     return {
       id: row.id,

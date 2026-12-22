@@ -148,7 +148,11 @@ const items: Row[] = [
   ["Approval card", [max(APPROVAL, "exec.commandArgv")], worstCase(APPROVAL)],
 ];
 const taskParts: Row[] = [
-  ["Runs", [max(T, "runs"), pool(T, "runs", "steps")], size(T, "runs")],
+  [
+    "Runs",
+    [max(T, "runs"), pool(T, "runs", "steps"), pool(T, "runs", "filesRead")],
+    size(T, "runs"),
+  ],
   ["Outbox", [max(T, "outbox")], size(T, "outbox")],
   ["Questions", [MAX_PENDING_QUESTIONS_PER_TASK, MAX_SETTLED_QUESTION_COUNT], size(T, "questions")],
   ["Approvals", [MAX_PENDING_APPROVAL_COUNT, MAX_SETTLED_APPROVAL_COUNT], size(T, "approvals")],

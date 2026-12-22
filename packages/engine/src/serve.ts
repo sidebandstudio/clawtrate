@@ -11,6 +11,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
+import { defaultServeHome } from "./control-client.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
 import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
@@ -24,14 +25,12 @@ import type { StartUpdate } from "./update-calls.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
+export { defaultServeHome };
+
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
 /** What `pair` keeps in the home: the address a device is given. The port is in the record. */
 export const SERVE_FILE = "serve.json";
-
-/** `serve`'s home when none is given: a folder of its own, apart from the app's engine. */
-export const defaultServeHome = (personHome: string): string =>
-  join(personHome, ".clawtrate-engine");
 
 /** The link a phone opens to pair; with `pin`, the engine's key a phone pins on the local network. */
 export const pairLink = (host: string, code: string, pin?: string): string =>
@@ -159,6 +158,11 @@ export interface RunServeOptions {
   /** What lets the engine listen on the local network once a person turns it on. */
   lan?: LanSetUp;
   importFrom?: ImportFrom;
+  /**
+   * This computer's `work` home: the engine in its default home, the person's own, moves its bots
+   * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
+   */
+  workHome?: string;
   computer?: Computer;
   computerHost?: ComputerHost;
   /** The notifications' sender; none sends nothing. */
@@ -205,6 +209,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     home,
     ...(options.google && { google: options.google }),
     ownerSecret: makeSecret(),
+    waitForYes: "never",
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
@@ -216,6 +221,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
     ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
+    ...(options.workHome !== undefined &&
+      values.home === undefined && { workHome: options.workHome }),
     ...(computer && { computer }),
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(pushUrl === undefined ? {} : { pushUrl }),

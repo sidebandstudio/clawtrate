@@ -5,7 +5,7 @@
 
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { get as httpsGet } from "node:https";
-import { rootCertificates } from "node:tls";
+import { getCACertificates, rootCertificates } from "node:tls";
 
 export const MAX_FEED_BYTES = 64 * 1024;
 export const FEED_TIMEOUT_MS = 15_000;
@@ -78,6 +78,20 @@ export class Transfer {
   }
 }
 
+/**
+ * The certificate authorities a request trusts. `bundled` is Node's own list only. `system` adds
+ * the operating system's store, and is only for a request whose answer the caller checks against
+ * a signature. docs/decisions.md, "Updates and release signing", has the reasons.
+ */
+export type Trust = "bundled" | "system";
+
+/** The authorities `trust` names, read when a request starts. */
+export function authorities(trust: Trust): string[] {
+  return trust === "system"
+    ? [...rootCertificates, ...getCACertificates("system")]
+    : [...rootCertificates];
+}
+
 /** Statuses that carry a `Location` to follow. 304 and 300 are not redirects to a file. */
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -93,6 +107,7 @@ export function open(
   maxBytes: number,
   userAgent: string,
   follow?: (location: string | undefined) => URL | null,
+  trust: Trust = "bundled",
 ): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const options = {
@@ -124,14 +139,15 @@ export function open(
         if (Number.isFinite(declared) && declared > maxBytes) return refuse("too-large");
         resolve(response);
       };
-      // The certificate is always verified, against Node's bundled certificate
-      // authorities only: NODE_TLS_REJECT_UNAUTHORIZED=0 cannot turn the check
-      // off, and neither NODE_EXTRA_CA_CERTS nor the system's store adds to them.
+      // The certificate is always verified, against the authorities `trust`
+      // names only: NODE_TLS_REJECT_UNAUTHORIZED=0 cannot turn the check off,
+      // and NODE_EXTRA_CA_CERTS adds nothing. The system's store counts only
+      // when `trust` is `system`.
       const request =
         target.protocol === "https:"
           ? httpsGet(
               target,
-              { ...options, rejectUnauthorized: true, ca: [...rootCertificates] },
+              { ...options, rejectUnauthorized: true, ca: authorities(trust) },
               onResponse,
             )
           : httpGet(target, options, onResponse);

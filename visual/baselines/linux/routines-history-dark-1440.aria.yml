@@ -40,7 +40,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -175,6 +175,5 @@
           - text: "Certificate renewal Otto · Certificate renewal: all done, nothing needs you."
           - time: 6:40 PM
   - button "Load older runs"
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

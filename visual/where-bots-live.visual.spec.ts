@@ -138,8 +138,6 @@ const machineRun = (page: Page, value: MachineRun) =>
  */
 async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
   await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await page.evaluate((found) => {
     const host = window as unknown as {
@@ -154,7 +152,7 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?
     host.machineCalls = [];
     const answers: Record<string, unknown> = {
       machinesFound: found,
-      machineAdd: undefined,
+      machineAdd: { state: "started" },
       machineUse: undefined,
     };
     host.clawtrateFixture.invoke = (command) => {
@@ -985,6 +983,22 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
+  });
+
+  test("#4446: a setup code's sheet hides Add a computer, and the page stays behind it", async ({
+    page,
+  }) => {
+    const shown = await open(page);
+    const sheet = await addSheet(page, "homelab");
+    await sheet.getByRole("button", { name: /^Have a setup code/ }).click();
+    const code = page.getByTestId("other-computer");
+    await expect(code).toBeVisible();
+    await expect(sheet).toBeHidden();
+    await expect(shown.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(code).toHaveCount(0);
+    await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
+    await expect(sheet.getByRole("button", { name: /^Have a setup code/ })).toBeFocused();
   });
 
   test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({

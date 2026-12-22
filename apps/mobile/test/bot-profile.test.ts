@@ -15,6 +15,7 @@ import { AccessibilityInfo } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
+import { mount } from "./fixtures/render.ts";
 import { deferred, until } from "./fixtures/waits.ts";
 import { task } from "./fixtures/run-model.ts";
 import { profileTasks } from "../src/lists.ts";
@@ -36,6 +37,7 @@ import {
 
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
+import { ProfileRules } from "../src/components/ProfileRules.tsx";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
@@ -56,6 +58,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     sendAccessibilityEvent: vi.fn(),
+    announceForAccessibility: vi.fn(),
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
@@ -125,10 +128,10 @@ function fixture(admin = false) {
         scopes: admin
           ? ["operator.read", "operator.write", "operator.approvals", "operator.admin"]
           : ["operator.read"],
-        canWrite: admin,
+        canOperate: admin,
         canAnswer: admin,
         canApprove: admin,
-        canAdmin: admin,
+        canManage: admin,
       },
       bots: [plainBot(botId, "Pip", { theme: "Research", model: "demo/one" })],
       discovery: { ...initialState.discovery, status: "ready", tasksRead: read, botsRead: read },
@@ -229,6 +232,44 @@ it("F-211: a refused read of the notes says only that they couldn't load, never 
   expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
 });
 
+it.each(["ask", "full"] as const)(
+  "#4553: removing an allowance describes %s permissions",
+  async (permissions) => {
+    const { client, open } = fixture(true);
+    const action = { kind: "command", command: "git status" } as const;
+    const send = vi.fn(async (_command: BridgeCommand) => ({ entries: [] }));
+    runtime.mockReturnValue({ client, send, redactExcerpt: String });
+    const view = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(ProfileRules, {
+          agent: "claude",
+          name: "Pip",
+          bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
+          shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
+        }),
+      ),
+    );
+    const off = "Pip never asks: Ask before changes is off.";
+    expect(JSON.stringify(view.toJSON())).toContain(
+      permissions === "full" ? off : "Remove one and Pip asks again.",
+    );
+    await act(async () =>
+      view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+    );
+    expect(send).toHaveBeenLastCalledWith({
+      type: "removeAllowedAction",
+      action,
+      botId,
+      stamp: await open(),
+    });
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      permissions === "full" ? `Removed. ${off}` : "Pip asks again next time",
+    );
+  },
+);
+
 it("F-242: a profile and its destinations belong to the bot and gateway they opened on", async () => {
   const { client, open } = fixture();
   try {
@@ -313,7 +354,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
     const bot = client.state.bots[0]!;
     const route: ProfileRoute = { ...stamp, botId: bot.id, name: "profile", page: "overview" };
-    const hello = { ...client.state.connection, scopes: ["operator.admin"], canAdmin: true };
+    const hello = { ...client.state.connection, scopes: ["operator.admin"], canManage: true };
     const draw = async (
       connection: typeof hello,
       rosterAt = connection.connectedAt,
@@ -359,7 +400,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     await act(async () => field()!.props.onChangeText(edited));
     const oldSave = find("bot-job-save")!.props.onPress;
     read.mockImplementationOnce(() => slow.promise);
-    await draw({ ...hello, status: "reconnecting", gatewayId: null, canAdmin: false, scopes: [] });
+    await draw({ ...hello, status: "reconnecting", gatewayId: null, canManage: false, scopes: [] });
     expect(field()).toBeUndefined();
     const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
     await draw(next, hello.connectedAt);
@@ -396,7 +437,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     expect(field()).toBeUndefined();
     await press("bot-job-change");
     await act(async () => field()!.props.onChangeText(edited));
-    await draw({ ...changed, scopes: ["operator.read"], canAdmin: false });
+    await draw({ ...changed, scopes: ["operator.read"], canManage: false });
     expect(field()).toBeUndefined();
     await draw(changed);
     expect(field()).toBeUndefined();
@@ -813,7 +854,7 @@ async function checkProfileEffort(available: boolean) {
       { bot: { ...bot, id: "other" } },
       { stamp: { ...stamp, gatewayId: "elsewhere" } },
       { bot: { ...bot, model: "demo/two" } },
-      { state: { ...state, connection: { ...state.connection, canAdmin: false } } },
+      { state: { ...state, connection: { ...state.connection, canManage: false } } },
       { visible: false },
     ]) {
       await draw();
@@ -1348,9 +1389,9 @@ it("F-043 #3599: fast mode stays offered while the model is read and when its de
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
     // Shown, and held, while the model is read.
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    expect(byId("bot-fast-mode")[0]!.props.disabled).toBe(true);
+    expect(modifierOf(byId("bot-fast-mode")[0]!.props, "disabled")).toBe(true);
     await act(async () => read.resolve());
-    await act(() => until(() => byId("bot-fast-mode")[0]?.props.disabled === false));
+    await act(() => until(() => modifierOf(byId("bot-fast-mode")[0]!.props, "disabled") === false));
     model = "without fast";
     await act(async () => view!.unmount());
     await act(async () => {
@@ -1426,10 +1467,10 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     const byId = (id: string) =>
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onIsOnChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
     expect(byId("bot-fast-mode")).toHaveLength(0);
-    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    const refusal = () => shown(byId("bot-fast-mode-refused")[0]);
     expect(refusal()).toBe(
       "This model: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
@@ -1526,9 +1567,9 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     });
     const byId = (id: string) =>
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    const refusal = () => shown(byId("bot-fast-mode-refused")[0]);
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onIsOnChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
     // While the refused model's details load the line names no model, never the one it replaced.
     await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));

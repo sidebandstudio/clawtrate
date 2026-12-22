@@ -324,7 +324,7 @@ test.describe("the rail", () => {
   test("the gateway menu opens from the keyboard and holds no theme: that is in Settings", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`, "light");
     const trigger = page
       .getByRole("button", { name: /, connected\. Open the gateway menu\.$/ })
       .last();
@@ -419,7 +419,7 @@ test.describe("the rail", () => {
   });
 
   test("shows nothing that would do nothing on a read-only connection", async ({ page }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "light");
     await expect(page.getByRole("button", { name: /^New/ })).toHaveCount(0);
     // Search exists, so it is shown; nothing that creates is.
     await expect(page.getByRole("button", { name: /Search/ })).toHaveCount(1);
@@ -515,7 +515,7 @@ test.describe("the Work pane", () => {
 
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=open`, "light");
     await page.getByRole("tab", { name: "Details" }).click();
     await page.keyboard.press("ArrowLeft");
     await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
@@ -656,7 +656,7 @@ test.describe("the status strip", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1240, height: 800 });
-    await openFixture(page, `scene=reconnecting&${OTTO_DISK}&panel=open`, "light");
+    await openFixture(page, `gateway=on&scene=reconnecting&${OTTO_DISK}&panel=open`, "light");
     const strip = page.getByTestId("status-strip");
     await expect(strip).toContainText(/Reconnecting in [1-5]s/);
     const s = (await strip.boundingBox())!;
@@ -761,7 +761,7 @@ test.describe("the status strip", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
     await expect(page.locator(".main-pane").getByRole("heading", { level: 2 })).toHaveText(
       "Waiting for the gateway",
@@ -1391,11 +1391,42 @@ test.describe("a task row's time", () => {
   });
 });
 
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a task row's time and title at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("each row's time sits on its title's baseline", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).tap();
+      const rows = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
+      await page.locator(".show-all").click();
+      await expect(rows).toHaveCount(14);
+      const lower = await rows.evaluateAll((buttons) => {
+        // An empty inline block stands on the baseline of the line it is on.
+        const baseline = (text: Element) => {
+          const mark = document.createElement("span");
+          mark.style.display = "inline-block";
+          text.prepend(mark);
+          const { bottom } = mark.getBoundingClientRect();
+          mark.remove();
+          return bottom;
+        };
+        return buttons.flatMap((row) => {
+          const time = row.querySelector(".task-time");
+          return time ? [baseline(time) - baseline(row.querySelector(".task-title")!)] : [];
+        });
+      });
+      expect(lower.length).toBeGreaterThan(3);
+      for (const each of lower) expect(Math.abs(each)).toBeLessThan(1);
+    });
+  });
+}
+
 test.describe("the strip at twice the pixel density", () => {
   test.use({ ...contextFor(PHONE, "light"), deviceScaleFactor: 2 });
 
   test("the state is not shortened while the explanation can give way", async ({ page }) => {
-    await openFixture(page, `scene=offline&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=offline&${OTTO_DISK}`, "light");
     await page.evaluate(() =>
       (
         window as unknown as {

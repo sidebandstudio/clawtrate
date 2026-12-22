@@ -48,6 +48,7 @@ import {
   entryAt,
   flushFolder,
   hashText,
+  inTurns,
   isDeviceName,
   confirmFolders,
   PLAIN_NAME,
@@ -57,6 +58,7 @@ import {
   readSteadyBytes,
   seeFolder,
   walk,
+  writeAt,
   writeFile,
   writeNewFile,
   type BotErrorCode,
@@ -89,6 +91,14 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
+import {
+  readGivenFiles,
+  REFERENCES_FOLDER,
+  referencesText,
+  type CopiedReference,
+  type GivenReference,
+  type ReferenceFile,
+} from "./references.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -120,7 +130,8 @@ export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
 export const BOT_COPY_FILES_MAX = 500;
 /**
  * And at most this many bytes, its `AGENTS.md`, `SOUL.md`, picture and skills together: four
- * skills at their largest, with room for the rest.
+ * skills at their largest, with room for the rest. The files the person gave it have their own
+ * limits, `REFERENCE_FILES_MAX` of `BOT_FILE_MAX_BYTES` each, and don't count here.
  */
 export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
 /** And goes at most this many folders below a skill's own folder. */
@@ -141,8 +152,6 @@ export const FOLDER_FILE_MAX_BYTES = 32 * 1024 * 1024;
 export const FOLDER_PIECE_BYTES = 512 * 1024;
 /** `bot.workspace` lists at most this many entries a page. */
 export const FOLDER_PAGE = 200;
-/** How old a half-made bot left by a crash must be before a create clears it. */
-const STALE_CREATE_MS = 60 * 60 * 1000;
 
 const REMOVED = ".removed";
 const CREATING = ".creating-";
@@ -179,11 +188,16 @@ export interface NewBot {
   /** The first `SOUL.md`, exactly as given, in place of a job: none is taken beside it. */
   soul?: string;
   /**
-   * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture and skills are
-   * copied as they are when the folder is made (see `readCopy`), in place of `job`,
-   * `instructions`, `instructionsFrom`, `soul` and `picture`.
+   * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture, skills and the
+   * files the person gave it are copied as they are when the folder is made (see `readCopy`), in
+   * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /**
+   * With `copyOf`: reads the files the record says the person gave that bot. Each it still has is
+   * copied into the new one's `references/`; nothing else of that folder is.
+   */
+  references?: () => readonly GivenReference[];
   agent: BotAgent;
   picture?: PictureInput | null;
   model?: string | null;
@@ -417,14 +431,18 @@ export function moveBot(
   });
 }
 
-/** Removes half-made bots a crash left behind more than an hour ago. */
-function removeStaleCreates(root: string): void {
-  const now = Date.now();
+/**
+ * Removes the half-made bots an engine that stopped left behind. Only at start, before any is made.
+ * One that can't be removed stays until the next start.
+ */
+export function removeHalfMade(root: string): void {
   for (const name of readdirSync(root)) {
     if (!name.startsWith(CREATING)) continue;
-    const entry = entryAt(join(root, name));
-    if (entry?.isDirectory() && now - entry.mtimeMs > STALE_CREATE_MS) {
+    try {
+      if (entryAt(join(root, name))?.isDirectory() !== true) continue;
       rmSync(join(root, name), { recursive: true, force: true });
+    } catch {
+      // Never a reason not to start.
     }
   }
 }
@@ -468,6 +486,8 @@ function instructionsOf(root: string, id: string): Uint8Array {
 
 /** What a copy of a bot starts with, read from that bot's folder. */
 interface Copy {
+  /** The bot's own folder, as it was seen. */
+  folders: Folder[];
   agents: Uint8Array;
   soul: Uint8Array;
   picture: { picture: Bot["picture"]; bytes?: Uint8Array };
@@ -478,12 +498,13 @@ interface Copy {
 /**
  * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
  * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
- * folder of it that has a plain name. Nothing is read through a link: a link, a file with a name
- * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped.
- * Each file is read whole as `readSteadyBytes` reads one, so a file whose size or changed time
- * moved while it was read fails the copy as changed. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
- * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
- * large.
+ * folder of it that has a plain name. The files the person gave it are read by `readGivenFiles`.
+ * All in one step, so no write of the engine's comes between two of these files. Nothing is read
+ * through a link: a link, a file with a name elsewhere too (a hard link) or anything else that is
+ * not a plain file or a folder is skipped. Each file is read whole as `readSteadyBytes` reads one,
+ * so a file that changed or was replaced while it was read fails the copy as changed. Past a bound
+ * (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders, `BOT_COPY_MAX_BYTES` in all,
+ * `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too large.
  */
 function readCopy(root: string, id: string): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
@@ -569,7 +590,7 @@ function readCopy(root: string, id: string): Copy {
       if (skill !== undefined) copyFolder(skill, ["skills", name], 0);
     }
   }
-  return { agents, soul, picture, skills };
+  return { folders, agents, soul, picture, skills };
 }
 
 /**
@@ -579,81 +600,116 @@ function readCopy(root: string, id: string): Copy {
  */
 export function createBot(root: string, input: NewBot, given: Partial<FolderCalls> = {}): Bot {
   return guard("creating a bot", () => {
-    const calls = { ...SYSTEM_CALLS, ...given };
-    checkRoot(root);
-    const name = checkName(input.name);
-    if (input.job !== undefined && typeof input.job !== "string") {
-      throw new BotError("invalid", "a bot's job is text");
-    }
-    const job = (input.job ?? "").trim();
-    if (input.instructions !== undefined && input.instructionsFrom !== undefined) {
-      throw new BotError("invalid", "a bot's instructions are given or copied, not both");
-    }
-    const instructions =
-      input.instructions === undefined ? "" : checkInstructions(input.instructions);
-    const soul = input.soul === undefined ? undefined : checkSoul(input.soul);
-    if (soul !== undefined && job !== "") throw new BotError("invalid", SOUL_IS_JOB);
-    const picture = input.picture == null ? undefined : checkPicture(input.picture);
-    const createdAt = input.at ?? Date.now();
-    checkTime(createdAt);
-    const fields = {
-      name,
-      ...withLabel(checkLabel(input.label ?? null)),
-      picture: picture?.picture ?? null,
-      agent: checkOneOf(AGENTS, input.agent, "agent"),
-      model: checkSetting(input.model ?? null, "model"),
-      effort: checkSetting(input.effort ?? null, "effort"),
-      fast: checkFast(input.fast ?? false),
-      // A new bot asks first unless told otherwise; a `bot.json` without one still reads "full".
-      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "ask", "permissions"),
-      createdAt,
-    };
-    // Read whole before anything is made, so a copy that cannot be read leaves nothing.
-    const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
-    if (copy !== undefined) fields.picture = copy.picture.picture;
-    const pictureFile = copy === undefined ? picture : copy.picture;
-    removeStaleCreates(root);
-    const temp = join(root, `${CREATING}${randomUUID()}`);
-    mkdirSync(temp);
-    let claim: Claim | undefined;
-    try {
-      const from = input.instructionsFrom;
-      writeNewFile(
-        temp,
-        "AGENTS.md",
-        copy?.agents ?? (from === undefined ? instructions : instructionsOf(root, from)),
-      );
-      writeNewFile(temp, "SOUL.md", copy?.soul ?? soul ?? (job === "" ? "" : `${job}\n`));
-      writeNewFile(temp, "MEMORY.md", "");
-      if (pictureFile?.bytes !== undefined) {
-        writeNewFile(temp, pictureFile.picture as string, pictureFile.bytes);
-      }
-      for (const { parts, bytes } of copy?.skills ?? []) {
-        if (bytes === undefined) mkdirSync(join(temp, ...parts));
-        else writeNewFile(join(temp, ...parts.slice(0, -1)), parts.at(-1) as string, bytes);
-      }
-      for (const { parts, bytes } of copy?.skills ?? []) {
-        if (bytes === undefined) flushFolder(join(temp, ...parts));
-      }
-      writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
-      claim =
-        input.id === undefined
-          ? claimFolder(root, folderFor(name), calls)
-          : claimExact(root, input.id, calls);
-      const bot: Bot = { id: claim.id, ...fields };
-      writeNewFile(temp, "bot.json", botJson(bot));
-      flushFolder(temp);
-      const into = claim;
-      claim = undefined; // The rename clears the claim when it fails.
-      renameOntoClaim(temp, into, calls);
-      flushFolder(root);
-      return bot;
-    } catch (error) {
-      rmSync(temp, { recursive: true, force: true });
-      if (claim !== undefined) releaseClaim(claim, calls);
-      throw error;
+    const steps = creating(root, input, given);
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return step.value.bot;
     }
   });
+}
+
+/**
+ * As `createBot`, a file at a time with other work let through between them, for a copy, whose
+ * files can be many and large. Answers with the files it was given too.
+ */
+export const copyBot = (
+  root: string,
+  input: NewBot & { copyOf: string },
+): Promise<{ bot: Bot; references: CopiedReference[] }> => inTurns(creating(root, input, {}));
+
+/** The steps of `createBot`, each at most one large file read or written. */
+function* creating(
+  root: string,
+  input: NewBot,
+  given: Partial<FolderCalls>,
+): Generator<void, { bot: Bot; references: CopiedReference[] }> {
+  const calls = { ...SYSTEM_CALLS, ...given };
+  checkRoot(root);
+  const name = checkName(input.name);
+  if (input.job !== undefined && typeof input.job !== "string") {
+    throw new BotError("invalid", "a bot's job is text");
+  }
+  const job = (input.job ?? "").trim();
+  if (input.instructions !== undefined && input.instructionsFrom !== undefined) {
+    throw new BotError("invalid", "a bot's instructions are given or copied, not both");
+  }
+  const instructions =
+    input.instructions === undefined ? "" : checkInstructions(input.instructions);
+  const soul = input.soul === undefined ? undefined : checkSoul(input.soul);
+  if (soul !== undefined && job !== "") throw new BotError("invalid", SOUL_IS_JOB);
+  const picture = input.picture == null ? undefined : checkPicture(input.picture);
+  const createdAt = input.at ?? Date.now();
+  checkTime(createdAt);
+  const fields = {
+    name,
+    ...withLabel(checkLabel(input.label ?? null)),
+    picture: picture?.picture ?? null,
+    agent: checkOneOf(AGENTS, input.agent, "agent"),
+    model: checkSetting(input.model ?? null, "model"),
+    effort: checkSetting(input.effort ?? null, "effort"),
+    fast: checkFast(input.fast ?? false),
+    // A new bot asks first unless told otherwise; a `bot.json` without one still reads "full".
+    permissions: checkOneOf(PERMISSIONS, input.permissions ?? "ask", "permissions"),
+    createdAt,
+  };
+  // Read whole before anything is made, so a copy that cannot be read leaves nothing.
+  const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+  const references =
+    copy === undefined ? [] : yield* readGivenFiles(copy.folders, input.references ?? (() => []));
+  if (copy !== undefined) fields.picture = copy.picture.picture;
+  const pictureFile = copy === undefined ? picture : copy.picture;
+  const temp = join(root, `${CREATING}${randomUUID()}`);
+  mkdirSync(temp);
+  let claim: Claim | undefined;
+  try {
+    const from = input.instructionsFrom;
+    writeNewFile(
+      temp,
+      "AGENTS.md",
+      copy?.agents ?? (from === undefined ? instructions : instructionsOf(root, from)),
+    );
+    writeNewFile(temp, "SOUL.md", copy?.soul ?? soul ?? (job === "" ? "" : `${job}\n`));
+    writeNewFile(temp, "MEMORY.md", "");
+    if (pictureFile?.bytes !== undefined) {
+      writeNewFile(temp, pictureFile.picture as string, pictureFile.bytes);
+    }
+    for (const { parts, bytes } of copy?.skills ?? []) {
+      yield;
+      if (bytes === undefined) mkdirSync(join(temp, ...parts));
+      else writeNewFile(join(temp, ...parts.slice(0, -1)), parts.at(-1) as string, bytes);
+    }
+    for (const { parts, bytes } of copy?.skills ?? []) {
+      yield;
+      if (bytes === undefined) flushFolder(join(temp, ...parts));
+    }
+    if (references.length > 0) {
+      const folder = join(temp, REFERENCES_FOLDER);
+      mkdirSync(folder);
+      for (const file of references) {
+        yield;
+        writeNewFile(folder, file.name, file.bytes);
+      }
+      flushFolder(folder);
+    }
+    writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
+    // From here to the end in one step: nothing comes between taking the name and the rename.
+    claim =
+      input.id === undefined
+        ? claimFolder(root, folderFor(name), calls)
+        : claimExact(root, input.id, calls);
+    const bot: Bot = { id: claim.id, ...fields };
+    writeNewFile(temp, "bot.json", botJson(bot));
+    flushFolder(temp);
+    const into = claim;
+    claim = undefined; // The rename clears the claim when it fails.
+    renameOntoClaim(temp, into, calls);
+    flushFolder(root);
+    return { bot, references: references.map(({ bytes: _bytes, ...file }) => file) };
+  } catch (error) {
+    rmSync(temp, { recursive: true, force: true });
+    if (claim !== undefined) releaseClaim(claim, calls);
+    throw error;
+  }
 }
 
 /**
@@ -877,7 +933,9 @@ export function readBotFileBytes(
 /**
  * Writes one of the bot's own files, from text or as bytes. `hash` is what the caller's read
  * returned: when the file changed since, the write is refused, so two editors never silently
- * overwrite each other. Returns the new hash.
+ * overwrite each other. `writing` runs once the new file is ready and before it takes the old one's
+ * place, with what `isBotFileWrite` knows it by, and stops the write by throwing. Returns the new
+ * hash: of text, the one a read gives, which leaves out a byte order mark at its start.
  */
 export function writeBotFile(
   root: string,
@@ -885,6 +943,7 @@ export function writeBotFile(
   name: string,
   text: string | Uint8Array,
   hash: string | null,
+  writing?: (write: string) => void,
 ): string {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
@@ -902,8 +961,24 @@ export function writeBotFile(
     const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
     // Checked again just before the rename. The agent can still write the file between that
     // check and the rename; closing that needs a lock the agent would also have to honour.
-    writeFile(folders, parts.at(-1) as string, text, unchanged);
-    return hashText(text);
+    writeFile(folders, parts.at(-1) as string, text, (write) => {
+      writing?.(write);
+      unchanged();
+    });
+    return hashText(typeof text === "string" ? text.replace(/^\ufeff/, "") : text);
+  });
+}
+
+/**
+ * Whether the bot's own file is still the very one the write `write` made (`writeBotFile`'s
+ * `writing`): not when the same text was written again since.
+ */
+export function isBotFileWrite(root: string, id: string, name: string, write: string): boolean {
+  return guard(label(id), () => {
+    const parts = ownFile(name);
+    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
+    if (folders === undefined) return false;
+    return writeAt(join(folders.at(-1)!.path, parts.at(-1) as string)) === write;
   });
 }
 
@@ -1343,7 +1418,16 @@ export const joinParts = (parts: readonly ContextPart[]): string =>
 export function turnParts(
   root: string,
   id: string,
-  options: { agentsMd?: boolean; taskId?: string; profile?: string } = {},
+  options: {
+    agentsMd?: boolean;
+    taskId?: string;
+    profile?: string;
+    /**
+     * The files the person gave it (#3857), each saying whether it still has it, and whether it
+     * was ever given one; none named without them.
+     */
+    references?: { files: readonly ReferenceFile[]; ever: boolean };
+  } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
     // The resolver already checked the folder's identity. Settings come from the record.
@@ -1453,6 +1537,13 @@ export function turnParts(
         { kind: "frame", text: "End of your memory." },
       );
     }
+    // The files the person gave it, as they are now (#3857): one taken out or changed is no
+    // longer named, and nothing else in its references/ is named at all.
+    const given =
+      options.references === undefined
+        ? undefined
+        : referencesText(options.references.files, options.references.ever);
+    if (given !== undefined) parts.push({ kind: "frame", text: given });
     // A blank line between parts, and a line break after the last.
     return parts.map((part, index) => ({
       ...part,

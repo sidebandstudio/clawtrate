@@ -24,7 +24,7 @@ import {
 } from "../src/appearance/store.ts";
 import { savedThemesText, themeFileText } from "../src/appearance/theme-file.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
-import { CloseSettings } from "../src/settings-close.ts";
+import { CloseSettings, OpenSettings } from "../src/settings-close.ts";
 import {
   hexOf,
   readTheme,
@@ -609,13 +609,13 @@ describe("F-775: the conversation", () => {
       unsupported: "Update the engine to use this.",
       busy: "The model is busy. Wait a moment and try again.",
       closing: "The engine is closing.",
-      "signed-out": "Codex is signed out. Sign in under Providers.",
+      "signed-out": "Codex is signed out. Sign in under Subscriptions.",
       "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
       "model-not-offered": "That model isn’t available. Choose another model.",
-      "no-models": "Codex has no models listed yet. Look again under Providers.",
+      "no-models": "Codex has no models listed yet. Look again under Subscriptions.",
       "no-subscription": "That subscription does not exist.",
       "cannot-answer": "Claude Code can't answer a question here yet.",
-      "home-changed": "Work's folder has moved or changed. Confirm it under Providers.",
+      "home-changed": "Work's folder has moved or changed. Confirm it under Subscriptions.",
       "question-too-long": "Describe the theme in up to 1,000 characters.",
       "bad-request": "The provider couldn’t process this theme. Try a shorter description.",
     };
@@ -691,9 +691,9 @@ describe("F-775: the conversation", () => {
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
     let asking = session.ask(host, CHOICE);
-    answer({ refused: "Codex is signed out. Sign in under Providers." });
+    answer({ refused: "Codex is signed out. Sign in under Subscriptions." });
     await asking;
-    expect(session.get().failure).toBe("Codex is signed out. Sign in under Providers.");
+    expect(session.get().failure).toBe("Codex is signed out. Sign in under Subscriptions.");
     asking = session.ask(host, CHOICE);
     answer({ answer: { name: "Bad", light: PALE, dark: { ...SIX, accent: "url(https://x)" } } });
     await asking;
@@ -741,13 +741,13 @@ describe("F-775: the conversation", () => {
       "program-limit": "Claude Code gave no answer.",
       "no-answer": "Codex gave no answer.",
       failed: "Codex gave no answer.",
-      "signed-out": "Codex is signed out. Sign in under Providers.",
+      "signed-out": "Codex is signed out. Sign in under Subscriptions.",
       "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
       "model-not-offered": "Codex doesn't offer that model.",
-      "no-models": "Codex has no models listed yet. Look again under Providers.",
+      "no-models": "Codex has no models listed yet. Look again under Subscriptions.",
       "no-subscription": "That subscription does not exist.",
       "cannot-answer": "Claude Code can't answer a question here yet.",
-      "home-changed": "Work's folder has moved or changed. Confirm it under Providers.",
+      "home-changed": "Work's folder has moved or changed. Confirm it under Subscriptions.",
       "question-too-long": "That question is too long.",
       "bad-request": "Write a question to ask.",
     };
@@ -936,6 +936,58 @@ describe("Studio image opt-in", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each([
+    { on: "an engine", engine: true, section: "Subscriptions" },
+    { on: "a gateway", engine: undefined, section: "Accounts" },
+  ] as const)(
+    "#4174: on $on, the missing-plan notice and its link name $section, where the link goes",
+    async ({ engine, section }) => {
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+      const open = vi.fn();
+      const host = {
+        ...fakeHost().host,
+        extended: () => true,
+        chooseExtended: () => undefined,
+        prepareArtwork: vi.fn(),
+      };
+      const view = await mountTheme(
+        createElement(
+          OpenSettings.Provider,
+          { value: open },
+          createElement(ThemeDesigner, { host }),
+        ),
+        askableAccounts(),
+        [],
+        { reply: { ...listed, ownModels: { codex: [] } }, ...(engine ? { engine } : {}) },
+      );
+      try {
+        const text = (node: unknown): string =>
+          typeof node === "string"
+            ? node
+            : ((node as { children?: unknown[] }).children ?? []).map(text).join("");
+        const yes = view.tree.root.findAll(
+          (node) => node.type === "button" && node.children[0] === "Yes",
+        )[0]!;
+        await act(() => (yes.props.onClick as () => void)());
+        const billing = view.tree.root.findAll(
+          (node) => node.props.className === "td-image-billing",
+        )[0]!;
+        expect(text(billing)).toBe(
+          `GPT Image needs a ChatGPT plan. Connect one in ${section}, or continue without it.`,
+        );
+        const link = view.tree.root.findAll((node) => node.type === "a")[0]!;
+        expect(text(link)).toBe(section);
+        (link.props.onClick as (event: { preventDefault(): void }) => void)({
+          preventDefault: () => {},
+        });
+        expect(open).toHaveBeenCalledWith("accounts");
+      } finally {
+        await view.close();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
 
 describe("F-775: the picker", () => {

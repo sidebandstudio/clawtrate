@@ -1,3 +1,5 @@
+import { graphemes } from "@clawtrate/agents/text";
+
 /** Keep Mac packaging, the desktop host and the standalone engine in sync. */
 export const COMPUTER_USE: boolean = true;
 
@@ -19,11 +21,29 @@ export type ComputerAction =
   | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & Point)
   | ({ action: "drag"; to: Point } & Point);
 
-export type ComputerResult =
+/** Text as a reader counts it. Return is pressed for each half of a CRLF, so it counts as two. */
+export const characters = (text: string) =>
+  graphemes(text).flatMap((each) => (each === "\r\n" ? ["\r", "\n"] : [each]));
+
+/** How much of a text went in before typing stopped part-way. */
+export type Typed = {
+  /** Whole characters known to be in: 0 when something was sent and none is known to be. */
+  count: number;
+  /** It stopped while more was being typed, so a few characters after these may be in too. */
+  unsure?: true | undefined;
+};
+
+export type ComputerResult = { typed?: Typed | undefined } & ComputerStatus;
+type ComputerStatus =
   | { status: "ready" | "sent" | "confirmed" }
   | { status: "capture-failed" | "confirmation" | "dialog" }
+  /** The input would have landed in Clawtrate, so it wasn't sent. The session stays open. */
+  | { status: "own-window" }
   | { status: "picture"; png: string; width: number; height: number }
-  | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" };
+  | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
+  /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
+  | { status: "copies" }
+  | { status: "outside" };
 
 /** A preview never becomes an agent's screenshot. */
 export type ComputerPreview =
@@ -45,7 +65,9 @@ export type ComputerActivity = (
 export interface ComputerHost extends ComputerSession {
   /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
   installation?: {
-    inspect(signal: AbortSignal): Promise<"ready" | "missing" | "locked" | "display" | "failed">;
+    inspect(
+      signal: AbortSignal,
+    ): Promise<"ready" | "missing" | "copies" | "outside" | "locked" | "display" | "failed">;
     install?(signal: AbortSignal): Promise<void>;
   };
   /** A windowless host can stop use at the Mac, even between pictures. */

@@ -33,6 +33,61 @@ async function written() {
   return { db: new DatabaseSync(path), home };
 }
 
+/**
+ * Takes out what the release at 74 did not tell of a waited call (#3844): that it has started Bo's
+ * task while it still runs, and that it was given Bo's reply. What came after moves up in its place,
+ * as if neither was ever written. Answers the kinds it took out, in order.
+ */
+function withoutNews(db: DatabaseSync): string[] {
+  const news = db
+    .prepare(
+      `SELECT sequence, kind, command_id AS command FROM events
+       WHERE kind = 'handoff.target' OR (kind = 'item.changed'
+         AND json_extract(payload_json, '$.status') = 'running'
+         AND json_extract(payload_json, '$.startedTaskId') IS NOT NULL)
+       ORDER BY sequence`,
+    )
+    .all() as { sequence: number; kind: string; command: string }[];
+  // A report's receipt and its events are renumbered one table after the other.
+  db.exec("PRAGMA foreign_keys = OFF");
+  for (const { sequence, kind, command } of news.toReversed()) {
+    db.prepare("DELETE FROM events WHERE sequence = ?").run(sequence);
+    db.prepare("DELETE FROM receipts WHERE command_id = ?").run(command);
+    if (kind === "item.changed") {
+      // A report of its own: the turn's later reports are numbered one less.
+      const [, turn, number] = /^(.+:)(\d+)$/.exec(command)!;
+      const moves = ["events", "effects", "receipts"].map((table) =>
+        db.prepare(`UPDATE ${table} SET command_id = ? WHERE command_id = ?`),
+      );
+      for (let next = Number(number) + 1; ; next += 1) {
+        const moved = moves.map((move) => move.run(`${turn}${next - 1}`, `${turn}${next}`).changes);
+        if (moved.at(-1) === 0) break;
+      }
+    }
+    for (const [table, column] of [
+      ["events", "sequence"],
+      ["receipts", "result_sequence"],
+      ["tasks", "last_sequence"],
+    ])
+      db.prepare(`UPDATE ${table} SET ${column} = ${column} - 1 WHERE ${column} >= ?`).run(
+        sequence,
+      );
+  }
+  db.exec("UPDATE handoffs SET reply_back = 0 WHERE reply_back = 4");
+  return news.map(({ kind }) => kind);
+}
+
+/** Takes out who each message and routine is from, which no record before migration 85 kept. */
+function withoutSpeakers(db: DatabaseSync): void {
+  db.exec(`
+    UPDATE messages SET person_id = NULL, allowed = NULL;
+    UPDATE check_ins SET person_id = NULL, allowed = NULL;
+    DELETE FROM meta WHERE key = 'local_person';
+    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker')
+      WHERE json_extract(payload_json, '$.speaker') IS NOT NULL;
+  `);
+}
+
 describe("a record taken back to an earlier schema (#3871)", () => {
   it("the release's record is a wait that ended: Bo's turn finished, then Ada's call completed", () => {
     const { rows } = RELEASE_74 as { rows: Record<string, Record<string, unknown>[]> };
@@ -75,9 +130,12 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       db.exec(`
         UPDATE tasks SET chain_json = NULL;
         UPDATE check_ins SET chain_json = NULL;
-        UPDATE events SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot')
+        UPDATE events
+          SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
       `);
+      withoutSpeakers(db);
+      expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
       expect(recordData(db, home)).toEqual(RELEASE_74);
     } finally {
@@ -93,6 +151,23 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       expect(before.some((row) => row.chain_json !== null)).toBe(true);
       expect(() => recordAt(db, 74)).toThrow("tasks.chain_json holds a value");
       expect(chains()).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#4094: a count still at its start is no value to lose, and one that went up is", async () => {
+    const { db } = await written();
+    try {
+      withoutSpeakers(db);
+      const counts = () => db.prepare("SELECT instructions_rev FROM bots ORDER BY rowid").all();
+      expect(counts().every((row) => row.instructions_rev === 0)).toBe(true);
+      db.exec("UPDATE bots SET instructions_rev = 1 WHERE rowid = (SELECT min(rowid) FROM bots)");
+      const before = counts();
+      expect(() => recordAt(db, 76)).toThrow("bots.instructions_rev holds a value");
+      expect(counts()).toEqual(before);
+      db.exec("UPDATE bots SET instructions_rev = 0");
+      expect(() => recordAt(db, 76)).not.toThrow();
     } finally {
       db.close();
     }

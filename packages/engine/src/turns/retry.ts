@@ -152,7 +152,13 @@ export const cancelRetriesForMove = (state: StateView, botId: string, subscripti
 
 /** The failed turn's retry queued now: a new turn of the same message, nothing else of it. */
 function queueRetry(state: StateView, retry: Retry, newId: () => string): Decided {
-  const queued = queueTurn(retry.taskId, retry.messageId, newId, state.given(retry.messageId));
+  const queued = queueTurn(
+    state,
+    retry.taskId,
+    retry.messageId,
+    newId,
+    state.given(retry.messageId),
+  );
   const retryTurnId = String(queued.events[0]?.payload.turnId);
   // Its own turn says it is a retry, and of which failed turn, from its first event.
   const events = queued.events.map((event) => ({

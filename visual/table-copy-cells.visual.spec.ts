@@ -12,6 +12,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { tableOf } from "../packages/ui/src/work/table.ts";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -51,6 +52,76 @@ async function show(page: Page, name: string) {
   await opener(page, name).click();
   await expect(reader(page)).toHaveAttribute("data-body", "table");
   await expect(grid(page)).toBeVisible();
+}
+
+/**
+ * The tenth heading brought in at the right edge, then taken out at the left, a little at a time: at
+ * each place, the words an edge cuts and those left out, each with its heading's, the headings
+ * wholly in view, and whether the words are marked by the same highlight as at the place before.
+ * Where a word is cut is up to the font, so no place is named.
+ */
+async function pastTheEdges(page: Page) {
+  return scroller(page).evaluate(async (box) => {
+    const registry = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
+    // The browser tells of a scroll in a later frame, now and then not in the next two: the words are
+    // read once it has told, and the frame that answers it is painted.
+    const scrollTo = async (left: number) => {
+      const told = new Promise((resolve) =>
+        box.addEventListener("scroll", resolve, { once: true }),
+      );
+      const before = box.scrollLeft;
+      box.scrollLeft = left;
+      if (box.scrollLeft !== before) await told;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = resolve;
+        port2.postMessage(null);
+      });
+    };
+    const heading = box.querySelector<HTMLElement>('[data-head="9"]')!;
+    const starts =
+      heading.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft;
+    const width = heading.getBoundingClientRect().width;
+    const places = [];
+    let last: Set<Range> | undefined;
+    for (const edge of ["right", "left"] as const)
+      for (let step = 0; step <= 16; step += 1) {
+        const at = starts + (width * step) / 16;
+        await scrollTo(Math.round(edge === "right" ? at - box.clientWidth : at));
+        const left = box.getBoundingClientRect().left;
+        const right = left + box.clientWidth;
+        const cut: string[] = [];
+        const whole: string[] = [];
+        for (const button of box.querySelectorAll(".table-sort")) {
+          const text = button.querySelector("span")!.firstChild as Text;
+          const its = button.getBoundingClientRect();
+          if (its.left >= left && its.right <= right) whole.push(text.data);
+          for (const { index, 0: word } of text.data.matchAll(/\S+/g)) {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + word.length);
+            const drawn = range.getBoundingClientRect();
+            if (
+              (drawn.left < right && drawn.right > right) ||
+              (drawn.left < left && drawn.right > left)
+            )
+              cut.push(`${text.data}: ${word}`);
+          }
+        }
+        const marked = registry.get("clawtrate-table-cut");
+        const out = [...(marked ?? [])];
+        places.push({
+          edge,
+          cut,
+          whole,
+          out: out.map((range) => `${range.startContainer.textContent}: ${range.toString()}`),
+          again: marked === last,
+        });
+        last = marked;
+      }
+    return places;
+  });
 }
 
 /** Press on one cell and let go on another, passing over the cells between. */
@@ -697,6 +768,80 @@ test.describe("table copy cells behaviour", () => {
     await expect.poll(fades).toEqual({ left: "0", right: "0" });
   });
 
+  test("#1504: a heading at the table's edge is never cut in the middle of a word", async ({
+    page,
+  }) => {
+    await open(page, "artifact-kinds");
+    await show(page, "readings.csv");
+    const seen = await pastTheEdges(page);
+    for (const edge of ["right", "left"])
+      expect(
+        seen.some((place) => place.edge === edge && place.cut.includes("reading 10: reading")),
+        `the ${edge} edge cut the tenth heading's first word`,
+      ).toBe(true);
+    for (const { edge, cut, whole, out } of seen) {
+      expect(out).toEqual(expect.arrayContaining(cut));
+      expect(out.filter((word) => whole.includes(word.split(": ")[0]!))).toEqual([]);
+      // What comes after a word the right edge cuts isn't left standing alone.
+      if (edge === "right" && cut.includes("reading 10: reading"))
+        expect(out).toContain("reading 10: 10");
+    }
+    // While the same words are cut, the page isn't given them anew.
+    const held = seen.filter(({ out }, at) => at > 0 && String(out) === String(seen[at - 1]!.out));
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.filter(({ again }) => !again)).toEqual([]);
+    // The words left out aren't painted.
+    expect(
+      await scroller(page)
+        .locator(".table-sort span")
+        .first()
+        .evaluate((words) => getComputedStyle(words, "::highlight(clawtrate-table-cut)").color),
+    ).toBe("rgba(0, 0, 0, 0)");
+    // Closed, nothing is left marked.
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await expect(reader(page)).toHaveCount(0);
+    expect(
+      await page.evaluate(() =>
+        (CSS as unknown as { highlights: Map<string, unknown> }).highlights.has(
+          "clawtrate-table-cut",
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  test("#1504: at the right edge a Hebrew heading keeps the words that are whole", async ({
+    page,
+  }) => {
+    await open(page);
+    const names = [..."אבגדהוזחטיכלמנסעפצקרשת"].map((letter) => `תחזוקה ${letter}`);
+    const rows = [names, ...[1, 2, 3].map((row) => names.map((_, at) => `${row * at}`))];
+    await page.evaluate(
+      (data) => {
+        const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+        const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+        w.clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+          command.type === "readChatFile"
+            ? {
+                status: "content",
+                mimeType: "text/csv",
+                bytes: atob(data).length,
+                transfer: { id: null, chunks: 1, data },
+              }
+            : invoke(command as never)) as ClawtrateBridge["invoke"];
+      },
+      Buffer.from(rows.map((row) => row.join(",")).join("\n")).toString("base64"),
+    );
+    await show(page, "trail-log.csv");
+    const [first, second] = [`${names[9]}: תחזוקה`, `${names[9]}: י`];
+    const seen = await pastTheEdges(page);
+    // Its first word stands at its right: the edge cuts it while the second is whole.
+    const kept = seen.filter(
+      ({ edge, cut, out }) => edge === "right" && cut.includes(first) && !out.includes(second),
+    );
+    expect(kept).not.toEqual([]);
+    for (const { cut, out } of seen) expect(out).toEqual(expect.arrayContaining(cut));
+  });
+
   test("F-636: the range's row is in view and never over the range, and Copy table opens clear of the cells", async ({
     page,
   }) => {
@@ -887,7 +1032,7 @@ test.describe("ask about cells behaviour", () => {
     await expect(pill(page)).not.toContainText("One message can quote");
 
     // Where the connection only reads there is no message field, and no action.
-    await open(page);
+    await open(page, "artifact-table&access=read");
     await show(page, "trail-log.csv");
     await cell(page, 1, 1).click();
     await expect(pill(page)).toContainText("1 row, 1 column");

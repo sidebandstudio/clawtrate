@@ -130,7 +130,10 @@ async function onEngine(page: Page, listed = false) {
  * on the engine (with `agents`, the rows that let this person set agents up), or on a gateway.
  */
 async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown`);
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown${engine ? "" : "&gateway=on"}`,
+  );
   if (engine)
     await page.evaluate(
       (agents) =>
@@ -220,6 +223,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
+    });
+
+    test("#4119: a long subscription name wraps whole on New bot's Runs on step", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const long = "Side project for the spring catalogue and the shop";
+      await page.evaluate((long) => {
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:work" ? { ...each, label: long, title: long } : each,
+            ),
+          },
+        }));
+      }, long);
+      const title = choices
+        .locator('[data-value="codex:work"] .b-choice-title')
+        .filter({ hasText: long });
+      await expect(title).toHaveText(`Your ChatGPT plan · ${long}`);
+      // Whole: nothing of it is cut off at its end.
+      expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await picture(page, `new-bot-engine-long-name-dark-${size.name}.png`);
     });
 
     test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
@@ -332,6 +364,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await openFixture(page, "scene=first-bot&access=admin&accounts=none");
       await onEngine(page);
+      await page.getByRole("button", { name: "Get started" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       const choices = dialog.getByRole("radiogroup", { name: "Subscription" });
@@ -728,7 +761,7 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
     page.evaluate((allowed) => {
       (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: allowed },
+        connection: { ...state.connection, canManage: allowed },
       }));
     }, allowed);
   await access(false);
@@ -889,7 +922,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
   expect(tried).toEqual(sent);
 });
 
-test("#3734: a lost Create ends once the window is on another machine: back on the chosen one, nothing is sent again and a press is a new Create", async ({
+test("#3931: a lost Create waits while the window is on another machine: New bot is empty there, and back on the chosen one it goes again once, as its press sent it", async ({
   page,
 }) => {
   await chooseMachine(page);
@@ -914,7 +947,7 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
   });
   await dialog.getByTestId("create").click();
   await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
-  // Closing goes back to This Mac, another engine: the Create ends there.
+  // Closing goes back to This Mac, another engine: the Create waits for Studio.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await expect
@@ -925,13 +958,11 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
     )
     .toBe("local");
   await page.keyboard.press("ControlOrMeta+n");
-  await dialog.getByRole("button", { name: "Use Studio" }).click();
-  await showStudio(page, true);
-  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  // Back on Studio, the Create the window left ended on This Mac: nothing is held, and nothing is
-  // sent again by itself.
-  const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
-  await expect(plan).toBeVisible();
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("");
+  await name.fill("Juno");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Plan the week.");
+  await dialog.getByRole("button", { name: "Next" }).click();
   await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
   const creates = () =>
     page.evaluate(
@@ -939,14 +970,21 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
         (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
     );
   expect(await creates()).toHaveLength(1);
-  // A press there is a new Create, under an id of its own.
-  await plan.click();
-  await dialog.getByTestId("create").click();
+  // On Studio again it goes by itself, and New bot there shows that Create, never Juno's draft.
+  await machine(page).press("ArrowDown");
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await expect(
+    dialog.getByText("Choose where Wren lives and which subscription it uses."),
+  ).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).toBeChecked();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
   await expect.poll(async () => (await creates()).length).toBe(2);
-  const [pressed, again] = await creates();
-  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
-  expect(again!.stamp.gatewayId).toBe("studio-engine");
+  const [pressed, again, ...more] = await creates();
+  expect(more).toEqual([]);
   expect(pressed!.commandId).toBeTruthy();
-  expect(again!.commandId).toBeTruthy();
-  expect(again!.commandId).not.toBe(pressed!.commandId);
+  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
+  expect(again).toEqual({ ...pressed!, stamp: again!.stamp });
+  expect(again!.stamp.gatewayId).toBe("studio-engine");
 });

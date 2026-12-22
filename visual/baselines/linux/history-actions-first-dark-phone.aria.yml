@@ -7,18 +7,21 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - paragraph: Earlier messages aren't shown here.
-    - group: Worked 5 actions
     - group "You":
       - paragraph: Anything closed?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Nothing is closed. Every trail I read is open.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

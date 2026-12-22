@@ -1,7 +1,8 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import { cancelled } from "../turns/retry.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type {
@@ -97,12 +98,19 @@ function notifySender(
     : [];
 }
 
-/** Stops what the task has running or queued, each as `turn.stop` does. */
+/**
+ * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * that is set aside, its question kept answered, never taken back (`setAside`).
+ */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
-    const stopped = stopTurn(turn);
+    const answer =
+      turn.status === "queued" &&
+      turn.retryOf === undefined &&
+      state.message(turn.messageId)?.answers !== undefined;
+    const stopped = answer ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -194,6 +202,12 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);
+    // A retry still waiting for its time has no turn to stop: it is cancelled too, so a restore
+    // never runs it. One already queued was cancelled with its turn just now.
+    const retries = state
+      .pendingRetries({ taskId: task.id })
+      .filter((retry) => retry.state === "scheduled")
+      .map((retry) => cancelled(retry, "stop"));
     const closed = open.map((request): NewEvent => ({
       kind: "request.closed",
       taskId: task.id,
@@ -201,7 +215,13 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     }));
     const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
     return {
-      events: [...stopped.events, ...closed, archived, ...notifySender(state, task.id, "archived")],
+      events: [
+        ...stopped.events,
+        ...retries,
+        ...closed,
+        archived,
+        ...notifySender(state, task.id, "archived"),
+      ],
       effects: stopped.effects,
     };
   },

@@ -1,8 +1,15 @@
 // What needs the person, in the rail's words, and the plan's limits kept apart from the runs
 // counted: each row leads with its decision and what answering changes; a limit with no figure to
 // show says why; the counts are sums of the engine's own record, never a share of a plan.
-import type { LimitWindow, TaskAsking, WorkCounts } from "@clawtrate/core";
+import { initialState, type LimitWindow, type TaskAsking, type WorkCounts } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { approvalCard } from "../../engine-client/src/fold/cards.ts";
+import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { allowedOn } from "../src/format.ts";
 import { foldNeedsYou, settledAfter, type ListedRow } from "../src/needs-you/fold.ts";
 import { needsYouWords, NO_LONGER_WAITING, type NeedsYouRow } from "../src/needs-you/words.ts";
 import { groupRuns, LIMIT_STALE_MS, planState, readWhen, RUNS_NOTE } from "../src/usage/words.ts";
@@ -30,6 +37,16 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#4144: a bot asking to turn its Ask before changes off leads with that, and says it gives more access", () => {
+    const prompt = "Let Fern work without asking you first? From its next run, Fern changes…";
+    const words = needsYouWords(row(asking("a", "approval", prompt, { stopAsking: true })));
+    expect(words).toMatchObject({
+      kind: "Approval",
+      decision: "Let Fern work without asking you first?",
+      change: "Allowing gives Fern more access.",
+    });
+  });
+
   it("says what allowing an approval does, from what the engine says it would do, and nothing more", () => {
     const change = (action?: TaskAsking["action"]) =>
       needsYouWords(row(asking("a", "approval", "Go ahead?", action ? { action } : {}))).change;
@@ -47,11 +64,98 @@ describe("#3783: a row of what needs you", () => {
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
       "Allowing lets Fern use mail's send draft.",
     );
+    // #4315: a built-in tool by what it does.
+    expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
+    expect(change({ kind: "tool", tool: "WebFetch" })).toBe("Allowing lets Fern open a web page.");
     expect(change({ kind: "access" })).toBe("Allowing gives Fern more access.");
     expect(change({ kind: "access", computer: "consent" })).toBe(
       "Allowing lets Fern use this computer.",
     );
     expect(change()).toBe("Fern waits until you allow or decline it.");
+  });
+
+  it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {
+    const change = (more: Partial<TaskAsking>, on?: string) =>
+      needsYouWords(row(asking("a", "approval", "Open the page?", more)), false, on).change;
+    const both = "Fern waits until you allow or decline it.";
+    expect(change({ ownerOnly: true }, "studio")).toBe("Fern waits until you allow it on studio.");
+    // On the owner's own app, and for an approval any device may allow.
+    expect(change({ ownerOnly: true })).toBe(both);
+    expect(change({}, "studio")).toBe(both);
+  });
+
+  const MAC = "Fern wants to use this Mac";
+  const consent = { kind: "access", computer: "consent" } as const;
+
+  it("#4445: on another device a request to use the Mac names that computer, and on its own it is unchanged", () => {
+    const words = (on?: string, settled = false) =>
+      needsYouWords(row(asking("a", "approval", MAC, { action: consent })), settled, on);
+    expect(words("studio")).toMatchObject({
+      decision: "Fern wants to use studio",
+      change: "Allowing lets Fern use studio.",
+      label:
+        "Approval: Fern wants to use studio Allowing lets Fern use studio. From Fern · Water the beds. Opens the task to answer.",
+    });
+    expect(words("studio", true).decision).toBe("Fern wants to use studio");
+    // With no name for it, never "the bot's computer": after a bot's name that reads as another's.
+    expect(words(allowedOn({ scopes: ["read"] }))).toMatchObject({
+      decision: "Fern wants to use the computer it runs on",
+      change: "Allowing lets Fern use the computer it runs on.",
+    });
+    expect(words()).toMatchObject({
+      decision: MAC,
+      change: "Allowing lets Fern use this computer.",
+    });
+    // Another request's own words are never touched.
+    const said = asking("a", "approval", "Move it to this Mac", { action: { kind: "access" } });
+    expect(needsYouWords(row(said), false, "studio").decision).toBe("Move it to this Mac");
+  });
+
+  it.each([
+    ["one that may allow it", ["read", "operate", "manage"], "studio", "Fern wants to use studio"],
+    ["one that may not", ["read", "operate"], "studio", "Fern wants to use studio"],
+    [
+      "one that knows no name for the computer",
+      ["read", "operate", "manage"],
+      "this computer",
+      "Fern wants to use the computer it runs on",
+    ],
+    ["the bot's own computer", ["read", "operate", "manage", "owner"], "this Mac", MAC],
+  ])("#4445: the card and Needs you say the same on %s", (_device, scopes, computer, title) => {
+    const connection = {
+      ...initialState.connection,
+      status: "connected" as const,
+      engine: true as const,
+      computer,
+      macComputer: scopes.includes("manage") && !scopes.includes("owner"),
+      scopes,
+    };
+    const request: AgentRequest = {
+      id: "a",
+      turnId: "t1",
+      taskId: "task-a",
+      kind: "approval",
+      prompt: MAC,
+      action: consent,
+      options: [
+        { id: "allow_once", label: "Allow for this task" },
+        { id: "always_allow", label: "Always allow" },
+      ],
+      status: "open",
+      answer: null,
+      createdAt: 1,
+    };
+    const env = { taskKey: "task-a", bot: undefined, bots: [], connection, connected: true };
+    const html = renderToStaticMarkup(
+      createElement(
+        CardEnvContext.Provider,
+        { value: { ...env, runOf: () => undefined } as unknown as CardEnv },
+        createElement(ApprovalCardView, { card: approvalCard(request, null), domId: "card" }),
+      ),
+    );
+    expect(html).toContain(`>${title}</h2>`);
+    const listed = row(asking("a", "approval", MAC, { action: consent }));
+    expect(needsYouWords(listed, false, allowedOn(connection)).decision).toBe(title);
   });
 
   it("settled, it is quiet: no longer waiting, with no line of what answering would change", () => {

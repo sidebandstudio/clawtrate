@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
@@ -14,15 +15,16 @@ import {
   MAX_MESSAGES,
 } from "../src/connections/google-api.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
-import { createToolEndpoint, MAX_TOOL_RESULT_CHARS } from "../src/index.ts";
+import { createToolEndpoint, MAX_TOOL_RESULT_CHARS, startEngine } from "../src/index.ts";
 import { NOTE_OPEN } from "../src/situation.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
+import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
-import { googleServer } from "./google-server.ts";
+import { googleServer, subjectRead } from "./google-server.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame } from "./socket.ts";
+import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const CLUB = "club@example.com";
@@ -75,12 +77,27 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
       at: 1000,
       payload: { connectionId, botId, capability, mode, reviewed: record.shell().sequence },
     }).receipt.status;
+  /** The owner's confirmed Disconnect: the question, then its answer, on the owner's socket. */
+  const disconnect = async (connectionId: string) => {
+    const reviewed = record.shell().sequence;
+    const { confirmation } = (await engine.call("connection.disconnect.ask", {
+      connectionId,
+      reviewed,
+      action: "disconnect",
+    })) as { confirmation: string };
+    return engine.call("connection.disconnect", {
+      connectionId,
+      reviewed,
+      confirmation,
+      confirmed: true,
+    });
+  };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
   const call = async (botId: string, name: string, input: Frame) => {
     const context = { botId, taskId: "task", record, signal: new AbortController().signal };
     try {
-      const text = await tools[name]!.run(input as never, context as unknown as ToolContext);
-      return { text: String(text), refused: false };
+      const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
+      return { text: typeof result === "string" ? result : result.text, refused: false };
     } catch (error) {
       if (error instanceof ToolRefusal) return { text: error.message, refused: true };
       throw error;
@@ -111,6 +128,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     record,
     accounts,
     engine,
+    disconnect,
     connect,
     idOf,
     grant,
@@ -119,6 +137,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     history,
     everything,
     written,
+    db,
   };
 }
 
@@ -234,7 +253,7 @@ it("#3634: an account whose identity is not confirmed refuses, even with a grant
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `The identity of ${DESK} is not confirmed. The owner needs to reconnect it.`,
+    text: `The identity of ${DESK} is not confirmed, so it can't be used. The owner can only disconnect it.`,
   });
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
@@ -287,9 +306,14 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   const s = await setup();
   const desk = await s.connect(DESK);
   expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
-  // Send stays on Ask and still adds no way to send.
+  // With Send on Ask, saving a draft still sends nothing.
   expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
-  expect(Object.keys(s.tools).sort()).toEqual(["read_calendar", "read_gmail", "save_gmail_draft"]);
+  expect(Object.keys(s.tools).sort()).toEqual([
+    "read_calendar",
+    "read_gmail",
+    "save_gmail_draft",
+    "send_gmail",
+  ]);
   const draft = {
     account: DESK,
     to: ["ferry@example.com"],
@@ -323,6 +347,16 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   ]);
   const stored = s.everything();
   for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#4108: a draft's subject that looks encoded is the one its reader sees", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const subject = "=?UTF-8?B?SW52b2ljZSBwYWlk?=";
+  const draft = { account: DESK, to: ["ferry@example.com"], subject, body: "Hello." };
+  expect((await s.call("bot-1", "save_gmail_draft", draft)).refused).toBe(false);
+  expect(subjectRead(s.fake.drafts[0]!)).toBe(subject);
 });
 
 it("#3634: a call refused for its own input, on an account it names, is logged as blocked whatever the grant", async () => {
@@ -782,7 +816,7 @@ it("#3668 review: old response after disconnect, reconnect and new access stays 
   let connectedAgain = false;
   s.fake.beforeApi = async () => {
     s.fake.beforeApi = async () => {};
-    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+    await s.disconnect(desk);
     await signInGoogle(
       s.engine,
       { kind: "connection.reconnect", connectionId: desk, groups: ["calendar"] },
@@ -816,8 +850,7 @@ for (const disconnect of [false, true]) {
       let replaced = false;
       s.fake.beforeApi = async () => {
         s.fake.beforeApi = async () => {};
-        if (disconnect)
-          await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+        if (disconnect) await s.disconnect(desk);
         await signInGoogle(
           s.engine,
           { kind: "connection.reconnect", connectionId: desk, groups: ["mail", "calendar"] },
@@ -969,10 +1002,7 @@ for (const fails of [false, true])
     s.fake.beforeRefresh = async () => {
       s.fake.beforeRefresh = async () => {};
       // The owner stops access while the refresh is out with Google.
-      disconnected = await s.engine.call("connection.disconnect", {
-        connectionId: desk,
-        confirmed: true,
-      });
+      disconnected = await s.disconnect(desk);
       if (fails) s.fake.refreshStatus = 400;
     };
     const read = await s.call("bot-1", "read_calendar", { account: DESK });
@@ -998,10 +1028,7 @@ it("#3634: the owner disconnects one account while another's refresh is pending,
   let disconnected: unknown;
   s.fake.beforeRefresh = async () => {
     s.fake.beforeRefresh = async () => {};
-    disconnected = await s.engine.call("connection.disconnect", {
-      connectionId: club,
-      confirmed: true,
-    });
+    disconnected = await s.disconnect(club);
   };
   const read = await s.call("bot-1", "read_calendar", { account: DESK });
   expect(disconnected).not.toHaveProperty("refused");
@@ -1039,9 +1066,23 @@ for (const chosen of ["same", "other"] as const)
         };
         const answer = s.call("bot-1", "read_calendar", { account: DESK });
         await entered.promise;
+        const socket = new AbortController().signal;
+        const caller = { deviceId: undefined, host: "127.0.0.1", localOwner: true } as const;
+        const reviewed = s.record.shell().sequence;
+        const question = (await s.accounts.callers["connection.disconnect.ask"]!(
+          { connectionId: target, reviewed, action: "disconnect" },
+          socket,
+          caller,
+        )) as { value: { confirmation: string } };
         const stopping = s.accounts.callers["connection.disconnect"]!(
-          { connectionId: target, confirmed: true },
-          new AbortController().signal,
+          {
+            connectionId: target,
+            reviewed,
+            confirmation: question.value.confirmation,
+            confirmed: true,
+          },
+          socket,
+          caller,
         );
         release.resolve();
         const [reply, stop] = await Promise.all([answer, stopping]);
@@ -1068,7 +1109,7 @@ it("#3668 review: a pending revocation cannot start a second bot request", async
     entered.resolve();
     await finish.promise;
   };
-  const leaving = s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+  const leaving = s.disconnect(desk);
   await entered.promise;
   const answer = s.call("bot-1", "read_gmail", { account: DESK });
   try {
@@ -1213,7 +1254,7 @@ it("#3668: a grant removed or an account disconnected while Google answers gives
   });
   s.fake.beforeApi = async () => {
     s.fake.beforeApi = async () => {};
-    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+    await s.disconnect(desk);
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
@@ -1354,4 +1395,532 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
     refused: false,
   });
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "ok"]);
+});
+
+it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const held = s.record.shell().connections!.find((c) => c.id === desk)!.scopes;
+  // The same record and keychain under a build that offers Calendar alone.
+  const narrow = googleAccounts(s.record, { ...s.google, groups: ["calendar"] });
+  onTestFinished(narrow.close);
+  const tools = Object.fromEntries(googleTools(narrow.use).map((tool) => [tool.name, tool]));
+  const context = {
+    botId: "bot-1",
+    taskId: "task",
+    record: s.record,
+    signal: new AbortController().signal,
+  };
+  let refused: unknown;
+  try {
+    await tools.read_calendar!.run({ account: DESK } as never, context as unknown as ToolContext);
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toBeInstanceOf(ToolRefusal);
+  expect((refused as ToolRefusal).message).toBe(
+    `${DESK} needs the owner to reconnect it before you can use it.`,
+  );
+  expect(s.fake.refreshes).toBe(0);
+  expect(s.fake.api).toHaveLength(0);
+  expect(s.record.shell().connections!.find((c) => c.id === desk)).toMatchObject({
+    state: "needs-reconnect",
+    scopes: held,
+    grants: [],
+  });
+  expect(await s.google.keychain.get(desk)).toBeDefined();
+});
+
+const OWNERS: From = { allowed: "owner", owner: true };
+const PHONES: From = { allowed: "manage", owner: false };
+/** Stands in for another known person, as no team exists yet: written straight into the row. */
+const SOMEONE_ELSE = "someone-else";
+const someoneElse = (what: string) => ({
+  refused: true,
+  text: `Someone other than the person who connected this account spoke in this task, so you may not ${what} on it here.`,
+});
+
+/** People's words in a task of bot-1's, and its tools called from there. */
+function words(s: Awaited<ReturnType<typeof setup>>) {
+  let at = 5000;
+  const commit = (kind: string, payload: Frame) => {
+    const result = s.record.commit({ id: randomUUID(), kind, payload, at: ++at });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const send = (taskId: string, from: From, person?: string) => {
+    const result = s.record.commit({
+      id: randomUUID(),
+      kind: "message.send",
+      payload: { taskId, text: "Hello" },
+      at: ++at,
+      from,
+    });
+    expect(result.receipt.status, `${result.receipt.error}`).toBe("accepted");
+    const messageId = result.receipt.made[0]!;
+    if (person !== undefined)
+      s.db.prepare("UPDATE messages SET person_id = ? WHERE id = ?").run(person, messageId);
+    return messageId;
+  };
+  /** A task whose turn runs and takes messages, started by one message from `from`. */
+  const turn = (from: From, person?: string) => {
+    const taskId = taskIdOf(createTask(s.record, randomUUID(), ++at));
+    const messageId = send(taskId, from, person);
+    return { taskId, messageId, turnId: begin(messageId) };
+  };
+  /** The turn a message started, running from now. */
+  const begin = (messageId: string) => {
+    const turnId = s.record.view((state) => state.turnOfMessage(messageId))!.id;
+    commit("turn.begin", { turnId, canSteer: true });
+    return turnId;
+  };
+  const end = (turnId: string) => commit("turn.end", { turnId, status: "finished" });
+  /** `turnId`: the call's own turn, when that is not the task's running one. */
+  const call = async (taskId: string, name: string, input: Frame, turnId?: string) => {
+    const context = {
+      botId: "bot-1",
+      taskId,
+      ...(turnId !== undefined && { turnId }),
+      record: s.record,
+      signal: new AbortController().signal,
+    };
+    try {
+      const text = await s.tools[name]!.run(input as never, context as unknown as ToolContext);
+      return { text: String(text), refused: false };
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { text: error.message, refused: true };
+      throw error;
+    }
+  };
+  return { commit, send, turn, begin, end, call };
+}
+
+const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
+
+it("#3617: the Google tools refuse a turn another known person started, and never name the account", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+
+  // The owner connected the account here, and the owner's own words use it.
+  const mine = w.turn(OWNERS);
+  const owner = s.record.view((state) => state.speakerOf(mine.messageId)).person;
+  expect(owner).not.toBeNull();
+  expect(s.record.view((state) => state.connector(desk))).toBe(owner);
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+  // A phone nobody marked has no person: without a team, nothing changes for it.
+  const phone = w.turn(PHONES);
+  expect(await w.call(phone.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+
+  const theirs = w.turn(OWNERS, SOMEONE_ELSE);
+  expect(await w.call(theirs.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(await w.call(theirs.taskId, "save_gmail_draft", { account: DESK, ...DRAFT })).toEqual(
+    someoneElse("save Gmail drafts"),
+  );
+  expect(await w.call(theirs.taskId, "send_gmail", { account: DESK, ...DRAFT })).toEqual({
+    refused: true,
+    text: "Someone other than the person who connected this account spoke in this task, so you may not send Gmail from it here.",
+  });
+  expect(s.fake.drafts).toHaveLength(0);
+  expect(s.history(desk).slice(-3)).toEqual([
+    { botId: "bot-1", capability: "calendar-read", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "draft", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "send", outcome: "blocked", count: 0 },
+  ]);
+});
+
+it("#3617: the Google tools refuse once another known person joins while a call runs", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  // Their words join the running turn while Google answers.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  const read = await w.call(mine.taskId, "read_calendar", { account: DESK });
+  expect(read).toEqual(someoneElse("read Calendar"));
+  expect(read.text).not.toContain("Harbour lunch");
+  expect(s.history(desk).at(-1)).toEqual({
+    botId: "bot-1",
+    capability: "calendar-read",
+    outcome: "blocked",
+    count: 0,
+  });
+});
+
+it("#3617: a draft refused after its request says one may already be saved, without the address", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  // Gmail saves the draft while their words join.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  expect(await w.call(mine.taskId, "save_gmail_draft", { account: DESK, ...DRAFT })).toEqual({
+    refused: true,
+    text: "Someone other than the person who connected this account spoke in this task while this ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.",
+  });
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(s.history(desk).at(-1)).toMatchObject({ capability: "draft", outcome: "blocked" });
+});
+
+it("#3617: words from more than one person may not use an account", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  // A brief another bot carried from a turn where two people spoke.
+  const carried = w.turn(OWNERS, SEVERAL);
+  expect(await w.call(carried.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.history(desk).at(-1)).toMatchObject({ capability: "calendar-read", outcome: "blocked" });
+});
+
+it("#3617: an address the engine doesn't know lists only the accounts the turn's words may use", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
+  const w = words(s);
+  const unknown = { account: "nobody@example.com" };
+  const mine = w.turn(OWNERS);
+  expect(await w.call(mine.taskId, "read_calendar", unknown)).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may read Calendar on: ${DESK}.`,
+  });
+  expect(await w.call(mine.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may ask to send Gmail from: ${DESK}.`,
+  });
+  const theirs = w.turn(OWNERS, SOMEONE_ELSE);
+  expect(await w.call(theirs.taskId, "read_calendar", unknown)).toEqual({
+    refused: true,
+    text: "No Google account lets you read Calendar. Only the owner can allow it.",
+  });
+  expect(await w.call(theirs.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual({
+    refused: true,
+    text: "No Google account lets you send Gmail. Only the owner can set it to ask first.",
+  });
+});
+
+it("#3617: a Keychain that can't be read names no account once someone else's words are in the turn", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  const get = s.google.keychain.get;
+  let n = 0;
+  // Their words join as the sign-in is read for renewal, and the Keychain refuses it.
+  s.google.keychain.get = async (id) => {
+    if (++n !== 2) return get(id);
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+    throw new Error("locked");
+  };
+  const read = await w.call(mine.taskId, "read_calendar", { account: DESK });
+  expect(read).toEqual(someoneElse("read Calendar"));
+  expect(s.fake.api).toHaveLength(0);
+});
+
+it("#3617: a late reply that holds more than one person's words counts among those of the turn it is given with", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  // The owner's bot asks another, and another person speaks in that bot's turn.
+  const mine = w.turn(OWNERS);
+  const startedBy = {
+    botId: "bot-1",
+    taskId: mine.taskId,
+    turnId: mine.turnId,
+    tool: "message_bot",
+  };
+  const asked = w.commit("task.start", { botId: "bot-2", text: "Help", startedBy });
+  const brief = asked.events.find((event) => event.kind === "message.sent")!;
+  const theirTask = String(brief.taskId);
+  const theirTurn = w.begin(String(brief.payload.messageId));
+  w.send(theirTask, OWNERS, SOMEONE_ELSE);
+  // The wait ends before the reply, which then comes back with no turn of its own.
+  w.commit("handoff.late", { taskId: theirTask });
+  w.end(mine.turnId);
+  w.commit("turn.message", { turnId: theirTurn, messageId: "r1", text: "Here.", whole: true });
+  const back = w
+    .end(theirTurn)
+    .events.find((event) => event.kind === "message.sent" && event.taskId === mine.taskId)!;
+  const reply = String(back.payload.messageId);
+  expect(s.record.view((state) => state.speakerOf(reply))).toEqual({
+    person: SEVERAL,
+    allowed: "manage",
+  });
+  expect(s.record.view((state) => state.turnOfMessage(reply))).toBeUndefined();
+
+  // The owner's next message is given to the bot with that reply.
+  const next = w.begin(w.send(mine.taskId, OWNERS));
+  w.commit("turn.hand", { turnId: next, told: [], replies: [reply] });
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.fake.api).toEqual([]);
+  // Who started and joined that turn is still the owner alone.
+  expect(s.record.view((state) => ownerOnly(state, next))).toBe(true);
+
+  // Given once, it is no part of the turn after.
+  w.end(next);
+  const after = w.begin(w.send(mine.taskId, OWNERS));
+  w.commit("turn.hand", { turnId: after, told: [] });
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+});
+
+it("#3617: a Google read looks up no more of a long task's messages than of a short one's", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.messages = ["m1", "m2", "m3"].map((id) => ({ id, payload: { headers: [] } }));
+  const w = words(s);
+  const short = w.turn(OWNERS);
+  const long = w.turn(OWNERS);
+  // Said in the long task before its turn.
+  const said = s.db.prepare(`INSERT INTO messages (id, task_id, role, text, status, created_at,
+    ordinal) VALUES (?, ?, 'person', 'Earlier', 'sent', 0, ?)`);
+  for (let n = 1; n <= 300; n++) said.run(`earlier-${n}`, long.taskId, -n);
+
+  const all = StatementSync.prototype.all;
+  onTestFinished(() => void (StatementSync.prototype.all = all));
+  /** The rows of the task's own that one search of Gmail reads. */
+  const rowsRead = async (taskId: string) => {
+    let rows = 0;
+    StatementSync.prototype.all = function (this: StatementSync, ...given: unknown[]) {
+      const found = Reflect.apply(all, this, given) as ReturnType<typeof all>;
+      if (given.includes(taskId)) rows += found.length;
+      return found;
+    };
+    expect(await w.call(taskId, "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+    StatementSync.prototype.all = all;
+    return rows;
+  };
+  const few = await rowsRead(short.taskId);
+  expect(few).toBeGreaterThan(0);
+  expect(await rowsRead(long.taskId)).toBe(few);
+});
+
+it("#3617: a call that outlives its turn is held to that turn's words and to the running one's", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  const input = { account: DESK };
+  // Another person joins the turn the call was made in, and that turn ends.
+  const mixed = w.turn(OWNERS);
+  w.send(mixed.taskId, OWNERS, SOMEONE_ELSE);
+  w.end(mixed.turnId);
+  const refused = someoneElse("read Calendar");
+  expect(await w.call(mixed.taskId, "read_calendar", input, mixed.turnId)).toEqual(refused);
+  // The owner's own turn runs next: the call is still that earlier turn's.
+  const mine = w.begin(w.send(mixed.taskId, OWNERS));
+  expect(await w.call(mixed.taskId, "read_calendar", input, mixed.turnId)).toEqual(refused);
+  // A call of the owner's turn is that turn's alone.
+  expect(await w.call(mixed.taskId, "read_calendar", input, mine)).toMatchObject({
+    refused: false,
+  });
+  // The owner's call, still going once another person's turn runs, is held to that one.
+  w.end(mine);
+  w.begin(w.send(mixed.taskId, OWNERS, SOMEONE_ELSE));
+  expect(await w.call(mixed.taskId, "read_calendar", input, mine)).toEqual(refused);
+});
+
+it("#3617: words that join while a refused token is checked again leave the account unnamed", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  s.fake.apiStatus = 401;
+  s.fake.beforeRefresh = async () => {
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.fake.refreshes).toBe(1);
+});
+
+it("#4471: the engine's record keeps who a saved draft is to, and no one for a draft that couldn't be saved", async () => {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  const long = `${"harbour-office-".repeat(4)}a@example.com`;
+  const draft = (id: string, to: string[], cc?: string[]): ScriptStep => ({
+    type: "tool",
+    id,
+    tool: "save_gmail_draft",
+    input: { account: remote.fake.address, to, ...(cc && { cc }), subject: "Hi", body: "At six." },
+  });
+  const agent = new ScriptedAgent({
+    turns: [
+      [
+        draft("one", ["ferry@example.com"]),
+        // The same person twice is one person, whatever the case.
+        draft("two", ["Ferry@example.com", "ferry@example.com", "deck@example.com"]),
+        draft("same", ["ferry@example.com"], ["FERRY@example.com"]),
+        draft("three", ["ferry@example.com", "deck@example.com"], ["keeper@example.com"]),
+        draft("long", [long, "deck@example.com"]),
+        draft("not an address", ["the ferry office"]),
+      ],
+      [draft("no", ["ferry@example.com"])],
+      [draft("lost", ["ferry@example.com", "deck@example.com"])],
+      [draft("fault", ["ferry@example.com"])],
+    ],
+  });
+  const engine = await startEngine({
+    home: tempDir("saved-draft-"),
+    ownerSecret: SECRET,
+    agents: new Map([["codex", agent]]),
+    env: {},
+    google: { ...remote.google, groups: ["mail"] },
+  });
+  onTestFinished(() => engine.close());
+  const me = await owner(engine.port);
+  const until = async (match: (frame: Frame) => boolean) => {
+    for (;;) {
+      const frame = await me.next();
+      if (match(frame)) return frame;
+    }
+  };
+  let ids = 0;
+  const ask = async (t: "call" | "command", kind: string, payload: Frame) => {
+    const id = `ask-${++ids}`;
+    me.send({ t, id, kind, payload });
+    const answer = await until((frame) => frame.id === id && frame.t !== "events");
+    if (!answer.ok) throw new Error(String(answer.reason));
+    return answer;
+  };
+  const shell = async (match: (frame: Frame) => boolean) => {
+    me.send({ t: "follow", stream: "shell" });
+    const frame = await until((each) => each.t === "shell" && match(each));
+    me.send({ t: "unfollow", stream: "shell" });
+    return frame;
+  };
+  const signedIn = await signInGoogle(
+    { call: async (kind, payload) => (await ask("call", kind, payload)).value },
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    remote.browser,
+  );
+  if (signedIn.kind !== "connected") throw new Error(`sign-in ended ${signedIn.kind}`);
+  // It saves a draft without asking first.
+  const bot = { name: "Ada", job: "", agent: "codex", permissions: "full" };
+  const [botId] = (await ask("command", "bot.create", bot)).made as string[];
+  const { sequence } = await shell(({ bots }) =>
+    (bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+  );
+  const grant = { connectionId: signedIn.connectionId, botId, capability: "draft" };
+  await ask("command", "grant.set", { ...grant, mode: "allow", reviewed: sequence });
+  const [taskId] = (await ask("command", "task.create", { botId, title: "Ferry" }))
+    .made as string[];
+  /** The task's calls as an app reads them, once its turns have ended. */
+  const calls = async (turns: number) => {
+    await ask("command", "message.send", { taskId, text: "Go" });
+    for (;;) {
+      me.send({ t: "follow", stream: "task", taskId });
+      const shown = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      me.send({ t: "unfollow", stream: "task", taskId });
+      if ((shown.turns as Frame[]).filter(({ status }) => status === "finished").length === turns)
+        return (shown.items as Frame[]).map(({ id, status, engineTool, engineTitle }) => [
+          id,
+          status,
+          engineTool,
+          engineTitle,
+        ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const tool = "save_gmail_draft";
+  expect(await calls(1)).toEqual([
+    ["one", "completed", tool, "ferry@example.com"],
+    ["two", "completed", tool, "Ferry@example.com and 1 other"],
+    ["same", "completed", tool, "ferry@example.com"],
+    ["three", "completed", tool, "ferry@example.com and 2 others"],
+    // Within what a row shows, so the app never cuts off how many others there are.
+    ["long", "completed", tool, `${long.slice(0, 47)}… and 1 other`],
+    ["not an address", "failed", tool, undefined],
+  ]);
+  expect(remote.fake.drafts).toHaveLength(5);
+
+  // Gmail said no: nothing is saved, and the record names no one.
+  remote.fake.apiStatus = 403;
+  expect((await calls(2)).slice(6)).toEqual([["no", "failed", tool, undefined]]);
+  // It saved the draft and its answer was lost: a failed call that keeps who the draft is to.
+  Object.assign(remote.fake, { apiStatus: 200, dropDraft: true });
+  expect((await calls(3)).slice(7)).toEqual([
+    ["lost", "failed", tool, "ferry@example.com and 1 other"],
+  ]);
+  expect(remote.fake.drafts).toHaveLength(6);
+  // A fault at Gmail is no answer about the draft either.
+  Object.assign(remote.fake, { apiStatus: 503, dropDraft: false });
+  expect((await calls(4)).slice(8)).toEqual([["fault", "failed", tool, "ferry@example.com"]]);
+});
+
+it("#4471: a bot whose draft got no answer is told it may be saved and not to save it again, and one Gmail refused is told so", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "At six." };
+  const unconfirmed = {
+    refused: true,
+    text:
+      "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.\n" +
+      "Don't save it again unless the person asks.",
+  };
+  s.fake.dropDraft = true;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual(unconfirmed);
+  expect(s.fake.drafts).toHaveLength(1);
+  s.fake.dropDraft = false;
+  s.fake.apiStatus = 503;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual(unconfirmed);
+  s.fake.apiStatus = 403;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
+    refused: true,
+    text: `Google refused the request on ${DESK}.`,
+  });
+  // One request each: the engine never tries again by itself.
+  expect(s.fake.api).toEqual(Array(3).fill("POST /gmail/v1/users/me/drafts"));
+  expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(["failed", "failed", "failed"]);
+  // Held back because the owner turned drafts off meanwhile: it may be saved, so it keeps who too.
+  s.fake.apiStatus = 200;
+  s.fake.beforeApi = async () => {
+    expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
+  };
+  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const run = async () =>
+    s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
+  await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
+  // Off by now, so nothing reaches Gmail: no one.
+  await expect(run()).rejects.toMatchObject({ title: undefined });
+  expect(s.fake.drafts).toHaveLength(2);
 });

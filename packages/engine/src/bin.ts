@@ -19,6 +19,7 @@ import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl } from "./control.ts";
+import { macUnitFolder } from "./control-client.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { macGoogle } from "./connections/mac.ts";
 import { packagedMac } from "./mac/packaged.ts";
@@ -47,12 +48,11 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
-import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
-import { runWorkCommand } from "./work.ts";
+import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
@@ -202,12 +202,8 @@ const failFor =
     process.exit(exitCodeOf(error));
   };
 
-/**
- * The local network, listened on and published only once a person turns it on; `openssl` is looked
- * for, and run, only when a certificate must be made then.
- */
+/** The local network, listened on and published only once a person turns it on. */
 const realLan = (platform: NodeJS.Platform): LanSetUp => ({
-  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
   bonjour: ciaoBonjour(),
   platform,
 });
@@ -245,6 +241,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
       lan: realLan(platform),
+      // `work` runs on macOS and Linux.
+      ...(platform !== "win32" && { workHome: defaultWorkHome(personHome) }),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
@@ -292,9 +290,7 @@ function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
   const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
     ? process.env.XDG_CONFIG_HOME
     : join(personHome, ".config");
-  return platform === "darwin"
-    ? join(personHome, "Library", "LaunchAgents")
-    : join(config, "systemd", "user");
+  return platform === "darwin" ? macUnitFolder(personHome) : join(config, "systemd", "user");
 }
 
 /** The system's own service programs: run here alone, never in a test. */

@@ -1,6 +1,6 @@
 // A chat on the engine that was writable, while its connection comes back (#2569): the composer
 // stays with its draft. The person sends again once the same engine is back and this chat has
-// caught up. Keeping the composer never widens what the connection may do (`canWrite`).
+// caught up. Keeping the composer never widens what the connection may do (`canOperate`).
 
 import type { ConnectionState, Transcript } from "@clawtrate/core";
 import { OTHER_WORDS } from "./OtherComputer.tsx";

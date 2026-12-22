@@ -57,6 +57,8 @@ export type PluginApprovalDetail = {
   title: string | null;
   description: string | null;
   detail: string | null;
+  /** The engine kept only the first part of the detail: the call's text is longer. */
+  detailCut?: true;
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;
@@ -76,9 +78,35 @@ export type ApprovalResolver = {
   id: string | null;
 };
 
+/**
+ * An email a bot asks to send, exactly as it would go, and what became of it, as the engine
+ * recorded both (`send_gmail`). "Sent" is the engine's word only once Gmail confirmed it.
+ */
+export type ApprovalMail = {
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  /** Names this exact email: Send carries it, and the engine sends nothing else. */
+  digest: string;
+  state:
+    | "waiting"
+    | "sending"
+    | "sent"
+    | "not-sent"
+    | "unconfirmed"
+    | "voided"
+    | "declined"
+    | "refused";
+  sentAt?: number;
+};
+
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
   reinstallFor?: string;
@@ -92,7 +120,7 @@ export type ApprovalAction = {
   exact?: true;
 };
 
-/** A tool by its own name, as a person reads it: "WebFetch", "mail's send", "mail". */
+/** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */
 export function toolWords(tool: string): string {
   if (!tool.startsWith("mcp__")) return tool;
   const rest = tool.slice("mcp__".length);
@@ -100,6 +128,27 @@ export function toolWords(tool: string): string {
   if (at === -1) return rest;
   return `${rest.slice(0, at)}'s ${rest.slice(at + 2).replaceAll("_", " ")}`;
 }
+
+/** The built-in tools a person knows by what they do, not by the agent program's name for them. */
+const KNOWN_TOOLS: Readonly<Record<string, ToolUse>> = {
+  WebSearch: { once: "search the web", always: "search the web", does: "searches the web" },
+  WebFetch: { once: "open a web page", always: "open web pages", does: "opens web pages" },
+};
+type ToolUse = { once: string; always: string; does: string };
+
+/**
+ * What using a tool is, in plain words: one use of it ("open a web page"), every use ("open web
+ * pages"), and what a bot does with it ("opens web pages"). Any other is "use Skill".
+ */
+export function toolUse(tool: string): ToolUse {
+  const use = `use ${toolWords(tool)}`;
+  return Object.hasOwn(KNOWN_TOOLS, tool)
+    ? KNOWN_TOOLS[tool]!
+    : { once: use, always: use, does: `uses ${toolWords(tool)}` };
+}
+
+/** With its first letter a capital, to start a line. */
+const started = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 
 /** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
@@ -112,6 +161,69 @@ export function allowedActionOf(action: ApprovalAction | undefined): AllowedActi
   if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool };
   return null;
 }
+
+/**
+ * A character that would not show, or would change how the text around it reads: a control, format
+ * or ignorable character, a direction mark or override among them, a line or paragraph separator,
+ * or the blank braille pattern. A line break and a tab are not among them, nor are the signs
+ * Arabic, Syriac and Kaithi put around a number, which are format characters that show.
+ */
+const HIDDEN =
+  "(?![\\n\\t\\u0600-\\u0605\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u{110bd}\\u{110cd}])" +
+  "[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]";
+/** The flags of England, Scotland and Wales: a black flag, then its place in tag characters. */
+const FLAG =
+  "\\u{1f3f4}\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|" +
+  "\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}";
+/** An emoji, in its color form or a skin tone, joined to the emoji after it. */
+const JOINED_EMOJI =
+  "\\p{Extended_Pictographic}(?:\\ufe0f|\\p{Emoji_Modifier})?\\u200d(?=\\p{Extended_Pictographic})";
+/**
+ * A character and the selector that picks its form: text or emoji for one that has both, and a
+ * written form in Mongolian, Han, Myanmar, Phags-pa and Manichaean.
+ */
+const SELECTED =
+  "\\p{Emoji}[\\ufe0e\\ufe0f]|\\p{Script=Mongolian}[\\u180b-\\u180d\\u180f]|" +
+  "\\p{Script=Han}[\\ufe00-\\ufe02\\u{e0100}-\\u{e01ef}]|" +
+  "[\\p{Script=Myanmar}\\p{Script=Phags_Pa}\\p{Script=Manichaean}]\\ufe00";
+/** The scripts whose letters take a different form joined to, or kept apart from, the next. */
+const JOINING_SCRIPTS = [
+  ...["Arabic", "Syriac", "Mandaic", "Nko", "Mongolian", "Phags_Pa", "Adlam", "Hanifi_Rohingya"],
+  ...["Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada"],
+  ...["Malayalam", "Sinhala", "Khmer", "Myanmar", "Balinese", "Javanese", "Chakma"],
+];
+/** A letter of one of those scripts, or a mark on it, and one joiner. */
+const JOINED_LETTER = `(?=[\\p{L}\\p{M}])[${JOINING_SCRIPTS.map(
+  (script) => `\\p{Script_Extensions=${script}}`,
+).join("")}][\\u200c\\u200d]`;
+
+/**
+ * What stays as it is, in the first group, or else one hidden character: a Windows line end, one of
+ * the flags, and a selector or a joiner right after a character that takes it stay.
+ */
+const SHOWN_OR_HIDDEN = new RegExp(
+  `(\\r\\n|${FLAG}|(?!${HIDDEN})(?:${JOINED_EMOJI}|${SELECTED}|${JOINED_LETTER}))|${HIDDEN}`,
+  "gu",
+);
+
+/**
+ * Text from a bot exactly as it will be sent, with each character that would not show written as
+ * its code in its place, such as "[U+202E]": nothing in it hides, or reorders, the rest.
+ */
+export function shownExactly(text: string): string {
+  return text.replace(SHOWN_OR_HIDDEN, (found, shown?: string) => shown ?? codeOf(found));
+}
+
+/** The code `shownExactly` writes for the first character in `text` that would not show; none. */
+export function firstUnseen(text: string): string | undefined {
+  for (const [found, shown] of text.matchAll(SHOWN_OR_HIDDEN)) {
+    if (shown === undefined) return codeOf(found);
+  }
+  return undefined;
+}
+
+const codeOf = (char: string): string =>
+  `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
 
 /** The last part of a path: "notes.md". */
 export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
@@ -138,9 +250,14 @@ export function approvalHeadline(
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool":
-      return { words: action.tool ? `Use ${toolWords(action.tool)}` : "Use a tool", call: prompt };
+      return {
+        words: action.tool ? started(toolUse(action.tool).once) : "Use a tool",
+        call: prompt,
+      };
     case "access":
-      return { words: "Get more access", call: prompt };
+      return action.mail
+        ? { words: "Send an email", call: prompt }
+        : { words: "Get more access", call: prompt };
   }
 }
 
@@ -208,6 +325,13 @@ export type ApprovalCard = {
   plugin: PluginApprovalDetail | null;
   /** On the engine, what the approval asks to do, when its agent's call showed it. */
   action?: ApprovalAction;
+  /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
+  ownerOnly?: true;
+  /**
+   * On the engine, the bot asks to turn its own Ask before changes off: only a connection that may
+   * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
+   */
+  stopAsking?: "asked" | "changed";
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

@@ -201,7 +201,7 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
     engine: true,
-    canWrite: true,
+    canOperate: true,
     canApprove: true,
     canAnswer: true,
   };
@@ -331,6 +331,22 @@ describe("the conversation's polite live region", () => {
     await showTasks(false);
     await showTasks(true);
     expect(heard).toEqual(["", "Otto needs you", "Copied", "Otto needs you"]);
+  });
+});
+
+describe("#4109: words the live region quotes before another bot's wait", () => {
+  it.each([
+    ["a reply that ends in a period", { reply: "Ready." }, "Otto: Ready. Juniper needs you"],
+    ["a reply with no final mark", { reply: "Ready" }, "Otto: Ready. Juniper needs you"],
+    ["a question", "question", "Otto asks: Should I delete them? Juniper needs you"],
+  ] as const)("#4109: ends %s in one mark", async (_, then, words) => {
+    await show(view([otto, juniper], otto, true));
+    const next = view([otto, juniper], otto, then);
+    if (then === "question") state.tasksByBot.otto![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.waitingFor = "approval";
+    await show(next);
+    expect(heard).toEqual(["", words]);
   });
 });
 

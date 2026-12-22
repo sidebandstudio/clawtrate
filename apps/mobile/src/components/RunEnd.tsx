@@ -22,7 +22,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
@@ -223,7 +223,7 @@ export function TurnError({
     const state = client.store.get();
     const waits = sendWait(env.opened, state);
     if (waits) return setRefused(waitWords(waits, state.connection));
-    if (!canWrite(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
+    if (!canOperate(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
     const transcript = state.transcripts[env.taskKey];
     const run = transcript?.runs.find((each) => each.id === row.runId);
     const on = engine ? engineMachine(state.connection) : undefined;

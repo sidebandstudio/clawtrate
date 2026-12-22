@@ -28,6 +28,7 @@ import {
   type Run,
   type SendLimits,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -45,12 +46,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { waitingComputer } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
+import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
-import { holdFiles } from "./unsent-here.ts";
+import { holdFiles, holdWords } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
   ArrowUpIcon,
@@ -70,7 +73,7 @@ import {
   placeWords,
   type DictationView,
 } from "./dictation.ts";
-import { DictationBar, DictationNote } from "./Dictation.tsx";
+import { DictationBar, DictationNote, useSpeechOn } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -100,6 +103,7 @@ import {
 import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
+import { OTHER_WORDS } from "./OtherComputer.tsx";
 import {
   bindQuotes,
   editQuote,
@@ -126,6 +130,7 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import type { PageRequest } from "./work/InteractivePage.tsx";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -164,27 +169,6 @@ type Attached = {
   /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
   opened?: string | null;
 };
-
-// Drafts are the person's unsent words: kept per gateway and task for this
-// viewer, in memory and, where the browser allows it, across reloads.
-const drafts = new Map<string, string>();
-export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
-  try {
-    return localStorage.getItem(`clawtrate.draft.${key}`) ?? "";
-  } catch {
-    return "";
-  }
-}
-export function writeDraft(key: string, text: string): void {
-  drafts.set(key, text);
-  try {
-    if (text) localStorage.setItem(`clawtrate.draft.${key}`, text);
-    else localStorage.removeItem(`clawtrate.draft.${key}`);
-  } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-  }
-}
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
@@ -547,6 +531,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  pageRequest,
   limits,
   holding = null,
   canAnswer,
@@ -573,6 +558,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
+  pageRequest?: React.RefObject<PageRequest | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -584,6 +571,7 @@ export function Composer({
   canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -644,6 +632,10 @@ export function Composer({
     holdFiles(draftKey, files.length);
     return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).length);
   }, [draftKey, gateway, taskKey, files.length]);
+  useEffect(() => {
+    holdWords(draftKey, text !== "");
+    return () => holdWords(draftKey, false);
+  }, [draftKey, text]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -865,7 +857,8 @@ export function Composer({
   const sendRef = useRef<HTMLButtonElement>(null);
   // Dictate, where the host turns speech into text on this device: the bar stands in for the row
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
-  const speech = bridge.speech;
+  // Where Dictate is the person's choice, it is offered only while their switch is on.
+  const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
   const dictatedAt = useRef({ start: 0, end: 0 });
@@ -978,10 +971,13 @@ export function Composer({
   // On the engine the engine decides, by its running turn: a message sent now steers it, or waits
   // for a turn of its own. Only that one is offered, as on the iPhone.
   const decided = live?.steerable === undefined ? null : live.steerable ? "steer" : "queue";
+  // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
+  // its reason on Send alone (`holding` is the chat's own, with its line).
+  const engineAway = engine && !connected && holding === null;
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
-    holding: holding !== null,
+    holding: holding !== null || engineAway,
     engine,
     canAnswer,
     wordsOnly:
@@ -1049,10 +1045,18 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
-  const ready = !bot.missingFolder && !refused && !uploading && !attaching && holding === null;
+  const ready =
+    !bot.missingFolder &&
+    !bot.needsSubscription &&
+    !refused &&
+    !uploading &&
+    !attaching &&
+    holding === null &&
+    !engineAway;
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
+    (engineAway ? OTHER_WORDS.away : null) ??
     (refused
       ? (linkRefused ??
         quotesRefused ??
@@ -1077,6 +1081,55 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
   }, [notices, onDismissNotice]);
+
+  // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
+  // notices, as a reply to the message of the version on screen. Whatever is in the field stays
+  // there for the person's next message.
+  useImperativeHandle(
+    pageRequest,
+    () =>
+      async ({ text: words, replyTo, sendId }) => {
+        if (
+          !connected ||
+          bot.missingFolder ||
+          bot.needsSubscription ||
+          holding !== null ||
+          submitting.current
+        ) {
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason:
+              "This conversation can't send a message right now. Apply them again in a moment.",
+          });
+          return null;
+        }
+        submitting.current = true;
+        try {
+          for (const listener of [...sentListeners]) listener(taskKey);
+          const { messageId } = await bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: words,
+            mode: "auto",
+            attachmentIds: [],
+            sendId,
+            ...(replyTo === undefined ? {} : { replyToId: replyTo }),
+          });
+          return { messageId };
+        } catch (error) {
+          // Sent, and no answer came: its row says so, and it may still turn out to have arrived.
+          if (unansweredSend(error)) return { messageId: null };
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        } finally {
+          submitting.current = false;
+        }
+      },
+    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
+  );
 
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
@@ -1111,8 +1164,8 @@ export function Composer({
         return;
       }
       if (!ready || (!hasContent && !quoteOnly)) {
-        // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
-        if (holding !== null) return;
+        // Waiting for the chat's own read or the engine: nothing is sent, and the draft stays.
+        if (holding !== null || engineAway) return;
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
@@ -1405,6 +1458,7 @@ export function Composer({
       reading,
       ready,
       holding,
+      engineAway,
       hasContent,
       uploading,
       attaching,
@@ -2068,6 +2122,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        machines={workMachines}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -2799,6 +2854,7 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
+  machines,
   taskKey,
   stopping,
   asking,
@@ -2810,6 +2866,7 @@ export function ShelfRow({
   offline = false,
 }: {
   message: OutgoingMessage;
+  machines?: readonly WorkMachine[] | undefined;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -2832,6 +2889,17 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
+  const reasonId = useId();
+  const steering = useRef(false);
+  const recovery = useRef<HTMLButtonElement>(null);
+  const canEdit = engine ? !message.replyToId : message.status === "held";
+  const wait = waitingComputer(machines, message.waitsFor, canEdit);
+  useLayoutEffect(() => {
+    if (wait?.removed && steering.current) {
+      steering.current = false;
+      recovery.current?.focus();
+    }
+  }, [wait?.removed]);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
@@ -2917,9 +2985,11 @@ export function ShelfRow({
       : "Sending"
     : held
       ? "Held until you answer"
-      : "Sends when it's done";
+      : (wait?.label ?? "Sends when it's done");
   const edit = (
     <button
+      ref={canEdit ? recovery : undefined}
+      aria-describedby={wait?.removed ? reasonId : undefined}
       type="button"
       className="button"
       data-size="sm"
@@ -2951,18 +3021,30 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{label}</b>{" "}
+        {wait?.removed ? (
+          <b role="status" id={reasonId} data-wrap="">
+            {label}
+          </b>
+        ) : (
+          <b>{label}</b>
+        )}{" "}
         <span>
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
-      {!going && (engine ? !message.replyToId : held) && edit}
-      {!held && !stopping && !asking && steers && (
+      {!going && canEdit && edit}
+      {!held && !stopping && !asking && steers && !wait?.removed && (
         <button
           type="button"
           className="button"
           data-size="sm"
           {...writing}
+          onFocus={() => {
+            steering.current = true;
+          }}
+          onBlur={() => {
+            steering.current = false;
+          }}
           onClick={() => send("sendQueuedNow")}
         >
           Tell it now
@@ -2974,6 +3056,8 @@ export function ShelfRow({
           className="button"
           data-size="sm"
           {...writing}
+          ref={canEdit ? undefined : recovery}
+          aria-describedby={wait?.removed ? reasonId : undefined}
           onClick={() => send("cancelQueued")}
         >
           Cancel

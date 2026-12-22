@@ -1,0 +1,24 @@
+- status
+- main "Routines":
+  - button "Back to routines"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow
+  - button "Run now"
+  - button "More"
+  - status: Runs weekdays at 8:00 AM, New York.
+  - heading "Instruction" [level=3]
+  - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Weekdays at 8:00 AM
+  - term: Time zone
+  - definition: New York
+  - term: Next run
+  - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - list "Runs":
+      - listitem:
+        - 'button "today 8:00 AM, Skipped: its bot had used its 20 runs for the day."': "Today 8:00 AM Skipped: its bot had used its 20 runs for the day."
+  - status
+- status

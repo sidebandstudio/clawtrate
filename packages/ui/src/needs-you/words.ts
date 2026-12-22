@@ -2,7 +2,9 @@
 // itself, then what answering it changes, then the task it came from. Only the request's own
 // words and what the engine says it would do: nothing is guessed.
 
-import { fileName, toolWords, type TaskAsking } from "@clawtrate/core";
+import { fileName, toolUse, type TaskAsking } from "@clawtrate/core";
+import { BOTS_COMPUTER } from "../bots-computer.ts";
+import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 
 export const NEEDS_YOU = "Needs you";
 /** A row whose request was answered or closed, here or on another device. */
@@ -18,11 +20,23 @@ export type NeedsYouRow = {
   taskTitle: string;
 };
 
+/** That computer after the bot's own name, where "the bot" would read as another one. */
+const itsOwn = (on: string): string => (on === BOTS_COMPUTER ? "the computer it runs on" : on);
+
+/**
+ * A bot's request to use its Mac, as this device reads it. The engine writes "this Mac": on a device
+ * that isn't the owner's, that is the computer the bots live on, `on` (`allowedOn`).
+ */
+export const macAsk = (title: string, on: string | undefined): string =>
+  on === undefined ? title : title.replace(/this Mac$/u, () => itsOwn(on));
+
 /** What allowing an approval does, from what the engine says it asks to do. */
-function allowing(asking: TaskAsking, bot: string): string {
+function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
   const action = asking.action;
+  if (asking.stopAsking) return `Allowing gives ${bot} more access.`;
   if (action === undefined) return `${bot} waits until you allow or decline it.`;
-  if (action.computer !== undefined) return `Allowing lets ${bot} use this computer.`;
+  if (action.computer !== undefined)
+    return `Allowing lets ${bot} use ${on === undefined ? "this computer" : itsOwn(on)}.`;
   switch (action.kind) {
     case "command":
       return action.command
@@ -36,7 +50,7 @@ function allowing(asking: TaskAsking, bot: string): string {
     }
     case "tool":
       return action.tool
-        ? `Allowing lets ${bot} use ${toolWords(action.tool)}.`
+        ? `Allowing lets ${bot} ${toolUse(action.tool).once}.`
         : `Allowing lets ${bot} use a tool.`;
     case "access":
       return `Allowing gives ${bot} more access.`;
@@ -45,13 +59,23 @@ function allowing(asking: TaskAsking, bot: string): string {
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
-/** A row's words: its kind, the decision, what answering changes, and where it came from. */
-export function needsYouWords(row: NeedsYouRow, settled = false) {
+/**
+ * A row's words: its kind, the decision, what answering changes, and where it came from. `on`, on a
+ * device that isn't the owner's: the computer the bots live on, where what only the owner may
+ * allow is allowed (`allowedOn`).
+ */
+export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
-  const decision = oneLine(asking.prompt) || (asking.kind === "approval" ? "Allow this?" : "");
+  const prompt = asking.stopAsking ? stopAskingTitle(botName) : oneLine(asking.prompt);
+  const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
+  const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change =
-    asking.kind === "approval" ? allowing(asking, botName) : `Your answer lets ${botName} go on.`;
+    asking.kind !== "approval"
+      ? `Your answer lets ${botName} go on.`
+      : asking.ownerOnly && on !== undefined
+        ? `${botName} waits until you allow it on ${on}.`
+        : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,

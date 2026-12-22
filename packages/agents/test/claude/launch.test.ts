@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { findClaude, queryOptions } from "../../src/claude/launch.ts";
+import { OwnSettings } from "../../src/settings-files.ts";
 import {
   ClaudeAdapter,
   KEYCHAIN_LIST_MAX_CHARS,
@@ -58,7 +59,6 @@ describe("how Claude Code is started", () => {
       includePartialMessages: true,
     });
     expect(typeof options!.canUseTool).toBe("function");
-    // The settings files' hook is only for asking.
     expect(options).not.toHaveProperty("hooks");
     expect(typeof options!.stderr).toBe("function");
     expect(JSON.stringify(options)).not.toMatch(/CLAUDE_CONFIG_DIR|\.claude/);
@@ -78,6 +78,20 @@ describe("how Claude Code is started", () => {
       CLAUDE_CONFIG_DIR: home,
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
     });
+  });
+
+  it("#4484: keeps the working computer's hook at No limit", () => {
+    const beforeTool = async () => ({});
+    const workSettings = new OwnSettings(INPUT.cwd, undefined, [
+      join(INPUT.cwd, "..", "work.json"),
+    ]);
+    const options = queryOptions(
+      { ...INPUT, permissionMode: "full-access", workSettings },
+      "/bin/claude",
+      { ...callbacks, beforeTool },
+    );
+    expect(options.hooks?.PreToolUse?.[0]?.hooks).toContain(beforeTool);
+    expect(options.hooks?.PreSkillShellCommand?.[0]?.hooks).toContain(beforeTool);
   });
 
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
@@ -147,6 +161,8 @@ describe("how Claude Code is started", () => {
         type: "http",
         url: "http://127.0.0.1:43111/mcp",
         headers: { Authorization: `Bearer ${token}` },
+        // #4255: a call that waits for a person outlasts Claude Code's own limit of a minute.
+        timeout: 86_400_000,
       },
     });
     expect(JSON.stringify(options!.env)).not.toContain(token);

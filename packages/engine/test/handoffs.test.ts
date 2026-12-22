@@ -403,7 +403,7 @@ describe("what a message_bot call asked (#3844)", () => {
     expect(call(e, ada.turnId, { status: "running", input })).toMatchObject(named);
     // The input comes with the first event alone: the refusal reads it as kept.
     expect(
-      call(e, ada.turnId, { status: "failed", detail: "Bo is not ready: it is creating." }),
+      call(e, ada.turnId, { status: "failed", detail: "Bo is still being set up." }),
     ).toMatchObject(named);
     for (const items of reads(e, ada.taskId))
       expect(items).toEqual([expect.objectContaining(named)]);
@@ -480,7 +480,7 @@ describe("what a message_bot call asked (#3844)", () => {
           "refused",
           (e, ada) => {
             call(e, ada.turnId, { status: "running", input });
-            return call(e, ada.turnId, { status: "failed", detail: "Bo is not ready." });
+            return call(e, ada.turnId, { status: "failed", detail: "Bo was removed." });
           },
         ],
         [
@@ -520,6 +520,153 @@ describe("what a message_bot call asked (#3844)", () => {
       });
     });
 
+  it("#3844: only a call the engine refused says no bot was given it, live, in a page and after a restart", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const input = { bot: "Bo", message: "Can you check the gate?" };
+    const detail = "Bo was removed.";
+    call(e, ada.turnId, { status: "running", input });
+    expect(call(e, ada.turnId, { status: "failed", detail, engineRefused: true })).toMatchObject({
+      status: "failed",
+      engineRefused: true,
+    });
+    // As an engine before this one recorded every failed call: it can't tell.
+    const untold = { itemId: "call-2", status: "failed", detail, input };
+    expect(call(e, ada.turnId, untold)).not.toHaveProperty("engineRefused");
+    const said = () => {
+      for (const items of reads(e, ada.taskId)) {
+        expect(items[0]).toMatchObject({ status: "failed", detail, refused: true });
+        expect(items[0]).not.toHaveProperty("startedTaskId");
+        expect(items[1]).toMatchObject({ status: "failed", detail });
+        expect(items[1]).not.toHaveProperty("refused");
+      }
+    };
+    said();
+    e.restart();
+    said();
+  });
+
+  it("#3844: a call that failed or was stopped after it started the bot's task names that task, and is never said to be refused", () => {
+    for (const ending of ["failed", "stopped"] as const) {
+      const e = handoffs();
+      const ada = e.source();
+      call(e, ada.turnId, { status: "running", input: { bot: "Bo", message: "Help", wait: true } });
+      const bo = e.sent(ada, "bo");
+      call(e, ada.turnId, { status: "running", startedTaskId: bo.taskId });
+      if (ending === "failed") call(e, ada.turnId, { status: "failed", detail: "Timed out." });
+      else e.commit("turn.end", { turnId: ada.turnId, status: "stopped" });
+      const said = () => {
+        for (const items of reads(e, ada.taskId)) {
+          expect(items, ending).toEqual([
+            expect.objectContaining({
+              status: ending === "failed" ? "failed" : "interrupted",
+              asked: "Help",
+              startedTaskId: bo.taskId,
+              messagedBotId: "bo",
+              targetState: "open",
+            }),
+          ]);
+          expect(items[0], ending).not.toHaveProperty("refused");
+        }
+      };
+      said();
+      e.restart();
+      said();
+    }
+  });
+
+  /** Ada's call that started a task of Bo's, waiting for the reply unless `replyBack`. */
+  const asked = (e: ReturnType<typeof handoffs>, replyBack = false) => {
+    const ada = e.source();
+    const started = e.commit("task.start", {
+      botId: "bo",
+      text: "Help",
+      replyBack,
+      startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" },
+    });
+    const taskId = String(started.events[0]?.taskId);
+    const turnId = String(e.record().snapshot(taskId).turns[0]?.id);
+    call(e, ada.turnId, { status: "running", startedTaskId: taskId });
+    return { ada, bo: { taskId, turnId } };
+  };
+  /** Bo's run begun and ended `status`, with `words` said when it has some; what Ada's task is told. */
+  const ends = (
+    e: ReturnType<typeof handoffs>,
+    { ada, bo }: ReturnType<typeof asked>,
+    status: string,
+    words = "",
+  ) => {
+    e.commit("turn.begin", { turnId: bo.turnId });
+    if (words !== "")
+      e.commit("turn.message", { turnId: bo.turnId, messageId: "r1", text: words, whole: true });
+    const failure = { failureKind: "other", failureMessage: "It broke." };
+    return e
+      .commit("turn.end", { turnId: bo.turnId, status, ...(status === "failed" ? failure : {}) })
+      .events.filter((event) => event.kind === "handoff.target" && event.taskId === ada.taskId)
+      .map((event) => event.payload);
+  };
+
+  for (const [name, status, words, replyBack, end] of [
+    ["finished, its reply given to the call", "finished", "Here you go.", false, "replied"],
+    ["finished, its reply given to no call", "finished", "Here you go.", false, undefined],
+    ["finished with nothing said", "finished", "", false, undefined],
+    ["finished, its reply a message of its own", "finished", "Here you go.", true, undefined],
+    ["failed", "failed", "", false, "failed"],
+    ["failed, for a call that did not wait", "failed", "", true, "failed"],
+    ["was stopped", "stopped", "", false, "stopped"],
+  ] as const)
+    it(`#3844: the bot's run ${name}: the call says ${end ?? "nothing more"}, as told live and as read again`, () => {
+      const e = handoffs();
+      const run = asked(e, replyBack);
+      const { ada, bo } = run;
+      const told = ends(e, run, status, words);
+      // The tool says it gave the reply; one that comes back as a message is told by that alone.
+      if (end === "replied" || replyBack) {
+        const given = e.commit("handoff.replied", { taskId: bo.taskId });
+        told.push(...given.events.map((event) => event.payload));
+      }
+      expect(told).toEqual(
+        end === undefined ? [] : [{ taskId: bo.taskId, targetState: "open", targetEnd: end }],
+      );
+      const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+      expect(live?.targetEnd).toBe(end);
+      const said = () => {
+        for (const items of reads(e, ada.taskId)) {
+          expect(items[0]?.targetEnd).toBe(end);
+          expect(items[0]).not.toHaveProperty("refused");
+        }
+      };
+      said();
+      e.restart();
+      said();
+      // Deleted, the run goes with its task, and nothing says how it ended.
+      e.commit("task.delete", { taskId: bo.taskId });
+      for (const items of reads(e, ada.taskId)) {
+        expect(items[0]).toMatchObject({ targetState: "gone" });
+        expect(items[0]).not.toHaveProperty("targetEnd");
+      }
+    });
+
+  it("#3844: a run of the bot's cancelled before it began, or ended by a restart, reads stopped", () => {
+    const cancelled = handoffs();
+    const first = asked(cancelled);
+    cancelled.commit("turn.stop", { turnId: first.ada.turnId });
+    expect(cancelled.outcomes(first.ada)).toEqual([outcome("bo", first.bo.taskId, "cancelled")]);
+    const restarted = handoffs();
+    const second = asked(restarted);
+    const { turnId } = second.bo;
+    restarted.commit("turn.begin", { turnId });
+    // Its agent has answered, so the restart ends it: one never given its input goes again.
+    restarted.commit("turn.message", { turnId, messageId: "r1", text: "Looking.", whole: true });
+    restarted.restart();
+    for (const [e, { ada }] of [
+      [cancelled, first],
+      [restarted, second],
+    ] as const)
+      for (const items of reads(e, ada.taskId))
+        expect(items[0]).toMatchObject({ messagedBotId: "bo", targetEnd: "stopped" });
+  });
+
   /** Ada's task, the one her call started for Bo, and Bo's own task started from that one. */
   const askedChain = (e: ReturnType<typeof handoffs>) => {
     const ada = e.source();
@@ -535,12 +682,14 @@ describe("what a message_bot call asked (#3844)", () => {
     return { ada, bo, own };
   };
   /**
-   * The record as the release before 75 kept it, then opened. That release kept no chains, so
-   * this check clears them itself before the schema goes back; `meanwhile` changes it at 74.
+   * The record as the release before 75 kept it, then opened. That release kept no chains, nor a
+   * deleted task's runs or who asked for a routine's time, so this check clears them itself before
+   * the schema goes back; `meanwhile` changes it at 74.
    */
   const fromBefore75 = (e: ReturnType<typeof handoffs>, meanwhile?: (raw: DatabaseSync) => void) =>
     e.restart((raw) => {
-      raw.exec("UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;");
+      raw.exec(`UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;
+        DELETE FROM deleted_runs; UPDATE check_ins SET asked_for = 1;`);
       recordAt(raw, 74);
       meanwhile?.(raw);
     });

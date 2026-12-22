@@ -1,0 +1,360 @@
+// An email a bot asks to send, on the engine (#4108): the exact email in one card, and each state
+// the engine records for it, at 1440 and at phone width, dark then light. The transcript is the
+// engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts). Send is
+// offered only to the owner's own app, and its press names the email the card shows; a paired
+// device sees where it can be sent from, with Don't send alone. Every address is a stand-in at
+// example.com.
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
+import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
+import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+
+const AT = NOW.getTime();
+const FROM = "desk@example.com";
+
+const MAIL: MailSend = {
+  from: FROM,
+  to: ["ferry@example.com"],
+  cc: ["dock@example.com"],
+  bcc: ["keeper@example.com"],
+  subject: "Disk report for the week",
+  body: "Hi,\n\nThe disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.\n\nOtto",
+  digest: "5f".repeat(32),
+  state: "waiting",
+};
+
+/** Otto's record of one turn that asks to send `mail`, its card as `status` and `state` say. */
+function record(
+  status: string,
+  state: MailSend["state"],
+  answer: unknown = null,
+  mail: MailSend = MAIL,
+): TaskRecord {
+  const running = state === "waiting" || state === "sending";
+  const turn: Turn = {
+    id: "turn-1",
+    taskId: TASK,
+    messageId: "asked",
+    status: running && status !== "closed" ? "running" : "finished",
+    canSteer: false,
+    stopRequested: false,
+    createdAt: AT - 60_000,
+    startedAt: AT - 59_000,
+    endedAt: running && status !== "closed" ? null : AT - 30_000,
+    failureKind: null,
+    failureMessage: null,
+    resetsAt: null,
+    stopReason: null,
+    handed: true,
+  };
+  const asked: Message = {
+    id: "asked",
+    taskId: TASK,
+    role: "person",
+    text: "Send this week's disk report to the ferry office.",
+    status: "whole",
+    turnId: null,
+    fromBot: null,
+    commandId: null,
+    file: null,
+    files: [],
+    links: [],
+    checkInId: null,
+    line: null,
+    reactions: [],
+    createdAt: AT - 60_000,
+    ordinal: 1,
+  };
+  return {
+    sequence: 5,
+    task: null,
+    messages: [asked],
+    turns: [turn],
+    items: [],
+    requests: [
+      {
+        id: "mail-1",
+        taskId: TASK,
+        turnId: turn.id,
+        kind: "approval",
+        prompt: `Send this email from ${FROM}?`,
+        options: [
+          { id: "send", label: "Send" },
+          { id: "decline", label: "Don't send" },
+        ],
+        status,
+        answer,
+        createdAt: AT - 50_000,
+        action: {
+          kind: "access",
+          mail: { ...mail, state, ...(state === "sent" && { sentAt: AT - 40_000 }) },
+        },
+        ...(answer === null ? {} : { answeredAt: AT - 45_000 }),
+      },
+    ],
+    earlier: false,
+    live: {},
+  };
+}
+
+/**
+ * The task as the engine folds `held`, on a connection with `scopes`, to an engine on `computer`
+ * as the app names it: "this Mac" to its owner, its name to a paired device.
+ */
+async function show(
+  page: Page,
+  held: TaskRecord,
+  scopes: string[],
+  theme: "dark" | "light",
+  computer = scopes.includes("owner") ? "this Mac" : "Studio",
+) {
+  await openFixture(page, OPEN, theme);
+  await onEngine(page);
+  await fold(page, held, scopes, computer);
+  return page.getByTestId("transcript").getByTestId("mail-card");
+}
+
+/** The task as the engine folds `held` now, as `show` has it. */
+async function fold(page: Page, held: TaskRecord, scopes: string[], computer = "this Mac") {
+  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
+  await page.evaluate(
+    ({ task, folded, scopes, computer }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          scopes,
+          computer,
+          canApprove: scopes.includes("operate"),
+        },
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded, scopes, computer },
+  );
+}
+
+/** An email to more people than one line beside To holds, even at 1440. */
+const MANY: MailSend = {
+  ...MAIL,
+  to: [
+    "ferry@example.com",
+    "harbour.office@example.com",
+    "night.watch@example.com",
+    "pier.four@example.com",
+    "lock.keeper@example.com",
+    "tide.tables@example.com",
+    "south.quay@example.com",
+    "boat.yard@example.com",
+    "signal.tower@example.com",
+    "cargo.desk@example.com",
+  ],
+  cc: ["dock@example.com"],
+  bcc: [],
+};
+
+const OWNER = ["read", "operate", "manage", "owner"];
+const DEVICE = ["read", "operate", "manage"];
+
+const STATES = [
+  {
+    name: "waiting",
+    held: () => record("open", "waiting"),
+    scopes: OWNER,
+    title: "Send this email?",
+    line: `Otto asks to send it from ${FROM}.`,
+  },
+  {
+    name: "waiting-elsewhere",
+    held: () => record("open", "waiting"),
+    scopes: DEVICE,
+    title: "Waiting for approval",
+    line: `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
+  },
+  {
+    name: "approved",
+    held: () => record("answered", "sending", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Sending…",
+    line: "Waiting for Gmail to confirm it.",
+  },
+  {
+    name: "voided",
+    held: () => record("closed", "voided"),
+    scopes: OWNER,
+    title: "Not sent",
+    line: "This email can't be sent any more.",
+  },
+  {
+    name: "sent",
+    held: () => record("answered", "sent", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Sent",
+    line: `Gmail confirmed it went from ${FROM}.`,
+  },
+  {
+    name: "not-sent",
+    held: () => record("answered", "not-sent", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Not sent",
+    line: `Nothing went from ${FROM}.`,
+  },
+  {
+    name: "unconfirmed",
+    held: () => record("answered", "unconfirmed", { optionId: "send" }),
+    scopes: OWNER,
+    title: "Not confirmed",
+    line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+  },
+] as const;
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`An email to approve at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const theme of ["dark", "light"] as const) {
+      for (const state of STATES) {
+        test(`#4108: the email card ${state.name}, in ${theme}`, async ({ page }) => {
+          const card = await show(page, state.held(), [...state.scopes], theme);
+          await expect(card.getByRole("heading", { level: 2 })).toHaveText(state.title);
+          await expect(card.locator(".mail-line")).toHaveText(state.line);
+          // The whole email, whatever its state: account, every recipient, subject, text.
+          const letter = card.getByRole("article", { name: "The email" });
+          for (const words of [FROM, "ferry@example.com", "dock@example.com", "keeper@example.com"])
+            await expect(letter).toContainText(words);
+          await expect(letter.getByRole("heading", { level: 3 })).toHaveText(MAIL.subject);
+          await expect(letter).toContainText("The next check is on Monday.");
+          const buttons = card.locator(".request-actions button");
+          if (state.name === "waiting") await expect(buttons).toHaveText(["Send", "Don’t send"]);
+          else if (state.name === "waiting-elsewhere")
+            await expect(buttons).toHaveText(["Don’t send"]);
+          else await expect(buttons).toHaveCount(0);
+          await picture(card, `mail-card-${state.name}-${theme}-${size.name}.png`);
+        });
+      }
+    }
+
+    test("#4177: a long list of recipients goes under its label, left-aligned, and a short one stays beside its label", async ({
+      page,
+    }) => {
+      const card = await show(page, record("open", "waiting", null, MANY), OWNER, "dark");
+      const letter = card.getByRole("article", { name: "The email" });
+      const row = async (label: string) => {
+        const each = letter
+          .locator(".fields-row")
+          .filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) });
+        const [term, value] = await Promise.all([
+          each.locator("dt").boundingBox(),
+          each.locator("dd").boundingBox(),
+        ]);
+        return { term: term!, value: value! };
+      };
+      const to = await row("To");
+      expect(to.value.x).toBe(to.term.x);
+      expect(to.value.y).toBeGreaterThanOrEqual(to.term.y + to.term.height);
+      for (const label of ["From", "Cc"]) {
+        const short = await row(label);
+        expect(short.value.x).toBeGreaterThan(short.term.x + short.term.width);
+        expect(short.value.y).toBe(short.term.y);
+      }
+      await expect(letter).toContainText(MANY.to.join(", "));
+      await picture(card, `mail-card-many-recipients-dark-${size.name}.png`);
+    });
+
+    test("#4177: repeated spaces in a subject show on the card as they arrive", async ({
+      page,
+    }) => {
+      const subject = "Disk  report   for the    week";
+      const held = record("open", "waiting", null, { ...MAIL, subject });
+      const card = await show(page, held, OWNER, "dark");
+      // The words as drawn: spaces the page folds into one are one here too.
+      const drawn = card.getByRole("heading", { level: 3 });
+      expect(await drawn.innerText()).toBe(subject);
+      await picture(card, `mail-card-spaced-subject-dark-${size.name}.png`);
+    });
+
+    test("#4177: after a press on Send or Don't send, focus is on the card's result, and a card that changes with no press here takes none", async ({
+      page,
+    }) => {
+      const pressed = () =>
+        page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            (command: BridgeCommand) => command.type === "resolveApproval",
+          ).length;
+        });
+      for (const [button, key, ended] of [
+        ["Send", "Enter", record("answered", "sending", { optionId: "send" })],
+        ["Don’t send", "Space", record("answered", "declined", { optionId: "decline" })],
+      ] as const) {
+        const card = await show(page, record("open", "waiting"), OWNER, "dark");
+        await card.getByRole("button", { name: button, exact: true }).focus();
+        await page.keyboard.press(key);
+        await expect.poll(pressed).toBe(1);
+        await fold(page, ended, OWNER);
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(card.locator(".mail-line")).toBeFocused();
+      }
+      // Answered elsewhere while Send has focus here: the result takes none.
+      const card = await show(page, record("open", "waiting"), OWNER, "dark");
+      await card.getByRole("button", { name: "Send", exact: true }).focus();
+      await fold(page, record("answered", "declined", { optionId: "decline" }), OWNER);
+      await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not sent");
+      await expect(card.locator(".mail-line")).not.toBeFocused();
+    });
+
+    test("#4108: Send names the email the card shows, and Don't send names none", async ({
+      page,
+    }) => {
+      const card = await show(page, record("open", "waiting"), OWNER, "dark");
+      const sent = () =>
+        page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            (command: BridgeCommand) => command.type === "resolveApproval",
+          );
+        });
+      await card.getByRole("button", { name: "Send", exact: true }).click();
+      await expect
+        .poll(sent)
+        .toEqual([expect.objectContaining({ decision: "allow-once", shownDigest: MAIL.digest })]);
+      await card.getByRole("button", { name: "Don’t send" }).click();
+      await expect
+        .poll(async () => (await sent())[1])
+        .toEqual(expect.objectContaining({ decision: "deny", shownDigest: null }));
+    });
+
+    test("#4108: on another device Don't send names no email, and with its computer's name unknown the card says this bot's computer", async ({
+      page,
+    }) => {
+      const card = await show(page, record("open", "waiting"), DEVICE, "dark", "this computer");
+      await expect(card.locator(".mail-line")).toHaveText(
+        `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
+      );
+      await expect(card.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+      await card.getByRole("button", { name: "Don’t send" }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            return clawtrateFixture.sent.filter(
+              (command: BridgeCommand) => command.type === "resolveApproval",
+            );
+          }),
+        )
+        .toEqual([expect.objectContaining({ decision: "deny", shownDigest: null })]);
+    });
+  });
+}

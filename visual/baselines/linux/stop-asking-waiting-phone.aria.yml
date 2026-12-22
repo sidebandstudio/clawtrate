@@ -1,0 +1,30 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: You can stop asking me about every change.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - region "Let Otto work without asking you first? Needs your answer.":
+      - heading "Let Otto work without asking you first?" [level=2]
+      - paragraph: From its next run, Otto changes things and runs commands without asking you. This run still asks. You can turn Ask before changes back on in Otto's settings.
+      - button "Allow"
+      - button "Don't allow"
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto needs your approval
+  - button "Review"
+  - button "Attach files"
+  - textbox "Answer above, or message Otto"
+  - button "Stop Otto"
+  - button "Send when it's done" [disabled]
+  - status: Otto needs your approval
+- status

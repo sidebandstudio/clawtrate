@@ -218,6 +218,7 @@ function middleCut(name: string, max = 48): string {
  */
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
+  "allowed",
   "appearance",
   "usage",
   "updates",
@@ -241,13 +242,15 @@ export function settingEntries(
           section,
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) ? null : line,
-          section === "general" ? GENERAL_FOUND_BY : [],
+          section === "general" ? GENERAL_FOUND_BY : section === "allowed" ? ALLOWED_FOUND_BY : [],
         ],
   );
 }
 
 /** General's long-reply row went by Turn time limit: those words still find it. */
 const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** The button on an approval that puts a row there. */
+const ALLOWED_FOUND_BY = ["always allow"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
@@ -895,7 +898,7 @@ export function SearchPalette({
       title: string,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
-      const said = openedSaid(title, hitSender(hit), botName(hit.botId), hit.timestamp);
+      const said = openedSaid(title, hitSender(hit, botName), botName(hit.botId), hit.timestamp);
       const open: Opening = {
         rowKey,
         key: hit.sessionKey,
@@ -1164,13 +1167,14 @@ export function SearchPalette({
       const rows: Row[] = newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = messageSender(hitSender(hit), botName(hit.botId));
-        const snippet = snippetText(hit.snippet);
+        const sender = hitSender(hit, botName);
+        const who = messageSender(sender, botName(hit.botId));
+        const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,
           kind: "message" as const,
-          name: messageRowName(title, hitSender(hit), botName(hit.botId), hit.timestamp, snippet),
+          name: messageRowName(title, sender, botName(hit.botId), hit.timestamp, snippet),
           lead: avatar(hit.botId),
           first: (
             <>

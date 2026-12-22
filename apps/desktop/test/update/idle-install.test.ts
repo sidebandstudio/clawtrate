@@ -1,0 +1,469 @@
+// A downloaded update installs by itself while the Mac is idle (#4317): only when every condition
+// holds, by Restart to Update's own path with no dialog, and never twice for a version that failed.
+import type { Task } from "@clawtrate/core";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
+import { asksForPassword } from "../../src/main/mac-install.ts";
+import {
+  IDLE_INSTALL_AFTER_MS,
+  idleInstallHold,
+  idleInstallQuit,
+  type IdleFacts,
+} from "../../src/main/update/idle-install.ts";
+import type { UpdateInstaller } from "../../src/main/update/install.ts";
+import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
+import { DesktopUpdateService } from "../../src/main/update/service.ts";
+import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
+
+const NOW = 1_000_000_000;
+
+function task(status: Task["status"], extra: Partial<Task> = {}): Task {
+  return { key: "t1", botId: "fern", sessionId: "t1", status, ...extra } as Task;
+}
+
+/** This Mac's engine with these tasks and nothing else under way. */
+function engine(tasks: Task[] = [], extra: Partial<NonNullable<IdleFacts["engine"]>> = {}) {
+  return {
+    connection: { status: "connected", gatewayId: "here" },
+    bots: [{ id: "fern", name: "Fern" }],
+    tasksByBot: { fern: tasks },
+    engineAgents: [{ agent: "claude", installing: false, signingIn: false }],
+    accounts: { accounts: [] },
+    ...extra,
+  } as unknown as NonNullable<IdleFacts["engine"]>;
+}
+
+/** An approval that holds a run still going. */
+const live = {
+  requestId: "turn-2:a1",
+  kind: "approval" as const,
+  prompt: "Run it?",
+  createdAt: 1,
+  live: true as const,
+};
+
+/** Every condition holding: a question left by a run that has ended holds nothing. */
+const idle = (): IdleFacts => ({
+  away: true,
+  idleMs: IDLE_INSTALL_AFTER_MS,
+  engine: engine([
+    task("waiting", {
+      waitingFor: "question",
+      asking: { requestId: "turn-1:q1", kind: "question", prompt: "Which?", createdAt: 1 },
+    }),
+  ]),
+  unsent: false,
+  devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS }, { id: "tablet" }],
+  asksPassword: false,
+  now: NOW,
+});
+
+describe("#4317: the decision", () => {
+  it("#4317: installs when every condition holds", () => {
+    expect(idleInstallHold(idle())).toBeNull();
+    expect(idleInstallHold({ ...idle(), engine: null, devices: [] })).toBeNull();
+  });
+
+  it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
+    const quit = (...tasks: Task[]) => idleInstallQuit(engine(tasks));
+    expect(quit(task("running"))).toBe("keep");
+    expect(quit(task("waiting", { waitingFor: "approval", asking: live }))).toBe("keep");
+    expect(idleInstallQuit(idle().engine)).toBeUndefined();
+    expect(quit(task("idle"))).toBeUndefined();
+    expect(idleInstallQuit(null)).toBeUndefined();
+  });
+
+  it("#4525: the final quit holds an active move for another engine, even with no local runs", () => {
+    const move = (state: "moving" | "moved" | "stopped") =>
+      engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
+    expect(idleInstallQuit(move("moving"))).toBe("keep");
+    expect(idleInstallQuit(move("moved"))).toBeUndefined();
+    expect(idleInstallQuit(move("stopped"))).toBeUndefined();
+    expect(idleInstallQuit(engine([], { engineWork: { joined: true } }))).toBeUndefined();
+  });
+
+  /** Another computer as this Mac's engine says it, joined and connected. */
+  const computer = (more: { bringing?: true } = {}) => ({
+    id: "mini",
+    name: "Mini",
+    connected: true,
+    lastSeenAt: NOW,
+    ...more,
+  });
+  const moveFrom = (state: "moving" | "moved" | "stopped") =>
+    engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
+
+  it.each<[string, NonNullable<IdleFacts["engine"]>, string]>([
+    ["a bot's run", engine([task("running")]), "bot-working"],
+    [
+      "an approval a run still going waits on",
+      engine([task("waiting", { waitingFor: "approval", asking: live })]),
+      "run-waiting",
+    ],
+    [
+      "a question a run still going waits on",
+      engine([task("waiting", { waitingFor: "question", asking: { ...live, kind: "question" } })]),
+      "run-waiting",
+    ],
+    ["a move of bots from this Mac", moveFrom("moving"), "engine-busy"],
+    [
+      "a move of bots to this Mac",
+      engine([], { workMachines: [computer({ bringing: true })] }),
+      "engine-busy",
+    ],
+    ["an import", engine([], { engineImport: { id: "i" } as never }), "engine-busy"],
+    [
+      "an agent program's sign-in",
+      engine([], {
+        engineAgents: [{ agent: "claude", installing: false, signingIn: true }] as never,
+      }),
+      "engine-busy",
+    ],
+    [
+      "a subscription's sign-in",
+      engine([], { accounts: { accounts: [{ ownSigningIn: true }] } as never }),
+      "engine-busy",
+    ],
+    [
+      "an agent program's install",
+      engine([], {
+        engineAgents: [{ agent: "claude", installing: true, signingIn: false }] as never,
+      }),
+      "engine-busy",
+    ],
+  ])("#4529: %s holds the update at the early looks and at the quit", (_name, busy, hold) => {
+    expect(idleInstallHold({ ...idle(), engine: busy })).toBe(hold);
+    expect(idleInstallQuit(busy)).toBe("keep");
+  });
+
+  it("#4529: a finished move, a stopped move and a computer that has only joined let the update go at every look", () => {
+    for (const quiet of [
+      moveFrom("moved"),
+      moveFrom("stopped"),
+      engine([], { engineWork: { joined: true } }),
+      // A move to this Mac that ended, or an engine from before the engine said it: the same.
+      engine([], { workMachines: [computer()] }),
+    ]) {
+      expect(idleInstallHold({ ...idle(), engine: quiet })).toBeNull();
+      expect(idleInstallQuit(quiet)).toBeUndefined();
+    }
+  });
+
+  it.each<[string, Partial<IdleFacts>, string]>([
+    ["the screen is not locked and no screensaver is on", { away: false }, "awake"],
+    [
+      "the Mac was used in the last 10 minutes",
+      { idleMs: IDLE_INSTALL_AFTER_MS - 1 },
+      "recently-used",
+    ],
+    ["a bot is working", { engine: engine([task("running")]) }, "bot-working"],
+    [
+      "an approval holds a run that is still going",
+      { engine: engine([task("waiting", { waitingFor: "approval", asking: live })]) },
+      "run-waiting",
+    ],
+    ["a composer holds something unsent", { unsent: true }, "unsent"],
+    [
+      "a paired device sent something in the last 10 minutes",
+      { devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS + 1 }] },
+      "device-in-use",
+    ],
+    ["the paired devices could not be read", { devices: undefined }, "device-in-use"],
+    [
+      "bots are being brought over",
+      { engine: engine([], { engineImport: { id: "i" } as never }) },
+      "engine-busy",
+    ],
+    [
+      "bots are moving",
+      { engine: engine([], { engineWork: { joined: true, move: { state: "moving" } as never } }) },
+      "engine-busy",
+    ],
+    [
+      "an agent program is installing",
+      { engine: engine([], { engineAgents: [{ installing: true } as never] }) },
+      "engine-busy",
+    ],
+    [
+      "a subscription is signing in",
+      { engine: engine([], { accounts: { accounts: [{ ownSigningIn: true }] } as never }) },
+      "engine-busy",
+    ],
+    ["the install would ask for a password", { asksPassword: true }, "asks-password"],
+  ])("#4317: holds it when %s, alone", (_name, change, hold) => {
+    expect(idleInstallHold({ ...idle(), ...change })).toBe(hold);
+  });
+});
+
+describe("#4317: what the install needs", () => {
+  let dir: ReturnType<typeof tempDir>;
+  beforeEach(() => {
+    dir = tempDir();
+  });
+  afterEach(() => {
+    chmodSync(dir.path, 0o700);
+    for (const name of ["Applications", "Applications/Clawtrate.app"])
+      if (existsSync(join(dir.path, name))) chmodSync(join(dir.path, name), 0o700);
+    dir.remove();
+  });
+
+  it("#4317: asks for a password only where this user can't write the app or its folder", () => {
+    const folder = join(dir.path, "Applications");
+    const app = join(folder, "Clawtrate.app");
+    mkdirSync(app, { recursive: true });
+    expect(asksForPassword(app)).toBe(false);
+    chmodSync(app, 0o500);
+    expect(asksForPassword(app)).toBe(true);
+    chmodSync(app, 0o700);
+    chmodSync(folder, 0o500);
+    expect(asksForPassword(app)).toBe(true);
+    expect(asksForPassword(join(dir.path, "nowhere.app"))).toBe(true);
+  });
+
+  it("#4317: a quit for an update with no window open brings no window back, once", () => {
+    const marker = join(dir.path, "closed-for-update");
+    // A window was open: none kept, and the new version opens its window.
+    expect(opensWindow(true, cameBackClosed(marker, NOW))).toBe(true);
+    closedForUpdate(marker, NOW);
+    expect(opensWindow(true, cameBackClosed(marker, NOW + 30_000))).toBe(false);
+    // Read once: the person's own launch after it opens the window.
+    expect(opensWindow(true, cameBackClosed(marker, NOW + 60_000))).toBe(true);
+    // A launch long after the quit is the person's own.
+    closedForUpdate(marker, NOW);
+    expect(cameBackClosed(marker, NOW + 10 * 60_000)).toBe(false);
+    writeFileSync(marker, "not a time");
+    expect(cameBackClosed(marker, NOW)).toBe(false);
+  });
+});
+
+describe("#4317: the update service", () => {
+  let server: FeedServer;
+  let dir: ReturnType<typeof tempDir>;
+  const fixture = payload(4000);
+  const started: DesktopUpdateService[] = [];
+  beforeEach(async () => {
+    server = await feedServer();
+    dir = tempDir();
+    server.route(
+      "/stable",
+      json(
+        feedFor(
+          server.origin,
+          "1.1.0",
+          { size: fixture.body.length, sha512: fixture.sha512 },
+          { track: "stable" },
+        ),
+      ),
+    );
+    server.route("/files/app.zip", bytes(fixture.body));
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    for (const service of started.splice(0)) service.shutdown();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    dir.remove();
+    await server.close();
+  });
+
+  /** A Mac's installer stand-in: macOS takes the update and asks whether to quit now. */
+  function macStandIn(failure: "installer-failed" | null = null) {
+    const handed: ("defer" | void)[] = [];
+    const installer = {
+      unavailable: null,
+      completesOnQuit: true as const,
+      inspect: async () => null,
+      launch: vi.fn<UpdateInstaller["launch"]>(async (_file, _signal, hand) => {
+        if (failure) return failure;
+        handed.push(hand());
+        return null;
+      }),
+    };
+    return { installer, handed };
+  }
+
+  const preferences = () => join(dir.path, "preferences.json");
+  const start = async (installer?: UpdateInstaller, platform = "darwin") => {
+    const service = await DesktopUpdateService.start({
+      packaged: true,
+      version: "1.0.0",
+      platform,
+      arch: "arm64",
+      downloadDir: join(dir.path, "updates"),
+      releaseDate: null,
+      changed: () => {},
+      feeds: { stable: server.origin + "/stable", nightly: null },
+      loopbackHttpForTests: { port: server.port },
+      store: createUpdatePreferenceStore(preferences()),
+      ...(installer && { installer }),
+    });
+    started.push(service);
+    return service;
+  };
+
+  /** A service with the update downloaded in the background, waiting for Restart to Update. */
+  async function waiting(installer: UpdateInstaller) {
+    const service = await start(installer);
+    await service.setBackgroundDownload(true);
+    await service.checkQuietly();
+    await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"), {
+      timeout: 10_000,
+    });
+    return service;
+  }
+
+  const working = vi.fn((): "keep" | undefined => undefined);
+  beforeEach(() => {
+    working.mockClear();
+    working.mockImplementation(() => undefined);
+  });
+
+  it("#4317: the switch is on by default on a Mac, stays as the person sets it, and is a Mac's alone", async () => {
+    const service = await start();
+    expect(service.get().idleInstall).toBe(true);
+    expect((await service.setIdleInstall("no")).outcome).toBe("invalid");
+    const off = await service.setIdleInstall(false);
+    expect(off).toMatchObject({ outcome: "accepted", snapshot: { idleInstall: false } });
+    expect((await start()).get().idleInstall).toBe(false);
+    await service.setIdleInstall(true);
+    expect((await start()).get().idleInstall).toBe(true);
+    const windows = await start(undefined, "win32");
+    expect(windows.get()).not.toHaveProperty("idleInstall");
+    expect((await windows.setIdleInstall(true)).outcome).toBe("invalid");
+  });
+
+  it("#4317: installs a waiting update by itself, by Restart to Update's path with no dialog, and asks again just before", async () => {
+    const { installer, handed } = macStandIn();
+    const service = await waiting(installer);
+    const looks = vi.fn(async () => true);
+    await service.installIfIdle(looks, working);
+    expect(installer.launch).toHaveBeenCalledTimes(1);
+    // Once to begin, once more just before the update goes to macOS.
+    expect(looks).toHaveBeenCalledTimes(2);
+    expect(handed).toEqual([undefined]);
+    expect(service.get().state.kind).toBe("handed-to-system");
+    expect(service.handedOff).toBe(true);
+  });
+
+  it("#4317: checks once a minute while an update waits", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { installer } = macStandIn();
+    const service = await waiting(installer);
+    const looks = vi.fn(async () => false);
+    service.installWhenIdle(looks, working);
+    // Only intervals are fake: a real turn of the loop lets each minute's look settle.
+    const minute = async () => {
+      vi.advanceTimersByTime(60_000);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    expect(looks).not.toHaveBeenCalled();
+    await minute();
+    expect(looks).toHaveBeenCalledTimes(1);
+    await minute();
+    expect(looks).toHaveBeenCalledTimes(2);
+    expect(installer.launch).not.toHaveBeenCalled();
+    service.shutdown();
+    vi.advanceTimersByTime(60_000);
+    expect(looks).toHaveBeenCalledTimes(2);
+  });
+
+  it("#4317: with the switch or background downloads off, the update waits for Restart to Update", async () => {
+    const { installer } = macStandIn();
+    const service = await waiting(installer);
+    const looks = vi.fn(async () => true);
+    await service.setIdleInstall(false);
+    await service.installIfIdle(looks, working);
+    await service.setIdleInstall(true);
+    await service.setBackgroundDownload(false);
+    await service.installIfIdle(looks, working);
+    expect(looks).not.toHaveBeenCalled();
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(service.get()).toMatchObject({
+      state: { kind: "verified" },
+      install: { kind: "restart-available" },
+    });
+  });
+
+  it("#4317: a condition that fails just before the handoff leaves Restart to Update as it was", async () => {
+    const { installer } = macStandIn();
+    const service = await waiting(installer);
+    const before = service.get();
+    let looked = 0;
+    await service.installIfIdle(async () => ++looked === 1, working);
+    expect(looked).toBe(2);
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(service.get()).toMatchObject({ state: before.state, install: before.install });
+    expect(await createUpdatePreferenceStore(preferences()).get("attempt")).toBeNull();
+    // Nothing began: a later minute may install it.
+    await service.installIfIdle(async () => true, working);
+    expect(installer.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("#4317: a look that fails holds the update, and a later minute installs it", async () => {
+    const { installer } = macStandIn();
+    const service = await waiting(installer);
+    await service.installIfIdle(() => Promise.reject(new Error("unread")), working);
+    let looked = 0;
+    await service.installIfIdle(
+      async () => (++looked === 1 ? true : Promise.reject(new Error("unread"))),
+      working,
+    );
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(service.get()).toMatchObject({
+      state: { kind: "verified" },
+      install: { kind: "restart-available" },
+    });
+    await service.installIfIdle(async () => true, working);
+    expect(installer.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("#4317: a run that starts after the handoff keeps the app open, and the update goes in at the next quit", async () => {
+    const { installer, handed } = macStandIn();
+    const service = await waiting(installer);
+    // Asked as the restart begins, and again once macOS has the update: a bot started meanwhile.
+    working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
+    await service.installIfIdle(async () => true, working);
+    expect(handed).toEqual(["defer"]);
+    expect(service.get().state.kind).toBe("handed-to-system");
+  });
+
+  it("#4510: a run that starts waiting for an approval after the last look keeps the app open, and the update goes in at the next quit", async () => {
+    const { installer, handed } = macStandIn();
+    const service = await waiting(installer);
+    const facts = idle();
+    let looked = 0;
+    await service.installIfIdle(
+      async () => {
+        const holds = idleInstallHold(facts) === null;
+        // The run begins, and waits, once the second look is over.
+        if (++looked === 2)
+          facts.engine = engine([task("waiting", { waitingFor: "approval", asking: live })]);
+        return holds;
+      },
+      () => idleInstallQuit(facts.engine),
+    );
+    expect(looked).toBe(2);
+    expect(handed).toEqual(["defer"]);
+    expect(service.get().state.kind).toBe("handed-to-system");
+  });
+
+  it("#4317: a version whose install failed is left for Restart to Update, in this run and the next", async () => {
+    const { installer } = macStandIn("installer-failed");
+    const service = await waiting(installer);
+    await service.installIfIdle(async () => true, working);
+    expect(service.get().state).toMatchObject({
+      kind: "handoff-failed",
+      reason: "installer-failed",
+    });
+    await service.installIfIdle(async () => true, working);
+    expect(installer.launch).toHaveBeenCalledTimes(1);
+    // The next run downloads the same version again, and leaves it for the person.
+    const again = macStandIn();
+    const next = await waiting(again.installer);
+    expect(next.get().lastAttempt).toMatchObject({ target: "1.1.0" });
+    await next.installIfIdle(async () => true, working);
+    expect(again.installer.launch).not.toHaveBeenCalled();
+    expect(next.get().install.kind).toBe("restart-available");
+  });
+});

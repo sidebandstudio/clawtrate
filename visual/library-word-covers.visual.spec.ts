@@ -15,8 +15,10 @@ const DOCUMENTS = `scene=artifact-word-document&${OTTO_DISK}&panel=open&tab=file
 const row = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 const library = (page: Page) => page.locator("#work-tabpanel-files");
-const survey = (page: Page) => library(page).locator('[data-document="document-creek-survey"]');
-const report = (page: Page) => library(page).locator('[data-document="document-trail-report"]');
+const survey = (page: Page) =>
+  library(page).locator('[data-document="d0c0e003-1b2c-4d3e-8f40-5a6b7c8d9e53"]');
+const report = (page: Page) =>
+  library(page).locator('[data-document="d0c0e001-1b2c-4d3e-8f40-5a6b7c8d9e51"]');
 
 /** Nothing hovered or focused, the pane drawn. */
 async function rest(page: Page) {
@@ -138,7 +140,7 @@ test.describe("library word covers behaviour", () => {
     await page.addInitScript(
       () => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []),
     );
-    await openFixture(page, ROWS.replace("&wifi=off", ""));
+    await openFixture(page, `gateway=on&${ROWS.replace("&wifi=off", "")}`);
     await expect(row(page, "usage.png").locator("img.file-thumb")).toBeVisible();
     await expect(row(page, "survey.docx").locator(".file-icon svg")).toBeVisible();
     await expect(page.locator(".file-cover")).toHaveCount(0);

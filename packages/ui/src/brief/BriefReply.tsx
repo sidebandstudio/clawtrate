@@ -54,12 +54,12 @@ import { readLine } from "./words.ts";
 import "./brief.css";
 
 /**
- * What the shell gives a brief: opening a routine in Routines, and the task it shows now, which a
- * quote's hold on that task leaves open.
+ * What the shell gives a brief: opening a routine in Routines, and closing a task no quote needs
+ * any more, unless the shell still does.
  */
 export type BriefShell = {
   openRoutine: (routine: { id: string; botId: string }) => void;
-  shownTask: () => string | null;
+  closeTask: (key: string) => void;
 };
 export const BriefShellContext = createContext<BriefShell | null>(null);
 
@@ -203,8 +203,8 @@ function useHeldTask(taskId: string | null, missing: boolean): string | null {
         if (hold.readers.size || tasks.get(taskId) !== hold) return;
         tasks.delete(taskId);
         hold.unsubscribe?.();
-        if (shell?.shownTask() !== taskId)
-          void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
+        if (shell) shell.closeTask(taskId);
+        else void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
       });
     };
   }, [bridge, taskId, missing, shell]);

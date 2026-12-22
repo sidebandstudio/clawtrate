@@ -1,11 +1,23 @@
-// In-memory pipes stand in for both modes. No test invokes the Mac's helper or settings.
+// In-memory pipes stand in for both modes. No test here invokes the Mac's helper or settings.
 import { EventEmitter } from "node:events";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { BrowserWindow, IpcRenderer } from "electron";
+import type { BrowserWindow, IpcRenderer, PowerMonitor } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { SPEECH_FILE } from "../packaging/speech.ts";
 import { sandboxSpeech } from "../src/setup/dictate.ts";
-import { listen, probe, type Report } from "../src/main/dictate.ts";
-import { bindDictate } from "../src/main/dictate-window.ts";
+import {
+  dictateSwitch,
+  listen,
+  macSpeech,
+  readDictateSwitch,
+  SPEECH_HELPER,
+  writeDictateSwitch,
+  type Report,
+} from "../src/main/dictate.ts";
+import { bindDictate, hideWhenAway } from "../src/main/dictate-window.ts";
 import { desktopSpeech, dictatePress } from "../src/preload/dictate.ts";
 
 class Fake extends EventEmitter {
@@ -25,11 +37,22 @@ const capable = {
   speech: "denied",
 };
 const result = { kind: "words", text: "Draft", final: false };
+const problem = { kind: "failed", message: "Speech recognition ran into a problem." };
+/** A `--probe` that answers `value` and exits with `code` as soon as its input closes. */
+function answering(value: unknown = capable, code = 0) {
+  const check = new Fake();
+  check.stdin.end = (() => {
+    check.say(value);
+    check.emit("close", code);
+    return check.stdin;
+  }) as typeof check.stdin.end;
+  return check;
+}
 function listening() {
   const child = new Fake();
   const sent: Report[] = [];
   const session = listen(
-    () => child,
+    (mode) => (mode === "--probe" ? answering() : child),
     (event) => sent.push(event),
   );
   return { child, sent, session };
@@ -50,43 +73,156 @@ describe("the Mac's speech helper", () => {
     expect(sandboxSpeech("darwin", "sandbox", true)).toBeTypeOf("function");
   });
 
-  it("#3636: checks capability without listening and keeps refused access actionable", async () => {
-    const child = new Fake();
-    const start = vi.fn(() => child);
-    const offered = probe(start, new AbortController().signal);
-    child.say(capable);
-    child.emit("close", 0);
-    expect(await offered).toBe(true);
-    expect(start).toHaveBeenCalledExactlyOnceWith("--probe");
+  it("#3636: a packaged Mac app on a person's launch starts its own helper, and nothing else does", () => {
+    const dir = tempDir("speech-helper-");
+    const resources = join(dir, "Resources");
+    expect(SPEECH_HELPER).toBe(SPEECH_FILE);
+    expect(macSpeech(true, resources)).toBeUndefined();
+    mkdirSync(join(dir, "Helpers"));
+    writeFileSync(join(dir, "Helpers", SPEECH_HELPER), "");
+    expect(macSpeech(false, resources)).toBeUndefined();
+    // Never called here: it would start the real helper.
+    expect(macSpeech(true, resources)).toBeTypeOf("function");
   });
 
-  it("#3636: a bad, unsupported, stalled or interrupted probe offers nothing", async () => {
+  it("#3636: each press checks this Mac, asking for nothing, before the helper asks for access", () => {
+    const modes: string[] = [];
+    const child = new Fake();
+    const checks: Fake[] = [];
+    const sent: Report[] = [];
+    const session = listen(
+      (mode) => {
+        modes.push(mode);
+        if (mode === "--listen") return child;
+        checks.push(new Fake());
+        return checks.at(-1)!;
+      },
+      (event) => sent.push(event),
+    );
+    expect(modes).toEqual(["--probe"]);
+    expect(checks[0]!.stdin.writableEnded).toBe(true);
+    checks[0]!.say(capable);
+    checks[0]!.emit("close", 0);
+    expect(modes).toEqual(["--probe", "--listen"]);
+    // The finished check's pipes can no longer end the listening.
+    checks[0]!.emit("error", new Error("late"));
+    child.say(ready);
+    expect(sent).toEqual([{ kind: "ready" }]);
+    session.cancel();
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3636: a Mac that can't recognize speech on the device, or has no microphone, is never asked for access", () => {
     vi.useFakeTimers();
-    for (const value of [
-      { ...capable, input: false },
-      { ...capable, onDevice: false },
-      { ...capable, speech: "yes" },
-      { ...capable, extra: 1 },
-      "x".repeat(4096),
-      "duplicate",
-      "stalled",
-      "quit",
-    ]) {
-      const child = new Fake();
-      const controller = new AbortController();
-      const offered = probe(() => child, controller.signal);
-      if (value === "quit") controller.abort();
-      else if (value === "stalled") vi.advanceTimersByTime(3000);
-      else {
-        if (value === "duplicate") {
-          child.say(capable);
-          child.say(capable);
-        } else child.say(value);
-        child.emit("close", 0);
-      }
-      expect(await offered).toBe(false);
-      expect(child.kill).toHaveBeenCalledTimes(1);
+    for (const [check, why] of [
+      [
+        answering({ ...capable, locale: "fr_FR", onDevice: false }),
+        "This Mac can’t recognize French (France).",
+      ],
+      [
+        answering({ ...capable, locale: "en-GB", onDevice: false, input: false }),
+        "This Mac can’t recognize English (United Kingdom).",
+      ],
+      [answering({ ...capable, input: false }), "There’s no microphone."],
+      [answering({ ...capable, speech: "yes" }), problem.message],
+      [answering({ ...capable, locale: "x".repeat(65) }), problem.message],
+      [answering({ ...capable, extra: 1 }), problem.message],
+      [answering(capable, 1), problem.message],
+      [new Fake(), problem.message],
+    ] as const) {
+      const start = vi.fn(() => check);
+      const sent: Report[] = [];
+      listen(start, (event) => sent.push(event));
+      vi.advanceTimersByTime(10_000);
+      expect(sent).toEqual([{ kind: "failed", message: why }]);
+      expect(start).toHaveBeenCalledExactlyOnceWith("--probe");
+      expect(check.kill).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("#3636: a slow first check has ten seconds to answer, and Discard ends it meanwhile", () => {
+    vi.useFakeTimers();
+    for (const how of ["answer", "discard", "nothing"] as const) {
+      const check = new Fake();
+      const child = new Fake();
+      const start = vi.fn((mode: string) => (mode === "--probe" ? check : child));
+      const sent: Report[] = [];
+      const session = listen(start, (event) => sent.push(event));
+      vi.advanceTimersByTime(9_999);
+      expect(sent).toEqual([]);
+      expect(check.kill).not.toHaveBeenCalled();
+      if (how === "discard") session.cancel();
+      if (how === "answer") {
+        check.say(capable);
+        check.emit("close", 0);
+      }
+      vi.advanceTimersByTime(1);
+      expect(start).toHaveBeenCalledTimes(how === "answer" ? 2 : 1);
+      expect(sent).toEqual(how === "nothing" ? [problem] : []);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it("#3636: a check cut short by Discard, a hidden window or Done starts no listening", () => {
+    for (const how of ["cancel", "hide", "finish"] as const) {
+      const check = new Fake();
+      const start = vi.fn(() => check);
+      const sent: Report[] = [];
+      const session = listen(start, (event) => sent.push(event));
+      session[how]();
+      check.say(capable);
+      check.emit("close", 0);
+      expect(start).toHaveBeenCalledExactlyOnceWith("--probe");
+      expect(check.kill).toHaveBeenCalledTimes(1);
+      expect(sent).toEqual(how === "cancel" ? [] : [{ kind: "hidden" }]);
+    }
+  });
+
+  it("#3636: the switch is kept only as a whole file, and reads Off otherwise", () => {
+    const dir = tempDir("dictate-switch-");
+    const file = join(dir, "dictate");
+    expect(readDictateSwitch(file)).toBe(false);
+    expect(writeDictateSwitch(file, true)).toBe(true);
+    expect(readDictateSwitch(file)).toBe(true);
+    expect(readdirSync(dir)).toEqual(["dictate"]);
+    // A write cut short: the whole file never came, or only part of it did.
+    writeFileSync(file, "o");
+    expect(readDictateSwitch(file)).toBe(false);
+    expect(writeDictateSwitch(file, false)).toBe(true);
+    writeFileSync(`${file}.new`, "on");
+    expect(readDictateSwitch(file)).toBe(false);
+    expect(writeDictateSwitch(file, false)).toBe(true);
+    // Nowhere to keep it: the switch stays as it was.
+    expect(writeDictateSwitch(join(dir, "missing", "dictate"), true)).toBe(false);
+  });
+
+  it("#3636: a data folder that can't take the switch is a plain no, never an error", () => {
+    const dir = tempDir("dictate-switch-");
+    const file = join(dir, "dictate");
+    // A folder where the second file goes can be neither written nor removed.
+    mkdirSync(`${file}.new`);
+    expect(writeDictateSwitch(file, true)).toBe(false);
+    expect(readDictateSwitch(file)).toBe(false);
+  });
+
+  it("#3636: On counts only once it is kept, and Off counts at once even when the file stays", () => {
+    const dir = tempDir("dictate-switch-");
+    const file = join(dir, "dictate");
+    writeFileSync(file, "on");
+    const choice = dictateSwitch(file);
+    expect(choice.on()).toBe(true);
+    choice.set(false);
+    expect(choice.on()).toBe(false);
+    expect(dictateSwitch(file).on()).toBe(false);
+    choice.set(true);
+    expect(dictateSwitch(file).on()).toBe(true);
+    // The file can't be removed any more, nor another put in its place: a folder stands there.
+    rmSync(file);
+    mkdirSync(file);
+    choice.set(false);
+    expect(choice.on()).toBe(false);
+    choice.set(true);
+    expect(choice.on()).toBe(false);
   });
 
   it("#3636: an unread revision and level are replaced, including across split UTF-8 lines", () => {
@@ -207,11 +343,15 @@ describe("the Mac's speech helper", () => {
   });
 });
 
-// The real handlers on both sides, with synchronous delivery in both directions.
-function windowCheck() {
+// The real handlers on both sides, with synchronous delivery in both directions. `launching`: the
+// main process doesn't take the page for the app's yet, as while the engine starts.
+function windowCheck({ launching = false, kept }: { launching?: boolean; kept?: string } = {}) {
   const helpers: Fake[] = [];
   const ipc = new EventEmitter();
-  const contents = Object.assign(new EventEmitter(), { ipc });
+  const contents = Object.assign(new EventEmitter(), {
+    ipc,
+    send: (channel: string, ...args: unknown[]): boolean => renderer.emit(channel, {}, ...args),
+  });
   const win = Object.assign(new EventEmitter(), {
     webContents: contents,
     isFocused: (): boolean => true,
@@ -228,10 +368,21 @@ function windowCheck() {
     reply: (channel: string, ...args: unknown[]) => renderer.emit(channel, {}, ...args),
   };
   const open = vi.fn(async (_url: string) => {});
-  let current = true;
+  let current = !launching;
+  let on = true;
+  const checks: Fake[] = [];
+  const memory = { on: () => on, set: (next: boolean) => void (on = next) };
+  const { on: chosen, set } = kept ? dictateSwitch(kept) : memory;
+  const choice = { on: chosen, set: vi.fn((next: boolean) => set(next)) };
+  /** Each check answers at once unless a test holds the next one. */
+  let held = false;
   const host = bindDictate(
     win as unknown as BrowserWindow,
-    () => {
+    (mode) => {
+      if (mode === "--probe") {
+        checks.push(held ? new Fake() : answering());
+        return checks.at(-1)!;
+      }
       const child = new Fake();
       helpers.push(child);
       return child;
@@ -239,9 +390,12 @@ function windowCheck() {
     (incoming) => () => incoming === (event as unknown) && current,
     () => false,
     open,
+    choice,
   );
   const pressed = vi.fn(() => true);
-  const speech = desktopSpeech(renderer as unknown as IpcRenderer, pressed);
+  const switched = vi.fn(() => true);
+  const load = () => desktopSpeech(renderer as unknown as IpcRenderer, pressed, switched);
+  const speech = load();
   const reports: Report[] = [];
   speech.onWindowHidden!(() => reports.push({ kind: "hidden" }));
   const start = () => speech.listen((e) => reports.push(e));
@@ -256,9 +410,27 @@ function windowCheck() {
     speech,
     reports,
     helpers,
+    checks,
+    choice,
+    switched,
     start,
+    hold: () => {
+      held = true;
+    },
+    turnOff: () => {
+      on = false;
+    },
     navigate: () => {
       current = false;
+    },
+    /** The app is up: main takes the page for the app's. */
+    started: () => {
+      current = true;
+    },
+    /** A new document in the same window: the old one's listeners go with it. */
+    reload: () => {
+      renderer.removeAllListeners();
+      return load();
     },
   };
 }
@@ -418,6 +590,137 @@ describe("the Dictate window", () => {
     handle.finish();
     handle.cancel();
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3636: with the switch Off, a page that asks to listen is refused by the app itself", () => {
+    const { start, renderer, helpers, checks, reports, turnOff, speech } = windowCheck();
+    expect(speech.choice!.on()).toBe(true);
+    turnOff();
+    start();
+    // Past the preload too: straight to the main process, as a page that is not trusted might.
+    renderer.send("clawtrate:dictate", "listen", 7);
+    expect(checks).toHaveLength(0);
+    expect(helpers).toHaveLength(0);
+    expect(reports).toEqual([{ kind: "hidden" }]);
+  });
+
+  it("#3636: a switch kept On shows On after a relaunch, whenever the page asks", () => {
+    // It asks while the engine starts, before main knows its window: told once it does.
+    const early = windowCheck({ launching: true });
+    const changed = vi.fn();
+    early.speech.choice!.subscribe(changed);
+    expect(early.speech.choice!.on()).toBe(false);
+    early.started();
+    early.host.tell();
+    expect(early.speech.choice!.on()).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    // Reloaded while the engine starts: the document there then is the one told.
+    const again = windowCheck({ launching: true });
+    const second = again.reload();
+    expect(second.choice!.on()).toBe(false);
+    again.started();
+    again.host.tell();
+    expect(second.choice!.on()).toBe(true);
+    // Told before any document listens, or reloaded later: the page's own question is answered.
+    const late = windowCheck({ launching: true });
+    late.renderer.removeAllListeners();
+    late.started();
+    late.host.tell();
+    expect(late.reload().choice!.on()).toBe(true);
+    expect(late.reload().choice!.on()).toBe(true);
+    // A window opened after the launch, reopened or the first after a login launch: no telling.
+    expect(windowCheck().speech.choice!.on()).toBe(true);
+    // Kept Off, it is told Off.
+    const off = windowCheck({ launching: true });
+    off.turnOff();
+    off.started();
+    off.host.tell();
+    expect(off.speech.choice!.on()).toBe(false);
+  });
+
+  it("#3636: locking the Mac or its going to sleep ends a dictation and keeps its words", () => {
+    for (const event of ["lock-screen", "suspend"]) {
+      const { host, start, helpers, reports } = windowCheck();
+      const power = new EventEmitter();
+      hideWhenAway(power as unknown as PowerMonitor, host.hide);
+      // With nothing listening it is nothing.
+      power.emit(event);
+      expect(reports).toEqual([]);
+      start();
+      const child = helpers[0]!;
+      child.say(ready);
+      child.say({ words: "Draft" });
+      power.emit("unlock-screen");
+      power.emit("resume");
+      expect(child.kill).not.toHaveBeenCalled();
+      power.emit(event);
+      child.say({ words: "late" });
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(reports).toEqual([{ kind: "ready" }, result, { kind: "hidden" }]);
+    }
+  });
+
+  it("#3636: Off ends a dictation and shows Off even when its file can't be removed", () => {
+    const kept = join(tempDir("dictate-switch-"), "dictate");
+    writeFileSync(kept, "on");
+    const { speech, start, helpers, checks, reports } = windowCheck({ kept });
+    expect(speech.choice!.on()).toBe(true);
+    rmSync(kept);
+    mkdirSync(kept);
+    start();
+    helpers[0]!.say(ready);
+    helpers[0]!.say({ words: "Draft" });
+    const heard: boolean[] = [];
+    speech.choice!.subscribe(() => heard.push(speech.choice!.on()));
+    speech.choice!.set(false);
+    expect(helpers[0]!.kill).toHaveBeenCalledTimes(1);
+    expect(reports).toEqual([{ kind: "ready" }, result, { kind: "hidden" }]);
+    start();
+    expect(checks).toHaveLength(1);
+    // On can't be kept either: the page hears an answer all the same, and it is Off.
+    speech.choice!.set(true);
+    expect(heard).toEqual([false, false]);
+  });
+
+  it("#3636: the switch changes only from a person's press, and every page hears it change", () => {
+    const { speech, choice, switched, renderer } = windowCheck();
+    switched.mockReturnValueOnce(false);
+    speech.choice!.set(false);
+    renderer.send("clawtrate:dictate", "switch", "off");
+    expect(choice.set).not.toHaveBeenCalled();
+    expect(speech.choice!.on()).toBe(true);
+    const changed = vi.fn();
+    const unsubscribe = speech.choice!.subscribe(changed);
+    speech.choice!.set(false);
+    expect(choice.set).toHaveBeenCalledExactlyOnceWith(false);
+    expect(speech.choice!.on()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    speech.choice!.set(true);
+    expect(speech.choice!.on()).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3636: turning the switch Off ends a dictation, even one still starting, and keeps its words", () => {
+    for (const when of ["checking", "asking", "listening"] as const) {
+      const { speech, start, hold, checks, helpers, reports } = windowCheck();
+      if (when === "checking") hold();
+      start();
+      if (when === "listening") {
+        helpers[0]!.say(ready);
+        helpers[0]!.say({ words: "Draft" });
+      }
+      speech.choice!.set(false);
+      const child = when === "checking" ? checks[0]! : helpers[0]!;
+      child.say(ready);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(helpers).toHaveLength(when === "checking" ? 0 : 1);
+      expect(reports).toEqual(
+        when === "listening"
+          ? [{ kind: "ready" }, result, { kind: "hidden" }]
+          : [{ kind: "hidden" }],
+      );
+    }
   });
 
   it("#3636: a helper crash keeps the last revision and a fresh press starts cleanly", () => {

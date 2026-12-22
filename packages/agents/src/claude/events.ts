@@ -187,7 +187,13 @@ function resultLinks(output: unknown): unknown {
 function describeTool(
   name: string,
   input: unknown,
-): { kind: WorkItemKind; title: string; detail?: string; changes?: ChangedFile[] } {
+): {
+  kind: WorkItemKind;
+  title: string;
+  detail?: string;
+  changes?: ChangedFile[];
+  reads?: string[];
+} {
   const field = (key: string) => {
     const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : null;
     return typeof value === "string" && value !== "" ? value : undefined;
@@ -208,10 +214,17 @@ function describeTool(
       return { ...titled("file_change", path), changes };
     }
     case "Grep":
-    case "Glob":
-      return titled("search", field("pattern"));
+    case "Glob": {
+      // A search of files, not the web's: its pattern is its detail, as a read's file is.
+      const pattern = field("pattern");
+      return { kind: "tool_call", title: name, ...(pattern ? { detail: pattern } : {}) };
+    }
     case "WebSearch":
       return titled("search", field("query"));
+    case "Read": {
+      const path = field("file_path");
+      return { ...titled("tool_call", name), ...(path ? { detail: path, reads: [path] } : {}) };
+    }
     default: {
       const detail = field("file_path") ?? field("url") ?? field("description");
       return { kind: "tool_call", title: name, ...(detail ? { detail } : {}) };

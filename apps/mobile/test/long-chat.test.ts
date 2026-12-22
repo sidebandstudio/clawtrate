@@ -511,7 +511,7 @@ describe("a bot conversation's bounds on iPhone", () => {
         bot: LONG_BOT,
         state: (state) => ({
           ...state,
-          connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+          connection: { ...state.connection, engine: true, scopes: ["read"], canOperate: false },
         }),
       },
       true,

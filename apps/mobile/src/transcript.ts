@@ -61,6 +61,7 @@ import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-wor
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
+import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import {
@@ -146,11 +147,19 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  | {
+      kind: "brief-proposal";
+      id: string;
+      line: Proposed;
+      bot: string;
+      messageId: string | undefined;
+    }
   /**
-   * A bot's own line on the engine, one it made, its own rename or a skill it learned, with its
-   * buttons (`BotLine`).
+   * A bot's own line on the engine, one it made, its own rename, a skill it learned, its move of
+   * a bot, or its change to its own settings, effort, fast mode or a routine, with its buttons
+   * (`BotLine`). `maker` and `makerId` are the task's bot's.
    */
-  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
+  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string; makerId: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
@@ -533,12 +542,21 @@ function rowsOf(
   showThinking: boolean,
   run: Run | undefined,
   botName: string,
+  botId: string,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
     const line = item.engineLine;
-    if (line.kind === "bot-made" || line.kind === "bot-renamed" || line.kind === "skill-learned") {
-      rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
+    if (
+      line.kind === "bot-made" ||
+      line.kind === "bot-renamed" ||
+      line.kind === "skill-learned" ||
+      line.kind === "runs-on-changed" ||
+      line.kind === "bot-setting-changed" ||
+      line.kind === "run-setting-changed" ||
+      line.kind === "routine-changed"
+    ) {
+      rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
     const words = shownEngineLine(line, botName);
@@ -759,6 +777,17 @@ export function chatRows(
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
+    // A later proposal changes what an earlier item shows, so this row can't be cached by item alone.
+    if (item.engineLine?.kind === "brief-proposed") {
+      const line = item.engineLine;
+      const summary = proposalSummary(line, botName, transcript.items);
+      rows.push(
+        summary
+          ? { kind: "engine-line", id: item.id, before: summary.text, path: null, after: "" }
+          : { kind: "brief-proposal", id: item.id, line, bot: botName, messageId: item.messageId },
+      );
+      continue;
+    }
     const given = reply?.itemId === item.id ? reply.block : -1;
     const steps = item.blocks.flatMap((block) => {
       if (block.kind !== "tool-call") return [];
@@ -794,11 +823,24 @@ export function chatRows(
       transcript.builtinTools,
       transcript.workspaceRoot,
       botName,
+      task.botId,
       ...steps,
     ];
     rows.push(
       ...itemRows(item, null, read, () =>
-        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun, botName),
+        rowsOf(
+          item,
+          index,
+          ctx,
+          link,
+          given,
+          from,
+          steered,
+          showThinking,
+          thoughtRun,
+          botName,
+          task.botId,
+        ),
       ),
     );
     if (places.incomplete.has(item.id))

@@ -56,7 +56,7 @@ export function fixtureCallSpeech(
     scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
   );
   const bot = params.get("callbot");
-  bridge.speech = speech;
+  bridge.speech = bridge.callSpeech = speech;
   bridge.voice = voice;
   let made = 0;
   const invoke = bridge.invoke.bind(bridge);

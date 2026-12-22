@@ -62,7 +62,7 @@ async function onEngine(page: Page, scene = "main") {
       ...state.connection,
       engine: true as const,
       computer: "this Mac",
-      requestedScopes: [],
+      gatewayRequestedScopes: [],
     },
   }));
   await expect(page.getByTestId("composer-input")).toBeVisible();
@@ -169,7 +169,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, "run-waiting");
       const card = page.getByTestId("approval-card");
       const allow = card.getByRole("button", { name: "Allow", exact: true });
-      const deny = card.getByRole("button", { name: "Deny" });
+      const deny = card.getByRole("button", { name: "Don't allow" });
       await expect(allow).toBeEnabled();
       const from = (await commands(page)).length;
       await drop(page);
@@ -361,6 +361,25 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
   });
 
+  test("#4175: a chat first opened while its engine is away keeps Send off, sends nothing and promises nothing for later", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    const from = (await commands(page)).length;
+    await drop(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Weekly backup check/ })
+      .click();
+    await expect(field(page)).toHaveAttribute("placeholder", "Message Otto");
+    await field(page).fill(DRAFT);
+    await expect(send(page)).toBeDisabled();
+    await expect(send(page)).toHaveAccessibleDescription(AWAY);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue(DRAFT);
+    expect(await sentSince(page, from)).toEqual([]);
+  });
+
   /** A draft with words, a linked task and an attached file, as a person leaves one. */
   async function fullDraft(page: Page) {
     await page
@@ -456,7 +475,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();
@@ -477,7 +496,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await page
@@ -558,7 +577,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();

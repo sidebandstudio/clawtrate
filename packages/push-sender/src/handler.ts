@@ -2,19 +2,26 @@
 // `POST /register` turns a phone's APNs token into a push address; `POST /` takes the engine's
 // body for an address and sends the alert. It logs fixed lines and statuses alone: never a body, a
 // token or an address.
-import { NOTICE_WORDS } from "@clawtrate/core";
+import { CUT_OFF_NOTICE, NOTICE_WORDS } from "@clawtrate/core";
 import type { Apns } from "./apns.ts";
 import type { ApnsEnvironment, Store } from "./store.ts";
 
-/** Option A's fixed words: the desktop's four sentences, and the routine's own. */
-export const PUSH_WORDS = { ...NOTICE_WORDS, routine: "Finished a routine." } as const;
+/**
+ * Option A's fixed words: the desktop's four sentences, the routine's own, and a run whose machine
+ * disconnected before its end was known, which never says the run failed.
+ */
+export const PUSH_WORDS = {
+  ...NOTICE_WORDS,
+  routine: "Finished a routine.",
+  disconnected: CUT_OFF_NOTICE,
+} as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 
 /** The largest body either route reads. */
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
 export const MAX_ID_CHARS = 256;
-// The fixed alert and three fully escaped ids take at most 1,712 of APNs' 4,096 bytes.
+// The fixed alert and three fully escaped ids take at most 1,746 of APNs' 4,096 bytes.
 export const MAX_BRIEF_CHARS = 2304;
 /** APNs refuses a larger payload. */
 export const APNS_MAX_BYTES = 4096;

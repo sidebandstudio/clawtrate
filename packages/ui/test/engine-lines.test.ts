@@ -3,10 +3,10 @@
 import { readFileSync } from "node:fs";
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineLineWords } from "../src/engine-lines.ts";
+import { engineLineWords, runsOnUndoWords, settingJobWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
-  const words = engineLineWords(line, "Ada", working);
+  const words = engineLineWords(line, "Ada", working, "ada");
   return words && `${words.before}${words.path === null ? "" : `[${words.path}]`}${words.after}`;
 };
 
@@ -71,6 +71,220 @@ describe("the words of the engine's lines", () => {
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
   });
 
+  it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: {
+        ...side,
+        agent: "claude",
+        subscriptionId: "work",
+        subscription: "Work",
+        modelId: "opus",
+        model: "Opus",
+      },
+      undone: false,
+    } as const;
+    expect(said(moved)).toBe("Ada moved itself to Opus on your Claude plan\u00a0·\u00a0Work.");
+    expect(engineLineWords(moved, "Bo", false, "bo")?.before).toBe(
+      "Bo moved Ada to Opus on your Claude plan\u00a0·\u00a0Work.",
+    );
+    expect(said(moved, true)).toBe("Putting back your ChatGPT plan…");
+    expect(said({ ...moved, undone: true })).toBe("Ada moved back to your ChatGPT plan.");
+    expect(engineLineWords({ ...moved, undone: true }, "Bo", false, "bo")?.before).toBe(
+      "Bo moved Ada back to your ChatGPT plan.",
+    );
+    expect(runsOnUndoWords(moved)).toBe("Undo: back to your ChatGPT plan");
+    // Where a model was chosen, Undo and the undone line name it.
+    const chosen = { ...moved, from: { ...side, modelId: "gpt-5", model: "GPT-5" } };
+    expect(runsOnUndoWords(chosen)).toBe("Undo: back to GPT-5 on your ChatGPT plan");
+    expect(said({ ...chosen, undone: true })).toBe("Ada moved back to GPT-5 on your ChatGPT plan.");
+    const checked = {
+      kind: "subscription-checked",
+      check: "signed-in",
+      agent: "claude",
+      subscription: null,
+      models: 1,
+    } as const;
+    // The person signed in, not the bot: the line names only the subscription.
+    expect(said(checked)).toBe("Your Claude plan is signed in. 1 model available.");
+    expect(said({ ...checked, agent: "codex", models: 5 })).toBe(
+      "Your ChatGPT plan is signed in. 5 models available.",
+    );
+    expect(said({ ...checked, models: 0 })).toBe("Your Claude plan is signed in.");
+    expect(
+      said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
+    ).toBe("Ada read the models for your ChatGPT plan\u00a0·\u00a0Work again: 0 models listed.");
+  });
+
+  it("#4425: a move, its Undo, models read again and a sign-in name the subscription as Settings does", () => {
+    // What the line keeps is all it reads, so it says the same once its subscription is gone.
+    const side = { agent: "codex", subscriptionId: "codex", modelId: null, model: null };
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: { ...side, subscription: "Plus", effort: null },
+      to: { ...side, subscriptionId: "s1", subscription: "Work", effort: null },
+      undone: false,
+    } as const;
+    const plus = "ChatGPT plan\u00a0·\u00a0Plus";
+    const work = "ChatGPT plan\u00a0·\u00a0Work";
+    expect(said(moved)).toBe(`Ada moved itself to your ${work}, with Codex's own choice of model.`);
+    expect(runsOnUndoWords(moved)).toBe(`Undo: back to your ${plus}`);
+    expect(said(moved, true)).toBe(`Putting back your ${plus}…`);
+    expect(said({ ...moved, undone: true })).toBe(`Ada moved back to your ${plus}.`);
+    const checked = { kind: "subscription-checked", agent: "codex", models: 2 } as const;
+    // At the sentence's start its capital, inside it a small letter.
+    expect(said({ ...checked, check: "signed-in", subscription: "Work" })).toBe(
+      `Your ${work} is signed in. 2 models available.`,
+    );
+    expect(said({ ...checked, check: "models", subscription: "Work" })).toBe(
+      `Ada read the models for your ${work} again: 2 models listed.`,
+    );
+    // An agent with no plan of its own name goes by its program's.
+    expect(
+      said({ ...checked, agent: "opencode", check: "models", subscription: null, models: 1 }),
+    ).toBe("Ada read the models for OpenCode again: 1 model listed.");
+  });
+
+  it("#4093: a bot's move says who moved whom by the bots' ids, so a rename since changes nothing", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    // Ada moved herself, and has been renamed Nova since: the line still keeps "Ada".
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: { ...side, agent: "claude", subscriptionId: "claude", modelId: "opus", model: "Opus" },
+      undone: false,
+    } as const;
+    const words = (line: EngineLine, bot: string, botId?: string) =>
+      engineLineWords(line, bot, false, botId)?.before;
+    expect(words(moved, "Nova", "ada")).toBe("Nova moved itself to Opus on your Claude plan.");
+    expect(words({ ...moved, undone: true }, "Nova", "ada")).toBe(
+      "Nova moved back to your ChatGPT plan.",
+    );
+    // Another bot that took the old name is another bot.
+    expect(words(moved, "Ada", "ada-2")).toBe("Ada moved Ada to Opus on your Claude plan.");
+    expect(words({ ...moved, undone: true }, "Ada", "ada-2")).toBe(
+      "Ada moved Ada back to your ChatGPT plan.",
+    );
+    // Without the task's bot's id, the line has no words rather than a guess.
+    expect(words(moved, "Nova")).toBeUndefined();
+  });
+
+  it("#4119: says a bot added a named subscription, while Undo removes it, and once it is removed", () => {
+    const added = {
+      kind: "subscription-added",
+      subscriptionId: "s1",
+      addId: "a1",
+      agent: "codex",
+      name: "Work",
+      undone: false,
+    } as const;
+    expect(said(added)).toBe("Ada added your ChatGPT plan\u00a0·\u00a0Work.");
+    expect(said(added, true)).toBe("Removing your ChatGPT plan\u00a0·\u00a0Work…");
+    expect(said({ ...added, undone: true })).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Work was removed.",
+    );
+    expect(said({ ...added, agent: "claude" })).toBe(
+      "Ada added your Claude plan\u00a0·\u00a0Work.",
+    );
+  });
+
+  it("#4094: says a bot changed its own job or instructions or turned on Ask before changes, while Undo runs, and once undone", () => {
+    const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const job = { ...change, setting: "job", job: "Plans hikes.", jobCut: false };
+    const instructions = { ...change, setting: "instructions" };
+    const on = { ...change, setting: "asking" };
+    const lines = [job, instructions, on] as EngineLine[];
+    expect(lines.map((line) => said(line))).toEqual([
+      "Ada changed its job.",
+      "Ada changed its instructions.",
+      "Ada turned on Ask before changes.",
+    ]);
+    expect(lines.map((line) => said(line, true))).toEqual([
+      "Putting back Ada's earlier job…",
+      "Putting back Ada's earlier instructions…",
+      "Turning Ask before changes off…",
+    ]);
+    expect(lines.map((line) => said({ ...line, undone: true } as EngineLine))).toEqual([
+      "Ada's earlier job is back.",
+      "Ada's earlier instructions are back.",
+      "Ask before changes is off again.",
+    ]);
+    const cut = { ...job, job: "Plans hikes", jobCut: true } as const;
+    expect(settingJobWords(job as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes.”",
+    );
+    expect(settingJobWords(cut as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes…”",
+    );
+    expect(
+      settingJobWords(instructions as Extract<EngineLine, { kind: "bot-setting-changed" }>),
+    ).toBeNull();
+  });
+
+  it("#3873: says a bot changed how hard it thinks or turned off fast mode, while Undo runs, and once undone, in the effort menu's names", () => {
+    const change = { kind: "run-setting-changed", botId: "pip", changeId: "c1", undone: false };
+    const effort = { ...change, setting: "effort", from: "medium", to: "high" };
+    const fast = { ...change, setting: "fast" };
+    const lines = [effort, fast] as EngineLine[];
+    const words = (line: EngineLine, working = false) =>
+      engineLineWords(line, "Pip", working)?.before;
+    expect(lines.map((line) => words(line))).toEqual([
+      "Pip changed how hard it thinks from Medium to High.",
+      "Pip turned off fast mode.",
+    ]);
+    expect(lines.map((line) => words(line, true))).toEqual([
+      "Putting back how hard Pip thinks…",
+      "Turning fast mode back on…",
+    ]);
+    expect(lines.map((line) => words({ ...line, undone: true } as EngineLine))).toEqual([
+      "Pip thinks at Medium again.",
+      "Fast mode is on again.",
+    ]);
+    // A level the engine lists by its own id is named as the effort menu names it.
+    expect(words({ ...effort, from: "xhigh", to: "low" } as EngineLine)).toBe(
+      "Pip changed how hard it thinks from Xhigh to Low.",
+    );
+  });
+
+  it("#4240: an undone change of how hard a bot thinks names the level that applies since, or none where its model offers none", () => {
+    const line = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "c1",
+      setting: "effort",
+      to: "high",
+      undone: true,
+    };
+    const words = (each: object) => engineLineWords(each as EngineLine, "Pip")?.before;
+    expect(words({ ...line, from: "low" })).toBe("Pip thinks at Low again.");
+    expect(words(line)).toBe("How hard Pip thinks is back as it was.");
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
@@ -79,11 +293,21 @@ describe("the words of the engine's lines", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
     expect(imports).toEqual([
-      'import type { EngineLine } from "@clawtrate/core";',
+      'import type { EngineLine, RunsOnSide } from "@clawtrate/core";',
+      'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
+      'import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";',
       'import { blockedWords } from "./bots/rule-words.ts";',
+      'import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";',
     ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
-    const rules = readFileSync(new URL("../src/bots/rule-words.ts", import.meta.url), "utf8");
-    expect(rules).not.toMatch(/\b(document|window|declare|react)\b/);
+    for (const file of [
+      "../src/bots/rule-words.ts",
+      "../src/bots/words.ts",
+      "../src/cards/stop-asking-words.ts",
+      "../../engine/src/wire/subscription-name.ts",
+    ]) {
+      const words = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(words, file).not.toMatch(/\b(document|window|declare|react)\b/);
+    }
   });
 });

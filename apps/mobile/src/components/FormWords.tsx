@@ -1,11 +1,17 @@
-import { HStack, Spacer, Text as UIText } from "@expo/ui/swift-ui";
+import { HStack, Spacer, Text as UIText, Toggle, VStack } from "@expo/ui/swift-ui";
 import {
   accessibilityAddTraits,
   accessibilityElement,
+  accessibilityHidden,
   accessibilityLabel,
+  disabled,
   font,
   foregroundStyle,
+  labelsHidden,
 } from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
+import { createContext, useContext, useEffect } from "react";
+import { AccessibilityInfo } from "react-native";
 import { useTheme } from "../theme/index.ts";
 
 type Tone = "text" | "text-muted" | "danger";
@@ -73,6 +79,58 @@ export function ValueRow({
           {value}
         </Words>
       )}
+    </HStack>
+  );
+}
+
+/** Whether the profile is on screen and not under one of its pages. */
+export const Uncovered = createContext(true);
+
+// SwiftUI text has no alert role. A problem under another page is read when the page closes.
+export function useFormAlert(text: string | undefined) {
+  const uncovered = useContext(Uncovered);
+  useEffect(() => {
+    if (text && uncovered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+  }, [text, uncovered]);
+}
+
+export function FormSwitch({
+  id,
+  label,
+  line,
+  on,
+  held,
+  onSwitch,
+}: {
+  id: string;
+  label: string;
+  line: string;
+  on: boolean;
+  held: boolean;
+  onSwitch: (on: boolean) => void;
+}) {
+  // VoiceOver reads the switch by its name, so the name beside it is hidden.
+  return (
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <HStack modifiers={[accessibilityHidden(true)]}>
+          <Words>{label}</Words>
+        </HStack>
+        <Words sub color="text-muted" testID={`${id}-line`}>
+          {line}
+        </Words>
+      </VStack>
+      <Spacer />
+      <Toggle
+        testID={id}
+        isOn={on}
+        onIsOnChange={(next) => {
+          if (next !== on) void Haptics.selectionAsync().catch(() => {});
+          onSwitch(next);
+        }}
+        modifiers={[labelsHidden(), accessibilityLabel(label), disabled(held)]}
+      />
     </HStack>
   );
 }

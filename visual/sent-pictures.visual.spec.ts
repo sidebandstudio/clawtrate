@@ -2,9 +2,9 @@
 // first slice): your message with a picture this app holds, with a text file,
 // and with a picture sent from another device that this loopback connection
 // can't load back, then the picture opened over the app; and, on another device
-// of yours, pictures read back from the gateway (#469): shown, no longer kept,
-// failed with Try again, and loading. At 1440 and phone width in both themes.
-// The scenes are written in the gateway's own shapes
+// of yours, pictures read back (#469): shown, no longer kept, failed with Try
+// again, and loading. At 1440 and phone width in both themes. The scenes are
+// the task's events as the engine stores them
 // (apps/desktop/src/fixture/pictures.ts); the live check, on the engine, is
 // e2e-engine/files-pictures.spec.ts.
 import type { OutgoingMessage, TranscriptItem } from "../packages/core/src/index.ts";
@@ -26,7 +26,7 @@ import type { Fixture } from "./link-chips-helpers.ts";
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const MINE = "Your picture: calendar.png";
-const BOTS = "Picture made from the description: A sun over a green hill, in flat solid colours";
+const BOTS = "A picture the bot handed over";
 
 const open = (page: Page, scene: string, theme: "light" | "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
@@ -179,7 +179,7 @@ test.describe("sent pictures behaviour", () => {
     expect(media).toEqual([]);
   });
 
-  test("F-557: on another device, a picture read back shows and opens larger; one the gateway no longer keeps says so; a failed read shows after Try again; one on its way is a quiet placeholder", async ({
+  test("F-557: on another device, a picture read back shows and opens larger; one this Mac no longer keeps says so; a failed read shows after Try again; one on its way is a quiet placeholder", async ({
     page,
   }) => {
     await open(page, "pictures-sent-back", "dark");
@@ -188,7 +188,7 @@ test.describe("sent pictures behaviour", () => {
     await expect(turn("the calendar from this morning")).toHaveAttribute("data-state", "shown");
     await expect(turn("the flyer from last month")).toHaveAttribute("data-state", "gone");
     await expect(turn("the flyer from last month")).toContainText(
-      "flyer.png1 KBThe gateway no longer keeps this picture.",
+      "flyer.png1 KBThis Mac no longer keeps this picture.",
     );
     await expect(turn("the flyer from last month").getByRole("button")).toHaveCount(0);
     const failed = turn("my boarding pass");

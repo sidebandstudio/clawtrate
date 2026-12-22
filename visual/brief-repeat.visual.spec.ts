@@ -1015,7 +1015,9 @@ test.describe("Repeat this brief", () => {
       page,
     }) => {
       if (action) await page.emulateMedia({ reducedMotion: "no-preference" });
-      await open(page, "dark", SIZES[0]);
+      // With an action, the run's line arrives as it finishes: it shows only with Show commands
+      // on (#3888).
+      await open(page, "dark", SIZES[0], action ? "&commands=show" : "");
       await change(page, "no-routine");
       await change(page, "brief-last");
       const runState = newRun(
@@ -1376,7 +1378,7 @@ test.describe("Repeat this brief", () => {
       await expect(page.getByTestId("repeat-missed")).toHaveCount(shown ? 1 : 0);
       if (!shown) continue;
       await expect(page.getByTestId("repeat-missed")).toHaveText(
-        "Marlow couldn't write today's brief: your computer was away at 7:30 AM.",
+        "Marlow couldn't write today's brief: this Mac was away at 7:30 AM.",
       );
     }
   });
@@ -1393,7 +1395,7 @@ test.describe("Repeat this brief", () => {
       await change(page, "missed", { days });
       await toRepeat(page);
       await expect(page.getByTestId("repeat-missed")).toContainText(
-        `Marlow couldn't write ${day}'s brief: your computer was away at 7:30 AM.`,
+        `Marlow couldn't write ${day}'s brief: this Mac was away at 7:30 AM.`,
       );
     }
   });
@@ -1405,12 +1407,12 @@ test.describe("Repeat this brief", () => {
       // Due at 7:30, recorded at 9:02 once the machine was back.
       [
         { days: 0, late: 92 * 60_000 },
-        "Marlow couldn't write today's brief: your computer was away at 7:30 AM.",
+        "Marlow couldn't write today's brief: this Mac was away at 7:30 AM.",
       ],
       // Due on Friday, recorded on Monday.
       [
         { days: 3, late: 3 * 24 * 3_600_000 },
-        "Marlow couldn't write Friday's brief: your computer was away at 7:30 AM.",
+        "Marlow couldn't write Friday's brief: this Mac was away at 7:30 AM.",
       ],
     ] as const) {
       await open(page, "dark", SIZES[0]);
@@ -3335,15 +3337,17 @@ test.describe("the room, with messages after the card", () => {
           await run(page, 1_000);
           await expect(page.getByTestId("repeat-on")).toBeVisible();
           await risen(page);
+          // Out of view below many messages, the room goes once the page has seen that it is.
+          const gone = view === "not at the end" && many;
+          if (gone) await expect(page.locator(".rrepeat-room")).toHaveCount(0);
           const now = await drawn(page);
           // Nothing above moves; the line takes the card's top; the page keeps its height.
           expect(now.head).toBe(was.head);
           expect(now.box).toBe(was.box);
           expect(now.scrollTop).toBe(was.scrollTop);
           // The room left at the chat's end: kept while any of it can be in view, the scroll range
-          // as it was; already out of view below many messages, it has gone at once.
-          if (view === "not at the end" && many) {
-            expect(await kept(page)).toBe(false);
+          // as it was; already out of view below many messages, it has gone.
+          if (gone) {
             expect(now.end).toBeLessThan(was.end);
           } else {
             expect(await kept(page)).toBe(true);

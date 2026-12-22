@@ -3,7 +3,8 @@
 // saying "cut" there:
 // - `taken`: its turn's start taken from the queue, before the turn begins;
 // - `opening`: the turn begun, its session opening, its input not yet given;
-// - `giving`: its input being given to the agent (the attempt is `sending`), before any answer.
+// - `giving`: its input being given to the agent (the attempt is `sending`), before any answer;
+// - `afresh`: its second turn's conversation too long, the new one it goes on in opening.
 import { writeSync } from "node:fs";
 import type { AgentAdapter } from "../../agents/src/adapter.ts";
 import { ScriptedAgent } from "../../agents/src/scripted.ts";
@@ -15,12 +16,18 @@ const stop = (): never => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   throw new Error("Not reached.");
 };
-const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["From the child"] }]] });
+const agent = new ScriptedAgent({
+  turns: [
+    [{ type: "say", pieces: ["From the child"] }],
+    [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
+  ],
+  capabilities: { canSteer: true },
+});
 const adapter: AgentAdapter = {
   kind: agent.kind,
   capabilities: () => (cut === "taken" ? stop() : agent.capabilities()),
   async openSession(input) {
-    if (cut === "opening") stop();
+    if (cut === "opening" || (cut === "afresh" && agent.opened.length > 0)) stop();
     const session = await agent.openSession(input);
     return {
       subscribe: (listener) => session.subscribe(listener),

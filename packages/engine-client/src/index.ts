@@ -3,6 +3,7 @@ export {
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
+  type Took,
 } from "./client.ts";
 export {
   DEVICE_NAME_INVALID,
@@ -38,6 +39,8 @@ export {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
+  NEWER_LINK,
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,

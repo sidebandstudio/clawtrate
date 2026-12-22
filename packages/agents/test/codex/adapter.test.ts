@@ -181,10 +181,11 @@ describe("the Codex adapter", () => {
   });
 
   it("#2531: says so when Codex refuses a stop asked before the turn started", async () => {
-    const refused = readRecording("turn_interrupt/codex_transcript.ndjson").replace(
+    const [before] = readRecording("turn_interrupt/codex_transcript.ndjson").split(
       '{"id":7,"result":{}}',
-      '{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}',
     );
+    // Codex goes on with the turn: nothing after its refusal says the turn ended.
+    const refused = `${before}{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}}\n`;
     const withoutPolicy = (frame: unknown) => {
       const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
       if (copy.method === "turn/start") {
@@ -500,7 +501,7 @@ describe("the Codex adapter", () => {
 
   it("passes on Codex's warnings and a tool server that failed to start, nothing for one that started", async () => {
     // Hand-made from what Codex sends: the vendored protocol has no type for either notification.
-    const play = playCodex("program_notices");
+    const play = playCodex("program_notices", {}, undefined, { own: ["docs"] });
     const session = await play.open();
     await session.startTurn(turn("Say hi."));
     await play.events.until(ended);
@@ -526,10 +527,13 @@ describe("the Codex adapter", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
-    // #3548: each tool server of this conversation, once, as a rule names it.
-    expect(play.events.of("tools")).toEqual([
-      { type: "tools", tools: ["mcp__clawtrate", "mcp__docs"] },
-    ]);
+    // #3548, #4320: each tool server of this conversation, once, as a rule names it: the person's
+    // own, which a rule can turn off, apart from the rest.
+    expect(play.events.of("tools").at(-1)).toEqual({
+      type: "tools",
+      tools: ["mcp__docs"],
+      unheld: ["mcp__clawtrate"],
+    });
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
@@ -579,6 +583,9 @@ describe("the Codex adapter", () => {
         'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
         "-c",
         `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        // #4255: a call that waits for a person outlasts Codex's own limit of five minutes.
+        "-c",
+        "mcp_servers.clawtrate.tool_timeout_sec=86400",
         "-c",
         `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
         // Asking: every approval of a tool call comes as an elicitation naming its server.
@@ -588,6 +595,18 @@ describe("the Codex adapter", () => {
       cwd: "<workspace>",
       env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },
     });
+  });
+
+  it("#4211: an approval names the command it waits on, by its item's id", async () => {
+    const play = playCodex("process_ended");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Check the tool server answers."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    const [command] = play.events.of("work_item");
+    expect(command).toMatchObject({ kind: "command", status: "running" });
+    expect(request.itemId).toBe(command!.id);
+    await play.events.until(closed);
+    play.player.finish();
   });
 
   it("stops the turn and the process when the session closes mid-turn", async () => {

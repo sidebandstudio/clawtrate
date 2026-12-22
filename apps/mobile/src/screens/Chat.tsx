@@ -97,7 +97,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   askWords,
@@ -122,6 +122,7 @@ import {
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BriefProposal } from "../components/BriefProposal.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
@@ -291,7 +292,7 @@ function redactRow(
       details: row.details && excerpt(row.details),
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
-  if (row.kind === "bot-line") return row;
+  if (row.kind === "bot-line" || row.kind === "brief-proposal") return row;
   // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
   if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
@@ -815,8 +816,10 @@ function RowView({
       );
     case "engine-line":
       return <EngineLine words={row} />;
+    case "brief-proposal":
+      return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
     case "bot-line":
-      return <BotLine line={row.line} maker={row.maker} />;
+      return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
       return <SystemLine line={row.text} />;
     case "running":
@@ -1024,7 +1027,7 @@ export function Chat({
     canApprove: state.connection.engine === true && state.connection.canApprove,
   };
   const scroller = useRef<LegendListRef>(null);
-  const writes = canWrite(state.connection);
+  const writes = canOperate(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
   // The composer's notice, kept while it is gone with the connection.
   const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
@@ -1318,7 +1321,7 @@ export function Chat({
   const here = answersHere(transcript, state.connection, opened);
   // Try again and the shelf's buttons that send act only where the connection writes, on the
   // gateway the chat was opened on.
-  const sends = canWrite(state.connection) && wait === null;
+  const sends = canOperate(state.connection) && wait === null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
@@ -2052,6 +2055,7 @@ export function Chat({
               taskKey={task.key}
               opened={opened}
               enabled={sends && link.canApprove && fresh.current}
+              connection={state.connection}
               onRules={onRules}
             />
           ) : row.kind === "approval" ? (

@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
 import { withQuotes } from "../turns/quotes.ts";
-import { linkRefusal } from "../turns/commands.ts";
+import { linkRefusal, replyWords } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
-import type { Message } from "../types.ts";
+import type { Message, StateView } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
 import { askedFrom } from "./asked.ts";
+import { ownWritten } from "./written.ts";
+import { wordsElsewhere } from "../briefs/commands.ts";
 
 /** `read_task` returns at most this many of a task's messages at a call. */
 export const READ_TASK_MESSAGES = 20;
@@ -18,6 +20,16 @@ const NOT_YOURS =
 const NOT_A_MARK = "That earlier mark is not one this task gave.";
 const NOT_A_PIECE = "That message or offset is not available in this task.";
 export { LINK_GONE };
+
+// A bot that moved keeps its delivered words, without further access to the sender's task.
+export function replyFrom(
+  state: StateView,
+  taskId: string | undefined,
+  machine: string | undefined,
+): boolean {
+  const first = taskId === undefined ? undefined : state.handoffOf(taskId)?.turnId;
+  return first != null && machine !== undefined && state.turn(first)?.worksOn === machine;
+}
 
 /** Offsets are in the guarded text. Splitting a mark must never expose its original spelling. */
 function piece(message: Message, offset: number, room: number) {
@@ -36,14 +48,15 @@ function piece(message: Message, offset: number, room: number) {
 export const readTask = defineTool({
   name: "read_task",
   description:
-    "Reads a task: the one you are in when task_id is left out, one of your own, one you started " +
-    "with start_task or message_bot, or one the person linked in a message of the task you are " +
-    "in, while that message is there. Returns " +
+    "Reads your own tasks, defaulting to the current one. On another computer you can read " +
+    "replies sent to you but not another bot's tasks. At home you can also read tasks you started " +
+    "with message_bot or the person linked in this task while the linking message is there. Returns " +
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
     "first (a message still waiting, or one that could not be started, is not shown), each " +
     "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
-    "bot's id and name (null once it is removed). A run of a check-in you scheduled has the role " +
+    "bot's id and name (null once it is removed); one you sent yourself with message_task from " +
+    "another task of yours has your own. A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
     "are none: call again with it as before to read them, as many again. " +
@@ -70,6 +83,8 @@ export const readTask = defineTool({
     const { botId, taskId } = context;
     const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
+    if (context.elsewhere && task?.botId !== botId)
+      return refuse("On another computer, a bot can read only its own tasks.");
     // Never a task another bot asked this one from, all the way up, whoever started that task or
     // linked it: only the brief travels.
     // Where the record can't tell all that is above, no other bot's task is read.
@@ -89,13 +104,19 @@ export const readTask = defineTool({
     // Only what a bot's agent program was given.
     if (message_id === undefined && offset !== undefined) return refuse(NOT_A_PIECE);
     if (message_id !== undefined && before !== undefined) return refuse(NOT_A_PIECE);
-    const one = message_id === undefined ? undefined : context.record.givenMessage(id, message_id);
+    const one =
+      message_id === undefined
+        ? undefined
+        : (context.record.givenMessage(id, message_id) ??
+          (context.elsewhere && id === taskId && context.turnId !== undefined
+            ? context.startedThisTurn(context.turnId).replies?.get(message_id)
+            : undefined));
     if (message_id !== undefined && one === undefined) return refuse(NOT_A_PIECE);
     const read = one
       ? { messages: [one], earlier: false }
       : context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
-    const { messages, earlier } = read;
+    const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
       if (message.fromBot === null) return { role: message.role };
@@ -108,6 +129,29 @@ export const readTask = defineTool({
       const name = bots.find((bot) => bot.id === message.fromBot)?.name ?? null;
       return { role: "bot", from_bot: { id: message.fromBot, name } };
     };
+    // Only a reply already given to this task can be expanded, and only from its bound first turn.
+    const messages = read.messages.map((message) => {
+      const { fromTask } = message;
+      if (!context.elsewhere) return message;
+      // A message the bot sent itself from another of its tasks is whole: never a cut reply.
+      const written = context.record.view((state) => ownWritten(state, message));
+      if (
+        fromTask === undefined ||
+        written ||
+        message.role !== "person" ||
+        !message.text.endsWith("…")
+      )
+        return { ...message, text: wordsElsewhere(message, botId) };
+      const reply = context.record.view((state) => {
+        if (
+          context.turnId === undefined ||
+          !replyFrom(state, fromTask, state.turn(context.turnId)?.worksOn)
+        )
+          return [];
+        return state.messageBotReply(id, fromTask);
+      });
+      return reply.length === 0 ? message : { ...message, text: replyWords(reply) };
+    });
     const show = (message: Message, room: number) => ({
       ...whose(message),
       ...piece(message, offset ?? 0, room),

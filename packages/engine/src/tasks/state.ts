@@ -14,16 +14,28 @@ import {
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
+  OPEN_REQUESTS_MAX,
   type RequestAction,
   type ShellAsking,
+  type ShellOpenRequest,
 } from "../wire/frames.ts";
+import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
 /** A search hit's excerpt: this many characters of the message, the match among them. */
 export const EXCERPT_CHARS = 120;
+/**
+ * One read of a search parses the Markdown of at most this many characters of the messages it
+ * found, newest first, for their excerpts' plain words, and of no message longer than
+ * `EXCERPT_MESSAGE_CHARS`: the parse holds the engine, and one long message can take it seconds.
+ * Any other excerpt is cut from the message as written.
+ */
+export const EXCERPT_READ_CHARS = 256 * 1024;
+export const EXCERPT_MESSAGE_CHARS = 32 * 1024;
 /** A page of a read is at most this long, and this long when the reader names none. */
 export const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;
@@ -72,22 +84,36 @@ export const toTask = (row: Row): Task => ({
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The names of the files a message carries or hands over, as SQL on the messages row `row`. */
+const fileNames = (row: string): string =>
+  `COALESCE((SELECT group_concat(json_extract(value, '$.name'), ', ')
+     FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
+     COALESCE(json_extract(${row}.file_json, '$.name'), '')`;
+
 /**
  * A message's words, then the names of the files it carries or hands over, as SQL on the messages
  * row `row`: what a task's preview shows and a search reads, so a message of files alone has both.
  */
-const shown = (row: string): string =>
-  `trim(${row}.text || ' ' || COALESCE((SELECT group_concat(json_extract(value, '$.name'), ', ')
-     FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
-     COALESCE(json_extract(${row}.file_json, '$.name'), ''))`;
+const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(row)})`;
+
+/**
+ * The brief of a task its own bot started, as SQL on the joined messages and tasks rows: the task's
+ * first message, in the person's place but sent by no person, routine or other bot. A person's own
+ * message there stays theirs, also once the brief is removed and theirs is the first.
+ */
+const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
+  AND messages.check_in_id IS NULL AND messages.from_bot IS NULL AND messages.by_client = 0
+  AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
+    WHERE first.task_id = messages.task_id))`;
 
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
-function askedAction(json: unknown): RequestAction | undefined {
-  if (json == null) return undefined;
-  const action = JSON.parse(String(json)) as RequestAction;
+function askedAction(action: RequestAction | undefined): RequestAction | undefined {
+  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly` and
+  // `stopAsking`.
+  if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -103,34 +129,53 @@ function askedAction(json: unknown): RequestAction | undefined {
   };
 }
 
+/** The task states in which a task may have open requests, as `refreshTask` sets them. */
+const AT_WORK = ["waiting", "running", "queued"];
+
 /**
- * Each task's open request, the one it waits on: as `refreshTask` picks it, the first of its
- * running turn, else its first.
+ * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
+ * its running turn, else its first. And each task at work with every request of it still open.
  */
-function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
+function openRequests(db: DatabaseSync): {
+  asks: Map<string, ShellAsking>;
+  open: Map<string, ShellOpenRequest[]>;
+} {
   const picked = new Map<string, { row: Row; running: boolean }>();
-  // Each change refreshes the shell. Start with the waiting tasks so looking for one open
-  // request never scans the full history of answered requests in row order.
+  const open = new Map<string, ShellOpenRequest[]>();
+  // Each change refreshes the shell. Start with the tasks at work so looking for open requests
+  // never scans the full history of answered requests in row order.
   const rows = db
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
-         requests.action_json, requests.created_at, turns.status AS turn_status
+         requests.action_json, requests.created_at, turns.status AS turn_status,
+         tasks.status AS task_status
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
-       WHERE tasks.status = 'waiting' AND tasks.archived_at IS NULL
+       WHERE tasks.status IN (${AT_WORK.map(() => "?").join(", ")}) AND tasks.archived_at IS NULL
        ORDER BY requests.rowid`,
     )
-    .all();
+    .all(...AT_WORK);
   for (const row of rows) {
     const taskId = String(row.task_id);
+    const list = open.get(taskId) ?? [];
+    list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
+    open.set(taskId, list);
+    if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
   }
   const asks = new Map<string, ShellAsking>();
-  for (const [taskId, { row }] of picked) {
-    const action = askedAction(row.action_json);
+  for (const [taskId, { row, running }] of picked) {
+    const kept =
+      row.action_json == null
+        ? undefined
+        : (JSON.parse(String(row.action_json)) as RequestAction & {
+            ownerOnly?: true;
+            stopAsking?: string;
+          });
+    const action = askedAction(kept);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
@@ -138,19 +183,30 @@ function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
       prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
+      ...(kept?.ownerOnly === true && { ownerOnly: true }),
+      ...(running && { live: true }),
+      ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     });
   }
-  return asks;
+  return { asks, open };
 }
 
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
-  const asks = openRequests(db);
+  const { asks, open } = openRequests(db);
   return db
     .prepare(
       `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json
+         last.missed_run_json,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT turns.failure_kind FROM turns
+             JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+           WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
+           ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'queued' AND turns.works_on IS NOT NULL
+           ORDER BY turns.rowid LIMIT 1) AS waits_for
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -179,7 +235,19 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+      ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+      ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...openRequestsOf(row, open.get(String(row.id)) ?? []),
     }));
+}
+
+/** A task's open requests while it is at work, left out when there are too many to list. */
+function openRequestsOf(
+  row: Row,
+  list: ShellOpenRequest[],
+): Pick<ShellTask, "openRequests"> | undefined {
+  if (!AT_WORK.includes(String(row.status)) || list.length > OPEN_REQUESTS_MAX) return undefined;
+  return { openRequests: list };
 }
 
 /** Each bot with how many archived tasks it has, omitted when none. */
@@ -265,9 +333,12 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
-    db.prepare(
-      "DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)",
-    ).run(taskId);
+    keepDeletedRuns(db, taskId, event.occurredAt);
+    for (const table of ["turn_homes", "turn_usage"]) {
+      db.prepare(
+        `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,
+      ).run(taskId);
+    }
     for (const table of [
       "files",
       "task_changes",
@@ -278,6 +349,8 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "calls",
       "brief_handoffs",
       "skill_changes",
+      "setting_changes",
+      "conversation_usage",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
@@ -366,7 +439,7 @@ function withFold(db: DatabaseSync): DatabaseSync {
 }
 
 /** The most of `text` whose JSON, without its quotes, takes at most `max` bytes: whole characters. */
-function cutForWire(text: string, max: number): string {
+export function cutForWire(text: string, max: number): string {
   let bytes = 0;
   let end = 0;
   for (const char of text) {
@@ -420,7 +493,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, tasks.bot_id, tasks.title,
+           messages.check_in_id, messages.from_bot, tasks.bot_id, tasks.title,
+           ${BRIEF} AS brief,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
          WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
@@ -434,16 +508,40 @@ export const TASK_READERS: Record<string, Reader> = {
       at: Number(row.created_at),
       id: String(row.id),
     });
+    const parts = db.prepare(
+      `SELECT text, ${fileNames("messages")} AS file_names FROM messages WHERE id = ?`,
+    );
+    let unread = EXCERPT_READ_CHARS;
+    /** The hit's excerpt, cut from the message's words as the chat draws them where it can be. */
+    const excerptOf = (row: Row) => {
+      const found = parts.get(String(row.id))!;
+      const markdown = String(found.text);
+      const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
+      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
+      unread -= markdown.length;
+      const plain = oneLine(`${words} ${String(found.file_names)}`);
+      return { excerpt: excerpt(plain, fold(oneLine(text))), excerptPlain: true as const };
+    };
     const hits = rows.slice(0, pages.limit).map((row) => ({
       taskId: String(row.task_id),
       botId: String(row.bot_id),
       title: String(row.title),
       messageId: String(row.id),
-      role: String(row.role),
+      // Its bot's own words: a brief, or a message the bot sent from another task of its own. An app
+      // from before names that bot as it names its reply.
+      role:
+        row.brief === 1 || (row.from_bot === row.bot_id && row.check_in_id == null)
+          ? "bot"
+          : String(row.role),
       // A routine's message is the person's role, sent by the routine.
       ...(row.check_in_id == null ? {} : { checkInId: String(row.check_in_id) }),
+      // Another bot's message in the person's place, named by the bot that sent it.
+      ...(row.check_in_id == null && row.from_bot != null && row.from_bot !== row.bot_id
+        ? { fromBot: String(row.from_bot) }
+        : {}),
       createdAt: Number(row.created_at),
-      excerpt: excerpt(String(row.hit), folded),
+      ...excerptOf(row),
     }));
     // A full page ends at its last hit; a scan that reached its bound first, at the last row read.
     const full = rows.length > pages.limit;

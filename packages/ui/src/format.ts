@@ -1,4 +1,5 @@
 import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
+import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -68,6 +69,14 @@ export function shortDay(timestamp: number): string {
   return dayOfMonth(timestamp);
 }
 
+const dayAndYear = dateFormat({ month: "short", day: "numeric", year: "numeric" });
+
+/** A day in a list that may go back years: "Dec 17", and "Dec 17, 2025" in another year. */
+export function listDay(timestamp: number, now = Date.now()): string {
+  const sameYear = new Date(timestamp).getFullYear() === new Date(now).getFullYear();
+  return sameYear ? dayOfMonth(timestamp) : dayAndYear(timestamp);
+}
+
 export function clockTime(timestamp: number | null): string {
   return timestamp === null ? "" : clock(timestamp);
 }
@@ -106,11 +115,27 @@ export const computerLabel = (computer: string | undefined): string =>
 export const atStart = (name: string): string =>
   name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
 
+/** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
+export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
+
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
   engine?: true | undefined;
   computer?: string | undefined;
 }): string | undefined => (connection.engine === true ? machineName(connection) : undefined);
+
+/**
+ * On a device that isn't the owner's, the computer where what only the owner may allow is allowed:
+ * the one the bots live on, as the sidebar names it. Undefined on the owner's own app.
+ */
+export const allowedOn = (connection: {
+  scopes: readonly string[];
+  computer?: string | undefined;
+}): string | undefined => {
+  if (connection.scopes.includes("owner")) return undefined;
+  const { computer } = connection;
+  return computer === undefined || computer === "this computer" ? BOTS_COMPUTER : computer;
+};
 
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {

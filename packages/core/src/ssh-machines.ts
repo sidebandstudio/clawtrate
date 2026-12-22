@@ -25,7 +25,7 @@ export type MachineCall = "reach" | "look" | "install" | "keepRunning" | "connec
 
 /** Adding a machine, or connecting it again: the latest run, until the next one starts. */
 export type MachineRun = {
-  /** The machine, by the name the person gave. */
+  /** The machine, by the name `ssh` reaches it by. */
   name: string;
   /** The step shown (the package's `StepId`): `connected`, `installing`, `keep-running`, `connect`. */
   step: string;
@@ -35,11 +35,13 @@ export type MachineRun = {
   results: { [call in MachineCall]?: MachineResult };
   /** An add that kept the machine, but couldn't switch to it as Switch does. */
   opened?: false;
+  /** Connect again, of a machine kept here; else an Add. */
+  again?: true;
 };
 
 /** The machine kept here. */
 export type KeptMachineState = {
-  /** By the name the person gave. */
+  /** What it is called here: the person's own name for it, else the name `ssh` reaches it by. */
   name: string;
   /** While the app works with its bots. */
   current: boolean;
@@ -58,6 +60,18 @@ export type KeptMachineEntry = KeptMachineState & {
   id: string;
   /** The name `ssh` reaches it by. */
   target: string;
+  /** Retry was pressed for it, and that try is under way. */
+  trying?: true;
+  /**
+   * Why the latest Connect again of it failed, until the next one or until it is let in: the
+   * package's result, or `check-ended` (Tailscale's check went unanswered), `other-version` (its
+   * engine speaks another version) or `no-session` (it starts once someone signs in there).
+   */
+  failed?: MachineResult;
+  /** An earlier launch started removing Clawtrate there, and its entry stayed: only Remove is left. */
+  unfinished?: true;
+  /** Its own Tailscale check, while one is shown for it (`MachineState.check`); none otherwise. */
+  check?: MachineCheck;
 };
 
 /** The machines on the connection the window draws. */
@@ -69,20 +83,29 @@ export type MachineState = {
   run: MachineRun | null;
   check?: MachineCheck;
   /**
-   * A setup runs (an add of either kind, or Connect again), one at a time across the app: `by`, the
-   * window that pressed it, when it said.
+   * A change to the computers runs (an add of either kind, Connect again, or a removal), one at a
+   * time across the app: `by`, the window that pressed it, when it said; `removal`, a removal.
    */
-  setup?: { by?: string };
+  setup?: { by?: string; removal?: true };
 };
 
+/** What a press on the computers says while a change to them runs, other than another window's setup. */
+export const COMPUTERS_BUSY = "A computer is being added or removed. Try again when that's done.";
+
 /**
- * Tailscale holds the try under way, on the machine `name`, for a check the person makes in the
+ * Tailscale holds the try under way, on the machine called `name` here, for a check the person makes in the
  * browser (`waiting`), or that try ended with the check unanswered (`ended`) until the next try.
  * The window's prompt opens by itself once for each `key`: the wait, for tries by themselves, or
  * the try, for Add and Connect again. Its page stays with the desktop host, which opens it on
  * `machineVerify`.
  */
-export type MachineCheck = { state: "waiting" | "ended"; name: string; key: number };
+export type MachineCheck = {
+  state: "waiting" | "ended";
+  name: string;
+  key: number;
+  /** The id of the machine kept here that it is for; absent while that machine is first added. */
+  id?: string;
+};
 
 /** The most machines the window is told of. */
 export const MAX_KEPT_MACHINES = 64;

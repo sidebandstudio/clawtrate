@@ -628,12 +628,13 @@ textarea {
   color: var(--text-faint);
 }
 
+/* As tall as what it holds: a time taller than a set height would hang below the title's line. */
 .task-mark {
   display: grid;
   flex: none;
   place-items: center;
   width: 12px;
-  height: 12px;
+  min-height: 12px;
 }
 
 .task-more .task-mark,
@@ -1253,8 +1254,10 @@ textarea {
 }
 
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
-   shown when new output lands while the reader is elsewhere. */
-.jump-latest {
+   shown when new output lands while the reader is elsewhere. The way back from
+   a search result is the same pill, over its top. */
+.jump-latest,
+.way-back {
   position: absolute;
   bottom: 10px;
   left: 50%;
@@ -1273,7 +1276,8 @@ textarea {
   transform: translateX(-50%);
 }
 
-.jump-latest .icon {
+.jump-latest .icon,
+.way-back .icon {
   width: 13px;
   height: 13px;
   color: var(--text-muted);
@@ -1975,13 +1979,17 @@ button.thread-link:hover {
   margin: 0;
 }
 
-/* Your own bubble keeps its links and code readable on the accent. */
+/* Your own bubble keeps its links, code and list numbers readable on the accent. */
 .msg[data-role="user"] .md a {
   color: inherit;
 }
 
 .msg[data-role="user"] .md code {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .md li::marker {
+  color: inherit;
 }
 
 /* "Choose a task" belongs to the one-pane layout. */
@@ -3432,15 +3440,44 @@ button.thread-link:hover {
 }
 
 /* Matches darken or lighten the text's own surface, so they read on every
-   bubble, yours included; the current one more strongly. */
+   bubble, yours included; the current one more strongly. The words searched for
+   in the message a result opened are marked the same way. */
 .transcript::highlight(clawtrate-find),
-:where([data-host="web"]) .transcript ::highlight(clawtrate-find) {
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
 .transcript::highlight(clawtrate-find-current),
 :where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
+}
+
+/* Your own bubble names its text's colour: a mark's `currentColor` can be painted as the chat's,
+   which hardly shows there. A held message has the chat's colours. A little weaker than in the
+   chat, so the bubble's text keeps 4.5:1 on it; the current one swaps the bubble's two colours,
+   since no stronger mark keeps that. */
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find),
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-found),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-found) {
+  background-color: color-mix(in srgb, var(--bubble-user-text) 14%, transparent);
+}
+
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find-current),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find-current) {
+  background-color: var(--bubble-user-text);
+  color: var(--bubble-user);
 }
 
 .form-error .button {

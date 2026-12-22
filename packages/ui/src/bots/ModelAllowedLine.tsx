@@ -83,7 +83,7 @@ export function ModelAllowedLine({
   const [failed, setFailed] = useState<{ press: "allow" | "undo"; text: string } | null>(null);
   if (!state) return null;
   const { accounts, connection } = state;
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const same = (ref: { provider: string; model: string }) =>
     !only || (ref.provider === only.provider && ref.model === only.model);
   // An addition is shown only on the gateway it was made on.

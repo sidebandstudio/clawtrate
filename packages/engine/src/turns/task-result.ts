@@ -2,8 +2,14 @@ import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 
-/** handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there. */
+/**
+ * handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there,
+ * 4 the reply was given to the call that waited for it, 5 return the reply of a call its program
+ * gave up, while its run goes on. An earlier engine reads 4 and 5 as 0.
+ */
 export const TASK_ONLY = 3;
+export const REPLY_GIVEN = 4;
+export const GAVE_UP = 5;
 
 /**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell
@@ -89,6 +95,8 @@ export function taskResult(
   const events: NewEvent[] = [];
   let ordinal = state.lastOrdinal(source.id) + 1;
   const returned = new Map<string, string>();
+  // Each returned page's first version among those returned, by their ids in the source task.
+  const firsts = new Map<string, string>();
   // A document's formats returned together stay one document, under an id of the source task's own.
   const documents = new Map<string, string>();
   let room = MAX_TASK_FILE_BYTES - state.taskFileBytes(source.id);
@@ -103,6 +111,11 @@ export function taskResult(
     const id = newId();
     const updates = file.updates && returned.get(file.updates);
     returned.set(file.id, id);
+    const page =
+      updates && file.type === "application/vnd.clawtrate.page"
+        ? (firsts.get(updates) ?? updates)
+        : undefined;
+    if (page) firsts.set(id, page);
     const document = file.document && {
       id: documents.get(file.document.id) ?? newId(),
       name: file.document.name,
@@ -122,6 +135,7 @@ export function taskResult(
           type: file.type,
           size: file.size,
           ...(updates && { updates }),
+          ...(page && { page }),
           ...(document && { document }),
         },
         fromTask: turn.taskId,

@@ -11,6 +11,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { createTurnRunner, Live, subscriptionDeciders } from "../src/index.ts";
+import { ATTEMPT_INTRO, HISTORY_CLOSE, HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { BEFORE_RETRIES, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
@@ -455,6 +456,73 @@ describe("what cancels a retry not run (B76)", () => {
   });
 });
 
+describe("archiving a task never lets its waiting work run later (#4311)", () => {
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4311: a retry waiting for the reset is cancelled by the archive, and a restore before the reset runs nothing%s",
+    async (_, restarts) => {
+      const e = retries();
+      const f = e.failed();
+      e.ok("turn.retry.schedule", { turnId: f.turnId });
+      const archived = e.ok("task.archive", { taskId: f.taskId });
+      expect(archived.events.map((event) => event.kind)).toEqual([
+        "turn.retry.cancelled",
+        "task.archived",
+      ]);
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "stop" });
+      if (restarts) e.restart();
+      e.ok("task.restore", { taskId: f.taskId });
+      // The reset comes: its timer, or the engine's own report, writes nothing.
+      expect(await e.fire(f.turnId)).toBeUndefined();
+      expect(e.ok("turn.retry", { turnId: f.turnId }).events).toEqual([]);
+      expect(
+        e
+          .record()
+          .snapshot(f.taskId)
+          .turns.map((turn) => turn.status),
+      ).toEqual(["failed"]);
+      expect(original(e, f.taskId, f.messageId).message).toBe("Read the note");
+    },
+  );
+
+  it("#4311: a retry already queued is cancelled once, with its turn, and its message stays", async () => {
+    const e = retries();
+    const f = e.failed();
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    const retryTurnId = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+    // A queued turn is work under way: the archive asks to stop it.
+    const archived = e.ok("task.archive", { taskId: f.taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual([
+      "turn.retry.cancelled",
+      "task.archived",
+    ]);
+    expect(e.turnOf(f.taskId, retryTurnId)).toBeUndefined();
+    expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "stop" });
+    e.ok("task.restore", { taskId: f.taskId });
+    expect(
+      e
+        .record()
+        .snapshot(f.taskId)
+        .turns.map((turn) => turn.status),
+    ).toEqual(["failed"]);
+    expect(original(e, f.taskId, f.messageId).message).toBe("Read the note");
+  });
+
+  it("#4311: deleting a task with a retry waiting for the reset leaves nothing to run, a restart included", async () => {
+    const e = retries();
+    const f = e.failed();
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    e.ok("task.delete", { taskId: f.taskId });
+    expect(e.count("SELECT count(*) AS n FROM retries")).toBe(0);
+    expect(await e.fire(f.turnId)).toBeUndefined();
+    e.restart();
+    expect(await e.fire(f.turnId)).toBeUndefined();
+    expect(e.count("SELECT count(*) AS n FROM turns")).toBe(0);
+  });
+});
+
 describe("a retry checked again when its time comes (B76)", () => {
   /** Ada on a named subscription, with a retry asked for. */
   const onWork = () => {
@@ -893,4 +961,161 @@ describe("the folder a turn began in, kept only while the turn is (B76)", () => 
       expect(bos()).toBe(2);
     });
   }
+});
+
+describe("a retry whose conversation is too long for its agent", () => {
+  it("#4332: goes on once in a new conversation, handed what was said, and its first attempt keeps its card", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    // A turn that finished in the conversation the task goes on with.
+    e.ok("message.send", { taskId, text: "Remember the launch is on Friday" });
+    const first = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: first, told: [] });
+    e.ok("turn.session", {
+      taskId,
+      agentSessionId: "conversation-full",
+      subscriptionId: "codex",
+      home: null,
+    });
+    e.ok("turn.message", { turnId: first, messageId: randomUUID(), text: "Noted.", whole: true });
+    e.ok("turn.end", { turnId: first, status: "finished" });
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const limited = e.record().snapshot(taskId).turns.at(-1)!.id;
+    e.stopOnLimit(taskId, limited);
+    e.ok("turn.retry.schedule", { turnId: limited });
+    const retryTurnId = String((await e.fire(limited))?.events[1]?.payload.turnId);
+
+    const capabilities = { canResumeAfterRestart: true };
+    const full = new ScriptedAgent({
+      turns: [[{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }]],
+      capabilities,
+    });
+    const fresh = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Read."] }]],
+      sessionId: "conversation-new",
+      capabilities,
+    });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([
+        [
+          "codex",
+          {
+            kind: full.kind,
+            capabilities: () => full.capabilities(),
+            openSession: (input) => (full.opened.length === 0 ? full : fresh).openSession(input),
+          },
+        ],
+      ]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+      expect(full.opened.map((each) => each.resumeSessionId)).toEqual(["conversation-full"]);
+      expect(fresh.opened).toHaveLength(1);
+      expect(fresh.opened[0]).not.toHaveProperty("resumeSessionId");
+      expect(fresh.prompts[0]).toContain("Remember the launch is on Friday");
+      expect(fresh.prompts[0]?.endsWith("Read the note")).toBe(true);
+      expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+      expect(e.turnOf(taskId, limited)).toMatchObject({
+        status: "failed",
+        failureKind: "usage-limit",
+      });
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+describe("a retry in a new conversation", () => {
+  it("#4390: is given what its first attempt said and was sent, marked as an earlier attempt, and each once", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const say = (turnId: string, text: string) =>
+      e.ok("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
+    e.ok("message.send", { taskId, text: "The launch is on Friday" });
+    const before = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: before, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: before, told: [] });
+    say(before, "Noted.");
+    e.ok("turn.end", { turnId: before, status: "finished" });
+
+    // The first attempt: half done, sent something on the way, given a reply that came back late.
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const first = e.record().snapshot(taskId).turns.at(-1)!;
+    e.ok("turn.begin", { turnId: first.id, subscriptionId: "codex", canSteer: true });
+    e.ok("turn.hand", { turnId: first.id, told: [] });
+    say(first.id, "Page one is read.");
+    const sent = e.ok("message.send", { taskId, text: "Skip page two" });
+    e.ok("message.hand", { messageId: String(sent.events[0]!.payload.messageId) });
+    // The agent took it: no worker runs here to say so.
+    e.raw("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.steer'");
+    e.raw(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, from_bot, from_task, handed_at)
+       SELECT 'late-reply', task_id, 'person', 'Build 41.', 'sent', created_at, ordinal + 100, 'bo', 'task-of-bo', handed_at
+       FROM messages WHERE id = ?`,
+      first.messageId,
+    );
+    e.ok("turn.end", {
+      turnId: first.id,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: RESET,
+    });
+    e.ok("turn.retry.schedule", { turnId: first.id });
+    const retryTurnId = String((await e.fire(first.id))?.events[1]?.payload.turnId);
+
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Read."] }]] });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([["codex", agent]]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+    } finally {
+      await runner.close();
+    }
+    expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+    const prompt = agent.prompts[0]!;
+    const history = prompt.slice(prompt.indexOf(HISTORY_OPEN), prompt.indexOf(HISTORY_CLOSE));
+    expect(history).toContain(ATTEMPT_INTRO);
+    expect(history).toMatch(/\[You, in an earlier attempt, [\d :-]+\]\nPage one is read\./u);
+    expect(history).toMatch(/\[The person, in an earlier attempt, [\d :-]+\]\nSkip page two/u);
+    // What came before is not of the attempt.
+    expect(history).toMatch(/\[The person, [\d :-]+\]\nThe launch is on Friday/u);
+    expect(history).toMatch(/\[You, [\d :-]+\]\nNoted\./u);
+    for (const words of ["Page one is read.", "Skip page two", "Build 41.", "Read the note"]) {
+      expect(prompt.split(words), words).toHaveLength(2);
+    }
+    expect(prompt.endsWith("Read the note")).toBe(true);
+  });
 });

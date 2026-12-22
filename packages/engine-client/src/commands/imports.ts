@@ -80,7 +80,7 @@ function heldStart(viewer: Viewer, ref: string, stamp: ImportStamp): HeldStart |
   heldToHello(client, stamp);
   const now = client.state.connection;
   if (now.clientId !== stamp.clientId) throw new Error(CHANGED_WHILE_CHOOSING);
-  if (now.status !== "connected" || now.gatewayId !== start.engine || !now.canAdmin)
+  if (now.status !== "connected" || now.gatewayId !== start.engine || !now.canManage)
     throw new Error(START_ELSEWHERE);
   return start;
 }

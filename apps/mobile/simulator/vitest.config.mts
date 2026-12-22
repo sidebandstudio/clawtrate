@@ -1,7 +1,6 @@
 // The iOS app's Simulator checks. Run them with `pnpm mobile:check`, which
 // gives them a device, a build and a scripted engine. Listing
-// them runs nothing. The checks are steps of one
-// session with the app, in order, so they run one at a time.
+// them runs nothing. The checks share one device, so they run one at a time.
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({

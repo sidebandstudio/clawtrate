@@ -8,11 +8,13 @@
     - heading "Settings" [level=2]
     - button "Your plan"
     - button "Subscriptions"
+    - button "Allowed without asking"
     - button "Computers"
     - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -33,7 +35,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Your Claude plan · Max.
+  - text: Marlow moves to your Claude plan · Max.
   - button "Remove…"
   - status: It was renamed to Garden in the meantime.
 - status

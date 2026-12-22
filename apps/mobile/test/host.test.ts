@@ -6,7 +6,11 @@ import {
   type KeychainOptions,
   type SecureStoreLike,
 } from "../src/host/keychain.ts";
-import { createSocketFactory, type WebSocketConstructor } from "../src/host/socket.ts";
+import {
+  createSocketFactory,
+  type PinnedSockets,
+  type WebSocketConstructor,
+} from "../src/host/socket.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { createKeychainStore } from "../src/host/store.ts";
 import { shownRows } from "../src/presentation/composer-menus.ts";
@@ -105,6 +109,85 @@ describe("the iOS host's store", () => {
 });
 
 describe("the iOS host's socket factory", () => {
+  const url = "wss://garden.local:4410/ws";
+  const pin = "A".repeat(43);
+
+  function pinnedHost() {
+    const plain = vi.fn();
+    const listeners = new Set<Parameters<PinnedSockets["addListener"]>[1]>();
+    let id = 0;
+    const native = {
+      addListener: (_, receive) => {
+        listeners.add(receive);
+        return { remove: () => listeners.delete(receive) };
+      },
+      openPinnedSocket: vi.fn(async () => {}),
+      sendSetupSocket: vi.fn(async () => {}),
+      closeSetupSocket: vi.fn(async () => {}),
+    } satisfies PinnedSockets;
+    const factory = createSocketFactory(plain as unknown as WebSocketConstructor, {
+      native,
+      newId: () => String(++id),
+    });
+    const emit = (event: Parameters<Parameters<PinnedSockets["addListener"]>[1]>[0]) => {
+      for (const receive of listeners) receive(event);
+    };
+    return { native, plain, listeners, factory, emit };
+  }
+
+  it("#4216: a failed key check or cancellation sends no hello and cannot unlock a later socket", async () => {
+    const { factory, emit, native, plain, listeners } = pinnedHost();
+    const first = factory(url, pin);
+    first.onopen = () => first.send("pair");
+    expect(() => first.send("pair")).toThrow();
+    expect(native.openPinnedSocket).toHaveBeenCalledWith("1", url, pin);
+    emit({ id: "1", kind: "failed" });
+    expect(first.readyState).toBe(3);
+    const second = factory(url, pin);
+    second.onopen = () => second.send("resume");
+    emit({ id: "1", kind: "open" });
+    second.close();
+    emit({ id: "2", kind: "open" });
+    await vi.waitFor(() => expect(listeners.size).toBe(0));
+    expect(native.sendSetupSocket).not.toHaveBeenCalled();
+    expect(native.closeSetupSocket).toHaveBeenCalledWith("2");
+    expect(plain).not.toHaveBeenCalled();
+  });
+
+  it("#4216: only this connection's verified open allows a hello and a native error closes it", async () => {
+    const { factory, emit, native, listeners } = pinnedHost();
+    const socket = factory(url, pin);
+    const received = vi.fn();
+    socket.onmessage = received;
+    socket.onopen = () => socket.send("pair");
+    emit({ id: "1", kind: "message", data: "early" });
+    emit({ id: "1", kind: "open" });
+    emit({ id: "1", kind: "open" });
+    emit({ id: "1", kind: "message", data: "welcome" });
+    expect(native.sendSetupSocket.mock.calls).toEqual([["1", "pair"]]);
+    expect(received.mock.calls).toEqual([[{ data: "welcome" }]]);
+    native.sendSetupSocket.mockRejectedValueOnce(new Error());
+    socket.send("next");
+    await vi.waitFor(() => expect(socket.readyState).toBe(3));
+    expect(listeners.size).toBe(0);
+    expect(native.closeSetupSocket).toHaveBeenCalledWith("1");
+  });
+
+  it("#4216: a pin never falls back to a plain socket when native support is missing or fails", async () => {
+    const { factory, native, plain, listeners } = pinnedHost();
+    const old = createSocketFactory(plain as unknown as WebSocketConstructor);
+    expect(() => old(url, pin)).toThrow();
+    expect(() => factory("ws://localhost:4410/ws", pin)).toThrow();
+    expect(() => factory(url, "bad")).toThrow();
+    native.openPinnedSocket.mockImplementationOnce(() => {
+      throw new Error();
+    });
+    const socket = factory(url, pin);
+    await vi.waitFor(() => expect(socket.readyState).toBe(3));
+    expect(plain).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+  });
+
   it("opens React Native's WebSocket at the gateway's address", () => {
     const opened: string[] = [];
     class Socket {

@@ -2,7 +2,7 @@
 // bar, the chat's title pill in its middle with the file's facts, Show in chat and the steps between
 // files, and at its right only what acts on the file; the strip of pages closed at first; the chat's
 // composer floating at its foot to ask about the file; one way out. Dark, at 1440 and phone width.
-// The scene is in the gateway's own shapes (apps/desktop/src/fixture/bot-files.ts).
+// The scene is the engine's record (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 

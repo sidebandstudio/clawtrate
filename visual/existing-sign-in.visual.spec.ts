@@ -25,7 +25,11 @@ const plan = (page: Page) => page.getByTestId("claude-plan");
 
 /** Settings, on Accounts, with Claude Code as `claude` says; then its page when `open`. */
 async function existing(page: Page, claude: string, access = "admin", open = true) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=${access}&claude=${claude}`, "dark");
+  await openFixture(
+    page,
+    `gateway=on&scene=main&${OTTO_DISK}&access=${access}&claude=${claude}`,
+    "dark",
+  );
   await page.keyboard.press("ControlOrMeta+,");
   await settings(page).getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings(page).getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();

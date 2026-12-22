@@ -16,6 +16,7 @@ import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
 import {
   BEFORE_CONNECTIONS,
   createTask,
+  recordAt,
   recordPath,
   taskIdOf,
   testConnection,
@@ -94,6 +95,24 @@ it("#3616: migrates an existing record with its tasks intact and every account g
   // Not confirmed, and said so: an engine from before sent nothing, meaning confirmed.
   expect(after.shell().connections).toEqual([
     { ...added, id: connectionId, confirmed: false, grants: [] },
+  ]);
+});
+
+it("#4018: upgrading keeps saved Google accounts and grants without starting a removal", () => {
+  const { path, record, db, grant, save } = setup();
+  expect(grant().receipt.status).toBe("accepted");
+  expect(save(other).receipt.status).toBe("accepted");
+  expect(save({ ...other, state: "needs-reconnect" }).receipt.status).toBe("accepted");
+  const before = record.shell().connections;
+  record.close();
+  recordAt(db, 80);
+  const columns = db.prepare("PRAGMA table_info(connections)").all();
+  expect(columns.map((column) => column.name)).not.toContain("revoke_pending");
+  const after = testRecord(path);
+  expect(after.shell().connections).toEqual(before);
+  expect(db.prepare("SELECT revoke_pending FROM connections").all()).toEqual([
+    { revoke_pending: 0 },
+    { revoke_pending: 0 },
   ]);
 });
 
@@ -601,6 +620,20 @@ it("#3881 review: Remove takes every grant one bot holds on the account, whateve
   // Nothing left to take: accepted, and it names none.
   expect(remove().receipt.made).toEqual([]);
   expect(remove({ extra: 1 }).receipt.status).toBe("refused");
+});
+
+it("#4026: a Remove that finds nothing still refuses an Allow made before it", () => {
+  const { record, commit, grant, grants } = setup();
+  const reviewed = record.shell().sequence;
+  const removed = commit("grant.remove", {
+    connectionId: idOf(record),
+    botId: read.botId,
+    reviewed,
+  }).receipt;
+  expect(removed).toMatchObject({ status: "accepted", made: [] });
+  expect(grant({ reviewed }).receipt.status).toBe("refused");
+  expect(grants()).toEqual([]);
+  expect(grant().receipt.status).toBe("accepted");
 });
 
 it("#3881 review: the owner's Remove is no use of a bot another bot made, so its making can still be undone", () => {

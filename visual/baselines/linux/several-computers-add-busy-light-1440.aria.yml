@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Allowed without asking"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - dialog "Add a computer":
+    - heading "Add a computer" [level=2]
+    - button "Close"
+    - paragraph: The name you use with ssh, like homelab or you@server.example.com.
+    - textbox "The name you use with ssh, like homelab or you@server.example.com.": mac-mini
+    - alert: A computer is being added or removed. Try again when that's done.
+    - button "Have a setup code?"
+    - button "Add"
+    - paragraph: Clawtrate uses your own SSH setup and keeps no keys or passwords.
+  - status
+- status

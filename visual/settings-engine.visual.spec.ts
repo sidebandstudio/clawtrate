@@ -22,6 +22,7 @@ import {
   type Theme,
   THEMES,
 } from "./fixture.ts";
+import { runsUsedLine } from "./link-chips-helpers.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -195,10 +196,60 @@ async function botMessagesOtto(page: Page): Promise<string[]> {
   });
 }
 
-const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
+/**
+ * Otto's record says `runsADay` and the engine counts `used` runs today, whose next day starts at
+ * this device's midnight, or `later` hours after it. A limit the fixture takes is the record's from
+ * then on.
+ */
+async function runLimit(page: Page, runsADay: number | null, used: number, later = 0) {
+  await page.evaluate(
+    ({ runsADay, used, later }) => {
+      type Command = { type: string; runsADay?: number | null };
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            invoke(command: Command): Promise<unknown>;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        }
+      ).clawtrateFixture;
+      const shown = window as unknown as { asked: Command[] };
+      shown.asked = [];
+      let limit = runsADay;
+      const record = () =>
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === "otto" ? { ...each, runsADay: limit } : each,
+          ),
+        }));
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "readBotRuns")
+          return { runsADay: limit, used, resetsAt: new Date().setHours(24 + later, 0, 0, 0) };
+        if (command.type !== "setBotRunLimit") return invoke(command);
+        shown.asked.push(command);
+        limit = command.runsADay!;
+        record();
+      };
+      record();
+    },
+    { runsADay, used, later },
+  );
+}
 
-async function inSettings(page: Page, theme: Theme, ...path: string[]) {
-  await openFixture(page, ADMIN, theme);
+const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", path);
+
+/** Your plan, with What used your plans open; `usage` names the fixture's answer. */
+async function openUse(page: Page, usage = "") {
+  const settings = await inSettings(page, "dark", ["Your plan"], `&usage=${usage}`);
+  await settings.getByRole("button", { name: "What used your plans", exact: true }).click();
+  await expect(settings.getByTestId("runs-note")).toBeVisible();
+  return settings;
+}
+
+async function inSettings(page: Page, theme: Theme, path: string[], more = "") {
+  await openFixture(page, `${ADMIN}${more}`, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -220,7 +271,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
         page,
       }) => {
-        const settings = await inSettings(page, theme, "General");
+        const settings = await inSettings(page, theme, ["General"]);
         await expect(settings.getByTestId("turn-limit")).toBeVisible();
         await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
         for (const gone of ["Other chats", "Bot voice", "Skills"])
@@ -409,6 +460,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
     });
 
+    test("#4318: What used your plans: each bot's, task's, routine's or source's share of a plan, and what reported nothing", async ({
+      page,
+    }) => {
+      const settings = await openUse(page);
+      const rows = settings.getByTestId("use-row");
+      await expect(settings.getByTestId("use-card")).toHaveCount(1);
+      await expect(settings.locator(".c-use-plan")).toHaveText("Your ChatGPT plan");
+      await expect(rows).toHaveText([
+        "Pip13 runs · 1 not reported62%",
+        "Otto10 runs · 1 reported only part38%",
+        "Marlow2 runsNot reported",
+      ]);
+      await picture(page, `settings-engine-use-bot-dark-${size.name}.png`);
+      const by = (name: string) => settings.getByRole("radio", { name, exact: true }).click();
+      await by("Task");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.first()).toHaveText("Draft the spring newsletterPip · 9 runs43%");
+      // Apart from the count beside it, whichever way the name reads.
+      await expect(rows.first().locator("small bdi")).toHaveText("Pip");
+      await expect(rows.nth(4)).toHaveText("Rename the photo foldersOtto · 1 runUnder 1%");
+      await picture(page, `settings-engine-use-task-dark-${size.name}.png`);
+      await by("Source");
+      await expect(rows.first()).toHaveText("Your messages20 runs · 1 not reported74%");
+      await by("Routine");
+      await expect(rows).toHaveCount(2);
+    });
+
+    test("#4318: What used your plans, in its first week, says from when it counts", async ({
+      page,
+    }) => {
+      const settings = await openUse(page, "firstweek");
+      await expect(settings.getByTestId("runs-note")).toContainText(
+        /^Shares of what your bots used, not of your plan's limit\. Counted from [A-Z][a-z]{2} \d+, when Clawtrate started keeping this\./,
+      );
+      await picture(page, `settings-engine-use-first-week-dark-${size.name}.png`);
+    });
+
+    test("#4318: What used your plans, from an engine that doesn't keep it, counts the runs", async ({
+      page,
+    }) => {
+      const settings = await openUse(page, "countsonly");
+      await expect(settings.getByRole("radio")).toHaveText(["Bot", "Routine", "Source"]);
+      await expect(settings.getByTestId("run-row")).toHaveText(["Pip13", "Otto10", "Marlow2"]);
+      await expect(settings.getByTestId("plan-use")).toContainText("25 runs in the last 7 days");
+      await expect(settings.getByTestId("plan-use")).not.toContainText("%");
+    });
+
     test("Updates: the app's own alone", async ({ page }) => {
       const settings = await openSettings(page, "Updates");
       await expect(settings.getByTestId("openclaw-updates")).toHaveCount(0);
@@ -501,19 +599,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
       const heading = settings.locator("#b-section-title");
-      await settings.getByRole("button", { name: "Updates", exact: true }).click();
+      await settings.getByRole("button", { name: "Advanced", exact: true }).click();
       await settings.getByRole("button", { name: /^Credits and licenses/ }).click();
       await expect(heading).toHaveText("Credits and licenses");
       await page.keyboard.press("Escape");
-      await expect(heading).toHaveText("Updates");
+      await expect(heading).toHaveText("Advanced");
       // As Back does: the keyboard on the row that opened the page.
       await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
       await page.keyboard.press("Escape");
       if (size.phone) {
         await expect(heading).toBeHidden();
-        const updates = settings.locator(".b-nav-item[aria-current]").first();
-        await expect(updates).toHaveText("Updates");
-        await expect(updates).toBeFocused();
+        const advanced = settings.locator(".b-nav-item[aria-current]").first();
+        await expect(advanced).toHaveText("Advanced");
+        await expect(advanced).toBeFocused();
         await page.keyboard.press("Escape");
       }
       await expect(settings).toHaveCount(0);
@@ -640,7 +738,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: each through its program, beside that program's logo", async ({
       page,
     }) => {
-      const settings = await inSettings(page, "light", "Subscriptions");
+      const settings = await inSettings(page, "light", ["Subscriptions"]);
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
@@ -766,6 +864,91 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+    test.describe(`Daily run limit on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      const at = (page: Page) => {
+        const tab = page.getByTestId("bot-settings");
+        return {
+          card: tab.getByTestId("bot-run-limit"),
+          toggle: tab.getByRole("switch", { name: "Daily run limit" }),
+          number: tab.getByRole("spinbutton", { name: "Runs a day" }),
+          used: tab.getByTestId("bot-runs-used"),
+        };
+      };
+
+      test("#4319: off until a person turns it on, then a number of runs a day saved as they leave it", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        const { card, toggle, number, used } = at(page);
+        // An engine from before keeps no limit, so there is none to set.
+        await expect(page.getByTestId("bot-ask-first")).toBeVisible();
+        await expect(card).toHaveCount(0);
+        await runLimit(page, null, 7);
+        await expect(toggle).not.toBeChecked();
+        await expect(card).toContainText("Otto runs as often as its routines and other bots ask.");
+        await expect(number).toHaveCount(0);
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-off-engine-${theme}-${size.name}.png`);
+
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await expect(number).toHaveValue("20");
+        await expect(used).toHaveText("7 of 20 used today. Starts again at midnight.");
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-on-engine-${theme}-${size.name}.png`);
+
+        await number.fill("30");
+        await number.press("Tab");
+        await expect(used).toHaveText("7 of 30 used today. Starts again at midnight.");
+        await toggle.click();
+        await expect(number).toHaveCount(0);
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { asked: { runsADay: unknown }[] }).asked.map(
+              ({ runsADay }) => runsADay,
+            ),
+          ),
+        ).toEqual([20, 30, null]);
+      });
+
+      test("#4319: at its limit and past it, and when it starts again", async ({ page }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await runLimit(page, 20, 20);
+        const { card, used } = at(page);
+        await expect(used).toHaveText("All 20 used today. Starts again at midnight.");
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-used-engine-${theme}-${size.name}.png`);
+
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await runLimit(page, 20, 23, 3);
+        await expect(used).toHaveText("23 used today, 3 over the limit. Starts again at 3:00 AM.");
+        await card.getByRole("button", { name: "About Daily run limit" }).click();
+        await expect(card.getByRole("note")).toHaveText(
+          "Your own messages always run, and count. A run that has started is never cut short. At the limit, Otto can't start tasks of its own either.",
+        );
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-over-engine-${theme}-${size.name}.png`);
+      });
+
+      if (size.name === "1440")
+        test("#4319: Change limit under the chat's line lands on the number", async ({ page }) => {
+          await openFixture(page, PANE, theme);
+          await onEngine(page, true);
+          await runLimit(page, 20, 20);
+          await runsUsedLine(page);
+          await page
+            .getByTestId("transcript")
+            .getByRole("button", { name: "Change limit" })
+            .click();
+          await expect(at(page).number).toBeFocused();
+          await expect(at(page).number).toBeInViewport();
+        });
+    });
+
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
@@ -816,7 +999,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           };
           clawtrateFixture.setState((state) => ({
             ...state,
-            connection: { ...state.connection, canAdmin: false },
+            connection: { ...state.connection, canManage: false },
           }));
         });
         const toggle = page

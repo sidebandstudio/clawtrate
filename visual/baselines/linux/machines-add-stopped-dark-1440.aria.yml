@@ -8,25 +8,24 @@
     - heading "Settings" [level=2]
     - button "Your plan"
     - button "Subscriptions"
+    - button "Allowed without asking"
     - button "Computers"
     - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Computers":
-  - heading "Computers" [level=3]
-  - button "This MacYour bots Bots here work while this Mac is on."
-  - text: Running
-  - button "Add a computer Over SSH, or with a setup code"
-  - button "Phones and other apps Connect a phone to this Mac"
-  - link "Get the iPhone app on TestFlight":
-    - /url: https://testflight.apple.com/join/eHGeScRV
-  - button "Show QR code"
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - dialog "Can't reach homelab.":
     - button "Back"
     - list:

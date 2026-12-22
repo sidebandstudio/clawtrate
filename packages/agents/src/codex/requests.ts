@@ -2,9 +2,14 @@
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
 import { isAbsolute } from "node:path";
-import type { RequestAction, RequestAnswer, RequestOption } from "../adapter.ts";
-import { engineCard, type EngineServer } from "../engine-tools.ts";
-import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
+import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
+import {
+  fromFolder,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  type OwnSettings,
+} from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
@@ -26,11 +31,15 @@ export interface AskPart {
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
   readonly action?: RequestAction;
+  /** What a card for one of the engine's tools carries beside its words (`cardDetails`). */
+  readonly details?: Pick<RequestEvent, "text" | "textCut" | "ownerOnly">;
 }
 
 export interface CodexAsk {
   /** Codex's turn, when the request names it. */
   readonly codexTurnId: string | null;
+  /** The item the request is about, when it names one. */
+  readonly itemId?: string;
   readonly parts: readonly AskPart[];
   /** Codex's reply, from one answer a part; null declines that part. */
   reply(answers: readonly (RequestAnswer | null)[]): unknown;
@@ -104,11 +113,17 @@ export function ownSettingsRefusal(
   changed: (itemId: string) => readonly string[] | undefined,
 ): unknown {
   const declined = { decision: DECLINE };
-  const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
-  const listed = (paths: readonly string[]) =>
-    paths.some((path) => own.path(fromFolder(folder, path)));
-  const named = (command: string, cwd: string | null | undefined) =>
-    own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
+  const denied = {
+    decision: { denied: { rejection: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL } },
+  };
+  const listed = (paths: readonly string[]) => paths.some((path) => own.path(path, folder));
+  const named = (command: string, cwd: string | null | undefined) => {
+    const found = own.command(
+      command,
+      cwd === null || cwd === undefined ? [folder] : [folder, cwd],
+    );
+    return found === "named" || (own.working && found === "unchecked");
+  };
   switch (method) {
     case "item/fileChange/requestApproval": {
       const { itemId } = params as FileChangeRequestApprovalParams;
@@ -239,16 +254,14 @@ export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
  * offered for the session: the change is allowed once. A call of the engine's own tool
- * (`engine`, its server) says what the bot wants to do, from the call's input; `count`, for
- * `start_task`, which of the running turn's it is. `changed`, the files a file change item is
- * changing, by its id, as its item named them.
+ * (`engine`, its server) says what the bot wants to do, from the call's input. `changed`, the files
+ * a file change item is changing, by its id, as its item named them.
  */
 export function describeAsk(
   method: string,
   params: unknown,
   own?: OwnSettings,
   engine?: EngineServer,
-  count?: number,
   changed?: (itemId: string) => readonly string[] | undefined,
 ): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
@@ -271,6 +284,7 @@ export function describeAsk(
       );
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [approval(lines(p.reason, what) || "Run a command", options, action)],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
@@ -280,6 +294,7 @@ export function describeAsk(
       const options = APPROVAL_OPTIONS.slice(0, 3);
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
@@ -302,6 +317,7 @@ export function describeAsk(
       const p = params as ToolRequestUserInputParams;
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: p.questions.map((question) => ({
           kind: "question",
           prompt: question.question,
@@ -342,12 +358,18 @@ export function describeAsk(
       const prompt =
         call === undefined
           ? lines(p.message, p.mode === "url" ? p.url : null)
-          : engineCard(engine!, call.tool, call.input, count);
+          : engineCard(engine!, call.tool, call.input);
       // The engine's own tools already say what they do; another server's says which tool.
       const tool = call === undefined ? toolCall(p)?.tool : undefined;
+      const part = approval(
+        prompt,
+        options,
+        tool === undefined ? undefined : { kind: "tool", tool },
+      );
+      const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {
         codexTurnId: p.turnId,
-        parts: [approval(prompt, options, tool === undefined ? undefined : { kind: "tool", tool })],
+        parts: [details === undefined ? part : { ...part, details }],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;

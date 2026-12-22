@@ -26,13 +26,14 @@ import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
+import { workPlace } from "./bots/works-on-words.ts";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
-import { MacComputer } from "./work/MacComputer.tsx";
+import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
@@ -121,7 +122,10 @@ export const WorkPanel = memo(function WorkPanel({
   transcripts,
   edge = null,
   machine = null,
+  exchange = null,
 }: {
+  /** An exchange between two bots, in the place of everything else here until it is closed. */
+  exchange?: ReactNode;
   /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
   edge?: ReactNode;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -144,7 +148,7 @@ export const WorkPanel = memo(function WorkPanel({
   fileRequest: FileRequest | null;
   /** A file a bot handed over, to open in Files (work-pane.md, section 13). */
   artifactRequest?: ArtifactRequest | null;
-  onShowInChat: (stepId: string, from: { path: string }) => void;
+  onShowInChat: ((stepId: string, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
@@ -157,7 +161,7 @@ export const WorkPanel = memo(function WorkPanel({
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
-  onShowStep: (stepId: string) => void;
+  onShowStep: ((stepId: string) => void) | null;
   onShowQuestion: (questionId?: string) => void;
   onRequestAccess: (() => void) | null;
   /** Delete bot…, from the bot's settings. */
@@ -189,19 +193,20 @@ export const WorkPanel = memo(function WorkPanel({
   const [pictureSession, setPictureSession] = useState<PictureSession | null>(null);
   const tokens = useRef(0);
   const current = useRef<number | null>(null);
-  const canEditPicture = connection.canAdmin && online;
+  const canEditPicture = connection.canManage && online;
   const gatewayKey = connection.gatewayUrl;
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
   const discovery = useClawtrateSelector((s) => s.discovery);
+  const workMachines = useClawtrateSelector((s) => s.workMachines);
   const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
   const notifyScope = notifyTarget && taskIdentity(notifyTarget);
   if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
   // Nothing the pane said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
-  const mayEditHero = connection.canAdmin && online;
+  const mayEditHero = connection.canManage && online;
   const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
   // A field already open stays when that read goes stale; its press then sends nothing.
@@ -299,6 +304,10 @@ export const WorkPanel = memo(function WorkPanel({
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
   const screen = availableScreen(connection, bot);
+  const place = workPlace(bot, workMachines, connection);
+  // On the engine, the Computer tab is there only while it tells something: a screen, or the other
+  // computer the bot works on.
+  const computerTab = !engine || !!screen || (bot?.worksOn !== undefined && !!place);
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
@@ -325,7 +334,7 @@ export const WorkPanel = memo(function WorkPanel({
       type="button"
       className="icon-button work-close"
       data-variant="quiet"
-      ref={closeRef}
+      ref={exchange ? undefined : closeRef}
       onClick={onClose}
       aria-label="Close work panel"
       title="Close (Esc)"
@@ -350,7 +359,7 @@ export const WorkPanel = memo(function WorkPanel({
       {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
       <div
         className="work-chrome"
-        hidden={wide}
+        hidden={wide || Boolean(exchange)}
         data-testid="work-chrome"
         data-page={onSettings ? "settings" : undefined}
       >
@@ -451,9 +460,8 @@ export const WorkPanel = memo(function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter((each) => !engine || screen || each.id !== "computer").map(
-              (each) =>
-                each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+            tabs={WORK_TABS.filter((each) => computerTab || each.id !== "computer").map((each) =>
+              each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
             )}
             selected={tab}
             onSelect={onTab}
@@ -462,7 +470,8 @@ export const WorkPanel = memo(function WorkPanel({
           />
         )}
       </div>
-      <div className="work-sections">
+      {exchange}
+      <div className="work-sections" hidden={Boolean(exchange)}>
         <div
           role="tabpanel"
           id="work-tabpanel-details"
@@ -540,7 +549,7 @@ export const WorkPanel = memo(function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {(!engine || screen) && (
+        {computerTab && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
@@ -548,6 +557,7 @@ export const WorkPanel = memo(function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
+            {place && <ComputerPlace place={place} />}
             {screen && task && online && connection.gatewayId ? (
               tab === "computer" && (
                 <MacComputer
@@ -577,7 +587,7 @@ export const WorkPanel = memo(function WorkPanel({
                   ? `Not connected. ${atStart(screen)} shows here once Clawtrate connects again.`
                   : `Reconnecting… ${atStart(screen)} shows here once Clawtrate is back.`}
               </p>
-            ) : task && bot && !screen ? (
+            ) : task && bot && !engine ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}
@@ -595,9 +605,9 @@ export const WorkPanel = memo(function WorkPanel({
                 onShowQuestion={onShowQuestion}
                 onRequestAccess={onRequestAccess}
               />
-            ) : (
+            ) : screen || !engine ? (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
-            )}
+            ) : null}
           </div>
         )}
         <div

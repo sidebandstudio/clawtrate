@@ -9,6 +9,22 @@ const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const key = { ...pair.publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "test" };
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
 
+/** The largest message Gmail's upload address takes: `mediaUpload.maxSize` of its send. */
+export const MAX_UPLOAD_BYTES = 36_700_160;
+
+/** The subject a recipient reads in `raw`, Gmail's form of a message: unfolded and decoded. */
+export function subjectRead(raw: string): string {
+  const message = Buffer.from(raw, "base64url").toString("utf8");
+  const [header = ""] = /^Subject: .*(?:\r\n .*)*/m.exec(message) ?? [];
+  return header
+    .slice("Subject: ".length)
+    .replace(/\r\n /g, " ")
+    .replace(/\?=\s+=\?/g, "?==?")
+    .replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_, word: string) =>
+      Buffer.from(word, "base64").toString("utf8"),
+    );
+}
+
 /** Both the browser and the token client stay on this test's loopback server. */
 export async function googleServer() {
   const clientId = randomUUID();
@@ -30,8 +46,12 @@ export async function googleServer() {
     exchanges: 0,
     refreshes: 0,
     revocations: 0,
+    /** The sign-ins it was asked to revoke. */
+    revoked: [] as string[],
     secrets: [] as string[],
     beforeRevoke: async () => {},
+    /** Runs before the code a browser brought back is exchanged. */
+    beforeExchange: async () => {},
     /** Runs before a refresh is answered, and before a Calendar or Gmail request is answered. */
     beforeRefresh: async () => {},
     beforeApi: async () => {},
@@ -41,13 +61,26 @@ export async function googleServer() {
     /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
     stored: {} as Record<string, string>,
     drafts: [] as string[],
+    /** Drops the connection once a draft is saved, before any answer, as a network failure does. */
+    dropDraft: false,
+    /**
+     * Each message Gmail's send took, raw, and what it answers: the sent message by default. One
+     * sent to the upload address is kept in the same form.
+     */
+    sent: [] as string[],
+    sendAnswer: undefined as Record<string, unknown> | undefined,
+    /** Drops the connection once a send is taken, before any answer, as a network failure does. */
+    dropSend: false,
+    /** Takes a send and never answers it, as while Gmail has not answered yet. */
+    holdSend: false,
     apiStatus: 200,
     /** Each Calendar or Gmail request, as its method and path. */
     api: [] as string[],
   };
   let code = "";
-  const offline = new Set<string>();
-  let access = "";
+  /** The account each refresh token signs in, and each account's newest access token, by subject. */
+  const offline = new Map<string, string>();
+  const access = new Map<string, string>();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     fake.paths.push(url.pathname);
@@ -83,9 +116,10 @@ export async function googleServer() {
       return;
     }
     if (url.pathname === "/keys") return send(200, { keys: [key] });
-    if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
+    if (/^\/(?:calendar|gmail|upload\/gmail)\//.test(url.pathname)) {
       fake.api.push(`${req.method} ${url.pathname}`);
-      if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      const held = [...access.values()].map((token) => `Bearer ${token}`);
+      if (!held.includes(req.headers.authorization ?? "")) return send(401, {});
       await fake.beforeApi();
       if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
       const tail = url.pathname.split("/").at(-1)!;
@@ -108,10 +142,30 @@ export async function googleServer() {
       }
       if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
         return find(fake.messages);
+      const upload = url.pathname === "/upload/gmail/v1/users/me/messages/send";
+      if (
+        req.method === "POST" &&
+        (upload || url.pathname === "/gmail/v1/users/me/messages/send")
+      ) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = Buffer.concat(chunks);
+        if (upload) {
+          // As Gmail's discovery document says its upload takes one: the message itself.
+          if (url.search !== "?uploadType=media") return send(400, {});
+          if (!req.headers["content-type"]?.startsWith("message/")) return send(400, {});
+          if (body.length > MAX_UPLOAD_BYTES) return send(413, {});
+          fake.sent.push(body.toString("base64url"));
+        } else fake.sent.push((JSON.parse(body.toString()) as { raw: string }).raw);
+        if (fake.dropSend) return void req.socket.destroy();
+        if (fake.holdSend) return;
+        return send(200, fake.sendAnswer ?? { id: "sent-" + fake.sent.length, threadId: "thread" });
+      }
       if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
         let body = "";
         for await (const chunk of req) body += chunk;
         fake.drafts.push((JSON.parse(body) as { message: { raw: string } }).message.raw);
+        if (fake.dropDraft) return void req.socket.destroy();
         return send(200, { id: "draft-" + fake.drafts.length });
       }
       return send(404, {});
@@ -123,15 +177,19 @@ export async function googleServer() {
     if (url.pathname === "/revoke") {
       if (!offline.has(form.get("token") ?? "")) return bad();
       fake.revocations++;
+      fake.revoked.push(form.get("token")!);
       await fake.beforeRevoke();
       return send(fake.revokeStatus, { error: "invalid_token" });
     }
     if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();
     const query = fake.authorizations.at(-1)!;
     let refresh: string | undefined;
+    let subject: string = fake.subject;
     const renewing = form.get("grant_type") === "refresh_token";
     if (renewing) {
-      if (!offline.has(form.get("refresh_token") ?? "")) return bad();
+      const known = offline.get(form.get("refresh_token") ?? "");
+      if (known === undefined) return bad();
+      subject = known;
       fake.refreshes++;
       await fake.beforeRefresh();
       if (fake.refreshStatus === 0) return void req.socket.destroy();
@@ -142,6 +200,7 @@ export async function googleServer() {
         });
     } else {
       fake.exchanges++;
+      await fake.beforeExchange();
       const verifier = form.get("code_verifier") ?? "";
       fake.secrets.push(verifier);
       if (
@@ -155,18 +214,19 @@ export async function googleServer() {
         return bad();
       code = "";
       refresh = "offline-" + randomUUID();
-      offline.add(refresh);
+      offline.set(refresh, subject);
       fake.secrets.push(refresh);
     }
-    access = "access-" + randomUUID();
-    fake.secrets.push(access);
+    const token = "access-" + randomUUID();
+    access.set(subject, token);
+    fake.secrets.push(token);
     let idToken: string | undefined;
     if (!renewing && !fake.noIdToken) {
       const header = encoded({ alg: "RS256", kid: key.kid });
       const payload = encoded({
         iss: "https://accounts.google.com",
         aud: clientId,
-        sub: fake.subject,
+        sub: subject,
         exp: Math.floor(Date.now() / 1000) + 300,
         nonce: query.get("nonce"),
         email: fake.address,
@@ -181,7 +241,7 @@ export async function googleServer() {
     }
     send(200, {
       id_token: idToken,
-      access_token: access,
+      access_token: token,
       token_type: "Bearer",
       expires_in: fake.expires,
       ...(!renewing && { refresh_token: refresh }),
@@ -202,6 +262,12 @@ export async function googleServer() {
   }
   return {
     fake,
+    /** An access token this server takes, for a test of Google's addresses with no sign-in. */
+    token() {
+      const token = "access-" + randomUUID();
+      access.set(fake.subject, token);
+      return token;
+    },
     google: { testOrigin, clientId, groups: ["mail", "calendar"] as const, keychain },
     redirect,
     browser: {

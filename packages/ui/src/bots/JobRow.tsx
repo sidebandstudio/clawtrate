@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { sentence } from "../format.ts";
 import { personalityExcerpt } from "./Personality.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 import {
@@ -53,12 +54,15 @@ export function JobRow({
   // The read a save was refused over: the row opens no field on it, and reads the job again.
   const [stale, setStale] = useState<Read | null>(null);
   const at = connection.connectedAt;
+  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`); a
+  // field open stays on the read it opened on.
+  const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
     if (!visible || !online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp }) =>
       setRead({ botId: bot.id, at, job, stamp }),
     );
-  }, [bridge, bot.id, at, visible, online, stale]);
+  }, [bridge, bot.id, at, visible, online, stale, instructionsRev]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const open = editing?.botId === bot.id && editing.at === at ? editing : null;
@@ -135,7 +139,7 @@ export function JobRow({
               className="b-job-text"
               data-bs-job=""
               data-empty={value === null || undefined}
-              aria-label={`${JOB_ROW}: ${value ?? NOT_SET_YET}. Change`}
+              aria-label={`${JOB_ROW}: ${sentence(value ?? NOT_SET_YET)} Change`}
               onClick={() => setEditing(shown)}
             >
               {value ?? NOT_SET_YET}

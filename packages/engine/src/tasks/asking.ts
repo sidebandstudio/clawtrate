@@ -17,6 +17,7 @@ import type { DirectCall } from "../server.ts";
 import {
   checkHome,
   homeChangedLine,
+  subscriptionName,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type Subscription,
 } from "../subscriptions/record.ts";
@@ -125,9 +126,9 @@ function duration(ms: number): string {
 /** The plain line for each way a subscription can't answer, naming it as a person knows it. */
 export const askLines = {
   cannotAnswer: (who: string) => `${who} can't answer a question here yet.`,
-  signedOut: (who: string) => `${who} is signed out. Sign in under Providers.`,
+  signedOut: (who: string) => `${who} is signed out. Sign in under Subscriptions.`,
   usedUp: (who: string) => `${who} has reached its usage limit. Try again once it resets.`,
-  noModels: (who: string) => `${who} has no models listed yet. Look again under Providers.`,
+  noModels: (who: string) => `${who} has no models listed yet. Look again under Subscriptions.`,
   notOffered: (who: string) => `${who} doesn't offer that model.`,
   late: (who: string) => `${who} didn't answer in time.`,
   lateStart: (who: string, ms: number) => `${who} didn't start a reply within ${duration(ms)}.`,
@@ -263,6 +264,10 @@ export function createAsker(options: AskerOptions): Asker {
     }
   };
 
+  /** A subscription as Settings names it, at a sentence's start. */
+  const nameOf = (subscription: Subscription) =>
+    record.view((state) => subscriptionName(state, subscription, "start"));
+
   /** Why `subscription` can't answer on `model` now, from what the record keeps; or none. */
   const whyNot = (
     subscription: Subscription,
@@ -273,7 +278,7 @@ export function createAsker(options: AskerOptions): Asker {
     if (answererOf(subscription) === undefined)
       return { refused: askLines.cannotAnswer(who), kind: "cannot-answer" };
     if (subscription.homeChanged)
-      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
+      return { refused: homeChangedLine(nameOf(subscription)), kind: "home-changed" };
     const { id, agent } = subscription;
     return record.view((state) => {
       const own = state.subscriptionState(id);
@@ -417,7 +422,7 @@ export function createAsker(options: AskerOptions): Asker {
     if (why !== undefined) return why;
     // Never on a folder that moved or changed, as for a turn or a name.
     if (!checkHome(subscription, (report) => commit("subscription.home", report))) {
-      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
+      return { refused: homeChangedLine(nameOf(subscription)), kind: "home-changed" };
     }
     const adapter = answererOf(subscription)!;
     if (

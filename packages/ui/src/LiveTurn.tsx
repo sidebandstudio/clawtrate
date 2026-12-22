@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
@@ -33,6 +34,7 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
+  messageDrawn,
   botOfSession,
   endingOf,
   folderExplains,
@@ -47,9 +49,11 @@ import {
   REASON_UNDER_DETAILS,
   type Resend,
 } from "./live.ts";
-import { useReasonInView } from "./actions/feed.tsx";
+import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
+import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
@@ -210,14 +214,16 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-          gateway cut short is drawn as text, as its saved row is. */}
-      {gatewayCut ? (
-        bubble(run.text)
-      ) : (
-        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-      )}
-      {gatewayCut && <LiveCutNotice />}
+      <WithLinkSites>
+        {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+            gateway cut short is drawn as text, as its saved row is. */}
+        {gatewayCut ? (
+          bubble(run.text)
+        ) : (
+          <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+        )}
+        {gatewayCut && <LiveCutNotice />}
+      </WithLinkSites>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );
@@ -331,11 +337,8 @@ function reviewWork(run: Run, from: HTMLElement): void {
     loose.filter(before).at(-1) ??
     loose.find((element) => !before(element));
   if (found === undefined) return;
-  const panel = found.closest<HTMLElement>(".status-panel[hidden]");
-  if (panel) {
-    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
-    panel.hidden = false;
-  }
+  const panel = found.closest<HTMLElement>(LIVE_FOLD);
+  if (panel) openLiveFold(panel);
   // Every fold it is in, the run's line and a group of its actions alike.
   for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
     if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;
@@ -413,6 +416,28 @@ function RunEndingCard({
   );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
+  // Review work goes only where there is something to go to (#3888): a step the conversation draws,
+  // which with Show commands off is only the failed call a run stays in view with, and a reply as
+  // the conversation draws it (`messageDrawn`).
+  const [commandsShown] = useShowCommands();
+  const [thinkingShown] = useShowThinking();
+  const keptCall = useKeptCall(run.id);
+  const target = run.recovery?.target;
+  const reviewable =
+    target?.kind === "step"
+      ? commandsShown ||
+        (keptCall !== undefined &&
+          run.steps.some(
+            (step) =>
+              (step.id === target.id || step.toolCallId === target.id) &&
+              step.toolCallId === keptCall,
+          ))
+      : target?.kind === "reply" &&
+        transcript.items.some(
+          (item) =>
+            item.id === target.id &&
+            messageDrawn(item, { commands: commandsShown, thinking: thinkingShown }),
+        );
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -522,7 +547,8 @@ function RunEndingCard({
               {line}
             </p>
           ))}
-          {restart?.review && (
+          {/* Review work only where it has somewhere to go. */}
+          {restart?.review && reviewable && (
             <p>
               <button
                 type="button"
@@ -605,6 +631,16 @@ function RunEndingCard({
         <p>
           <b>Finished before Stop took effect.</b> The turn completed normally.
         </p>
+      </div>
+    );
+  }
+  // On the engine, a run its machine dropped before its end was known: the engine's own line, and
+  // nothing offered, since it never restarts by itself.
+  if (connection?.engine === true && run.error?.kind === "machine-away") {
+    return (
+      <div className="turn-note" data-testid="cut-off-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <p>{run.error.message}</p>
       </div>
     );
   }
@@ -728,7 +764,7 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {(ready ? resend !== null : connection.canAdmin) && (
+        {(ready ? resend !== null : connection.canManage) && (
           <div className="fr-acts">
             <button
               type="button"
@@ -762,7 +798,7 @@ function RunEndingCard({
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin = connection?.status === "connected" && connection.canAdmin;
+  const canManage = connection?.status === "connected" && connection.canManage;
   const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
@@ -819,7 +855,7 @@ function RunEndingCard({
   // Like the card's other ways, never on a card whose gateway has since been replaced.
   const connectAccount =
     !run.retryGatewayChanged &&
-    connection?.canAdmin &&
+    connection?.canManage &&
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
@@ -958,7 +994,7 @@ function RunEndingCard({
       )}
       {repair && (
         <p className="turn-error-reason">
-          {canAdmin
+          {canManage
             ? "This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work."
             : "Turning off Computer Use needs full control of the gateway."}
         </p>
@@ -968,7 +1004,7 @@ function RunEndingCard({
           The Computer Use startup check is off on this gateway.
         </p>
       )}
-      {turnBackOn && !canAdmin && (
+      {turnBackOn && !canManage && (
         <p className="turn-error-reason">
           A device with full control of the gateway can turn it back on.
         </p>
@@ -1035,7 +1071,7 @@ function RunEndingCard({
         ways.length > 0 ||
         repair ||
         undo ||
-        (turnBackOn && canAdmin)) && (
+        (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
           {connectAccount && (
             <button
@@ -1047,7 +1083,7 @@ function RunEndingCard({
               Connect an account
             </button>
           )}
-          {repair && canAdmin && (
+          {repair && canManage && (
             <button
               ref={recoveryRef}
               type="button"
@@ -1059,7 +1095,7 @@ function RunEndingCard({
               Turn off Computer Use on this gateway
             </button>
           )}
-          {repair && !canAdmin && canAsk && (
+          {repair && !canManage && canAsk && (
             <button
               type="button"
               className="button"
@@ -1094,7 +1130,7 @@ function RunEndingCard({
             </button>
           )}
           {(tryFirst ? ways : repeated ? ways.slice(1) : []).map(wayButton)}
-          {undo && canAdmin && (
+          {undo && canManage && (
             <button
               ref={undoRef}
               type="button"
@@ -1106,7 +1142,7 @@ function RunEndingCard({
               Put back
             </button>
           )}
-          {turnBackOn && canAdmin && (
+          {turnBackOn && canManage && (
             <button
               ref={turnOnRef}
               type="button"

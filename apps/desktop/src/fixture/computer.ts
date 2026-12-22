@@ -553,7 +553,7 @@ export function computerFixture(
       return socket;
     },
     gatewayUrl: () => get().connection.gatewayUrl,
-    canWrite: () => get().connection.canWrite,
+    canWrite: () => get().connection.canOperate,
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
     get: () =>
@@ -572,7 +572,7 @@ export function computerFixture(
         ? mode === "native"
         : desktop !== null
           ? desktop !== "needsadmin"
-          : get().connection.canAdmin,
+          : get().connection.canManage,
     sameComputer: () => desktop === "same",
     signIns: {
       load: async () => signIn,

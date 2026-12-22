@@ -87,6 +87,7 @@ test("#312: a task menu stays below the Windows captions at 200% and Enter pins 
   await belowTitleRow(page, menu);
   await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Pin", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);

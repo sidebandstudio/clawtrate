@@ -1,0 +1,9 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Can't reach box. Check that box is on and online. Then press Try again. Not connected
+  - button "Try again"
+  - button "Remove Clawtrate from box…"
+  - status
+- status

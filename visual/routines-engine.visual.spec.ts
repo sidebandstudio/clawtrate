@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped";
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -78,6 +78,20 @@ async function onEngine(page: Page, scene?: RunScene) {
           ],
         };
       }
+      if (scene === "limited")
+        return {
+          nextOffset: null,
+          runs: [
+            {
+              ...runs[0],
+              status: "skipped",
+              skip: "run-limit",
+              sessionKey: null,
+              error: "Its bot had used its 20 runs for the day.",
+              summary: null,
+            },
+          ],
+        };
       const reasons = {
         error: "That bot is not ready.",
         skipped: "Its last run has not finished.",
@@ -137,6 +151,21 @@ async function onEngine(page: Page, scene?: RunScene) {
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
               nextRunAt: paused ? null : each.nextRunAt,
+              // A one-time routine its bot's daily limit skipped: off, with no run made.
+              ...(paused && scene === "limited"
+                ? {
+                    schedule: {
+                      kind: "at" as const,
+                      at: new Date(Date.now() - 3_600_000).toISOString(),
+                      expr: null,
+                      tz: null,
+                      everyMs: null,
+                      name: null,
+                    },
+                    lastStatus: "skipped" as const,
+                    lastSkip: "run-limit" as const,
+                  }
+                : {}),
             };
           }),
       },
@@ -200,6 +229,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .click();
       await expect(view(page).getByTestId("run-row")).toHaveCount(2);
       await picture(page, `routines-waiting-runs-dark-${size.name}.png`);
+    });
+
+    test("#4319: one its bot's daily limit skipped says so, and a one-time one stays in the list", async ({
+      page,
+    }) => {
+      await routines(page, phone, "limited");
+      const once = view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" });
+      await expect(once.locator(".r-row-line")).toHaveText(/\s· Skipped$/u);
+      await picture(page, `routines-limited-list-dark-${size.name}.png`);
+      await once.getByRole("button", { name: "More for Plan the week" }).click();
+      await expect(page.getByRole("menuitem", { name: "Run once now" })).toBeEnabled();
+      await page.keyboard.press("Escape");
+      await view(page)
+        .getByRole("button", { name: /^Morning digest,/ })
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      await expect(view(page).getByTestId("run-row")).toContainText(
+        "Skipped: its bot had used its 20 runs for the day.",
+      );
+      await picture(page, `routines-limited-runs-dark-${size.name}.png`);
     });
 
     for (const scene of ["waiting", "file", "failed", "skipped"] as const) {

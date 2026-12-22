@@ -1,6 +1,6 @@
 // Pages and code a bot handed over, drawn in the conversation (#1370, slice 2).
-// The history is in the gateway's own shapes, as for `bot-files.ts`: each file is
-// an `attachment` block. Everything here is made up.
+// The conversation is the engine's record, as for `bot-files.ts`: each file is one the bot's
+// turn handed over (`send_file`). Everything here is made up.
 //
 // - `bot-pages`: a trail summary page and a short script, then a page too large to draw,
 //   one that doesn't arrive, and one that isn't text this device can read.
@@ -9,32 +9,29 @@
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
 // - `page-budget`: a budget page with one switch, which keeps what the person set on it.
-// - `page-frames`: five small pages in one message, more than are drawn at once.
+// - `page-budget-failed`: the budget, then the person's edits and the bot's revision of it, which
+//   doesn't start. `answerBudgetEdits` answers edits sent on `page-budget` while the checks watch.
+// - `page-frames`: five small pages in one reply, more than are drawn at once.
 // - `page-heavy`: two pages of the most that is drawn (256 KiB): a form with as many children as
 //   fit, and styles that open an address and never close it, over and over.
 
-import {
-  MAX_DRAWN_PAGE_BYTES,
-  mapHistory,
-  RawTable,
-  runsFromHistory,
-  type ChatFileRead,
-  type ClawtrateState,
-  type EngineContext,
-} from "@clawtrate/core";
+import { MAX_DRAWN_PAGE_BYTES, type ChatFileRead, type ClawtrateState } from "@clawtrate/core";
+import type { TaskFile } from "@clawtrate/engine/wire";
 import {
   ATTACH_CODE as ROUTE_SCRIPT,
   ATTACH_PAGE as TRAIL_PAGE,
 } from "../../../../tools/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
+import { exchanged, type Exchange } from "./engine-task.ts";
 
-import { budgetHtml } from "../../../../tools/budget-page.ts";
+import { BUDGET, budgetHtml } from "../../../../tools/budget-page.ts";
 import { STUDY_PAGE } from "./study-page.ts";
 export { ROUTE_SCRIPT, TRAIL_PAGE };
 
 export const BOT_PAGE_SCENES = [
   "page-study",
   "page-budget",
+  "page-budget-failed",
   "page-static",
   "bot-pages",
   "page-fence",
@@ -140,9 +137,19 @@ const FILES: Record<
     mimeType: "application/vnd.clawtrate.page",
     text: budgetHtml(),
   },
+  [id(43)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: budgetHtml(true),
+  },
+  [id(44)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: `<p>Seedlings</p><script>throw new Error("The seedlings don't add up.")</script>`,
+  },
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
   [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
-  // Over the most a frame draws: its size is the gateway's, and nothing is read.
+  // Over the most a frame draws: its size is the engine's, and nothing is read.
   [id(3)]: { name: "trail-atlas.html", mimeType: "text/html", text: null },
   [id(4)]: { name: "ridge-photos.html", mimeType: "text/html", text: null },
   // Not UTF-8: the start of a page saved as UTF-16.
@@ -170,64 +177,85 @@ const FILES: Record<
   ),
 };
 
-const attachment = (n: number, sizeBytes?: number) => {
+const attachment = (n: number, size?: number): TaskFile => {
   const file = FILES[id(n)]!;
-  return {
-    type: "attachment",
-    attachment: {
-      artifactId: id(n),
-      url: `/api/chat/media/outgoing/${encodeURIComponent(OPEN_TASK)}/${id(n).slice(-36)}/full`,
-      kind: "document",
-      label: file.name,
-      mimeType: file.mimeType,
-      sizeBytes: sizeBytes ?? file.text?.length ?? 0,
-    },
-  };
+  return { id: id(n), name: file.name, type: file.mimeType, size: size ?? file.text?.length ?? 0 };
 };
 
-function rows(scene: BotPageScene, start: number) {
-  const meta = (key: string, runId: string | null, seq: number) => ({
-    id: key,
-    seq,
-    ...(runId ? { runId } : {}),
-  });
-  const ask = (seq: number, at: number, content: string) => ({
-    role: "user",
-    content,
-    timestamp: start + at * SECOND,
-    __openclaw: meta(`row-${seq}`, null, seq),
-  });
-  const answer = (seq: number, at: number, content: unknown[]) => ({
-    role: "assistant",
-    content,
-    timestamp: start + at * SECOND,
-    model: "scripted/dev-1",
-    __openclaw: meta(`row-${seq}`, `run-pages-${seq}`, seq),
+const BUDGET_WORDS = "Here is the budget. The switch counts the deposit the hall owes.";
+
+/** What the bot answers edits sent on the budget: its revision, a reply with none, or a revision that doesn't start. */
+export type BudgetAnswer = "revised" | "no-page" | "failed";
+
+/** Edits sent on the budget, as the bot is given them: `key`, the id of the command that sent them. */
+type BudgetEdits = { text: string; answer: BudgetAnswer; key?: string };
+
+function exchanges(scene: BotPageScene, start: number, edits?: BudgetEdits): Exchange[] {
+  const at = (n: number) => start + n * SECOND;
+  const exchange = (
+    seq: number,
+    asked: number,
+    ask: string,
+    replied: number,
+    reply: string,
+    files: TaskFile[],
+  ): Exchange => ({
+    ask,
+    at: at(asked),
+    turn: `run-pages-${seq}`,
+    reply,
+    repliedAt: at(replied),
+    files,
   });
   if (scene === "page-study" || scene === "page-static")
     return [
-      ask(1, 0, "Help me study Saturn. Quiz me on the rings and moons."),
-      answer(2, 3, [
-        {
-          type: "text",
-          text: "Try these four cards. Choose Study again to put a question back in the deck.",
-        },
-        attachment(scene === "page-study" ? 40 : 41),
-      ]),
+      exchange(
+        2,
+        0,
+        "Help me study Saturn. Quiz me on the rings and moons.",
+        3,
+        "Try these four cards. Choose Study again to put a question back in the deck.",
+        [attachment(scene === "page-study" ? 40 : 41)],
+      ),
     ];
-  if (scene === "page-budget")
+  if (scene === "page-budget-failed")
+    edits = {
+      text: `Revise “${BUDGET.title}” with this edit:\n1. The heading “${BUDGET.title}”: Call it “Can we buy seedlings?”`,
+      answer: "failed",
+    };
+  if (scene === "page-budget" || edits) {
+    const budget = exchange(
+      2,
+      0,
+      "What's left in the garden club budget? Show it with and without the deposit.",
+      3,
+      BUDGET_WORDS,
+      [attachment(42)],
+    );
+    if (!edits) return [budget];
     return [
-      ask(1, 0, "What's left in the garden club budget? Show it with and without the deposit."),
-      answer(2, 3, [
-        { type: "text", text: "Here is the budget. The switch counts the deposit the hall owes." },
-        attachment(42),
-      ]),
+      budget,
+      {
+        ask: edits.text,
+        at: at(60),
+        // The edits go as a reply to the page's message, which the engine previews by its words.
+        replyTo: { messageId: "run-pages-2-reply", text: BUDGET_WORDS, from: "Otto" },
+        ...(edits.key && { commandId: edits.key }),
+        turn: "run-pages-4",
+        reply:
+          edits.answer === "no-page" ? "I couldn't make that change." : "I've revised the page.",
+        repliedAt: at(70),
+        // A revision names the page it revises.
+        files:
+          edits.answer === "no-page"
+            ? []
+            : [{ ...attachment(edits.answer === "revised" ? 43 : 44), updates: id(42) }],
+      },
     ];
+  }
   if (scene === "page-heavy")
     return [
-      ask(1, 0, "Make two heavy pages."),
-      answer(2, 2, [
-        { type: "text", text: "Two heavy pages." },
+      exchange(2, 0, "Make two heavy pages.", 2, "Two heavy pages.", [
         attachment(31),
         attachment(32),
         attachment(33),
@@ -235,52 +263,57 @@ function rows(scene: BotPageScene, start: number) {
     ];
   if (scene === "page-frames")
     return [
-      ask(1, 0, "One page for each leg, please."),
-      answer(2, 2, [
-        { type: "text", text: "One page a leg." },
-        ...[1, 2, 3, 4, 5].map((leg) => attachment(20 + leg)),
-      ]),
+      exchange(
+        2,
+        0,
+        "One page for each leg, please.",
+        2,
+        "One page a leg.",
+        [1, 2, 3, 4, 5].map((leg) => attachment(20 + leg)),
+      ),
     ];
   if (scene === "page-fence")
     return [
-      ask(1, 0, "Make three test pages."),
-      answer(2, 2, [
-        { type: "text", text: "Here they are." },
+      exchange(2, 0, "Make three test pages.", 2, "Here they are.", [
         attachment(11),
         attachment(12),
         attachment(13),
       ]),
     ];
   return [
-    ask(1, 0, "Make a page for the ridge loop, and its legs as JSON."),
-    answer(2, 3, [
-      { type: "text", text: "Here's the page, and the loop's legs." },
-      attachment(1),
-      attachment(2),
-    ]),
-    ask(3, 60, "And the atlas and the photos?"),
-    answer(4, 63, [
-      { type: "text", text: "The atlas is large; the photos page didn't come through." },
-      attachment(3, 3_355_443),
-      attachment(4, 18_204),
-      attachment(5, 8),
-    ]),
-    ask(5, 120, "How do I use it for three legs?"),
-    answer(6, 124, [
-      {
-        type: "text",
-        text: [
-          "Import it and ask for three parts:",
-          "",
-          "```python",
-          "from legs import STOPS, legs",
-          "",
-          "for leg in legs(STOPS, parts=3):",
-          '    print(" → ".join(stop.name for stop in leg))',
-          "```",
-        ].join("\n"),
-      },
-    ]),
+    exchange(
+      2,
+      0,
+      "Make a page for the ridge loop, and its legs as JSON.",
+      3,
+      "Here's the page, and the loop's legs.",
+      [attachment(1), attachment(2)],
+    ),
+    exchange(
+      4,
+      60,
+      "And the atlas and the photos?",
+      63,
+      "The atlas is large; the photos page didn't come through.",
+      [attachment(3, 3_355_443), attachment(4, 18_204), attachment(5, 8)],
+    ),
+    exchange(
+      6,
+      120,
+      "How do I use it for three legs?",
+      124,
+      [
+        "Import it and ask for three parts:",
+        "",
+        "```python",
+        "from legs import STOPS, legs",
+        "",
+        "for leg in legs(STOPS, parts=3):",
+        '    print(" → ".join(stop.name for stop in leg))',
+        "```",
+      ].join("\n"),
+      [],
+    ),
   ];
 }
 
@@ -289,9 +322,6 @@ export function botPageScene(
   base: ClawtrateState,
   now: number,
 ): ClawtrateState {
-  const history = rows(scene, now - 20 * 60 * SECOND);
-  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
-  const transcript = base.transcripts[OPEN_TASK]!;
   return {
     ...base,
     ...(scene === "page-static" || scene === "page-study"
@@ -306,14 +336,32 @@ export function botPageScene(
       : {}),
     transcripts: {
       ...base.transcripts,
-      [OPEN_TASK]: {
-        ...transcript,
-        items: mapHistory(history),
-        runs: runsFromHistory(history, null, ctx),
-        outbox: [],
-        approvals: [],
-        questions: [],
-      },
+      [OPEN_TASK]: exchanged(OPEN_TASK, "otto", exchanges(scene, now - 20 * 60 * SECOND), now),
+    },
+  };
+}
+
+/**
+ * The open task of `page-budget` once the bot has answered the edits sent on it, for a check: the
+ * page's own message stays as it was, so its sheet stays where it is.
+ */
+export function answerBudgetEdits(
+  state: ClawtrateState,
+  answer: BudgetAnswer,
+  now: number,
+): ClawtrateState {
+  const sent = state.transcripts[OPEN_TASK]!.outbox.at(-1);
+  const edits = { text: sent?.text ?? "", answer, ...(sent && { key: sent.id }) };
+  return {
+    ...state,
+    transcripts: {
+      ...state.transcripts,
+      [OPEN_TASK]: exchanged(
+        OPEN_TASK,
+        "otto",
+        exchanges("page-budget", now - 20 * 60 * SECOND, edits),
+        now,
+      ),
     },
   };
 }

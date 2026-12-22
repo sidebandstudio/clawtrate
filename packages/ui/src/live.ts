@@ -49,7 +49,7 @@ import {
 } from "@clawtrate/core";
 import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName } from "./format.ts";
+import { machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -140,7 +140,21 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
   ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
   ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["list_tasks", ["list tasks", "Listing tasks", "Listed tasks"]],
+  ["message_task", ["message a task", "Messaging a task", "Messaged a task"]],
   ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
+  ["list_routines", ["list routines", "Listing routines", "Listed routines"]],
+  ["pause_routine", ["pause a routine", "Pausing a routine", "Paused a routine"]],
+  ["resume_routine", ["resume a routine", "Resuming a routine", "Resumed a routine"]],
+  [
+    "change_routine_schedule",
+    ["change when a routine runs", "Changing when a routine runs", "Changed when a routine runs"],
+  ],
+  [
+    "change_routine_message",
+    ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
+  ],
+  ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
@@ -149,6 +163,18 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
   ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  [
+    "list_subscriptions",
+    ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
+  ],
+  ["set_bot_model", ["change a bot's model", "Changing a bot's model", "Changed a bot's model"]],
+  [
+    "refresh_models",
+    ["read the models again", "Reading the models again", "Read the models again"],
+  ],
+  ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
+  ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -184,15 +210,30 @@ const TITLED: Record<string, [running: string, done: string]> = {
   render_page: ["Rendering", "Rendered"],
   send_file: ["Sending", "Sent"],
   schedule_check_in: ["Scheduling", "Scheduled"],
+  pause_routine: ["Pausing", "Paused"],
+  resume_routine: ["Resuming", "Resumed"],
+  change_routine_schedule: ["Rescheduling", "Rescheduled"],
+  change_routine_message: ["Rewording", "Reworded"],
+  remove_routine: ["Removing", "Removed"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
+  message_task: ["Messaging task", "Messaged task"],
   remember: ["Remembering", "Remembered"],
   forget: ["Forgetting", "Forgot"],
   replace_memory: ["Updating", "Updated"],
 };
 
-/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
-export type ToolRow = { action: string; running: string; done: string; title: string | null };
+/**
+ * A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. `failed`,
+ * for a failed call that may have done its work all the same, in place of "Couldn't ‹action›".
+ */
+export type ToolRow = {
+  action: string;
+  running: string;
+  done: string;
+  failed?: string;
+  title: string | null;
+};
 
 /**
  * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
@@ -208,16 +249,38 @@ export function clawtrateToolRow(
   const code = engineToolOf(call);
   if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
   const [action, running, done] = words;
+  // Named by the engine from the call's start, and in every state: the page waits for the person.
+  const agent = code === "sign_in_agent" ? titleText(call.engineTitle) : null;
+  if (agent !== null)
+    return {
+      action: `sign in to ${agent}`,
+      running: `Waiting for you to sign in to ${agent}`,
+      done: `Signed in to ${agent}`,
+      title: agent,
+    };
+  // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
+  const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
+  // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
+  if (to !== null)
+    return {
+      action,
+      running,
+      done: `${done} to ${to}`,
+      failed: `Tried to ${action} to ${to}`,
+      title: to,
+    };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled;
-  // A save that found its item already there says so: the row made nothing.
-  const said =
-    call.existed === true && (code === "remember" || code === "replace_memory")
+  // A call that found what it makes already there says so: the row made nothing.
+  const said = (made: string) => {
+    if (call.existed !== true) return made;
+    return code === "replace_memory"
       ? "Already remembered"
-      : then;
-  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
+      : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
+  };
+  if (!titled || title === null) return { action, running, done: said(done), title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
 }
 
 /**
@@ -261,13 +324,23 @@ const TOOL_NOUNS: Record<string, string> = {
   preview_page: "A page",
   render_page: "An HTML page",
   read_task: "A task",
+  list_tasks: "Tasks",
+  message_task: "A task",
   schedule_check_in: "A routine",
+  list_routines: "Routines",
+  pause_routine: "A routine",
+  resume_routine: "A routine",
+  change_routine_schedule: "A routine",
+  change_routine_message: "A routine",
+  remove_routine: "A routine",
   make_bot: "A new bot",
   remember: "A memory",
   forget: "A memory",
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  sign_in_agent: "An agent's sign-in",
+  save_gmail_draft: "A draft",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -571,9 +644,9 @@ export function statusLineName(
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // A progress note is a sentence of its own, often with its stop.
-  const stop = /[.!?]$/.test(view.phrase) ? "" : ".";
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}${stop} Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${view.phrase}${stop}`}`;
+  const phrase = sentence(view.phrase);
+  if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */
@@ -593,6 +666,8 @@ export function lifecycleWords(
   if (!last || !last.outcomeKnown) return null;
   if (last.state === "stopped") return "Stopped";
   if (last.state === "completed") return `${bot.name} finished`;
+  // Its machine dropped before its end was known: the engine's own line, never a failure.
+  if (last.state === "failed" && last.error?.kind === "machine-away") return last.error.message;
   if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }
@@ -984,6 +1059,15 @@ function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
 
+/**
+ * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
+ * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
+ */
+export const messageDrawn = (
+  item: Pick<TranscriptItem, "progress">,
+  shown: { commands: boolean; thinking: boolean },
+): boolean => !item.progress || shown.commands || shown.thinking;
+
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {
   return (
@@ -1304,6 +1388,14 @@ export type TurnErrorEnding = Exclude<
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
 
+/**
+ * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
+ * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
+ * program's own words, or that line again, are beside it.
+ */
+const saysWhatToDo = (run: Run): boolean =>
+  run.error?.kind === "other" && run.error.detail !== undefined;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1323,6 +1415,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
+    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
@@ -1366,10 +1459,13 @@ export function turnErrorOf(
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
-  const notRun =
+  const instead =
+    engine && (ending.kind === "failed" || ending.kind === "not-run") && saysWhatToDo(run);
+  const words =
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot, earlier, connection)
       : null;
+  const notRun = words && instead ? { ...words, reason: run.error!.message, ways: [] } : words;
   // A message the gateway couldn't run while the task was still being set up is a race of its own
   // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
@@ -1397,7 +1493,8 @@ export function turnErrorOf(
       ? retry
       : null;
   const reason = notRun
-    ? cause?.kind === "other" &&
+    ? !instead &&
+      cause?.kind === "other" &&
       namesModel(cause) &&
       (repeated || !resend) &&
       !run.retryGatewayChanged
@@ -1425,6 +1522,7 @@ export function turnErrorOf(
   const retryLeads =
     !repeated &&
     reason !== "Choose another model for this bot." &&
+    !instead &&
     !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
@@ -1436,7 +1534,7 @@ export function turnErrorOf(
     resend,
     sending,
     reason,
-    details: busy ? (run.error?.detail ?? null) : details,
+    details: busy || instead ? (run.error?.detail ?? null) : details,
     resentAway,
     retryLeads,
   };

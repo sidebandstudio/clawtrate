@@ -37,6 +37,7 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
+    Switch: "Switch",
     Modal: "Modal",
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
@@ -265,6 +266,66 @@ const order = (renderer: ReactTestRenderer) =>
     )
     .map((node) => node.props.testID as string);
 describe("a bot's question card in a chat on the engine", () => {
+  it("#4531: proposing a brief needs a current engine and permission, and a double tap waits for one receipt", async () => {
+    const chat = await engineChat([
+      [
+        {
+          type: "tool",
+          id: "brief",
+          tool: "propose_brief",
+          input: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
+        },
+      ],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Summarise each weekday",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const { store } = chat.me.client;
+    await until(() => store.get().transcripts[chat.key]?.runs[0]?.state === "completed");
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ session: chat.session }),
+      createNodeMock,
+    });
+    const show = (proposalReceipts: boolean, canManage: boolean) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, proposalReceipts, canManage },
+        })),
+      );
+    await show(false, true);
+    await settle(() => all(renderer, "proposal-older").length === 1);
+    expect(textOf(one(renderer, "proposal-older"))).toContain("Update the engine");
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    await show(true, false);
+    await settle(() => all(renderer, "proposal-cant").length === 1);
+    expect(textOf(one(renderer, "proposal-cant"))).toContain("can't be turned on");
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    await show(true, true);
+    await settle(() => all(renderer, "proposal-edit").length === 1);
+    await press(one(renderer, "proposal-edit"));
+    await act(async () => one(renderer, "proposal-time").props.onChangeText("27:61"));
+    expect(one(renderer, "proposal-confirm").props.disabled).toBe(true);
+    await act(async () => one(renderer, "proposal-time").props.onChangeText("09:15"));
+    chat.held.hold();
+    const turnOn = one(renderer, "proposal-confirm").props.onPress;
+    await act(async () => {
+      turnOn({ nativeEvent: {} });
+      turnOn({ nativeEvent: {} });
+    });
+    await settle(() => chat.sent("checkin.create").length > 0);
+    expect(chat.sent("checkin.create")).toHaveLength(1);
+    expect(textOf(renderer.root)).not.toContain("Turned on for");
+    await act(() => chat.held.release());
+    await settle(() => textOf(renderer.root).includes("Turned on for weekdays at 9:15"));
+    expect(all(renderer, "proposal-confirm")).toHaveLength(0);
+    expect(chat.sent("checkin.create")).toHaveLength(1);
+  });
+
   it("F-555: folding keeps the same field, draft and answer target", async () => {
     const { renderer, posture, chat, transcript, runtime } = await asked();
     await posture(false);
@@ -454,6 +515,36 @@ describe("a bot's question card in a chat on the engine", () => {
   it("F-292: a pending approval says Waiting for you on the iPhone", async () => {
     const { renderer } = await asked(approval("accept"));
     expect(one(renderer, "running-text").children).toEqual(["Waiting for you"]);
+  });
+
+  it("#4552: only a device that can change bots can let one stop asking", async () => {
+    const { renderer, chat, transcript } = await asked([
+      { type: "tool", id: "off", tool: "set_asking", input: { on: false } },
+    ]);
+    const name = chat.bot().name;
+    const allow = one(renderer, "approval-approve").props.onPress;
+    expect(textOf(one(renderer, "approval-title"))).toBe(
+      `Let ${name} work without asking you first?`,
+    );
+    expect(textOf(one(renderer, "approval-reason"))).toContain("This run still asks.");
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+      allow();
+    });
+    expect(chat.sent("request.answer")).toHaveLength(0);
+    expect(all(renderer, "approval-approve")).toHaveLength(0);
+    expect(textOf(one(renderer, "approval-card"))).toContain(
+      `Only someone who can change ${name}'s settings can allow this.`,
+    );
+    await press(one(renderer, "approval-deny"));
+    await settle(() => transcript().approvals[0]?.status === "denied");
+    expect(chat.sent("request.answer")).toHaveLength(1);
+    expect(textOf(one(renderer, "approval-folded"))).toContain(
+      `${name} still asks you before changes.`,
+    );
   });
 
   it("F-705: a session grant is never offered as a one-time approval", async () => {

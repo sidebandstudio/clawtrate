@@ -671,6 +671,17 @@ describe("assembling the site", () => {
     return new Response("", { status: 404 });
   };
 
+  it("#4005: assembling a Mac-only release removes the Windows offer from the install guide", async () => {
+    fixture();
+    mkdirSync(join(source, "docs"));
+    writeFileSync(
+      join(source, "docs/index.html"),
+      "Guide<!-- windows-installer -->Windows<!-- /windows-installer -->",
+    );
+    await assembleSite(source, output, oneBeta, undefined, null);
+    expect(readFileSync(join(output, "docs/index.html"), "utf8")).toBe("Guide");
+  });
+
   it("refuses, deploying nothing, when there is no site source", async () => {
     await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "index.html does not exist: there is no site to deploy.",
@@ -947,7 +958,9 @@ describe("assembling the site", () => {
     const outputs = join(root, "github-output");
     writeFileSync(outputs, "earlier=1\n");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, oneBeta, null)).toBe(0);
-    expect(readFileSync(outputs, "utf8")).toBe(`earlier=1\ntag=${tag}\npinned=\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(
+      `earlier=1\ntag=${tag}\npinned=\nengine=\nwindows=\n`,
+    );
   });
 
   it("leaves the output as it was when it refuses, so a rerun into it works", async () => {
@@ -1145,7 +1158,9 @@ describe("F-559: the two Beta feed folders", () => {
     const outputs = join(root, "github-output");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, github(), PINNED)).toBe(0);
     // The deploy job rechecks both betas.
-    expect(readFileSync(outputs, "utf8")).toBe(`tag=v${NEWEST}\npinned=v${PINNED}\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(
+      `tag=v${NEWEST}\npinned=v${PINNED}\nengine=\nwindows=\n`,
+    );
     expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(files(PINNED, BETA_FEED_URL).feed);
     expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(files(PINNED).latest);
     expect(read(BETA_FOLDER, "feed.json")).toBe(files(NEWEST).feed);
@@ -1196,7 +1211,7 @@ describe("F-559: the two Beta feed folders", () => {
     const outputs = join(root, "github-output");
     // No pin passed: the one beta-files.ts sets.
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, get)).toBe(0);
-    expect(readFileSync(outputs, "utf8")).toBe(`tag=v0.2.10\npinned=v${pin}\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(`tag=v0.2.10\npinned=v${pin}\nengine=\nwindows=\n`);
     expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(own(pin).feed);
     expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(own(pin).latest);
     // The new folder, the download page and the install script's latest-mac.json: 0.2.10.
@@ -1678,6 +1693,7 @@ describe("the engine's update feed", () => {
       expect(await assembleSite(source, output, get, undefined, null, [KEY])).toEqual({
         tag: TAG,
         engine: TAG,
+        windows: null,
       });
       expect(readFileSync(join(output, "updates/engine/feed.json")).equals(feed)).toBe(true);
       expect(readFileSync(join(output, "updates/engine/feed.json.sig")).equals(sig)).toBe(true);

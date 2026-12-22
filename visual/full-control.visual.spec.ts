@@ -27,7 +27,11 @@ test("F-522: a full pairing granted read, write, approvals and questions is offe
 const ASKS: Array<[string, string, string]> = [
   ["an approval card", "scene=approval-readonly", "approval-card"],
   ["a question card", "scene=question-readonly", "question-card"],
-  ["the transcript's waiting note", `scene=read-wait&${OTTO_DISK}&panel=closed`, "read-only-wait"],
+  [
+    "the transcript's waiting note",
+    `gateway=on&scene=read-wait&${OTTO_DISK}&panel=closed`,
+    "read-only-wait",
+  ],
   ["the Computer tab", `${COMPUTER}&computer=watching&access=read`, "computer-readonly"],
 ];
 for (const [where, query, testId] of ASKS) {

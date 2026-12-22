@@ -5,6 +5,8 @@ import {
   createTurnRunner,
   ENGINE_PROTOCOL,
   EXCERPT_CHARS,
+  EXCERPT_MESSAGE_CHARS,
+  EXCERPT_READ_CHARS,
   FOLLOW_PAGE,
   Live,
   PREVIEW_MAX_CHARS,
@@ -181,6 +183,37 @@ describe("the task list", () => {
     say(record, taskId, "Thanks");
     expect(listed(record, taskId)?.unread).toBe(false);
   });
+
+  it("#4268: a follow its connection says no one reads leaves a bot's message unread, until someone does", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const peer = await owner((await serve(record)).port);
+    const reply = (messageId: string) =>
+      run(record, "turn.message", { turnId, messageId, text: "Done", whole: true });
+    // Its answer, past the task's events on their way.
+    const unseen = async (id: string, payload: Record<string, unknown>) => {
+      peer.send({ t: "call", id, kind: "task.unseen", payload });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer") return frame;
+      }
+    };
+
+    // Only a task it follows.
+    expect(await unseen("early", { taskId, unseen: true })).toMatchObject({ ok: false });
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+    expect(await unseen("held", { taskId, unseen: true })).toMatchObject({ ok: true });
+    reply("reply-1");
+    expect(listed(record, taskId)?.unread).toBe(true);
+
+    run(record, "task.mark", { taskId, unread: false });
+    expect(await unseen("shown", { taskId, unseen: false })).toMatchObject({ ok: true });
+    reply("reply-2");
+    expect(listed(record, taskId)?.unread).toBe(false);
+  });
 });
 
 describe("archiving and deleting", () => {
@@ -341,6 +374,68 @@ describe("archiving and deleting", () => {
       task: { unread: false },
       messages: [{ text: "Go" }, { text: "Late" }],
     });
+  });
+
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4311: an answer the stopped turn never took starts nothing once its task is archived, a restore included%s",
+    (_, restarts) => {
+      const path = recordPath();
+      let record = testRecord(path);
+      const taskId = newTask(record);
+      const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.request", {
+        turnId,
+        requestId: "q1",
+        kind: "question",
+        prompt: "Which one?",
+        options: [],
+        status: "open",
+      });
+      run(record, "request.answer", { turnId, requestId: "q1", answer: { text: "The blue one" } });
+      // Archived with Stop before the agent took the answer: the turn ends, and the answer is set
+      // aside for the task's next turn (#4331).
+      run(record, "task.archive", { taskId, stop: true });
+      run(record, "turn.end", { turnId, status: "stopped" });
+      if (restarts) {
+        record.close();
+        // Ids of its own: the forward writes events after the restart.
+        record = testRecord(path, { newId: () => `reopened-${++commands}` });
+      }
+      run(record, "request.forward", { turnId, requestId: "q1" });
+      run(record, "task.restore", { taskId });
+      const shown = record.snapshot(taskId);
+      expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
+      // The answer stays on its question and in the chat, once.
+      expect(shown.requests).toMatchObject([{ id: "q1", status: "answered" }]);
+      expect(shown.messages.map((message) => message.text)).toEqual([
+        "Hi",
+        'Answer to "Which one?": The blue one',
+      ]);
+    },
+  );
+
+  it("#4311: an answer the stopped turn never took starts nothing once its task is deleted", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which one?",
+      options: [],
+      status: "open",
+    });
+    run(record, "request.answer", { turnId, requestId: "q1", answer: { text: "The blue one" } });
+    run(record, "task.delete", { taskId });
+    run(record, "turn.end", { turnId, status: "stopped" });
+    expect(run(record, "request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+    expect(record.view((state) => state.task(taskId))).toBeUndefined();
   });
 
   it("deletes the task and everything of it, stopping its turn first", async () => {
@@ -528,6 +623,133 @@ describe("archiving and deleting", () => {
   });
 });
 
+describe("an answer given just before archiving with Stop (#4331)", () => {
+  const ANSWER = "The blue one";
+  const QUESTION = [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }] as const;
+  const DONE = [{ type: "say", pieces: ["Done"] }] as const;
+
+  /** A record at `path` with a turn runner on `agent` and its worker, as an engine starts them. */
+  function engine(path: string, agent: AgentAdapter) {
+    const record = testRecord(path, { newId: () => `id-${++commands}` });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", agent]]),
+      resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+      live: new Live(),
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    return { record, worker };
+  }
+
+  /** The task's first message sent, and the turn that asked, once it asks. */
+  async function asking(record: EngineRecord, taskId: string): Promise<string> {
+    const asked = new Promise<string>((resolve) => {
+      const stop = record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "request.changed" || event.taskId !== taskId) return;
+        stop();
+        resolve(String(event.payload.turnId));
+      });
+    });
+    say(record, taskId, "Do it");
+    return asked;
+  }
+
+  /**
+   * After the archive, the engine restarting first when `restarts`: the answer stays in the chat
+   * with its question, which isn't open, and after a restore the next message's turn alone gives it.
+   */
+  async function keptAndGivenOnce(
+    at: { path: string; taskId: string; turnId: string },
+    running: ReturnType<typeof engine>,
+    before: ScriptedAgent,
+    restarts: boolean,
+  ) {
+    const { path, taskId, turnId } = at;
+    let e = running;
+    let after = before;
+    if (restarts) {
+      e.record.close();
+      after = new ScriptedAgent({ turns: [DONE, DONE] });
+      e = engine(path, after);
+    }
+    await e.worker.drain();
+    const kept = () => {
+      const shown = e.record.snapshot(taskId);
+      expect(shown.requests).toMatchObject([
+        { id: "q1", status: "answered", answer: { text: ANSWER } },
+      ]);
+      expect(shown.messages.filter((message) => message.answers !== undefined)).toMatchObject([
+        { role: "person", answers: { turnId, requestId: "q1" } },
+      ]);
+    };
+    kept();
+    run(e.record, "task.restore", { taskId });
+    say(e.record, taskId, "Next");
+    await e.worker.drain();
+    say(e.record, taskId, "Again");
+    await e.worker.drain();
+    kept();
+    const given = [...new Set([before, after])]
+      .flatMap((agent) => agent.started)
+      .filter((input) =>
+        [input.text, input.context, input.history].some((part) => part?.includes(ANSWER)),
+      );
+    expect(given.map((input) => input.text)).toEqual(["Next"]);
+    expect(given[0]?.context).toContain('Answer to "Which one?": The blue one');
+  }
+
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4331: an answer about to start a run of its own stays, and the next message after a restore gives it once%s",
+    async (_, restarts) => {
+      const path = recordPath();
+      const agent = new ScriptedAgent({ turns: [QUESTION, DONE, DONE] });
+      const e = engine(path, agent);
+      const taskId = newTask(e.record);
+      const turnId = await asking(e.record, taskId);
+      // The bot stopped waiting: the answer starts a run of its own, which the archive stops.
+      run(e.record, "turn.stop", { turnId });
+      await e.worker.drain();
+      run(e.record, "request.answer", { turnId, requestId: "q1", answer: { text: ANSWER } });
+      run(e.record, "task.archive", { taskId, stop: true });
+      await keptAndGivenOnce({ path, taskId, turnId }, e, agent, restarts);
+    },
+  );
+
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4331: an answer the stopped run never took stays, and the next message after a restore gives it once%s",
+    async (_, restarts) => {
+      const path = recordPath();
+      const agent = new ScriptedAgent({ turns: [QUESTION, DONE, DONE] });
+      // The program stopped waiting before the answer reached it.
+      const deaf: AgentAdapter = {
+        kind: agent.kind,
+        capabilities: () => agent.capabilities(),
+        async openSession(input) {
+          const session = await agent.openSession(input);
+          vi.spyOn(session, "respond").mockRejectedValue(new Error("Not waiting."));
+          return session;
+        },
+      };
+      const e = engine(path, deaf);
+      const taskId = newTask(e.record);
+      const turnId = await asking(e.record, taskId);
+      run(e.record, "request.answer", { turnId, requestId: "q1", answer: { text: ANSWER } });
+      run(e.record, "task.archive", { taskId, stop: true });
+      await keptAndGivenOnce({ path, taskId, turnId }, e, agent, restarts);
+    },
+  );
+});
+
 describe("a long task", () => {
   it("is followed a page at a time, whatever limit is asked", async () => {
     const record = testRecord();
@@ -663,6 +885,109 @@ describe("text cut short", () => {
     say(record, taskId, `Lead words here. ${long} and after`);
     expect(search(long.toUpperCase())[0]).toMatch(/^…Begin-/);
   });
+
+  /** The newest message that says `term`, as Search answers it: its excerpt, and whether plain. */
+  const found = (message: string, term: string) => {
+    const record = testRecord();
+    say(record, newTask(record, 1000, "bot-1", "Search"), message);
+    const answer = record.readers()["messages.search"]?.({ text: term });
+    const [hit] = (answer as { value: { hits: { excerpt: string; excerptPlain?: true }[] } }).value
+      .hits;
+    return hit;
+  };
+
+  it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
+    const fence = "```";
+    expect(
+      found(
+        `Run this:\n\n${fence}${fence}py\nname = "__init__"\nmark = "${fence}"\n${fence}${fence}\n\nThen rest.`,
+        "init",
+      ),
+    ).toMatchObject({
+      excerpt: `Run this: name = "__init__" mark = "${fence}" Then rest.`,
+      excerptPlain: true,
+    });
+    expect(found("~~~linenums\ndef __init__(*args): pass\n~~~", "args")?.excerpt).toBe(
+      "def __init__(*args): pass",
+    );
+    expect(found("- `__init__`\n- `*args`\n", "init")?.excerpt).toBe("__init__ *args");
+  });
+
+  it("#3972: a search excerpt has no heading, emphasis, link address or table marks", () => {
+    const message =
+      "## The *garden* plan\n\n> **Water** the [ferns](https://example.com/ferns) and ~~moss~~.[^1]\n\n" +
+      "| Bed | Turn |\n| --- | :---: |\n| North | Mon\\|Tue |\n\n1. Rake\n2. Sow\n\n[^1]: Twice.\n";
+    expect(found(message, "garden")).toMatchObject({
+      excerpt: "The garden plan Water the ferns and moss. Bed Turn North Mon|Tue Rake Sow Twice.",
+      excerptPlain: true,
+    });
+    // Marks that are the message's own words stay.
+    expect(found("Is 2 * 3 * 4 in snake_case_name?", "snake")?.excerpt).toBe(
+      "Is 2 * 3 * 4 in snake_case_name?",
+    );
+  });
+
+  it("#3972: a search excerpt cut inside a long code block is still read as code", () => {
+    const lines = Array.from({ length: 60 }, (_, n) => `step_${n} = __run__(*args_${n})`);
+    const hit = found(`Here:\n\n~~~python\n${lines.join("\n")}\n~~~\n`, "args_40");
+    expect(hit?.excerpt).toContain("step_40 = __run__(*args_40)");
+    expect(hit?.excerptPlain).toBe(true);
+  });
+
+  it("#3972: words found only in a link's address still answer, from the message's start", () => {
+    expect(found("See [the notes](https://example.com/heron) today", "heron")?.excerpt).toBe(
+      "See the notes today",
+    );
+  });
+
+  /** Each hit's excerpt for "heron" in one read, newest first. */
+  const herons = (messages: readonly string[]) => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    messages.forEach((message, n) => say(record, taskId, message, 1100 + n));
+    const answer = record.readers()["messages.search"]?.({ text: "heron" });
+    return (answer as { value: { hits: { excerpt: string; excerptPlain?: true }[] } }).value.hits;
+  };
+
+  it("#3972: a search never reads the Markdown of a message over 32 KiB, and cuts it as it is written", () => {
+    const hits = herons(["The **older** heron", `The **long** heron ${"x".repeat(40 * 1024)}`]);
+    expect(hits[0]?.excerpt).toMatch(/^The \*\*long\*\* heron/);
+    expect(hits[0]).not.toHaveProperty("excerptPlain");
+    expect(hits[1]).toMatchObject({ excerpt: "The older heron", excerptPlain: true });
+  });
+
+  it("#3972: a search answers soon when a long message is all marks that never close", () => {
+    const marks = "a**b ".repeat((128 * 1024) / 5);
+    const from = performance.now();
+    const [hit] = herons([`The heron ${marks}`]);
+    // Wide enough for a slow machine; read as Markdown, it takes more than twice this.
+    expect(performance.now() - from).toBeLessThan(5000);
+    expect(hit?.excerpt).toMatch(/^The heron a\*\*b/);
+  });
+
+  it("#3972: one read of a search parses a bounded length of Markdown in all, newest first", () => {
+    const start = "The **long** heron ";
+    const long = start + "x".repeat(EXCERPT_MESSAGE_CHARS - start.length);
+    const most = EXCERPT_READ_CHARS / EXCERPT_MESSAGE_CHARS;
+    const hits = herons(Array.from({ length: most + 1 }, () => long));
+    expect(hits.map((hit) => hit.excerptPlain === true)).toEqual([
+      ...Array.from({ length: most }, () => true),
+      false,
+    ]);
+  });
+
+  it("#3972: a long token's underscores are never read as emphasis in a search excerpt", () => {
+    // Made up, a device token's length: 43 characters. A device hides its own only as written.
+    const token = "_X7pZm-_test_-token-0000-made-up-ABCDEFGHI_";
+    expect(token).toHaveLength(43);
+    expect(found(`The token is ${token} for now`, "token is")?.excerpt).toBe(
+      `The token is ${token} for now`,
+    );
+    // Whole in code, it is still read as emphasis where it is said plainly.
+    const twice = `The token is ${token}, or \`${token}\`.`;
+    expect(found(twice, "token is")?.excerpt).toBe(twice);
+    expect(found(twice, "token is")).not.toHaveProperty("excerptPlain");
+  });
 });
 
 describe("reads", () => {
@@ -703,6 +1028,90 @@ describe("reads", () => {
       ok: false,
       reason: "unknown read",
     });
+  });
+
+  it("#4355: search names the bot that sent a message to another bot, and the bot whose brief started its task", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    addBot(path, "bot-2");
+    const parent = newTask(record, 1000, "bot-1", "Plans");
+    say(record, parent, "Count the ferns myself", 1100);
+    const toOther = taskIdOf(
+      run(
+        record,
+        "task.start",
+        { botId: "bot-2", text: "Water the ferns", startedBy: { botId: "bot-1", taskId: parent } },
+        1200,
+      ),
+    );
+    const own = taskIdOf(
+      run(
+        record,
+        "task.start",
+        { botId: "bot-1", text: "Prune the ferns", startedBy: { botId: "bot-1", taskId: parent } },
+        1300,
+      ),
+    );
+    // The person's own word in the task a bot started is still theirs.
+    say(record, own, "And feed the ferns", 1400);
+    const answer = record.readers()["messages.search"]?.({ text: "ferns" });
+    const hits = (answer as { value: { hits: Record<string, unknown>[] } }).value.hits;
+    expect(
+      hits.map(({ taskId, botId, role, fromBot, excerpt }) => ({
+        taskId,
+        botId,
+        role,
+        fromBot,
+        excerpt,
+      })),
+    ).toEqual([
+      {
+        taskId: own,
+        botId: "bot-1",
+        role: "person",
+        fromBot: undefined,
+        excerpt: "And feed the ferns",
+      },
+      // A brief: its own bot's words, as an app from before names a bot's reply.
+      { taskId: own, botId: "bot-1", role: "bot", fromBot: undefined, excerpt: "Prune the ferns" },
+      // Under the task it is in, so it opens there; named by the bot that sent it.
+      {
+        taskId: toOther,
+        botId: "bot-2",
+        role: "person",
+        fromBot: "bot-1",
+        excerpt: "Water the ferns",
+      },
+      {
+        taskId: parent,
+        botId: "bot-1",
+        role: "person",
+        fromBot: undefined,
+        excerpt: "Count the ferns myself",
+      },
+    ]);
+  });
+
+  it("#4355: with the brief of a task a bot started removed, the person's message there is still theirs in search", () => {
+    const record = testRecord();
+    const parent = newTask(record, 1000, "bot-1", "Plans");
+    const startedBy = { botId: "bot-1", taskId: parent };
+    const started = run(record, "task.start", { botId: "bot-1", text: "Prune", startedBy }, 1100);
+    const own = taskIdOf(started);
+    const search = (text: string) =>
+      (
+        record.readers()["messages.search"]!({ text }) as {
+          value: { hits: { messageId: string; role: string }[] };
+        }
+      ).value.hits;
+    const [brief] = search("Prune");
+    expect(brief!.role).toBe("bot");
+    expect(run(record, "queued.cancel", { messageId: brief!.messageId }, 1200)).toMatchObject({
+      receipt: { status: "accepted" },
+    });
+    expect(search("Prune")).toEqual([]);
+    say(record, own, "I feed the ferns myself", 1300);
+    expect(search("ferns")).toMatchObject([{ role: "person" }]);
   });
 
   it("pages archived tasks by a cursor, so a restore between pages skips none", () => {

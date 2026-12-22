@@ -1,10 +1,11 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS } from "./adapter.ts";
+export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS, STOP_TASKS_WAIT_MS } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
 export { cleanText, graphemes } from "./text.ts";
+export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,
   COMMAND_NAME_MAX_CHARS,
@@ -16,17 +17,24 @@ export {
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
-export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
+export { OwnSettings, OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
 export * from "./rules.ts";
 export { ruleRefusal } from "./rule-check.ts";
 export {
+  CARD_TEXT_MAX_CHARS,
+  cardDetails,
+  cardText,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   engineToolPrompt,
+  levelName,
+  OWN_TASK_TOOLS,
   OWN_TOOLS,
   proofIn,
+  ROUTINE_DAYS,
+  runsWithNoCard,
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";

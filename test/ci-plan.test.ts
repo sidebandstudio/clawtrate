@@ -458,7 +458,7 @@ describe("the plan", () => {
 
   it("#2761: package unit tests run only the jobs that use them", () => {
     const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
-    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true, macos: true });
     const source = "packages/engine/src/wire/frames.ts";
     expect(pr([...tests, source])).toEqual(pr([source]));
   });

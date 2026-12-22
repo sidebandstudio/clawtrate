@@ -1,0 +1,65 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Tidy the transcode cache. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 4:45 PM
+    - group "You":
+      - paragraph: Is the archive disk still mounted?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - button "Call with OttoWhich folders fill the media box 2:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoHow old are the backups? 1:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoCheck whether the nightly copy finished, then tell me how… 1:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoLog rotation on rack-2 2:00"
+    - button "Good call" [pressed]
+    - button "Bad call"
+    - group
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - button "On a call with Otto. Live transcript": On a call with Otto
+    - 'region "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?"':
+      - heading "How long should I keep the cache in /srv/scratch before deleting it?" [level=2]
+      - button "Dismiss Otto's question"
+      - radiogroup "How long should I keep the cache in /srv/scratch before deleting it?":
+        - listitem:
+          - radio "A week Delete it next Monday"
+        - listitem:
+          - radio "A month"
+        - listitem:
+          - radio "Until I say so Keep it and remind me"
+        - listitem:
+          - radio "Delete it now"
+      - textbox "Type your own answer"
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - group "Call with Otto":
+    - text: Otto 0:00Waiting for you
+    - button "Transcript"
+    - button "Mute"
+    - button "Hang up"
+  - status: Not listening · answer on the card
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Type your answer, or pick one above"
+  - button "Stop Otto"
+  - 'button "On call: Call with Otto"'
+  - button "Send answer" [disabled]
+  - status
+- status

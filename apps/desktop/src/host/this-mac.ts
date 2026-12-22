@@ -1,0 +1,1320 @@
+// One engine per Mac (#4124): as the app starts, it looks for the engine already running in the
+// background on this Mac and joins it as a paired device, with a code it asks that engine's control
+// socket for. It joins by itself once for each engine. When the app's own engine holds nothing, that
+// engine is This Mac here, and the app's own isn't started. It does nothing a pairing by a typed code
+// doesn't: the session is a device's, never the owner's, and nothing marks it as the person's own.
+
+import {
+  AttachmentStore,
+  BACKGROUND_ENGINE_SAYS,
+  type BackgroundEngine,
+  type BackgroundEngineAnswer,
+  type BackgroundEngineDrawn,
+  type ClawtrateState,
+  type OtherComputerAnswer,
+} from "@clawtrate/core";
+import {
+  createEngineClient,
+  createStartRecovery,
+  DEVICE_SESSION_ENDED,
+  ENGINE_ATTACHMENTS,
+  ENGINE_SEND_LIMITS,
+  engineLink,
+  engineUrl,
+  handedForSave,
+  isLoopback,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  type EngineClient,
+} from "@clawtrate/engine-client";
+import {
+  askControlWithin,
+  launcherFile,
+  macServiceFile,
+  NoAnswerError,
+  UnreadableAnswerError,
+  type ControlAnswer,
+  type ControlRequest,
+} from "@clawtrate/engine/control";
+import { compareVersions, VERSION_PATTERN } from "@clawtrate/engine/version";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import type { DesktopEngine } from "../engine/process.ts";
+import { windowSession } from "./engine-runtime.ts";
+import {
+  endedOf,
+  idOf,
+  listOf,
+  pairByCode,
+  revokeDevice,
+  REVOKE_WAIT_MS,
+  type Computers,
+  type ComputerStore,
+  type Dial,
+  type KeptComputer,
+} from "./other-computer.ts";
+import type { EngineHostRuntime } from "./runtime.ts";
+import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
+
+/** How long the pairing has for each of its two steps, on loopback. */
+export const PAIR_MS = 4_000;
+/** The longest the app's start waits for all of it; what is still under way then goes on after. */
+export const START_MS = 5_000;
+
+/** What is known of this Mac's background engine. */
+export type HereEngine =
+  /** None is there, and the app never joined one. */
+  | { state: "none" }
+  /** Open to apps; `sharing`: whether it lets devices in. One that doesn't say counts as not. */
+  | { state: "open"; engineId: string; port: number; version: string; sharing: boolean }
+  /** Starting, or settling after an update: it opens by itself. */
+  | { state: "starting"; version: string | null }
+  /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
+  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null }
+  /**
+   * The app joined one before, and nothing listens now: installed, but stopped. `service`, `launcher`:
+   * whether this Mac has the service that starts it at login, and the program's link on the `PATH`.
+   */
+  | { state: "stopped"; service: boolean; launcher: boolean }
+  /** The app joined one before, and its folder is gone, or holds another engine now. */
+  | { state: "gone" }
+  /** Its answer lacks what this app needs, or it refuses this app's version of the protocol. */
+  | { state: "too-old"; version: string | null }
+  /** It refuses this app's version of the protocol, and runs a later version than this app. */
+  | { state: "too-new"; version: string }
+  /** Its socket is there, and no answer came in time, or none that can be read. */
+  | { state: "no-answer" };
+
+/** Why the app doesn't join by itself, and leaves it to the person. */
+export type HereOffer =
+  /** The engine ended this app's session: the person removed this device there. */
+  | "device-removed"
+  /** The person removed this computer from the app. */
+  | "computer-removed"
+  /** The app joined, and its session can't be read any more. */
+  | "session-unreadable"
+  /** This Mac has no secure storage now to keep a session in. */
+  | "no-secure-storage"
+  /** It tried once, and how that ended isn't known, or its session couldn't be kept. */
+  | "unfinished"
+  /** The person already added this engine by another address. */
+  | "added-elsewhere"
+  /** Its sharing is off, and making a code would turn it on: joins by itself once it is on. */
+  | "sharing-off"
+  /** The person chose to open Clawtrate without it (`joinNotes`'s `without`). */
+  | "opened-without";
+
+export type HereStatus = {
+  engine: HereEngine;
+  /** This app holds a session there. */
+  joined: boolean;
+  offer: HereOffer | null;
+};
+
+/** What became of the one try at an engine. */
+type Note = {
+  engineId: string;
+  at: number;
+  session: "trying" | "joined" | "removed-here" | "removed-there";
+  /** The device the app joined by itself as, whose session is for this Mac itself at any port. */
+  device?: string;
+  /** Removed from the app under another address, and never known to be this Mac's. */
+  elsewhere?: true;
+};
+
+/** Opened without an engine, as the person chose (`joinNotes`'s `without`). */
+type Without = { engineId: string | null; device?: string };
+
+/** An engine's id as every engine makes it, so it can name a file. */
+const ENGINE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const NOTE_FILE = /^([0-9a-f-]{36})\.json$/;
+const WITHOUT = "without.json";
+
+/**
+ * The notes of which engines the app joined by itself, a small file for each by its id, apart from
+ * the sealed sessions and with nothing secret in them. One that can't be read still says it tried.
+ */
+export function joinNotes(folder: string, now: () => number = Date.now) {
+  const at = (engineId: string) => join(folder, `${engineId}.json`);
+  const read = (engineId: string): Note | null => {
+    let text: string;
+    try {
+      text = readFileSync(at(engineId), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      return { engineId, at: 0, session: "trying" };
+    }
+    try {
+      const note = JSON.parse(text) as Partial<Note>;
+      const session = note.session;
+      if (session === "joined" || session === "removed-here" || session === "removed-there")
+        return {
+          engineId,
+          at: Number(note.at) || 0,
+          session,
+          ...(typeof note.device === "string" && { device: note.device }),
+          ...(note.elsewhere === true && { elsewhere: true }),
+        };
+    } catch {
+      // Cut short: it says only that the try began.
+    }
+    return { engineId, at: 0, session: "trying" };
+  };
+  const text = (session: Note["session"], more: Pick<Note, "device" | "elsewhere"> = {}) =>
+    JSON.stringify({ at: now(), session, ...more });
+  return {
+    read,
+    /**
+     * This Mac's engine last tried, for when none answers to say which it is: one still joined
+     * before any other.
+     */
+    latest(): Note | null {
+      let names: string[];
+      try {
+        names = readdirSync(folder);
+      } catch {
+        return null;
+      }
+      let last: Note | null = null;
+      for (const name of names) {
+        const id = NOTE_FILE.exec(name)?.[1];
+        const note = id === undefined ? null : read(id);
+        if (note === null || note.elsewhere) continue;
+        const ahead = Number(note.session === "joined") - Number(last?.session === "joined");
+        if (last === null || ahead > 0 || (ahead === 0 && note.at > last.at)) last = note;
+      }
+      return last;
+    },
+    /** Takes the one try at an engine: only the first to ask gets it, of two starts at once too. */
+    claim(engineId: string): boolean {
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        writeFileSync(at(engineId), text("trying"), { flag: "wx", mode: 0o600 });
+        return true;
+      } catch {
+        // There already, or it can't be kept: a try nobody would remember isn't made.
+        return false;
+      }
+    },
+    /** Whether it was written: if not, the note before it stays. */
+    set(engineId: string, ...said: Parameters<typeof text>): boolean {
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const next = `${at(engineId)}.next`;
+        writeFileSync(next, text(...said), { mode: 0o600 });
+        renameSync(next, at(engineId));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    /** Gives the try back, once it is certain that the engine never took the code. */
+    release: (engineId: string): void => rmSync(at(engineId), { force: true }),
+    /**
+     * The person opened Clawtrate without the engine `engineId`, or without the one in its folder
+     * when none had said which it is: a file of its own, which a note's name can't be. `device`: the
+     * session there kept out of the list then, if there was one.
+     */
+    without(): Without | null {
+      try {
+        const { engineId, device } = JSON.parse(readFileSync(join(folder, WITHOUT), "utf8")) as {
+          engineId?: unknown;
+          device?: unknown;
+        };
+        return {
+          engineId: typeof engineId === "string" ? engineId : null,
+          ...(typeof device === "string" && { device }),
+        };
+      } catch (error) {
+        // One that can't be read still says it was chosen.
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : { engineId: null };
+      }
+    },
+    setWithout(engineId: string | null, device?: string): boolean {
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const next = join(folder, `${WITHOUT}.next`);
+        writeFileSync(next, JSON.stringify({ at: now(), engineId, device }), { mode: 0o600 });
+        renameSync(next, join(folder, WITHOUT));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    /** Whether it is gone: the person connected again. */
+    clearWithout(): boolean {
+      try {
+        rmSync(join(folder, WITHOUT), { force: true });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * Whether the app's own engine holds no bot, no chat and no Google account, read without changing
+ * anything on disk. A subscription alone doesn't count: it lives with its agent program. Whatever
+ * can't be told counts as holding some: a record an engine left without closing, one that can't be
+ * read or is from before accounts existed, or a folder that holds something else.
+ */
+export function holdsNothing(home: string): boolean {
+  try {
+    const folder = lstatSync(home, { throwIfNoEntry: false });
+    if (folder === undefined) return true;
+    if (!folder.isDirectory()) return false;
+    const names = readdirSync(home);
+    if (names.length === 0) return true;
+    const record = join(home, "record.sqlite");
+    if (!lstatSync(record).isFile()) return false;
+    // Changes not yet in the record's own file, which only an engine may put there.
+    for (const beside of ["-wal", "-journal"])
+      if ((lstatSync(`${record}${beside}`, { throwIfNoEntry: false })?.size ?? 0) > 0) return false;
+    if (names.includes("bots") && readdirSync(join(home, "bots")).length > 0) return false;
+    // Immutable: SQLite takes no lock and makes no file beside it.
+    const db = new DatabaseSync(`${pathToFileURL(record).href}?mode=ro&immutable=1`, {
+      readOnly: true,
+    });
+    try {
+      const { held } = db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM bots) OR EXISTS (SELECT 1 FROM tasks)
+             OR EXISTS (SELECT 1 FROM connections) AS held`,
+        )
+        .get() as { held: number };
+      return held === 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** One look at the background engine, before what the app remembers of it is counted in. */
+type Look =
+  | Exclude<HereEngine, { state: "none" | "stopped" | "gone" }>
+  /** Nothing listens there; `folder`: whether the engine's folder is there. */
+  | { state: "none"; folder: boolean };
+
+const versionOf = ({ version }: ControlAnswer): string | null =>
+  typeof version === "string" ? version : null;
+
+/**
+ * An engine that refuses this app's version of the protocol: too new when it runs a later version
+ * than the app, as releases number both alike; too old otherwise, and whenever that can't be told.
+ */
+const unspokenAs = (version: string | null, app: string): HereEngine =>
+  version !== null &&
+  VERSION_PATTERN.test(version) &&
+  VERSION_PATTERN.test(app) &&
+  compareVersions(version, app) > 0
+    ? { state: "too-new", version }
+    : { state: "too-old", version };
+
+/** What the windows are told of it: nothing of where it is, or of the app's session there. */
+function shownOf({ engine, offer }: HereStatus, on: boolean): BackgroundEngine | undefined {
+  if (engine.state === "none") return undefined;
+  const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
+  if ("version" in engine && engine.version !== null) shown.version = engine.version;
+  if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
+  if (engine.state === "open") shown.sharing = engine.sharing;
+  if (engine.state === "stopped") {
+    shown.service = engine.service;
+    shown.launcher = engine.launcher;
+  }
+  // Already listed by another address: nothing to offer.
+  if (offer !== null && offer !== "added-elsewhere") shown.offer = offer;
+  return shown;
+}
+
+/** What an answer other than the one asked for says. */
+function closedAs(answer: ControlAnswer): Look {
+  if (answer.ok) return { state: "too-old", version: versionOf(answer) };
+  const version = versionOf(answer);
+  switch (answer.reason) {
+    case "starting":
+    case "settling":
+      return { state: "starting", version };
+    case "held": {
+      const { why } = answer;
+      return { state: "held", version, why: why === "failing" || why === "no-copy" ? why : null };
+    }
+    case "malformed":
+    case "unknown request":
+      return { state: "too-old", version };
+    default:
+      return { state: "no-answer" };
+  }
+}
+
+/**
+ * Looks once, for at most `waitMs`, at the engine whose folder is `home`. A folder or a socket that
+ * is a link, isn't this user's, or that others may write to is treated as not there.
+ */
+async function lookAt(home: string, platform: NodeJS.Platform, waitMs: number): Promise<Look> {
+  let folder = false;
+  try {
+    folder = isEngineFolder(home);
+    if (!folder) return { state: "none", folder };
+    const answer = await ask(home, platform, waitMs, { request: "status" });
+    if (!answer.ok) return closedAs(answer);
+    const { engineId, port } = answer;
+    const version = versionOf(answer);
+    return typeof engineId === "string" &&
+      ENGINE_ID.test(engineId) &&
+      Number.isInteger(port) &&
+      (port as number) > 0 &&
+      (port as number) <= 65_535 &&
+      version !== null
+      ? {
+          state: "open",
+          engineId,
+          port: port as number,
+          version,
+          sharing: answer.sharing === true,
+        }
+      : { state: "too-old", version };
+  } catch (error) {
+    return error instanceof NoAnswerError || error instanceof UnreadableAnswerError
+      ? { state: "no-answer" }
+      : { state: "none", folder };
+  }
+}
+
+/** Asks the socket in `home`; what it says is only taken for an answer when it is an object. */
+const ask = (home: string, platform: NodeJS.Platform, waitMs: number, request: ControlRequest) =>
+  askControlWithin(home, request, platform, waitMs).then((answer: unknown) => {
+    if (typeof answer !== "object" || answer === null) throw new UnreadableAnswerError();
+    return answer as ControlAnswer;
+  });
+
+export type ThisMacOptions = {
+  /** The background engine's folder. There is no default: only a person's own launch names the real one. */
+  home: string;
+  /**
+   * The person's home folder, where a stopped engine's service and program link are looked for:
+   * only whether each is there. No default, as `home`.
+   */
+  personHome: string;
+  /** The app's own engine's folder. */
+  own: string;
+  /** Where the notes of the engines joined are kept. */
+  notes: string;
+  /** The paired computers' store, which keeps this session with the others. */
+  store: ComputerStore;
+  /** Whether secure storage can seal a session now. */
+  secure(): Promise<boolean>;
+  /** The app's sockets (`dialSameComputer`), which open here only at the engine in `home`. */
+  open: Dial;
+  /** The name this device gives the engine. */
+  deviceName: string;
+  /** The version the app runs. */
+  version: string;
+  platform?: NodeJS.Platform;
+  now?: () => number;
+  lookMs?: number;
+  pairMs?: number;
+  startMs?: number;
+  /** The first wait before looking again; each one that finds it away doubles it, up to `RETRY_MAX_MS`. */
+  retryFirstMs?: number;
+};
+
+/** What the app gives once it has started, for the person's presses. */
+export type ThisMacHooks = {
+  /**
+   * Restarts Clawtrate as an update does, without the quit question: `working`, with nothing done,
+   * while one of the app's own bots works; `quitting`, with nothing done, while it quits anyway.
+   */
+  restart(): "restarting" | "working" | "quitting";
+  /** The app's own engine's state, while it runs and is connected; else null. */
+  own(): Pick<ClawtrateState, "bots" | "connections" | "engineWork"> | null;
+  /** Adds a computer by its setup link and, with `show`, switches to it, as a typed code does. */
+  add(link: string, show: boolean): Promise<OtherComputerAnswer>;
+};
+
+/** The person's presses: each answers once it is done, and one runs at a time. */
+export type ThisMacPress = {
+  /** One look now; when that is enough, what a start would do follows. */
+  look(): Promise<BackgroundEngineAnswer>;
+  /** Joins it again. `sharing`: the person agreed to turn its sharing on. */
+  connect(drawn: BackgroundEngineDrawn, sharing: boolean): Promise<BackgroundEngineAnswer>;
+  /** Restarts on the app's own engine, and remembers that for this engine. */
+  without(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
+  /** Lets go of the app's session there and restarts on the app's own engine. */
+  remove(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
+};
+
+export type ThisMac = {
+  status(): HereStatus;
+  /** What the windows are told of it (`ConnectionState.backgroundEngine`): none while there is none. */
+  shown(): BackgroundEngine | undefined;
+  /** Its id, once this start knows it: the computer listed with it is This Mac. */
+  readonly engineId: string | null;
+  /** `told` runs each time `shown` or `engineId` changes, in place of the one given before. */
+  follow(told: () => void): void;
+  /**
+   * The windows' engine, in place of the app's own, which then isn't started: the background
+   * engine, whether or not it answers now. Null when the app starts its own as ever.
+   */
+  engine: DesktopEngine | null;
+  /** The paired computers' store for the rest of the app, without the one `engine` already is. */
+  store: ComputerStore;
+  /** `withOtherComputer`'s word that a computer was removed here, or its session ended there. */
+  left(kept: KeptComputer, by: "here" | "there"): void;
+  /** Once the app has started: until then, every press is refused. */
+  attach(hooks: ThisMacHooks): void;
+  press: ThisMacPress;
+  /**
+   * A screen's look as it opens: tells what it finds, and takes away an offer whose reason is gone.
+   * It joins nothing, restarts nothing and asks for no code. Screens that ask meanwhile share it.
+   */
+  check(): Promise<void>;
+};
+
+const listed = ([first, ...others]: KeptComputer[]): Computers | null =>
+  first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) };
+
+/** The offers Connect is pressed on: no secure storage is Try again's. */
+const CONNECTS: ReadonlySet<HereOffer> = new Set([
+  "device-removed",
+  "computer-removed",
+  "session-unreadable",
+  "unfinished",
+  "sharing-off",
+  "opened-without",
+]);
+
+const NOTE_OFFERS = {
+  trying: "unfinished",
+  joined: "session-unreadable",
+  "removed-here": "computer-removed",
+  "removed-there": "device-removed",
+} as const satisfies Record<Note["session"], HereOffer>;
+
+export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
+  const { home, store, open, deviceName, version } = options;
+  const platform = options.platform ?? process.platform;
+  const lookMs = options.lookMs ?? LOOK_MS;
+  const pairMs = options.pairMs ?? PAIR_MS;
+  const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
+  const notes = joinNotes(options.notes, options.now);
+  const status: HereStatus = { engine: { state: "no-answer" }, joined: false, offer: null };
+  /** The engine this start is about, once known: another one in its place is never followed. */
+  let engineId: string | null = null;
+  /**
+   * The one session there this module holds, out of the list the rest of the app gets: the app
+   * opens on it, or the person opened without it, or it was made once the list was handed. Null:
+   * it holds none, and any session there in the list is the list's. Until the start hands the list
+   * over, the session the start found or made, which is the list's then unless the app opens on it.
+   */
+  let held: KeptComputer | null = null;
+  /** The version found to speak another protocol: it isn't dialled or asked for a code again. */
+  let unspoken: string | null = null;
+  /**
+   * Whether a listed computer may turn out to be this same engine, not known yet: the app's own
+   * engine then starts, so that it never shows both as This Mac and in the list.
+   */
+  let unsure = false;
+
+  /** Open without them, as the person chose: the session there is kept, out of the list. */
+  let mark = notes.without();
+  /** About this engine, or one that hasn't said which it is. */
+  const markHere = (id = engineId) => mark !== null && (mark.engineId ?? id) === id;
+
+  /** The app quits: nothing more is done. */
+  let closed = false;
+  /** The app opens on it, with no engine of its own. */
+  let on = false;
+  let told = () => {};
+  let said = "";
+  /** Tells the follower, when what it is told of changed. */
+  const tell = () => {
+    const now = JSON.stringify([shownOf(status, on), engineId]);
+    if (now === said) return;
+    said = now;
+    told();
+  };
+
+  /**
+   * The store the rest of the app gets. The session this module holds (`held`) is left out of what
+   * it reads and put back in all it writes. One change at a time. While the app opens on it, or
+   * the person opened without it, the list waits for the start's look to find that session.
+   */
+  /** The rest of the app has the store: a session made from here on stays this module's. */
+  let handed = false;
+  /** Settles once the session kept from an earlier start is found, or there is none to find. */
+  const searched = Promise.withResolvers<void>();
+  /** The computers beside it, once read: a write never starts from none for want of a look. */
+  let others: KeptComputer[] | null = null;
+  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const done = turn.then(work);
+    turn = done.catch(() => {});
+    return done;
+  };
+  const isHeld = ({ device }: KeptComputer) => device.id === held?.device.id;
+  /** Sessions `keep` took out of the list since it was handed over: the rest may still have them. */
+  const replaced = new Set<string>();
+  const write = (list: KeptComputer[]) =>
+    store.save(listed(held === null ? list : [...list, { ...held, current: false }]));
+  /** The live sessions at this engine that `list` has and `before` hadn't. */
+  const newly = (list: KeptComputer[], before: KeptComputer[] | null) => {
+    const was = new Set(before?.map((kept) => kept.device.id));
+    return engineId === null
+      ? []
+      : list.filter(
+          (kept) =>
+            kept.engineId === engineId && kept.device.token !== "" && !was.has(kept.device.id),
+        );
+  };
+  const shared: ComputerStore = {
+    load: () =>
+      inTurn(async () => {
+        if (on || mark !== null) await searched.promise;
+        others = listOf(await store.load()).filter((kept) => !isHeld(kept));
+        return listed(others);
+      }),
+    save: (kept) =>
+      inTurn(async () => {
+        const next = listOf(kept).filter(({ device }) => !replaced.has(device.id));
+        const live = newly(next, others);
+        // This Mac in the list now: the session this module held is let go of in the same write.
+        // The app open on it runs on that one, whatever the list holds.
+        const gone = live.length > 0 && !on ? held : null;
+        if (gone !== null) held = null;
+        const saved = await write(next);
+        if (!saved) {
+          if (gone !== null) held = gone;
+          return saved;
+        }
+        others = next;
+        if (live.length > 0 && !on) listedAgain(live);
+        if (gone !== null) void letGoOf(gone);
+        return saved;
+      }),
+  };
+  /**
+   * Keeps `next` as this module's session there, or none, in place of `before`, beside the other
+   * computers. Before the list is handed, in the file where `before` was, as any computer connected
+   * again. When it can't be written, everything is as it was.
+   */
+  const keep = (next: KeptComputer | null, before: KeptComputer | null = held) =>
+    inTurn(async () => {
+      const out = (kept: KeptComputer) => isHeld(kept) || kept.device.id === before?.device.id;
+      const all = (handed ? others : null) ?? listOf(await store.load());
+      const list = all.filter((kept) => !out(kept));
+      const was = { held, others };
+      const given = handed;
+      held = next;
+      if (given) others = list;
+      const at = all.findIndex(out);
+      let saved = false;
+      try {
+        saved = await (given
+          ? write(list)
+          : store.save(
+              listed(next === null ? list : list.toSpliced(at < 0 ? list.length : at, 0, next)),
+            ));
+      } finally {
+        if (!saved) {
+          // Unless the start said meanwhile that the session is the list's.
+          if (held === next) held = was.held;
+          others = was.others;
+        }
+      }
+      if (saved && given && before !== null && !isHeld(before)) replaced.add(before.device.id);
+      return saved;
+    });
+
+  /** The person added this engine (`live`), with a setup link or by another address. */
+  const listedAgain = (live: KeptComputer[]) => {
+    const here = live.some((kept) => isLoopback(kept.host));
+    if (mark !== null && notes.clearWithout()) mark = null;
+    status.offer = here ? null : "added-elsewhere";
+    status.joined = here;
+    tell();
+  };
+
+  const left = (kept: KeptComputer, by: "here" | "there") => {
+    if (kept.engineId === undefined || !ENGINE_ID.test(kept.engineId)) return;
+    // The same engine listed by another address: the session the app is open on there goes on. One
+    // in the list isn't told apart by its device, which a new code may have replaced.
+    if (held !== null && held.engineId === kept.engineId && !isHeld(kept)) return;
+    const removed = by === "here" ? "removed-here" : "removed-there";
+    // Whatever its address, it isn't joined by itself after this, should it be this Mac's.
+    const before = notes.read(kept.engineId);
+    const here =
+      kept.engineId === engineId ||
+      isLoopback(kept.host) ||
+      (before !== null && before.elsewhere !== true);
+    notes.set(kept.engineId, removed, here ? {} : { elsewhere: true });
+    if (kept.engineId !== engineId) return;
+    status.joined = false;
+    status.offer = NOTE_OFFERS[removed];
+    tell();
+  };
+
+  /** Puts back the note an engine had, or none. */
+  const noteBack = (id: string, was: Note | null) =>
+    was === null
+      ? notes.release(id)
+      : notes.set(id, was.session, {
+          ...(was.device !== undefined && { device: was.device }),
+          ...(was.elsewhere && { elsewhere: true }),
+        });
+
+  /**
+   * Joins the engine a look found open, once ever; what stands in the way is on `status`. `before`:
+   * this device's session there for an address the engine has since left, which the new one takes
+   * the place of, with its name, unless the engine doesn't have that device any more.
+   */
+  const join = async (
+    found: Extract<Look, { state: "open" }>,
+    before: KeptComputer | null,
+    /** The person pressed Connect; `agreed`: on the button that turns sharing on. */
+    pressed?: { agreed: boolean },
+  ): Promise<void> => {
+    const id = found.engineId;
+    // Asked again, since the sealed list may have waited on the person: a code turns sharing on.
+    const still = await lookAt(home, platform, lookMs);
+    if (still.state !== "open" || still.engineId !== id)
+      return void (status.engine = { state: "no-answer" });
+    // Turned off since the press looked: what was pressed was for sharing that is on.
+    if (!still.sharing && pressed?.agreed !== true)
+      return void (pressed ? (status.engine = still) : (status.offer = "sharing-off"));
+    const answer = await ask(home, platform, lookMs, { request: "code", host: null }).catch(
+      () => null,
+    );
+    if (answer === null) return void (status.engine = { state: "no-answer" });
+    const { code, port } = answer;
+    if (!answer.ok || typeof code !== "string") {
+      const as = closedAs(answer);
+      if (as.state !== "none") status.engine = as;
+      return;
+    }
+    // Started again meanwhile, as another engine or elsewhere: the next look finds it.
+    if (closed || answer.engineId !== id || port !== found.port) return;
+    // Before the code is used, so no later start uses another, whatever becomes of this one.
+    const was = notes.read(id);
+    if (!(before === null && !pressed ? notes.claim(id) : notes.set(id, "trying")))
+      return void (status.offer = "unfinished");
+    // What it said before: a press that took nothing leaves the person's reason as it was.
+    const giveBack = () => noteBack(id, was);
+    const host = `127.0.0.1:${found.port}`;
+    const outcome = await pairByCode({
+      open: (url) => open(url, { engineId: id }),
+      deviceName,
+      joinWaitMs: pairMs,
+      url: engineUrl(host),
+      code,
+      name: deviceName,
+      expired: () => false,
+    });
+    if ("refused" in outcome) {
+      const mismatch = outcome.error?.code === "PROTOCOL_MISMATCH";
+      if (mismatch || outcome.refused.kind === "unreachable") {
+        // It never took the code: nothing was joined, and a later start may still.
+        giveBack();
+        if (mismatch) unspoken = found.version;
+        status.engine = mismatch ? unspokenAs(found.version, version) : { state: "no-answer" };
+      } else status.offer = "unfinished";
+      return;
+    }
+    const { device, client } = outcome;
+    const letGo = () => revokeDevice(client, [device.id], REVOKE_WAIT_MS);
+    if (before !== null) {
+      const devices = await client.read("devices.list", {}).catch(() => null);
+      if (devices === null) {
+        // The one try, whose device may have stayed there: the person chooses whether to try again.
+        status.offer = "unfinished";
+        return letGo();
+      }
+      // The rest of the app has the session before in its list now: a later start does this.
+      // A press goes on, and Clawtrate restarts on the new one.
+      if (!pressed && before !== held) {
+        giveBack();
+        return letGo();
+      }
+      // Not there any more: a press takes its place all the same.
+      if (!pressed && !(devices as { id: string }[]).some((each) => each.id === before.device.id)) {
+        left(before, "there");
+        // Beside the app's own bots it stays listed, not connected, as any computer does then.
+        await keep(empty ? null : endedOf(before), before).catch(() => false);
+        held = null;
+        return letGo();
+      }
+    }
+    const kept: KeptComputer = {
+      name: null,
+      current: false,
+      // The same computer in the list, by its id and the person's name for it.
+      ...(before !== null && { ...before, id: idOf(before) }),
+      host,
+      device,
+      engineId: id,
+    };
+    const saved = outcome.engineId === id && (await keep(kept, before).catch(() => false)) === true;
+    if (!saved) {
+      // A session nobody could use again is let go of, so the engine lists no device for it.
+      status.offer = "unfinished";
+      return letGo();
+    }
+    notes.set(id, "joined", { device: device.id });
+    status.joined = true;
+    status.offer = null;
+    if (before === null) return client.stop();
+    // Kept, so the one before it is let go of there.
+    await revokeDevice(client, [before.device.id], REVOKE_WAIT_MS);
+  };
+
+  /** Looks, and the person's presses, one at a time. */
+  let looks: Promise<unknown> = Promise.resolve();
+  const inLook = <T>(work: () => Promise<T>): Promise<T> => {
+    const done = looks.then(work);
+    looks = done.catch(() => {});
+    return done;
+  };
+  type Open = Extract<Look, { state: "open" }>;
+  /** What a look does with an engine it may join by itself: joins it, unless told otherwise. */
+  type Joins = ((found: Open) => Promise<void>) | null;
+  /** One look, and what follows from it: the session there is, a join, or an offer. */
+  const step = (joins?: Joins): Promise<void> => inLook(() => looked(joins).finally(tell));
+  /** Looks, and puts what it found on `status.engine`: null for another engine in its place. */
+  const seen = async () => {
+    const found = await lookAt(home, platform, lookMs);
+    const known = engineId ?? notes.latest()?.engineId ?? null;
+    if (found.state === "none")
+      status.engine =
+        known === null
+          ? { state: "none" }
+          : found.folder
+            ? {
+                state: "stopped",
+                // Whether each file is there, and nothing more: neither is opened or run.
+                service: existsSync(macServiceFile(options.personHome)),
+                launcher: existsSync(launcherFile(options.personHome)),
+              }
+            : { state: "gone" };
+    else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
+      status.engine = { state: "gone" };
+      return null;
+    } else
+      status.engine =
+        found.state === "open" && found.version === unspoken
+          ? unspokenAs(found.version, version)
+          : found;
+    tell();
+    return { found, known };
+  };
+  const looked = async (joins: Joins = (found) => join(found, null)): Promise<void> => {
+    const both = await seen();
+    if (both === null || closed || status.offer !== null) return;
+    const { found, known } = both;
+    const id = found.state === "open" ? found.engineId : known;
+    if (id === null) {
+      if (mark !== null && mark.engineId === null) return void (status.offer = "opened-without");
+      // It doesn't say which it is yet: any computer listed may be it.
+      if (handed || status.engine.state === "none") return;
+      unsure = true;
+      unsure = await store.load().then(
+        (kept) => kept !== null,
+        () => true,
+      );
+      return;
+    }
+    engineId = id;
+    /** This app's session there: the one this module holds, else the one the list has. */
+    let session = held;
+    if (session === null) {
+      unsure = !handed && notes.read(id) === null;
+      const all = listOf(await store.load().catch(() => null));
+      unsure = false;
+      const its = all.filter((kept) => kept.engineId === id);
+      const live = its.filter((kept) => kept.device.token !== "");
+      const here = live.filter((kept) => isLoopback(kept.host));
+      // The one kept out of the list when the person opened without it, if that was about this one.
+      const without = markHere(id)
+        ? here.find(({ device }) => device.id === mark!.device)
+        : undefined;
+      const inList = here.filter((kept) => kept !== without);
+      if (inList.length > 0 && markHere(id)) {
+        // This Mac was listed since, with a setup link: nothing is kept out of the list any more.
+        forgetWithout();
+        if (without !== undefined && (await keep(null, without).catch(() => false)))
+          void letGoOf(without);
+      }
+      session = inList[0] ?? without ?? null;
+      // One another engine's answer ended says nothing of a removal at this one.
+      if (session === null && (live.length > 0 || its.some((kept) => kept.replaced)))
+        return void (status.offer = "added-elsewhere");
+      // Kept in the list as not connected: its session here ended.
+      if (session === null && its.length > 0) return void (status.offer = "device-removed");
+    }
+    if (markHere(id)) {
+      // About this engine, now that it says which it is.
+      if (mark!.engineId === null && notes.setWithout(id, mark!.device))
+        mark = { ...mark, engineId: id };
+      if (session !== null) held = session;
+      searched.resolve();
+      return void (status.offer = "opened-without");
+    }
+    // The start's, until it hands the list over; after, only the app open on it holds one.
+    if (session !== null && (!handed || on)) held = session;
+    searched.resolve();
+    const note = notes.read(id);
+    if (session !== null) {
+      status.joined = true;
+      const { host } = session;
+      if (found.state === "open" && new URL(engineUrl(host)).port !== String(found.port))
+        return moved(found, session);
+      // One the person paired by a typed code counts as joined too.
+      if (note?.session !== "joined") notes.set(id, "joined");
+      return;
+    }
+    const removed = note?.session === "removed-here" || note?.session === "removed-there";
+    if (!removed && !(await options.secure().catch(() => false)))
+      return void (status.offer = "no-secure-storage");
+    if (note !== null) return void (status.offer = NOTE_OFFERS[note.session]);
+    if (found.state !== "open" || found.version === unspoken) return;
+    // No code is asked for and nothing is noted, so a start once sharing is on joins.
+    if (!found.sharing) return void (status.offer = "sharing-off");
+    await joins?.(found);
+  };
+
+  /** The engine it has a session at listens at another port than the session's address says. */
+  const moved = async (
+    found: Extract<Look, { state: "open" }>,
+    before: KeptComputer,
+  ): Promise<void> => {
+    // In the list of the rest of the app: the next start does it.
+    if (before !== held) return;
+    const note = notes.read(found.engineId);
+    // The app's own code named no address, so the engine lets that session in where it listens now.
+    if (note?.device === before.device.id) {
+      const here = { ...before, host: `127.0.0.1:${found.port}` };
+      // Not kept, it is still where the engine listens now: this start opens on it there.
+      if (!(await keep(here).catch(() => false)) && held === before) held = here;
+      return;
+    }
+    // A typed code's session is for its one address. A new one takes its place, by one try.
+    if (note?.session === "trying") return void (status.offer = "unfinished");
+    if (found.version === unspoken) return;
+    if (!found.sharing) return void (status.offer = "sharing-off");
+    await join(found, before);
+  };
+
+  // The person's presses (`ThisMacPress`), which only the app's own page sends. Each looks first,
+  // and does nothing when what the screen drew isn't so any more.
+  let hooks: ThisMacHooks | null = null;
+  let pressing = false;
+  /** The app open on it: its connection connects now, if it can (`followed`). */
+  let kick: (() => Promise<void>) | null = null;
+  /** How a press ended; `not-offered`: what was drawn offers no such button. */
+  type Done = Exclude<BackgroundEngineAnswer["kind"], "busy" | "refused"> | "not-offered";
+  const pressed = async (
+    work: (hooks: ThisMacHooks) => Promise<Done>,
+  ): Promise<BackgroundEngineAnswer> => {
+    const busy = closed ? "quitting" : hooks === null ? "starting" : pressing ? "pressing" : null;
+    if (busy !== null) return { kind: "busy", message: BACKGROUND_ENGINE_SAYS[busy] };
+    pressing = true;
+    try {
+      const kind = await work(hooks!);
+      return kind === "not-offered"
+        ? { kind: "refused", message: BACKGROUND_ENGINE_SAYS["not-offered"] }
+        : { kind };
+    } finally {
+      pressing = false;
+      tell();
+    }
+  };
+  let checking: Promise<void> | null = null;
+  const check = (): Promise<void> =>
+    (checking ??= inLook(async () => {
+      await seen();
+      if (status.offer === "sharing-off" && status.engine.state === "open" && status.engine.sharing)
+        status.offer = null;
+      if (status.offer === "no-secure-storage" && (await options.secure().catch(() => false)))
+        status.offer = null;
+    }).finally(() => {
+      checking = null;
+      tell();
+    }));
+  /**
+   * A press's look: it joins no engine the app holds no session with. A session from a typed code,
+   * whose engine has moved to another port, is made anew there as at a start (`moved`), while sharing
+   * is on: only that way can the press reach the engine, and Remove let go of the device.
+   */
+  const refreshed = () => inLook(() => looked(null).finally(tell));
+  const drawnNow = (drawn: BackgroundEngineDrawn) => {
+    const now = shownOf(status, on);
+    return now?.state === drawn.state && now.offer === drawn.offer && now.app === drawn.app;
+  };
+  /** The app's own engine holds nothing, as `holdsNothing` read it, and nothing came since. */
+  const ownEmpty = ({ own }: ThisMacHooks) => {
+    if (!empty || on) return empty;
+    const state = own();
+    return (
+      state !== null &&
+      state.bots.length === 0 &&
+      (state.connections?.accounts.length ?? 0) === 0 &&
+      // The last bot a move takes is gone from the list before the move is done with it.
+      state.engineWork?.move?.state !== "moving"
+    );
+  };
+  const restarted = ({ restart }: ThisMacHooks): Done =>
+    restart() === "working" ? "working" : "done";
+  /**
+   * Lets go of a session of this app's there: the device asks for its own removal, and for that of
+   * the earlier sessions it was still to end, as the list's Remove does.
+   */
+  const letGoOf = (kept: KeptComputer) => {
+    const client = createEngineClient({
+      device: kept.device,
+      open: (url) => open(url, kept),
+      reconnect: false,
+    });
+    void client.connect({ url: engineUrl(kept.host) });
+    return revokeDevice(client, [...(kept.toEnd ?? []), kept.device.id], REVOKE_WAIT_MS);
+  };
+  const forgetWithout = () => {
+    if (mark !== null && notes.clearWithout()) mark = null;
+    return mark === null;
+  };
+  /** This app's session there that the list has, at this Mac's own address. */
+  const listedHere = async () =>
+    listOf(await store.load().catch(() => null)).find(
+      (kept) =>
+        kept.engineId === engineId &&
+        kept.device.token !== "" &&
+        isLoopback(kept.host) &&
+        !isHeld(kept),
+    ) ?? null;
+
+  /**
+   * Beside the app's own bots: a code there for this Mac itself, added as a typed code is, which
+   * switches to it. A session kept when the person opened without it is let go of once it is.
+   * One listed for an address the engine has left is the one the list replaces.
+   */
+  const list = async (found: Open, agreed: boolean, { add }: ThisMacHooks, show = true) => {
+    const id = found.engineId;
+    // Asked right before the code, which turns sharing on.
+    const now = await lookAt(home, platform, lookMs);
+    if (now.state !== "open" || now.engineId !== id) return false;
+    if (!now.sharing && !agreed) return (void (status.engine = now), false);
+    const was = notes.read(id);
+    if (!notes.set(id, "trying")) return false;
+    const answer = await ask(home, platform, lookMs, { request: "code", host: null }).catch(
+      () => null,
+    );
+    const code = answer?.code;
+    if (answer?.ok !== true || typeof code !== "string" || answer.engineId !== id) {
+      noteBack(id, was);
+      return false;
+    }
+    const added = await add(engineLink(`127.0.0.1:${now.port}`, code), show).catch(() => null);
+    if (added?.kind !== "connected" && added?.kind !== "added" && added?.kind !== "connecting") {
+      // The engine may have taken the code: one try, as a start's that ended so.
+      if (added?.kind === "used") status.offer = "unfinished";
+      else noteBack(id, was);
+      return false;
+    }
+    // The list's write let go of the session this module held there (`shared`).
+    const listed = await listedHere();
+    notes.set(id, "joined", listed === null ? {} : { device: listed.device.id });
+    forgetWithout();
+    status.offer = null;
+    status.joined = true;
+    return true;
+  };
+
+  /**
+   * Beside the app's own engine: one that is starting is looked at again, with the waits the app
+   * open on it uses, until it opens, stops or is held. Opened and never joined, it is joined as a
+   * start would, beside the app's own bots: into the list, with no switch. With none of the app's
+   * own, a start opens on it and waits there (`followed`); here it is only told.
+   */
+  let rising: ReturnType<typeof setTimeout> | undefined;
+  let risen = 0;
+  const joinsBeside = async (found: Open) => {
+    if (hooks !== null && !ownEmpty(hooks)) await list(found, false, hooks, false);
+  };
+  const whileStarting = () => {
+    clearTimeout(rising);
+    if (on || closed || status.engine.state !== "starting") return;
+    rising = setTimeout(
+      () => void step(joinsBeside).finally(whileStarting),
+      Math.min(retryFirstMs * 2 ** risen++, RETRY_MAX_MS),
+    );
+    rising.unref?.();
+  };
+
+  const press: ThisMacPress = {
+    look: () =>
+      pressed(async (given) => {
+        // What a start would do: every reason is read again.
+        status.offer = null;
+        let joinable = null as Open | null;
+        // Open on it, it joins as its start does; beside the app's own engine, that is below.
+        const joins = on ? undefined : async (found: Open) => void (joinable = found);
+        await inLook(() => looked(joins).finally(tell));
+        if (on) return (void (await kick?.()), "done");
+        if (joinable === null) return "done";
+        // The next start joins it by itself.
+        if (ownEmpty(given)) return restarted(given);
+        return (await inLook(() => list(joinable!, false, given))) ? "done" : "failed";
+      }),
+    connect: (drawn, agreed) =>
+      pressed(async (given) => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        const { engine: now, offer } = status;
+        if (now.state !== "open" || offer === null || !CONNECTS.has(offer)) return "not-offered";
+        if (!now.sharing && !agreed) return "sharing-off";
+        if (!(await options.secure().catch(() => false))) {
+          status.offer = "no-secure-storage";
+          return "changed";
+        }
+        const failed = (): Done =>
+          status.engine.state === "open" && !status.engine.sharing && !agreed
+            ? "sharing-off"
+            : "failed";
+        if (!ownEmpty(given))
+          return (await inLook(() => list(now, agreed, given))) ? "done" : failed();
+        // The session kept when the person opened without it: no code, and nothing turned on.
+        if (!(held !== null && offer === "opened-without" && now.sharing)) {
+          // One for an address the engine has left: the new one takes its place, and its name.
+          const before = held ?? (await listedHere());
+          await inLook(() => join(now, before, { agreed }));
+          if (!status.joined) return failed();
+        }
+        if (!forgetWithout()) return "failed";
+        status.offer = null;
+        status.joined = true;
+        return restarted(given);
+      }),
+    without: (drawn) =>
+      pressed(async (given) => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        if (!on) return "not-offered";
+        // Written first: the next start opens on the app's own engine whatever happens after.
+        const device = held?.device.id;
+        if (!notes.setWithout(engineId, device)) return "failed";
+        mark = { engineId, ...(device !== undefined && { device }) };
+        status.offer = "opened-without";
+        return restarted(given);
+      }),
+    remove: (drawn) =>
+      pressed(async (given) => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        const kept = held;
+        const id = engineId;
+        if (!on || kept === null || id === null) return "not-offered";
+        const was = notes.read(id);
+        // Written first, so no start joins it by itself again, whatever happens after.
+        if (!notes.set(id, "removed-here")) return "failed";
+        if (!(await keep(null).catch(() => false))) {
+          noteBack(id, was);
+          return "failed";
+        }
+        status.joined = false;
+        status.offer = "computer-removed";
+        tell();
+        await letGoOf(kept);
+        return restarted(given);
+      }),
+  };
+
+  const empty = holdsNothing(options.own);
+  let expire: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>(
+    (resolve) => (expire = setTimeout(resolve, options.startMs ?? START_MS)),
+  );
+  const first = step().finally(searched.resolve);
+  await Promise.race([first, late]);
+
+  handed = true;
+  const made = (engine: DesktopEngine | null): ThisMac => {
+    on = engine !== null;
+    // Beside the app's own engine, the session the start found is the list's.
+    if (!on && !markHere()) held = null;
+    return {
+      status: () => ({ ...status }),
+      shown: () => shownOf(status, on),
+      get engineId() {
+        return engineId;
+      },
+      follow: (next) => void (told = next),
+      engine,
+      store: shared,
+      left,
+      attach: (given) => {
+        hooks = given;
+        void first.finally(whileStarting);
+      },
+      press,
+      check,
+    };
+  };
+  // The app's own engine starts when it holds something, when there is no other, when joining the
+  // other is the person's to choose, and when the other may be in the list already. A session still
+  // being made is then kept, and the app lists it from its next start.
+  if (!empty || status.engine.state === "none" || status.offer !== null || unsure) {
+    clearTimeout(expire);
+    return made(null);
+  }
+  on = true;
+  const { runtime, begin, end, stop } = followed();
+  await Promise.race([begin(first), late]);
+  clearTimeout(expire);
+  // It let this app go while the app was closed: the app's own engine starts, as at the next start.
+  // Its connection there ends; the app goes on, and its presses with it.
+  if (status.offer !== null) {
+    end();
+    return made(null);
+  }
+  return made({ started: Promise.resolve(runtime), stop });
+
+  /** The runtime on the background engine: its client goes there only when a look says where it is. */
+  function followed() {
+    const client: EngineClient = createEngineClient({
+      // The session is given with each connect: there may be none yet.
+      device: { id: "", token: "" },
+      open: (url) => open(url, held!),
+      reconnect: false,
+      fileLimits: ENGINE_SEND_LIMITS,
+      liveness: true,
+    });
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let looking = false;
+    /** Its connection there ended (`end`): the app quits, or opens on its own engine. */
+    let ended = false;
+    const connection = (change: Partial<EngineClient["state"]["connection"]>) =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...change },
+      }));
+    const later = () => {
+      if (ended) return;
+      const wait = Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS);
+      attempt += 1;
+      clearTimeout(timer);
+      timer = setTimeout(() => void again(), wait);
+    };
+    /** Looks, and connects when it is open; else looks again later, unless it is the person's turn. */
+    const again = async (looked?: Promise<void>): Promise<void> => {
+      if (looking || ended) return;
+      looking = true;
+      clearTimeout(timer);
+      await (looked ?? step()).catch(() => {});
+      looking = false;
+      if (ended) return;
+      // The person's to choose: it is only told what it finds, and joined by nothing here.
+      if (status.offer !== null) return later();
+      if (status.engine.state !== "open" || held === null || held.engineId !== engineId)
+        return later();
+      await client.connect({
+        url: engineUrl(held.host),
+        token: held.device.token,
+        engineId: held.engineId!,
+      });
+    };
+    connection({ status: "reconnecting", retryAt: null, gatewayId: engineId });
+    let was = client.state.connection.status;
+    const unfollow = client.store.subscribe(({ connection: { status: now, error, gatewayId } }) => {
+      const before = was;
+      was = now;
+      if (now === before) return;
+      if (now === "connected") {
+        attempt = 0;
+        // Its own look named it a moment ago: another one here took its place since.
+        if (gatewayId === engineId) return;
+        client.disconnect();
+        connection({ status: "reconnecting", retryAt: null });
+        later();
+      } else if (now === "reconnecting" && (before === "connected" || before === "connecting"))
+        later();
+      else if (now === "error" && error?.code === DEVICE_SESSION_ENDED) {
+        if (held !== null) left(held, "there");
+        void keep(null).catch(() => {});
+        later();
+      } else if (now === "error") {
+        if (error?.code === "PROTOCOL_MISMATCH" && status.engine.state === "open") {
+          unspoken = status.engine.version;
+          status.engine = unspokenAs(unspoken, version);
+          tell();
+        }
+        // An update there may end it.
+        later();
+      }
+    });
+    kick = () => again(Promise.resolve());
+    const runtime: EngineHostRuntime = {
+      joined: {
+        get engineId() {
+          return engineId;
+        },
+        device: () => held?.device.id ?? null,
+      },
+      client,
+      info: { kind: "desktop", version, deviceName: "Clawtrate Desktop", engine: true },
+      policy: { attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }) },
+      session: (policy, recovery = createStartRecovery()) =>
+        windowSession(
+          client,
+          policy,
+          false,
+          () => {
+            attempt = 0;
+            if (client.state.connection.status !== "connected") return again();
+          },
+          recovery,
+        ),
+      handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+      // No process of the app's runs it, so nothing tells the client where it went but a look.
+      reattach: async () => {},
+      detach: () => {},
+      stop,
+    };
+    /** The app quits. */
+    async function stop() {
+      closed = true;
+      end();
+    }
+    function end() {
+      ended = true;
+      clearTimeout(timer);
+      unfollow();
+      client.stop();
+    }
+    /** Until it is connected, or can't be yet. */
+    const begin = async (looked: Promise<void>) => {
+      await again(looked);
+      if (client.state.connection.status !== "connecting") return;
+      await new Promise<void>((resolve) => {
+        const done = client.store.subscribe(({ connection: { status: now } }) => {
+          if (now === "connecting") return;
+          done();
+          resolve();
+        });
+      });
+    };
+    return { runtime, begin, end, stop };
+  }
+}

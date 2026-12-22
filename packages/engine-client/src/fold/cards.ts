@@ -93,7 +93,11 @@ const decisionOf = (optionId: string): ApprovalDecision | undefined =>
  * knows and one of which denies. Any other is drawn as a question with the agent's own labels.
  */
 export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
-  if (request.kind === "approval" && request.action?.computer) return "approval";
+  if (
+    request.kind === "approval" &&
+    (request.action?.computer || request.action?.mail || request.stopAsking)
+  )
+    return "approval";
   const known = request.options.every(
     (option) => decisionOf(option.id) !== undefined || STOPS.has(option.id),
   );
@@ -101,12 +105,26 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
   return request.kind === "approval" && known && denies ? "approval" : "question";
 }
 
+/** The option that turns a bot's Ask before changes off, on the card it asks with. */
+const STOP_ASKING = "stop_asking";
+
 /**
  * The request's own option for a decision, or undefined when it offers none. "Always allow" is the
  * engine's own answer on an exact action (`RequestAction.exact`): its option is the one that allows
  * once, sent with `always`. Only a request for this Mac's consent offers its own.
  */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
+  // An email: Send, or Don't send; never for good.
+  if (request.action?.mail !== undefined) {
+    const id = decision === "allow-once" ? "send" : decision === "deny" ? "decline" : undefined;
+    return request.options.find((option) => option.id === id)?.id;
+  }
+  // A bot's Ask before changes: off, or kept on; there is no "always" of it.
+  if (request.stopAsking !== undefined) {
+    const id =
+      decision === "allow-once" ? STOP_ASKING : decision === "deny" ? "decline" : undefined;
+    return request.options.find((option) => option.id === id)?.id;
+  }
   const engines = decision === "allow-always" && !request.action?.computer;
   if (engines && !allowedActionOf(request.action)) return undefined;
   const wanted = engines ? "allow-once" : decision;
@@ -122,6 +140,8 @@ function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
+  if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
+  if (request.stopAsking !== undefined && optionId === STOP_ASKING) return "allow-once";
   if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
@@ -144,7 +164,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     sessionKey: request.taskId,
     agentId: botId,
     runId: request.turnId,
-    toolCallId: null,
+    toolCallId: request.itemId ?? null,
     stepId: null,
     runEnded: false,
     createdAt: request.createdAt,
@@ -163,12 +183,16 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     plugin: {
       title: request.prompt,
       description: null,
-      detail: null,
+      // The whole text the prompt shows only the first words of, opened from the card.
+      detail: request.text ?? null,
+      ...(request.textCut === true && { detailCut: true }),
       severity: null,
       pluginId: null,
       toolName: null,
     },
     ...(request.action === undefined ? {} : { action: request.action }),
+    ...(request.ownerOnly === true && { ownerOnly: true }),
+    ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

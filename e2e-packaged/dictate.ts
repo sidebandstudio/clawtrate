@@ -1,8 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { DesktopHostApi } from "../apps/desktop/src/preload/index.ts";
 
-/** Only for a setup sandbox started with the in-memory helper. Never ask for system access. */
-export async function checkDictate(page: Page) {
+async function openBot(page: Page) {
   await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateHost: DesktopHostApi }).clawtrateHost;
     const { gatewayId, target } = (await host.hello()).state.connection;
@@ -22,10 +21,34 @@ export async function checkDictate(page: Page) {
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Fern(,|$)/ })
     .click();
+}
+
+/** Dictate kept On by an earlier launch: this one offers it with no visit to Settings. */
+export async function checkKeptDictate(page: Page) {
+  await openBot(page);
+  await expect(page.getByTestId("dictate")).toBeVisible();
+}
+
+/**
+ * Only for a setup sandbox started with the in-memory helper. Never ask for system access. Each
+ * press checks the stand-in first, which answers that this Mac can dictate.
+ */
+export async function checkDictate(page: Page) {
+  await openBot(page);
   const field = page.getByTestId("composer-input");
   const mic = page.getByTestId("dictate");
   const words = page.getByTestId("dictation-words");
   const line = page.getByTestId("dictation-line");
+  // Off until the person turns it on in Settings, and the press of the switch must be theirs.
+  await expect(mic).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+,");
+  const choice = page.getByRole("switch", { name: "Dictate", exact: true });
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await choice.evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(choice).toHaveAttribute("aria-checked", "false");
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await expect(mic).toBeVisible();
   await expect(page.getByTestId("composer").getByTestId("call")).toHaveCount(0);
   // A programmatic click must not consume even the first answer.

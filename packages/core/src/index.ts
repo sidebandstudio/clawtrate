@@ -35,6 +35,7 @@ export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./chat-document.ts";
 export * from "./handed-files.ts";
+export * from "./exchange.ts";
 export * from "./bot-names.ts";
 export * from "./diagnostics.ts";
 export * from "./diagnostics-bot.ts";
@@ -74,10 +75,13 @@ export * from "./phone-code.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
+export * from "./work-machines.ts";
+export * from "./move-bots.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
 export * from "./bot-file.ts";
+export * from "./given-file-words.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
@@ -88,7 +92,7 @@ export * from "./chat-link.ts";
 export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
 export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-export { jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
+export { cutText, jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
@@ -122,6 +126,12 @@ export {
   type TurnContext,
   type MemoryItems,
   type MemoryUnread,
+  type BotReferences,
+  type FileReadState,
+  fileReadState,
+  type ReferenceNow,
+  type ReferenceRead,
+  type ReferenceOrigin,
 } from "./memory.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

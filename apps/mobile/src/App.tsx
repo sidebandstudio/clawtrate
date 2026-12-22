@@ -26,7 +26,7 @@ import {
   type NativeStackNavigationProp,
 } from "@react-navigation/native-stack";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { canWrite } from "../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
 import {
@@ -134,6 +134,7 @@ import {
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
+import { useWaitingTasks } from "./waiting-tasks.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -271,31 +272,6 @@ function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
         ...("question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
-}
-
-function useWaitingTasks(state: ClawtrateState, workClient: Runtime["work"]) {
-  const following = useRef(new Set<string>());
-
-  // A task can have several requests, including an older one while a newer turn runs.
-  // The engine client counts these follows separately from the viewer's open chats.
-  useEffect(() => {
-    if (!workClient) return;
-    const keys = new Set(
-      Object.values(state.tasksByBot).flatMap((tasks) =>
-        tasks.filter((t) => ["waiting", "running", "queued"].includes(t.status)).map((t) => t.key),
-      ),
-    );
-    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
-    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
-    following.current = keys;
-  }, [state.tasksByBot, workClient]);
-  useEffect(
-    () => () => {
-      for (const key of following.current) workClient?.unfollow(key);
-      following.current.clear();
-    },
-    [workClient],
-  );
 }
 
 function Screens({
@@ -867,7 +843,7 @@ function Screens({
     if (!multiple) return nav.dispatch(StackActions.push("newBot"));
     const available = (each: Runtime) => {
       const { connection } = each.client.state;
-      return connection.status === "connected" && canWrite(connection);
+      return connection.status === "connected" && canOperate(connection);
     };
     const choices = machines.filter(available);
     if (!choices.length) return;
@@ -978,7 +954,7 @@ function Screens({
       }
       onTaskGone={taskGone}
       onOpenBeside={openBeside}
-      onNewTask={canWrite(state.connection) ? () => newForBot(listed.id) : undefined}
+      onNewTask={canOperate(state.connection) ? () => newForBot(listed.id) : undefined}
     />
   );
   const backTo = (below: StackRoute | undefined, bot: Bot | undefined): string | undefined => {
@@ -1155,7 +1131,7 @@ function Screens({
       onBack={workFirst ? popLeft : undefined}
       onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
       onNew={
-        canWrite(state.connection) && state.bots.length
+        canOperate(state.connection) && state.bots.length
           ? () => newForBot(listBot?.id ?? state.bots[0]!.id)
           : undefined
       }
@@ -1617,7 +1593,7 @@ function Screens({
                           seen,
                           now,
                           onOpen: (key) => selectTask({ botId: profile.botId, key }),
-                          onNew: canWrite(state.connection)
+                          onNew: canOperate(state.connection)
                             ? () => newForBot(profile.botId)
                             : undefined,
                           onAll: () =>

@@ -8,6 +8,8 @@ import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fi
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+// The engine hides Back during an unconfirmed Create so retries keep the same choices (#3734).
+const GATEWAY_ADMIN = `${ADMIN}&gateway=on`;
 
 test.use(contextFor(WIDE, "dark"));
 
@@ -215,7 +217,7 @@ test("F-037: on admin the Work pane's picture opens Edit picture; Save sends it 
 });
 
 test("F-037: below admin the Work pane's picture is not a button", async ({ page }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "dark");
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&access=read`, "dark");
   await expect(page.locator(".work-hero .avatar")).toBeVisible();
   await expect(page.getByRole("button", { name: /picture/ })).toHaveCount(0);
 });
@@ -251,7 +253,7 @@ const dropAdmin = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
       ...state,
-      connection: { ...(state.connection as object), canAdmin: false },
+      connection: { ...(state.connection as object), canManage: false },
     })),
   );
 const openEdit = async (page: Page, query: string) => {
@@ -276,14 +278,14 @@ test("F-037: Save waits for a change, says Saving… while the gateway hasn't an
   await page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
       ...state,
-      connection: { ...(state.connection as object), canAdmin: true },
+      connection: { ...(state.connection as object), canManage: true },
     })),
   );
   await expect(page.getByRole("button", { name: "Change Otto's picture" })).toBeVisible();
   await expect(dialog).toHaveCount(0);
 });
 
-test("F-037: a refused save says so in fixed words and keeps the changes; an unconfirmed one says the gateway hasn't confirmed it", async ({
+test("F-037: a refused save says so in fixed words and keeps the changes; an unconfirmed one says this Mac hasn't confirmed it", async ({
   page,
 }) => {
   let dialog = await openEdit(page, "&picturesave=refused");
@@ -300,9 +302,7 @@ test("F-037: a refused save says so in fixed words and keeps the changes; an unc
   dialog = await openEdit(page, "&picturesave=unconfirmed");
   await dialog.getByRole("radio", { name: "Shellfolk" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
-    "The gateway hasn't confirmed this picture yet.",
-  );
+  await expect(dialog.getByRole("alert")).toHaveText("This Mac hasn't confirmed this picture yet.");
   await expect(dialog).toBeVisible();
 });
 
@@ -590,7 +590,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
 test("F-034: a Create answered after its dialog closed doesn't close or clear the draft opened since", async ({
   page,
 }) => {
-  await openFixture(page, `${ADMIN}&create=release`, "dark");
+  await openFixture(page, `${GATEWAY_ADMIN}&create=release`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
@@ -614,7 +614,7 @@ test("F-034: a Create answered after its dialog closed doesn't close or clear th
 test("F-034: a Create refusal is announced only for the draft that was submitted", async ({
   page,
 }) => {
-  await openFixture(page, `${ADMIN}&create=release-failed`, "dark");
+  await openFixture(page, `${GATEWAY_ADMIN}&create=release-failed`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   const name = page.getByRole("textbox", { name: "Name" });
   await name.fill("First");
@@ -742,37 +742,51 @@ const switchGateway = (page: Page) =>
     })),
   );
 
-for (const outcome of ["release", "release-failed"] as const)
-  test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from a gateway since replaced changes nothing visible`, async ({
-    page,
-  }) => {
-    await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
-    await page.keyboard.press("ControlOrMeta+n");
-    await page.getByRole("textbox", { name: "Name" }).fill("First");
-    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-    await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
-    await page.getByTestId("create").click();
-    await expect
-      .poll(async () => (await sent(page)).filter((each) => each.type === "createBot").length)
-      .toBe(1);
-    // The bot open behind the dialog, by its title pill.
-    const pill = page.locator(".title-pill").first();
-    const selected = await pill.getAttribute("aria-label");
-    await switchGateway(page);
-    await page.evaluate(() => (window as unknown as { releaseCreate: () => void }).releaseCreate());
-    await settled(page);
-    // The draft is still there, nothing new is selected, and nothing is said about the old request.
-    await expect(page.getByTestId("new-bot")).toBeVisible();
-    await page.getByRole("button", { name: "Back to the picture" }).click();
-    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("First");
-    expect(await pill.getAttribute("aria-label")).toBe(selected);
-    expect(selected).toMatch(/^Otto/);
-    await expect(page.getByTestId("create-failed")).toHaveCount(0);
-    await expect(page.getByTestId("new-bot").getByRole("status")).not.toHaveText(
-      /Could not create|Created/,
-    );
-  });
+for (const on of ["engine", "gateway"] as const)
+  for (const outcome of ["release", "release-failed"] as const)
+    test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from ${on === "engine" ? "an engine" : "a gateway"} since replaced changes nothing visible`, async ({
+      page,
+    }) => {
+      const scene = on === "engine" ? ADMIN : GATEWAY_ADMIN;
+      await openFixture(page, `${scene}&create=${outcome}`, "dark");
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("First");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+      await page.getByTestId("create").click();
+      const creates = async () =>
+        (await sent(page)).filter((each) => each.type === "createBot").length;
+      await expect.poll(creates).toBe(1);
+      // The bot open behind the dialog, by its title pill.
+      const pill = page.locator(".title-pill").first();
+      const selected = await pill.getAttribute("aria-label");
+      await switchGateway(page);
+      await page.evaluate(() =>
+        (window as unknown as { releaseCreate: () => void }).releaseCreate(),
+      );
+      await settled(page);
+      // The draft is still there, nothing new is selected, and nothing is said about the old request.
+      const dialog = page.getByTestId("new-bot");
+      await expect(dialog).toBeVisible();
+      const back = dialog.getByRole("button", { name: "Back to the picture" });
+      if (on === "engine") {
+        // Held as it was sent, for the engine it was sent to (#3931): never sent to this one.
+        await expect(dialog.getByText("Choose the subscription First runs on.")).toBeVisible();
+        await expect(dialog.getByRole("radio", { name: /^OpenAI · Work/ })).toBeChecked();
+        await expect(dialog.getByTestId("create")).toBeDisabled();
+        await expect(back).toHaveCount(0);
+      } else {
+        await back.click();
+        await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("First");
+      }
+      expect(await creates()).toBe(1);
+      expect(await pill.getAttribute("aria-label")).toBe(selected);
+      expect(selected).toMatch(/^Otto/);
+      await expect(page.getByTestId("create-failed")).toHaveCount(0);
+      await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+      await expect(page.getByTestId("b-announcer")).not.toHaveText(/Could not create|Created/);
+    });
 
 test("F-034: a reconnect to the same gateway, as an access grant makes, doesn't stop a Create", async ({
   page,
@@ -836,7 +850,7 @@ for (const outcome of ["release", "release-failed"] as const)
   test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} that lands while the gateway's identity is unknown again changes nothing`, async ({
     page,
   }) => {
-    await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
+    await openFixture(page, `${GATEWAY_ADMIN}&create=${outcome}`, "dark");
     await page.keyboard.press("ControlOrMeta+n");
     await page.getByRole("textbox", { name: "Name" }).fill("First");
     await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");

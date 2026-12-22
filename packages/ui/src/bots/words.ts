@@ -1,6 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
+import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
   labelKey,
@@ -118,6 +119,8 @@ export const PROVIDER_ROW_WORDS = {
   notCheckedYet: "Not checked yet",
   /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
   signedOut: "Signed out",
+  /** One added in Clawtrate and never signed in: this alone, or with its bots, "· 1 bot". */
+  notSignedInYet: "Not signed in yet",
   /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
   unreachable: "Clawtrate can’t reach this sign-in.",
   /** A named one's own look finished, and nothing it gave says whether it is signed in. */
@@ -193,11 +196,7 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   copilot: "GitHub Copilot",
 };
 
-/** The service a person pays for, by the agent that runs on it: what a plan is named after. */
-export const PLAN_SERVICES: Readonly<Record<string, string>> = {
-  claude: "Claude",
-  codex: "ChatGPT",
-};
+export { PLAN_SERVICES };
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:

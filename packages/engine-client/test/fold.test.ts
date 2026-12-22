@@ -3,11 +3,14 @@ import {
   callFromStep,
   cutRow,
   engineRowTitle,
+  firstUnseen,
   jsonTextLength,
   HELD_MARK,
   initialState,
   isPersonsOwn,
+  kindPhrase,
   lineOf,
+  MAX_PLUGIN_DETAIL_CHARS,
   recentActions,
   replyRow,
   retryPlan,
@@ -26,7 +29,16 @@ import {
   type StoredEvent,
   type WorkItem,
 } from "@clawtrate/engine/wire";
+import {
+  CARD_TEXT_MAX_CHARS,
+  cardText,
+  type AgentEvent,
+  type WorkItemEvent,
+} from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { TurnUpdates } from "../../agents/src/acp/updates.ts";
+import { Translator } from "../../agents/src/claude/events.ts";
+import { Secrets } from "../../agents/src/codex/scrub.ts";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
@@ -711,6 +723,122 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
+  const command = "rm -rf /srv/media/cache/thumbs";
+  let record = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Clear the thumbnails",
+      ordinal: 1,
+      startsTurn: "u4",
+    }),
+    event("turn.began", { turnId: "u4", canSteer: false }),
+    event("item.changed", {
+      turnId: "u4",
+      itemId: "exec-1",
+      kind: "command",
+      status: "running",
+      title: command,
+    }),
+    event("request.changed", {
+      turnId: "u4",
+      requestId: "0",
+      kind: "approval",
+      prompt: command,
+      options: [
+        { id: "accept", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      status: "open",
+      action: { kind: "command", command },
+      itemId: "exec-1",
+    }),
+  ]);
+  let shown = transcriptOf("t1", record, 5);
+  const run = shown.runs[0]!;
+  expect(run.steps).toMatchObject([{ status: "waiting", approvalId: "u4:0" }]);
+  expect(shown.approvals).toMatchObject([{ id: "u4:0", status: "pending", toolCallId: "exec-1" }]);
+  expect(lineOf(callFromStep(run.steps[0]!, run))).toMatchObject({
+    outcome: "waiting",
+    spoken: `Wants to run ${command}, waiting for you`,
+  });
+
+  record = applyEvents(record, [
+    event("request.answered", { turnId: "u4", requestId: "0", answer: { optionId: "accept" } }),
+  ]);
+  shown = transcriptOf("t1", record, 5);
+  // Still linked, so its card can say which approval it waited on.
+  expect(shown.runs[0]!.steps).toMatchObject([{ status: "running", approvalId: "u4:0" }]);
+});
+
+describe("#4144: a bot's card asking to turn its Ask before changes off", () => {
+  const ids = { turnId: "u1", requestId: "asking-1" };
+  const card = {
+    ...ids,
+    kind: "approval",
+    prompt: "Let Ada work without asking you first?",
+    options: [
+      { id: "stop_asking", label: "Allow" },
+      { id: "decline", label: "Don't allow" },
+    ],
+  };
+  const opened = () =>
+    applyEvents(empty, [
+      event("turn.began", { turnId: ids.turnId, canSteer: false }),
+      event("request.changed", { ...card, status: "open", stopAsking: "asked" }),
+    ]);
+  const shown = (record: TaskRecord) => transcriptOf("t1", record, 5);
+
+  it("#4144: is drawn live as an approval with Allow and Don't allow, never always, each its own option", () => {
+    const record = opened();
+    expect(shown(record).questions).toEqual([]);
+    expect(shown(record).approvals).toMatchObject([
+      { status: "pending", stopAsking: "asked", allowedDecisions: ["allow-once", "deny"] },
+    ]);
+    const request = record.requests[0]!;
+    expect(optionFor(request, "allow-once")).toBe("stop_asking");
+    expect(optionFor(request, "deny")).toBe("decline");
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    // The same options on a request without the engine's mark are a question's.
+    const { stopAsking: _, ...plain } = request;
+    expect(drawnAs(plain)).toBe("question");
+  });
+
+  it("#4144: once settled, it says what the record holds: allowed, denied, or closed by a change", () => {
+    const answered = (optionId: string) =>
+      shown(applyEvents(opened(), [event("request.answered", { ...ids, answer: { optionId } })]))
+        .approvals;
+    expect(answered("stop_asking")).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+    expect(answered("decline")).toMatchObject([{ status: "denied", decision: "deny" }]);
+    const waiting = opened();
+    const changed = { ...card, status: "dismissed", stopAsking: "changed" };
+    const closed = applyEvents(waiting, [event("request.changed", changed)]);
+    expect(shown(closed).approvals).toMatchObject([{ status: "closed", stopAsking: "changed" }]);
+  });
+
+  it("#4144: its line is drawn from its fields, with no device where the engine named none", () => {
+    const said = (line: Record<string, unknown>) =>
+      shown(
+        applyEvents(empty, [
+          event("message.sent", {
+            messageId: "m1",
+            role: "system",
+            text: "Turned off.",
+            ordinal: 1,
+            line: { kind: "asking-turned-off", botId: "ada", ...line },
+          }),
+        ]),
+      ).items.map((item) => item.engineLine);
+    expect(said({ by: "device", device: "Kitchen iPad" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device", device: "Kitchen iPad" },
+    ]);
+    expect(said({ by: "device" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device" },
+    ]);
+  });
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {
@@ -799,6 +927,73 @@ describe("steps", () => {
       state: "running",
     });
     expect([running.status, running.partial]).toEqual(["running", "1 passing"]);
+  });
+
+  it("#4209: reads Claude Code's Read as reading its file, named by the path it holds", () => {
+    const path = "/var/log/backup/backup-2026-11-15.log";
+    const running = callFromStep(stepOf(item("tool_call", "Read", "running", path)), {
+      ...ended,
+      state: "running",
+    });
+    expect(kindPhrase(running)).toBe("Reading files");
+    expect(lineOf(running).running).toBe("Reading backup-2026-11-15.log");
+    expect(running.partial).toBeNull();
+    const done = lineOf(callFromStep(stepOf(item("tool_call", "Read", "completed", path)), ended));
+    expect([done.verb, done.object, done.detail]).toEqual(["Read", "backup-2026-11-15.log", ""]);
+    // A failed one holds its error instead: the file is not known.
+    const failed = callFromStep(stepOf(item("tool_call", "Read", "failed", "No such file")), ended);
+    expect([lineOf(failed).kind, failed.args, failed.text]).toEqual(["read", {}, "No such file"]);
+  });
+
+  /** The last item an adapter's events report, as the engine records it. */
+  const recorded = (events: readonly AgentEvent[]): WorkItem => {
+    const event = events.findLast((each): each is WorkItemEvent => each.type === "work_item")!;
+    return { ...item(event.kind, event.title, event.status, event.detail), id: event.id };
+  };
+  const working = { ...ended, state: "running" } as const;
+
+  it("#4222: reads Claude Code's Grep and Glob as the file searches they are, by their pattern", () => {
+    const translator = new Translator(new Secrets([]));
+    const use = (name: string, input: unknown) =>
+      recorded(
+        translator.events(
+          {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: { id: `msg_${name}`, content: [{ type: "tool_use", id: name, name, input }] },
+          } as unknown as Parameters<Translator["events"]>[0],
+          "u",
+        ),
+      );
+    const grep = callFromStep(stepOf(use("Grep", { pattern: "TODO", path: "src" })), working);
+    expect([kindPhrase(grep), lineOf(grep).running]).toEqual(["Using tools", "Using grep"]);
+    expect(grep.partial).toBeNull();
+    const glob = lineOf(callFromStep(stepOf(use("Glob", { pattern: "**/*.md" })), working));
+    expect([glob.kind, glob.object, glob.detail]).toEqual(["tool", "glob", "**/*.md"]);
+  });
+
+  it("#4222: reads an ACP agent's read as reading the file it names", () => {
+    const updates = new TurnUpdates("u");
+    const read = updates.apply({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Read a.ts",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: "/work/src/a.ts" }],
+    });
+    const running = callFromStep(stepOf(recorded(read)), working);
+    expect([kindPhrase(running), lineOf(running).running]).toEqual([
+      "Reading files",
+      "Reading a.ts",
+    ]);
+    const done = updates.apply({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
 });
 
@@ -908,6 +1103,43 @@ describe("approvals", () => {
       );
     }
   });
+
+  it("#4168: an engine tool's card carries the whole text the engine kept, and says when it was cut", () => {
+    const text = "Water the beds.\nThen the pots.";
+    expect(approvalCard(ask(o("accept", "decline"), { text }), null).plugin).toMatchObject({
+      detail: text,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).toMatchObject({
+      detail: null,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).not.toHaveProperty("detailCut");
+    const cut = ask(o("accept", "decline"), { text: "x".repeat(20_000), textCut: true });
+    expect(approvalCard(cut, null).plugin).toMatchObject({ detailCut: true });
+    // A card holds all the engine keeps.
+    expect(MAX_PLUGIN_DETAIL_CHARS).toBe(CARD_TEXT_MAX_CHARS);
+  });
+
+  it("#4168: a card carries a message of any length whenever the app would write part of it as a code", () => {
+    for (const char of [
+      "\u0007",
+      "\u00AD",
+      "\u034F",
+      "\u200B",
+      "\u200D\u200D",
+      "\u202E",
+      "\u2028",
+      "\u2800",
+      "\u3164",
+      "\uFE0F\uFE0F",
+      "\u{E0041}",
+      "\u{E0100}\u{E0100}",
+    ]) {
+      const message = `Hi${char}Bo`;
+      expect(firstUnseen(message)).toBeDefined();
+      expect(cardText("message_bot", { bot: "Bo", message })).toEqual({ text: message });
+    }
+    expect(cardText("message_bot", { bot: "Bo", message: "Hi Bo" })).toBeUndefined();
+  });
 });
 
 describe("the shell and the connection", () => {
@@ -942,6 +1174,23 @@ describe("the shell and the connection", () => {
     subscriptions: [],
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
+
+  it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {
+    const frame = shell("Garden");
+    const allowed = [{ kind: "command" as const, command: "git status" }];
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ allowed, allowedAt: [5] })).toMatchObject({ allowed, allowedAt: [5] });
+    expect(folded({ allowed })).not.toHaveProperty("allowedAt");
+  });
+
+  it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ keptAlways: ["claude"] }).keptAlways).toEqual(["claude"]);
+    expect(folded({})).not.toHaveProperty("keptAlways");
+  });
 
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
@@ -1019,6 +1268,27 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
+    const moving = {
+      joined: true,
+      move: {
+        id: "move-1",
+        bots: [{ id: "wren", name: "Wren" }],
+        moved: 0,
+        state: "moving" as const,
+        waitsForAllow: true as const,
+      },
+    };
+    const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
+    expect(on.engineWork).toEqual(moving);
+    expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
+    const moved = { joined: true, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
+    expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
+    // An engine that moves no bots of this computer, as another computer's, gives no `work`.
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",
@@ -1036,8 +1306,8 @@ describe("the shell and the connection", () => {
     expect(connection).toMatchObject({
       status: "connected",
       gatewayId: "engine",
-      canWrite: true,
-      canAdmin: false,
+      canOperate: true,
+      canManage: false,
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
@@ -1647,6 +1917,22 @@ describe("F-616: what a turn gave the person with no message of its own", () => 
     expect(lineUnder(ended(["command"]))).toBe("m1");
     expect(lineUnder(ended(["steer", "command"]))).toBe("s1");
     expect(lineUnder(ended(["command", "steer", "command"]))).toBe("s1");
+  });
+
+  it("#3888: a run another bot's message started, ended with no reply, has the line under that message", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Sort the photos",
+        ordinal: 1,
+        startsTurn: "u1",
+        fromBot: "pip",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ]);
+    expect(lineUnder(record)).toBe("m1");
   });
 
   it("F-616: a call read from a snapshot, whose place against the steer is not known, counts: no line", () => {
@@ -2342,6 +2628,19 @@ describe("a task a bot started with start_task", () => {
       ]);
     });
 
+    it("#4476: with the brief removed, the person's message there is theirs, live and in a snapshot", () => {
+      const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+        event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+      const theirs = [["m2", false, "person", true]];
+      const live = applyEvents(record([]), [
+        sent("m1", 1, { startsTurn: "u1" }),
+        event("turn.cancelled", { turnId: "u1", messageId: "m1" }),
+        sent("m2", 2, { byClient: true }),
+      ]);
+      expect(whose(live)).toEqual(theirs);
+      expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
       const queued = applyEvents(record([]), [
         event("message.sent", {
@@ -2438,12 +2737,12 @@ describe("a routine's message", () => {
     expect(transcript.interSession).toEqual([]);
   });
 
-  it("F-616: a routine's turn that ended with no reply has no line; the person's own has one", () => {
+  it("F-616 #3888: a routine's turn that ended with no reply has the line the person's own has", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
     expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
-      null,
-      null,
-      null,
+      "byBot",
+      "byPerson",
+      "runNow",
       "mine",
     ]);
   });
@@ -2784,6 +3083,30 @@ describe("a bot's questions and the person's answers", () => {
     expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
       ["pending", null],
     ]);
+  });
+
+  it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      event("turn.cancelled", { turnId: "u2", messageId: "a1", answerKept: true }),
+    ]);
+    expect(record.turns.map((turn) => turn.id)).toEqual(["u1"]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).at(-1)).toEqual([
+      "a1",
+      "user",
+      "Tulips",
+      { id: "u1:q1", question: ROSES },
+    ]);
+    expect(transcript.outbox).toEqual([]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered"]);
   });
 
   it("draws every bot message as its words alone, short or long, whatever its turn", () => {

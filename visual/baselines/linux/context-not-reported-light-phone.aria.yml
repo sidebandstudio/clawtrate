@@ -11,8 +11,8 @@
     - group "Marlow":
       - paragraph: Tightened the intro and cut about 80 words.
     - status
-  - region "Access":
-    - text: Read-only. You can follow Marlow's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
   - status
 - status

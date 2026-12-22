@@ -26,6 +26,9 @@
 //   and for a sub-agent's tools too.
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
+// - perTaskStopAffordance: a Stop asks for each task to end by Claude Code's id (`stopTask`), so an
+//   interrupt ends only the turn and leaves alone a command an earlier turn started. A Claude Code
+//   that doesn't know it ends every task with the turn, as before.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
 // - model, effort: only when the turn names them; Claude Code judges them.
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
@@ -33,7 +36,8 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
-//   or environment, and the first prompt waits until Claude Code has taken the server.
+//   or environment, and the first prompt waits until Claude Code has taken the server. Its
+//   `timeout` is this server's alone: a call that waits for a person outlasts Claude Code's own.
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model at
@@ -71,7 +75,7 @@ import type {
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { ENGINE_TICKET_ARGUMENT, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -142,6 +146,8 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   }): Promise<SDKControlInterruptResponse | undefined>;
   /** In the SDK's implementation (`cancel_async_message`), not in its declared types. */
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
+  /** Ends one task Claude Code runs, a helper agent or a background command, by its own id. */
+  stopTask?(taskId: string): Promise<void>;
   /** The model for the turns that follow; none is Claude Code's own default. */
   setModel(model?: string): Promise<void>;
   /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
@@ -261,7 +267,7 @@ export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
-  /** The hook before each tool is used; installed only when asking or for a bot with rules. */
+  /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
@@ -308,11 +314,14 @@ export function queryOptions(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" || input.rules !== undefined ? callbacks.beforeTool : undefined,
+      permissionMode === "default" || input.rules !== undefined || input.workSettings !== undefined
+        ? callbacks.beforeTool
+        : undefined,
       callbacks.ticketTool,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
+    perTaskStopAffordance: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
@@ -325,6 +334,7 @@ export function queryOptions(
               type: "http",
               url: server.url,
               headers: { Authorization: `Bearer ${server.bearerToken}` },
+              timeout: TOOL_CALL_LIMIT_MS,
             },
           },
           mcpServersDelivery: "initialize",

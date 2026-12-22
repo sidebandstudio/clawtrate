@@ -1,16 +1,32 @@
 // The control socket: a socket file in the engine's home that `serve` opens for the person at this
 // computer. Being able to open it is the proof, as the home is this user's alone: no secret is
 // asked for or sent. One request, one answer, each one line of JSON, then the socket closes.
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
-import { connect, createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { chmodSync, unlinkSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import {
+  askControlWithin,
+  checkControlPath,
+  controlPath,
+  socketAt,
+  type ControlAnswer,
+  type ControlRequest,
+} from "./control-client.ts";
 import type { ServerOwner } from "./server.ts";
-import { OPENSSL_MS } from "./lan/key.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
-/** The socket's file in the home. */
-export const CONTROL_SOCKET = "control.sock";
+export {
+  checkControlPath,
+  CONTROL_SOCKET,
+  controlFailure,
+  controlPath,
+  ControlPathTooLongError,
+  NoAnswerError,
+  NoEngineError,
+  type ControlAnswer,
+  type ControlRequest,
+} from "./control-client.ts";
+
 /** A request longer than this is refused. */
 export const MAX_CONTROL_REQUEST_BYTES = 1024;
 /** A connection that has not sent its request by then is cut. */
@@ -23,36 +39,6 @@ export const MAX_CONTROL_CONNECTIONS = 4;
 /** After its answer, what a connection still sends is read and dropped this long at most. */
 export const CONTROL_DRAIN_MS = 1000;
 
-/** The longest socket path the system takes, its closing zero byte included. */
-const SOCKET_PATH_LIMIT: Partial<Record<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
-
-export const controlPath = (home: string): string => join(home, CONTROL_SOCKET);
-
-export class ControlPathTooLongError extends Error {
-  constructor() {
-    super("The home's path is too long for its control socket; use a shorter --home.");
-    this.name = "ControlPathTooLongError";
-  }
-}
-
-/** Throws when `path` is longer than a socket's path may be on `platform`. */
-export function checkControlPath(path: string, platform: NodeJS.Platform): void {
-  const limit = SOCKET_PATH_LIMIT[platform] ?? 104;
-  if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
-}
-
-export type ControlRequest =
-  /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
-  /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
-  | { request: "code"; host?: string | null; lan?: true }
-  | { request: "status" }
-  | { request: "sharing-off" }
-  | { request: "tunnel-on" }
-  | { request: "tunnel-off" }
-  /** `port`, a port to listen on and keep, in place of the kept one. */
-  | { request: "lan-on"; port?: number }
-  | { request: "lan-off" };
-
 /**
  * How long a client waits for the answer to each kind: past the longest the engine takes to answer
  * it. A code waits on the tunnel's host and a turn on or off on Tailscale, each `TUNNEL_REQUEST_MS`
@@ -64,15 +50,9 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
-  // Turning the local network on may wait for `openssl` to make the certificate.
-  "lan-on": OPENSSL_MS + CONTROL_DEADLINE_MS * 2,
+  "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
 };
-
-export type ControlAnswer =
-  | ({ ok: true } & Record<string, unknown>)
-  /** A refusal; an engine closed to apps says more with it (`ClosedControl`). */
-  | ({ ok: false; reason: string } & Record<string, unknown>);
 
 /**
  * What the control socket answers with: the server's owner calls and the engine's own facts; or,
@@ -246,15 +226,6 @@ export interface ControlOptions {
   platform: NodeJS.Platform;
 }
 
-const socketAt = (path: string) => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
-
 /**
  * Listens at `<home>/control.sock`. Called only once the home's lock is held: a socket left by an
  * engine that died is removed then; a link or anything else at that path is refused.
@@ -358,75 +329,10 @@ export async function startControlSocket(
   return { close };
 }
 
-export class NoEngineError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "NoEngineError";
-  }
-}
-
-/** No answer came from the engine within the request's wait (`CONTROL_WAIT_MS`). */
-export class NoAnswerError extends Error {
-  constructor() {
-    super("No answer came.");
-    this.name = "NoAnswerError";
-  }
-}
-
-/**
- * What a client's socket error means: no engine, the engine's busy answer (a reset or a broken
- * pipe before any answer was read is a connection refused at the limit), or the error itself.
- */
-export function controlFailure(
-  error: NodeJS.ErrnoException,
-  answerRead: boolean,
-): ControlAnswer | Error {
-  const code = error.code ?? "";
-  if (["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(code))
-    return new NoEngineError(error.message);
-  if (!answerRead && (code === "ECONNRESET" || code === "EPIPE")) {
-    return { ok: false, reason: "busy" };
-  }
-  return error;
-}
-
-/**
- * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
- * there, or nothing listening on it, it rejects with `NoEngineError`.
- */
-export function askControl(
+/** `askControlWithin`, for as long as the engine may take to answer that kind (`CONTROL_WAIT_MS`). */
+export const askControl = (
   home: string,
   request: ControlRequest,
   platform: NodeJS.Platform,
-): Promise<ControlAnswer> {
-  const path = controlPath(home);
-  try {
-    checkControlPath(path, platform);
-    if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
-  } catch (error) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-  }
-  return new Promise((resolve, reject) => {
-    const socket = connect(path);
-    const chunks: Buffer[] = [];
-    const wait = setTimeout(
-      () => socket.destroy(new NoAnswerError()),
-      CONTROL_WAIT_MS[request.request],
-    );
-    socket.once("close", () => clearTimeout(wait));
-    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
-    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
-    socket.on("error", (error: NodeJS.ErrnoException) => {
-      const failure = controlFailure(error, chunks.length > 0);
-      if (failure instanceof Error) reject(failure);
-      else resolve(failure);
-    });
-    socket.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer);
-      } catch {
-        reject(new Error("The engine's answer could not be read."));
-      }
-    });
-  });
-}
+): Promise<ControlAnswer> =>
+  askControlWithin(home, request, platform, CONTROL_WAIT_MS[request.request]);

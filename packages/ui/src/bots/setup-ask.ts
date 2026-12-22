@@ -4,6 +4,7 @@
 import {
   cleanJob,
   setupMessage,
+  unansweredSend,
   type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
@@ -62,15 +63,15 @@ export const SET_JOB = "Set what it's for";
  * Whether this window can change a bot's job (#1647): admin rights and connected. The Settings row is a field only then, and the conversation's line offers its
  * button only then: never a button that can't open the field.
  */
-export const canChangeJob = (connection: Pick<ConnectionState, "canAdmin" | "status">): boolean =>
-  connection.canAdmin && connection.status === "connected";
+export const canChangeJob = (connection: Pick<ConnectionState, "canManage" | "status">): boolean =>
+  connection.canManage && connection.status === "connected";
 
 /**
  * Whether this window can send the ask to set up (#1743): connected and allowed to write. Its
  * button is drawn only then.
  */
-export const canAsk = (connection: Pick<ConnectionState, "canWrite" | "status">): boolean =>
-  connection.status === "connected" && connection.canWrite;
+export const canAsk = (connection: Pick<ConnectionState, "canOperate" | "status">): boolean =>
+  connection.status === "connected" && connection.canOperate;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";
@@ -93,6 +94,7 @@ export function setupAskFor(
  * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
  * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
  * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
+ * A first request that went and whose answer was lost is in the chat: it is never said to be unsent.
  */
 export async function sendSetup(
   ask: SetupAsk,
@@ -116,6 +118,7 @@ export async function sendSetup(
     // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
     return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
   } catch (error) {
+    if (ask.request && unansweredSend(error)) return null;
     if (!engine) return unasked;
     return { ...unasked, refused: error instanceof Error ? error.message : String(error) };
   }

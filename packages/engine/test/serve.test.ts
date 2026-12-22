@@ -49,7 +49,7 @@ import {
   runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
-import { findOpenssl, LAN_NO_OPENSSL } from "../src/lan/key.ts";
+import { LAN_FOLDER, LAN_KEY_FILE, LAN_KEY_UNREADABLE } from "../src/lan/key.ts";
 import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
@@ -189,6 +189,7 @@ async function serveIn(
   tunnel?: TunnelStarter,
   lan?: LanSetUp,
   env: Record<string, string> = {},
+  workHome?: string,
 ) {
   const out = output();
   const stop = new AbortController();
@@ -205,6 +206,7 @@ async function serveIn(
     makeSecret: () => RUN_SECRET,
     ...(tunnel === undefined ? {} : { tunnel }),
     ...(lan === undefined ? {} : { lan }),
+    ...(workHome === undefined ? {} : { workHome }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -229,24 +231,7 @@ async function freePort(): Promise<number> {
 // Only fixtures that can use any port get a second choice. Another listener
 // can claim the first after freePort closes it. Explicit and remembered ports
 // go straight to serveIn, including the tests of the engine's refusal.
-async function serveHere(
-  personHome: string,
-  home?: string,
-  {
-    tunnel,
-    lan,
-    env,
-    choose = freePort,
-  }: {
-    tunnel?: TunnelStarter;
-    lan?: LanSetUp;
-    env?: Record<string, string>;
-    choose?: () => Promise<number>;
-  } = {},
-) {
-  const args = home === undefined ? [] : ["--home", home];
-  const start = (port: number) =>
-    serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env);
+async function onFreePort<T>(start: (port: number) => Promise<T>, choose = freePort) {
   const port = await choose();
   try {
     return await start(port);
@@ -254,6 +239,30 @@ async function serveHere(
     if (!(error instanceof PortTakenError) || error.port !== port) throw error;
     return start(await choose());
   }
+}
+
+async function serveHere(
+  personHome: string,
+  home?: string,
+  {
+    tunnel,
+    lan,
+    env,
+    workHome,
+    choose,
+  }: {
+    tunnel?: TunnelStarter;
+    lan?: LanSetUp;
+    env?: Record<string, string>;
+    workHome?: string;
+    choose?: () => Promise<number>;
+  } = {},
+) {
+  const args = home === undefined ? [] : ["--home", home];
+  return onFreePort(
+    (port) => serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome),
+    choose,
+  );
 }
 
 /** Writes `text` to the socket at `path` and resolves with all it is sent before it closes. */
@@ -335,6 +344,23 @@ describe("serve", () => {
     expect(serving.out.text).toContain(`running in ${defaultServeHome(personHome)}.`);
     expect(serving.out.text).toContain("run: clawtrate-engine pair\n");
     expect(existsSync(join(defaultServeHome(personHome), CONTROL_SOCKET))).toBe(true);
+  });
+
+  it("F-713 #2535: the person's own engine moves this computer's bots, and one given a home doesn't", async () => {
+    const { personHome, home } = homes();
+    const workHome = join(personHome, ".clawtrate-work");
+    const shellOf = async (port: number) => {
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: RUN_SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      peer.send({ t: "follow", stream: "shell" });
+      return peer.next();
+    };
+    const own = await serveHere(personHome, undefined, { workHome });
+    expect(await shellOf(own.engine.port)).toMatchObject({ t: "shell", work: { joined: false } });
+    await own.stop();
+    const given = await serveHere(personHome, home, { workHome });
+    expect(await shellOf(given.engine.port)).not.toHaveProperty("work");
   });
 
   for (const underService of [true, false]) {
@@ -449,10 +475,11 @@ describe("serve's output", () => {
    * once its standard input ends. What it says on each output is kept, and `alive` waits for a
    * step, failing with how the process ended if it ends first.
    */
-  function serveProcess(personHome: string, home: string, port: number) {
+  async function serveProcess(personHome: string, home: string, port: number) {
     const source = [
       'import { ScriptedAgent } from "@clawtrate/agents";',
       "const { runServe } = await import(process.env.CLAWTRATE_SERVE_SOURCE);",
+      'const { PortTakenError, PORT_TAKEN_EXIT } = await import(new URL("./start.ts", process.env.CLAWTRATE_SERVE_SOURCE));',
       "const { CLAWTRATE_HOME: home, CLAWTRATE_PORT: port, CLAWTRATE_PERSON: personHome } = process.env;",
       "const stop = new AbortController();",
       'process.stdin.on("end", () => stop.abort()).resume();',
@@ -466,6 +493,9 @@ describe("serve's output", () => {
       "  stdout: process.stdout,",
       "  stop: stop.signal,",
       "  makeSecret: () => process.env.CLAWTRATE_SECRET,",
+      "}).catch((error) => {",
+      "  if (error instanceof PortTakenError && error.port === Number(port)) process.exit(PORT_TAKEN_EXIT);",
+      "  throw error;",
       "});",
       "await closed;",
       "process.exit(0);",
@@ -483,7 +513,12 @@ describe("serve's output", () => {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const said = { out: "", err: "" };
-    child.stdout.on("data", (data: Buffer) => (said.out += String(data)));
+    const listening = new Promise<void>((resolve) => {
+      child.stdout.on("data", (data: Buffer) => {
+        said.out += String(data);
+        if (said.out.includes(`clawtrate-engine pair --home ${home}\n`)) resolve();
+      });
+    });
     child.stderr.on("data", (data: Buffer) => (said.err += String(data)));
     const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       child.once("close", (code, signal) => resolve({ code, signal })),
@@ -496,10 +531,12 @@ describe("serve's output", () => {
       Promise.race([
         step,
         ended.then(({ code, signal }) => {
+          if (code === PORT_TAKEN_EXIT) throw new PortTakenError(port);
           throw new Error(`serve ended (${code ?? signal}): ${said.err}`);
         }),
       ]);
-    return { child, said, ended, alive };
+    await alive(listening);
+    return { child, said, ended, alive, port };
   }
 
   let ids = 0;
@@ -532,10 +569,19 @@ describe("serve's output", () => {
 
   const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-  /** Resolves once `ready` holds, looking every few milliseconds. */
-  async function settled(ready: () => boolean): Promise<void> {
-    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  it("#4559: the output check starts its own process on another port if the first was taken", async () => {
+    const { personHome, home } = homes();
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void blocker.close());
+    const { port } = blocker.address() as { port: number };
+    const choose = vi.fn(freePort).mockResolvedValueOnce(port);
+    const serving = await onFreePort((next) => serveProcess(personHome, home, next), choose);
+    expect(serving.port).not.toBe(port);
+    expect(choose).toHaveBeenCalledTimes(2);
+    serving.child.stdin.end();
+    expect(await serving.ended).toEqual({ code: 0, signal: null });
+  });
 
   it("goes on once the reader of its output has closed, having said a file it can't remove once a sweep", async () => {
     const { personHome, home } = homes();
@@ -544,9 +590,8 @@ describe("serve's output", () => {
     const folder = join(home, "files", "f".repeat(64));
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "inside.txt"), "made-up\n");
-    const port = await freePort();
-    const serving = serveProcess(personHome, home, port);
-    const { said, alive } = serving;
+    const serving = await onFreePort((port) => serveProcess(personHome, home, port));
+    const { said, alive, port } = serving;
     // Its start's sweep says the line once, with nothing of the folder, before the lines it always
     // says.
     const started = [
@@ -556,7 +601,6 @@ describe("serve's output", () => {
       `To let a device in, run: clawtrate-engine pair --home ${home}`,
       "",
     ].join("\n");
-    await alive(settled(() => said.out.length >= started.length));
     expect(said.out).toBe(started);
     // Then the reader closes, and each line written there after fails in the system's own pipe.
     const closed = new Promise((resolve) => serving.child.stdout.once("close", resolve));
@@ -1138,10 +1182,9 @@ describe("the tunnel through the control socket", () => {
 
 describe("the local network through the control socket", () => {
   /** On 127.0.0.1 alone, with a Bonjour that publishes nothing. */
-  const lanStand = (openssl = findOpenssl(process.env.PATH ?? "", process.platform)) => {
+  const lanStand = () => {
     const published: unknown[] = [];
     const lan: LanSetUp = {
-      openssl: () => openssl,
       bonjour: {
         async publish(service) {
           published.push(service);
@@ -1274,13 +1317,15 @@ describe("the local network through the control socket", () => {
     });
   });
 
-  it("lan on without openssl says why, and the engine serves on", async () => {
+  it("lan on says why it is refused, and the engine serves on", async () => {
     const { personHome, home } = homes();
-    const { lan } = lanStand("/nonexistent/clawtrate-test/openssl");
+    const { lan } = lanStand();
     await serveHere(personHome, home, { lan });
+    mkdirSync(join(home, LAN_FOLDER), { mode: 0o700 });
+    writeFileSync(join(home, LAN_FOLDER, LAN_KEY_FILE), "not a key", { mode: 0o600 });
     const refused = await command(runLanOn, personHome, home).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(Refusal);
-    expect((refused as Refusal).message).toBe(LAN_NO_OPENSSL);
+    expect((refused as Refusal).message).toBe(LAN_KEY_UNREADABLE);
     expect(refusalOf(refused)).toBe("lan");
     expect(await pairIn(personHome, ["--home", home, "--host", HOST])).toContain(
       `Address: ${HOST}`,

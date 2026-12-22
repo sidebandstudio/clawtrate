@@ -196,7 +196,7 @@ test("#3502: Good call and Bad call are one write each, and take back what was g
 test("#3502: without leave to write, Good call and Bad call are shown and can't be pressed", async ({
   page,
 }) => {
-  await open(page, "");
+  await open(page, "&access=read");
   await expect(row(page, "call-subject").getByRole("button", { name: "Good call" })).toBeDisabled();
   await expect(row(page, "call-subject").getByRole("button", { name: "Bad call" })).toBeDisabled();
   // The row still opens: reading needs no leave.
@@ -247,6 +247,81 @@ test("#3502: a search result for any message of a call opens its row at that lin
   await expect(body(page, "call-floor")).toBeVisible();
   await expect(said).toBeInViewport();
   await expect(said.locator(".call-line-words")).toHaveClass(/search-hit/);
+});
+
+test("#3972: a message typed during a call is not called newer than words said later in that call", async ({
+  page,
+}) => {
+  await open(page, "&access=admin&search=on");
+  // The call's first and last lines say it, and so does a message typed between them.
+  const [first, last] = await page.evaluate((key) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: {
+        getState(): ClawtrateState;
+        setState(change: (state: ClawtrateState) => ClawtrateState): void;
+      };
+    };
+    const chat = clawtrateFixture.getState().transcripts[key]!;
+    const said = chat.items.filter((item) => item.callId === "call-floor");
+    const [start, end] = [said[0]!, said.at(-1)!];
+    const saying = (item: typeof start, text: string) => ({
+      ...item,
+      blocks: item.blocks.map((block) => (block.kind === "text" ? { ...block, text } : block)),
+    });
+    const items = chat.items.flatMap((item) =>
+      item === start
+        ? [
+            saying(start, "Is the harbour lamp out?"),
+            {
+              id: "typed-in-call",
+              role: "user" as const,
+              timestamp: start.timestamp,
+              blocks: [{ kind: "text" as const, text: "I mean the harbour lamp by the lock." }],
+              model: null,
+              messageId: "m-typed-in-call",
+            },
+          ]
+        : [item === end ? saying(end, "The harbour lamp is lit again.") : item],
+    );
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      transcripts: { ...state.transcripts, [key]: { ...chat, items } },
+    }));
+    return [start.id, end.id];
+  }, TASK);
+  expect(first).not.toBe(last);
+  /** A frame at a time, until the line is landed on. */
+  const landed = async (item: string) => {
+    for (let frame = 0; frame < 60; frame++) {
+      if (
+        (await line(page, item)
+          .getAttribute("data-found")
+          .catch(() => null)) !== null
+      )
+        return;
+      await page.clock.runFor(16);
+    }
+    throw new Error(`Search never landed on ${item}`);
+  };
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.type("harbour lamp");
+  await run(page, 600);
+  await page
+    .getByTestId("search-palette")
+    .getByTestId("search-group-messages")
+    .getByRole("option")
+    .filter({ hasText: "lamp out?" })
+    .click();
+  await landed(first!);
+  await run(page, 100);
+  const note = page.getByTestId("newer-note");
+  await expect(note).toHaveCount(1);
+  // The newest is the call's last line, though the typed message is drawn below it.
+  await note.getByRole("button", { name: "Show it" }).click();
+  await landed(last!);
+  await expect(line(page, last!)).toBeInViewport();
+  await run(page, 100);
+  await expect(note).toHaveCount(0);
 });
 
 test("#3502: a reply quote's jump to a message of a call opens its row at that line", async ({

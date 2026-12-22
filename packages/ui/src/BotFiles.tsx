@@ -92,7 +92,7 @@ export const hostReadsSave = (bridge: ClawtrateBridge, onEngine: boolean) =>
  * Save one file, saying each state as it comes: read it through the host, hand
  * its bytes to the host's save, and say "Saved" only once the host has. A
  * closed save dialog goes back to ready, saying nothing. A host that has its own save takes the
- * file by its ids (`hostReadsSave`).
+ * file by its ids (`hostReadsSave`). How it ended, in words; null for a closed dialog.
  */
 export async function saveChatFile(
   bridge: ClawtrateBridge,
@@ -100,16 +100,26 @@ export async function saveChatFile(
   file: ChatFile,
   set: (phase: Phase) => void,
   shown: ShownStamp,
-): Promise<void> {
+): Promise<DownloadOutcome | null> {
   const artifactId = file.artifactId;
-  if (artifactId === null) return;
+  if (artifactId === null) return null;
   set({ status: "saving" });
-  const fail = (message: string) => set({ status: "failed", message });
+  const couldNot = (detail: string | null): DownloadOutcome => ({
+    ok: false,
+    announcement: `Couldn't save ${file.name}.`,
+    detail,
+  });
+  const fail = (message: string) => {
+    set({ status: "failed", message });
+    return couldNot(message);
+  };
   const ended = (outcome: DownloadOutcome | null) => {
-    if (outcome === null) return set({ status: "ready" });
-    if (!outcome.ok && outcome.busy) return set({ status: "ready", note: outcome.announcement });
-    if (!outcome.ok) return fail(outcome.detail ?? outcome.announcement);
-    set({ status: bridge.save ? "saved" : "downloaded" });
+    if (outcome === null) set({ status: "ready" });
+    else if (!outcome.ok && outcome.busy) set({ status: "ready", note: outcome.announcement });
+    else if (!outcome.ok)
+      set({ status: "failed", message: outcome.detail ?? outcome.announcement });
+    else set({ status: bridge.save ? "saved" : "downloaded" });
+    return outcome;
   };
   try {
     const stamp = await screenStamp(bridge, shown);
@@ -118,13 +128,16 @@ export async function saveChatFile(
       return ended(await saveHandedFile(bridge, named));
     }
     const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
-    if (read.status === "too-large") return set({ status: "too-large" });
+    if (read.status === "too-large") {
+      set({ status: "too-large" });
+      return couldNot(fileNote(file, { status: "too-large" }));
+    }
     if (read.status !== "content") return fail(read.message);
     const data = await collectBytes(bridge, read.transfer, read.bytes);
     if (!(data instanceof Uint8Array)) return fail(data.message);
-    ended(await downloadBytes(bridge, file.name, data));
+    return ended(await downloadBytes(bridge, file.name, data));
   } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
+    return fail(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -153,7 +166,10 @@ function BotFile({
   // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const hostReads = hostReadsSave(bridge, true);
-  const [phase, setPhase] = useState<Phase>({ status: "ready" });
+  // Each file's own: a page's row saves whichever of its versions is drawn.
+  const [phases, setPhases] = useState<Readonly<Record<string, Phase>>>({});
+  const phaseOf = (each: ChatFile): Phase => phases[each.artifactId ?? ""] ?? { status: "ready" };
+  const phase = phaseOf(file);
   const row = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const artifactId = file.artifactId;
@@ -165,18 +181,19 @@ function BotFile({
         : phase.status;
   const savable = state !== "unreadable" && state !== "too-large";
 
-  const save = () => {
+  const save = (which: ChatFile) => {
+    const id = which.artifactId;
     // Pressed again while saving: nothing. The button stays focusable, so focus stays on it.
-    if (phase.status === "saving") return;
+    if (id === null || phaseOf(which).status === "saving") return;
     void saveChatFile(
       bridge,
       taskKey,
-      file,
+      which,
       (next) => {
         // The button goes once the file turns out too large: focus stays in the row.
         if (next.status === "too-large" && document.activeElement === button.current)
           row.current?.focus();
-        setPhase(next);
+        setPhases((all) => ({ ...all, [id]: next }));
       },
       shown,
     );
@@ -191,8 +208,8 @@ function BotFile({
           taskKey={taskKey}
           file={file}
           onSave={save}
-          saving={phase.status === "saving"}
-          note={note}
+          saving={(each) => phaseOf(each).status === "saving"}
+          note={(each) => fileNote(each, phaseOf(each), hostReads)}
           {...(running ? { onStop: () => setRunning(false) } : {})}
         />
       </div>
@@ -251,7 +268,7 @@ function BotFile({
             data-size="sm"
             aria-label={`Save ${file.name}`}
             aria-disabled={phase.status === "saving" ? true : undefined}
-            onClick={save}
+            onClick={() => save(file)}
           >
             <DownloadIcon aria-hidden="true" />
             Save

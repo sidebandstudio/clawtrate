@@ -717,7 +717,8 @@ describe("a question asked of a subscription's agent", () => {
     const subscription = receipt.made[0]!;
     rmdirSync(home);
     const changed = {
-      refused: "Work's folder has moved or changed. Confirm it under Providers.",
+      refused:
+        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
       kind: "home-changed",
     };
     expect(await connection().ask({ subscription })).toEqual(changed);
@@ -730,14 +731,14 @@ describe("a question asked of a subscription's agent", () => {
     const before = held();
     const out = engine(before.askOnce, { signedIn: false });
     expect(await out.connection().ask()).toEqual({
-      refused: "Codex is signed out. Sign in under Providers.",
+      refused: "Codex is signed out. Sign in under Subscriptions.",
       kind: "signed-out",
     });
     expect(before.asked).toHaveLength(0);
     for (const kind of ["not_signed_in", "auth_required"] as const) {
       const { connection } = engine(async () => ({ failure: { kind } }));
       expect(await connection().ask()).toEqual({
-        refused: "Codex is signed out. Sign in under Providers.",
+        refused: "Codex is signed out. Sign in under Subscriptions.",
         kind: "signed-out",
       });
     }
@@ -757,7 +758,7 @@ describe("a question asked of a subscription's agent", () => {
     });
     looked(record, true, null);
     expect(await ask()).toEqual({
-      refused: "Codex has no models listed yet. Look again under Providers.",
+      refused: "Codex has no models listed yet. Look again under Subscriptions.",
       kind: "no-models",
     });
     expect(question.asked).toHaveLength(0);

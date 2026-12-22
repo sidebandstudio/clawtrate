@@ -6,7 +6,8 @@ import type { AskOnceInput, NameTaskInput, OpenSessionInput } from "../adapter.t
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { type BotRules, ruleKind, serverOf } from "../rules.ts";
+import { type BotRules, canTurnOff, isAboutServer, ruleKind } from "../rules.ts";
+import { TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
@@ -102,10 +103,11 @@ export function codexProgramLaunch(
 /**
  * The settings that hold a bot's rules on Codex, each one Codex reads at start, as its tool-less
  * calls already pass them (`CODEX_NO_TOOLS`, `noExtensions`): `shell` turns off both kinds of its
- * shell and its code runner; `web`, its web search; `mcp__<server>` turns that server off by name,
- * when it is one of `listed` (the person's enabled servers, as `codex mcp list` gave them) or the
- * engine's own. A server not there has nothing to turn off. Nothing else is held on Codex
- * (`RULES_ENFORCED`): the adapter refuses a session given more.
+ * shell and its code runner; `web`, its web search; `mcp__<server>` turns off the server it is about
+ * (`isAboutServer`), by that server's own name, when it is one of `listed` (the person's enabled
+ * servers, as `codex mcp list` gave them) or the engine's own. Codex takes that setting for no other
+ * server, and nothing else is held on Codex (`RULES_ENFORCED`): the adapter refuses a session given
+ * more.
  */
 export function codexRuleArgs(
   rules: BotRules | undefined,
@@ -113,6 +115,7 @@ export function codexRuleArgs(
   engineServer: boolean,
 ): string[] {
   if (rules === undefined) return [];
+  const known = [...listed, ...(engineServer ? [TOOL_SERVER_NAME] : [])];
   const settings = rules.deny.flatMap((pattern) => {
     const kind = ruleKind(pattern);
     if (kind === "shell")
@@ -124,10 +127,10 @@ export function codexRuleArgs(
         "features.web_search_request=false",
       ];
     if (kind !== "server") return [];
-    // A pattern's server name holds no `.` or `=`, so it can be a flag's key.
-    const { server } = serverOf(pattern);
-    const known = listed.includes(server) || (engineServer && server === "clawtrate");
-    return known ? [`mcp_servers.${server}.enabled=false`] : [];
+    // The name of one that can be turned off holds no `.` or `=`, so it can be a flag's key.
+    return known
+      .filter((name) => isAboutServer(pattern, name) && canTurnOff(name, known))
+      .map((name) => `mcp_servers.${name}.enabled=false`);
   });
   return settings.flatMap((setting) => ["-c", setting]);
 }
@@ -152,6 +155,9 @@ export function codexLaunch(
       `mcp_servers.clawtrate.url=${JSON.stringify(input.toolServer.url)}`,
       "-c",
       `mcp_servers.clawtrate.bearer_token_env_var=${JSON.stringify(TOOL_SERVER_TOKEN_VARIABLE)}`,
+      // This server's limit alone: a call that waits for a person outlasts Codex's own.
+      "-c",
+      `mcp_servers.clawtrate.tool_timeout_sec=${TOOL_CALL_LIMIT_MS / 1000}`,
       // Commands the agent runs inherit Codex's environment; this empties the token for them.
       // Codex adds a `-c` key to its table (`set`), so the person's own settings stay as they
       // are; an `exclude` list would replace theirs, and `filters` cannot sit beside one.
@@ -242,13 +248,35 @@ function codexCall(
   };
 }
 
-/** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
+/**
+ * `codex mcp list --json`: the tool servers the person has set up, read before a name call; with
+ * `every`, each one Codex has, whatever brought it.
+ */
 export function codexToolServerList(
   input: CallPlace,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
+  every = false,
 ): ProgramCall {
-  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codexPath, host);
+  const args = [...(every ? [] : NO_PLUGINS), "mcp", "list", "--json"];
+  return codexCall(args, input, "", codexPath, host);
+}
+
+/** Whether `stdout` is that list, each server with its name and whether it is enabled. */
+export function isToolServerList(stdout: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return false;
+  }
+  return (
+    Array.isArray(parsed) &&
+    parsed.every((server: unknown) => {
+      const { name, enabled } = (server ?? {}) as Record<string, unknown>;
+      return typeof name === "string" && typeof enabled === "boolean";
+    })
+  );
 }
 
 /** The names of the enabled servers in that list; none when it cannot be read. */

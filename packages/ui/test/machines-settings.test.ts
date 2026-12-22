@@ -9,6 +9,7 @@ import {
   type ConnectionState,
   type FoundMachine,
   type HostInfo,
+  type KeptMachineEntry,
   type MachineResult,
 } from "@clawtrate/core";
 import type * as React from "react";
@@ -19,6 +20,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { PhoneCodeSheet } from "../src/PhoneCodeSheet.tsx";
 import { removeFailed } from "../src/setup/machine-words.ts";
 import {
+  anotherLine,
   MachinePage,
   machineCode,
   MachinePhoneRow,
@@ -50,8 +52,8 @@ const base: ConnectionState = {
   gatewayUrl: "ws://127.0.0.1:1/ws",
   gatewayId: "gw",
   serverVersion: "1.0.0",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };
@@ -80,10 +82,14 @@ const machine = (connection: ConnectionState, found: FoundMachine[] = []) =>
   machinesOf(connection, found)[0]!;
 
 /** A machine's page, as drawn. */
-function page(connection: ConnectionState, shown: Machine = machine(connection)) {
+function page(
+  connection: ConnectionState,
+  shown: Machine = machine(connection),
+  botHomes?: BotHome[],
+) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
-    getState: () => ({ ...initialState, connection }),
+    getState: () => ({ ...initialState, connection, ...(botHomes && { botHomes }) }),
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
     invoke: () => new Promise(() => {}),
@@ -99,6 +105,10 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
         onRemove: () => {},
+        onConnectAgain: () => {},
+        onInstall: () => {},
+        onTurnedAway: () => {},
+        onGone: () => {},
         onClose: () => {},
         phoneAsk: 0,
         onPhoneAsked: () => {},
@@ -211,16 +221,32 @@ describe("a failed removal", () => {
   const failed = (at: string) =>
     removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
 
-  it("says it couldn't reach the machine when nothing answered, claiming nothing of what is there", () => {
-    for (const at of ["reach", "no-answer"])
-      expect(failed(at)).toBe("Couldn't reach homelab to remove Clawtrate.");
+  it("says it couldn't reach the machine, claiming nothing of what is there", () => {
+    expect(failed("reach")).toBe("Couldn't reach homelab to remove Clawtrate.");
   });
 
-  it("says it couldn't remove Clawtrate for every other at", () => {
-    for (const at of ["running", "service", "root", "home", "link", "program"])
+  it("#4269: one whose answer was lost on the way says it couldn't be confirmed, never that it wasn't reached", () => {
+    expect(failed("no-answer")).toBe("Couldn't confirm that homelab was removed.");
+  });
+
+  it("says it couldn't remove Clawtrate, still there and running, before its service is off", () => {
+    for (const at of ["running", "service"])
       expect(failed(at)).toBe(
         "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
       );
+  });
+
+  it("#4227: one that stopped after its service was off says that part is done, never that bots keep running", () => {
+    for (const at of ["root", "home", "link", "program"])
+      expect(failed(at)).toBe(
+        "Clawtrate was stopped on homelab but couldn't be deleted. Bots there aren't running.",
+      );
+  });
+
+  it("#4227: one whose answer never came says it couldn't be confirmed", () => {
+    expect(removeFailed({ state: "unconfirmed" }, "homelab")).toBe(
+      "Couldn't confirm that homelab was removed.",
+    );
   });
 });
 
@@ -301,6 +327,7 @@ describe("an SSH machine's phone", () => {
         here: "this Mac",
         removal: null,
         onRemoved() {},
+        onGone() {},
         onClose() {},
       }),
     );
@@ -393,16 +420,228 @@ describe("#3973: several computers over SSH", () => {
       ["box", "ended"],
       ["mini", "connected"],
     ]);
-    // Not in use: its page says its state, and offers nothing to set it up again or remove it.
+    // Not in use: its page says its state. #4082: it can be removed, as the one in use can, and
+    // connected again from there.
     const ended = page(connection, rows[1]);
     expect(ended).toContain(">Over SSH<");
     expect(ended).toContain(">Not connected<");
-    for (const button of [">Connect again<", ">Retry<", ">Switch<", "Remove"])
-      expect(ended).not.toContain(button);
+    expect(ended).toContain(">Connect again<");
+    for (const button of [">Retry<", ">Switch<"]) expect(ended).not.toContain(button);
+    expect(ended).toContain(">Remove Clawtrate from box…<");
     const connected = page(connection, rows[2]);
     expect(connected).toContain(">Connected<");
     expect(connected).toContain(">Switch<");
-    expect(connected).not.toContain("Remove");
+    expect(connected).toContain(">Remove Clawtrate from mini…<");
+  });
+
+  it("#4082: another computer's page over SSH says its own connecting, its own check with Verify, and Retry while it is offline", () => {
+    const entry = (id: string, revoked: boolean) => ({
+      id,
+      target: id,
+      name: id,
+      current: false,
+      revoked,
+      removal: null,
+    });
+    const homes = [hereHome, sshHome("box", "box", false), sshHome("mini", "mini", false)];
+    const at = (connection: ConnectionState, name: string) =>
+      page(
+        connection,
+        machinesOf(connection, [], "darwin", homes).find((each) => each.name === name),
+      );
+    const run = { name: "box", step: "connect", status: "running" as const, results: {} };
+    const list = [entry("box", true), entry("mini", false)];
+    const connecting: ConnectionState = { ...base, machine: { kept: list[0]!, list, run } };
+    // box connects again: said on its page alone, with nothing to press meanwhile.
+    const box = at(connecting, "box");
+    expect(box).toContain(">Connecting…<");
+    expect(box).not.toContain(">Connect again<");
+    expect(at(connecting, "mini")).not.toContain(">Connecting…<");
+    // mini, offline: Retry on its own page.
+    const mini = at(connecting, "mini");
+    expect(mini).toContain(">Offline<");
+    expect(mini).toContain(">Retry<");
+    // Pressed, it connects until that try ends.
+    const pressed = [list[0]!, { ...list[1]!, trying: true as const }];
+    const trying = at({ ...base, machine: { kept: list[0]!, list: pressed, run } }, "mini");
+    expect(trying).toContain(">Connecting…<");
+    expect(trying).not.toContain(">Retry<");
+    // box's own check, on its entry: said with Verify on box's page, never on mini's.
+    const check = { state: "waiting" as const, name: "box", key: 1, id: "box" };
+    const checked: ConnectionState = {
+      ...base,
+      machine: { kept: list[0]!, list: [{ ...list[0]!, check }, list[1]!], run, check },
+    };
+    expect(at(checked, "box")).toContain("Tailscale needs you to verify access to box.");
+    expect(at(checked, "box")).toContain(">Verify<");
+    expect(at(checked, "mini")).not.toContain("verify access");
+    expect(at(checked, "mini")).not.toContain(">Verify<");
+    // Removed there, and only the list's write left: Remove finishes it, never Connect again.
+    const left = [{ ...list[0]!, removal: { state: "save-failed" } }, list[1]!];
+    const removed: ConnectionState = {
+      ...base,
+      machine: { kept: left[0]!, list: left, run: null },
+    };
+    expect(at(removed, "box")).toContain(">Not connected<");
+    expect(at(removed, "box")).not.toContain(">Connect again<");
+  });
+
+  it("#4082: a computer over SSH whose session its engine ended says why on its page, and one offline or left by a failed removal doesn't", () => {
+    const box = (
+      revoked: boolean,
+      removal: { state: string } | null = null,
+      more: Partial<KeptMachineEntry> = {},
+    ) => {
+      const kept = { id: "box", target: "box", name: "box", current: false, revoked, removal };
+      const entry: KeptMachineEntry = { ...kept, ...more };
+      const connection: ConnectionState = {
+        ...base,
+        machine: { kept: entry, list: [entry], run: null },
+      };
+      const rows = machinesOf(connection, [], "darwin", [hereHome, sshHome("box", "box", false)]);
+      return page(connection, rows[1]);
+    };
+    const why = "It was removed there, or went unused for 30 days.";
+    const ended = box(true);
+    expect(ended).toContain(`${why}<`);
+    expect(ended).not.toContain("setup code");
+    expect(box(false)).not.toContain(why);
+    for (const state of ["remove-failed", "save-failed"])
+      expect(box(true, { state })).not.toContain(why);
+    // #4227: nor one an earlier launch may have removed it from.
+    expect(box(true, null, { unfinished: true })).not.toContain(why);
+  });
+
+  it("#4082: a computer by setup code whose session ended reads Not connected and offers Paste a setup code, and one only offline doesn't", () => {
+    const code = (id: string, ended: boolean): BotHome => ({
+      ...sshHome(id, id, false),
+      kind: "code",
+      ...(ended && { ended: true as const }),
+    });
+    const rows = machinesOf(base, [], "darwin", [
+      hereHome,
+      code("studio", true),
+      code("office", false),
+    ]);
+    expect(rows.map(({ name, state }) => [name, state])).toEqual([
+      [hereHome.name, "connected"],
+      ["studio", "ended"],
+      ["office", "offline"],
+    ]);
+    const studio = page(base, rows[1]);
+    expect(studio).toContain(">Not connected<");
+    expect(studio).toContain(">Paste a setup code<");
+    // Why, for the one its engine ended only.
+    const why = "It was removed there, or went unused for 30 days.";
+    expect(studio).toContain(why);
+    expect(studio).toContain(">Remove studio from this Mac…<");
+    for (const button of [">Connect again<", ">Retry<", ">Switch<"])
+      expect(studio).not.toContain(button);
+    const office = page(base, rows[2]);
+    expect(office).not.toContain(">Paste a setup code<");
+    expect(office).not.toContain(why);
+  });
+
+  it("#4082: a code for another computer says which, whether it was added, connected already or connected again, and that this one still isn't", () => {
+    const said = (was: "new" | "connected" | "away") =>
+      anotherLine({ kind: "another", name: "office", was }, "studio");
+    expect(said("new")).toBe(
+      "That code was for office, so office was added. studio still isn't connected.",
+    );
+    expect(said("connected")).toBe(
+      "That code was for office, which is already connected. studio still isn't.",
+    );
+    expect(said("away")).toBe(
+      "That code was for office, so office is connected again. studio still isn't.",
+    );
+  });
+
+  it("#4269: a code for another computer of the same name says so, whatever short code this one has", () => {
+    const said = (was: "new" | "connected" | "away", name: string) =>
+      anotherLine({ kind: "another", name: "studio", was }, name, "studio");
+    for (const name of ["studio", "studio · 3F9A"]) {
+      expect(said("new", name)).toBe(
+        "That code was for another Clawtrate, also called studio. It was added to the list. This one still isn't connected.",
+      );
+      expect(said("connected", name)).toBe(
+        "That code was for another Clawtrate, also called studio, which is already connected. This one still isn't.",
+      );
+      expect(said("away", name)).toBe(
+        "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
+      );
+    }
+  });
+
+  it("#4269: a code for another computer that isn't connected yet never says it is", () => {
+    const said = (was: "new" | "connected" | "away", other = "office") =>
+      anotherLine({ kind: "another", name: other, was, connecting: true }, "studio");
+    expect(said("new")).toBe(
+      "That code was for office, so office was added. studio still isn't connected.",
+    );
+    // Nor anything else of that one that would stop being so: its own row says how it is.
+    for (const was of ["connected", "away"] as const) {
+      expect(said(was)).toBe("That code was used for office. studio still isn't connected.");
+      expect(said(was, "studio")).toBe(
+        "That code was used for another Clawtrate, also called studio. This one still isn't connected.",
+      );
+    }
+  });
+
+  it("#4269: a computer whose new connection is still being tried reads Connecting…, and Offline once it isn't", () => {
+    const drawn = (connecting: boolean) => {
+      const home: BotHome = {
+        ...sshHome("studio", "studio", false),
+        kind: "code",
+        ...(connecting && { connecting: true as const }),
+      };
+      const homes = [hereHome, home];
+      return page(
+        base,
+        machinesOf(base, [], "darwin", homes).find((each) => each.kind === "code"),
+        homes,
+      );
+    };
+    expect(drawn(true)).toContain("Connecting…");
+    expect(drawn(true)).not.toContain("Offline");
+    expect(drawn(false)).toContain("Offline");
+    expect(drawn(false)).not.toContain("Connecting…");
+  });
+
+  it("#4269: a computer where another Clawtrate answers now says that, in use or not, in place of a removal there", () => {
+    const why = "It was removed there, or went unused for 30 days.";
+    const cases = [
+      {
+        kind: "code" as const,
+        inUse: onCode(ENDED),
+        line: "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
+        press: ">Paste a setup code<",
+      },
+      {
+        kind: "ssh" as const,
+        inUse: onBox(ENDED),
+        line: "Another Clawtrate answers there now.",
+        press: ">Connect again<",
+      },
+    ];
+    for (const { kind, inUse, line, press } of cases)
+      for (const current of [false, true]) {
+        const home: BotHome = { ...sshHome("other", "other", false), kind, current, ended: true };
+        const connection = current ? inUse : base;
+        const drawn = (homes: BotHome[]) =>
+          page(
+            connection,
+            machinesOf(connection, [], "darwin", homes).find((each) => each.kind === kind),
+            homes,
+          );
+        const here = { ...hereHome, current: !current };
+        const replaced = drawn([here, { ...home, replaced: true }]);
+        expect(replaced).toContain(line);
+        expect(replaced).not.toContain(why);
+        expect(replaced).toContain(press);
+        const refused = drawn([here, home]);
+        expect(refused).toContain(why);
+        expect(refused).not.toContain("Another Clawtrate answers");
+      }
   });
 
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {
@@ -450,4 +689,262 @@ describe("#3973: several computers over SSH", () => {
       names.map((_, i) => (i === 1 ? "offline" : "connected")),
     );
   });
+});
+
+describe("#4082: removing any computer", () => {
+  /** The Remove sheet for `homelab`, not in use, opened on the host's last `removal`. */
+  const sheet = (removal: MachineResult | null, names: Partial<Machine> = {}) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+          getState: () => ({ ...initialState, connection: base }),
+          subscribe: () => () => {},
+          send: () => new Promise(() => {}),
+          invoke: () => new Promise(() => {}),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RemoveSheet, {
+          machine: {
+            kind: "ssh",
+            name: "homelab",
+            current: false,
+            how: "ssh",
+            state: "ended",
+            ...names,
+          },
+          here: "this Mac",
+          removal,
+          onRemoved() {},
+          onGone() {},
+          onClose() {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+
+  it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
+    const failed = { state: "save-failed" } as MachineResult;
+    expect(removeFailed(failed, "homelab")).toBe(
+      "Couldn't update the list of computers. homelab is still on it.",
+    );
+    const drawn = sheet(failed);
+    expect(drawn).toContain("Couldn't update the list of computers. homelab is still on it.");
+    expect(drawn).toContain(">Try again<");
+    expect(drawn).not.toContain("Only remove it from");
+    // One Clawtrate couldn't be removed from still offers it.
+    expect(sheet({ state: "remove-failed", at: "service" } as MachineResult)).toContain(
+      "Only remove it from this Mac",
+    );
+  });
+
+  it("#4178: the question, and its failure, show the person's name for the computer with its short code, and its own name", () => {
+    const own = "Its own name is homelab.";
+    const names = { name: "Den · 3F9A", ownName: "homelab", called: "Den" };
+    const asked = sheet(null, names);
+    expect(asked).toContain("Den · 3F9A");
+    expect(asked).toContain(own);
+    // Read out with the question.
+    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const failed = sheet({ state: "save-failed" }, names);
+    expect(failed).toContain("Den · 3F9A is still on it.");
+    expect(failed).toContain(own);
+    // Under its own name there is nothing more to say.
+    expect(sheet(null, { ownName: "homelab" })).not.toContain("Its own name is");
+  });
+});
+
+describe("#4178: a name of the person's own for another computer", () => {
+  /** This Mac in use, with homelab over SSH beside it, as the host lists it under `names`. */
+  const listed = (names: Partial<BotHome>, entry: object = {}) => {
+    const home = (id: string, name: string, kind: "here" | "ssh"): BotHome => ({
+      id,
+      name,
+      kind,
+      current: kind === "here",
+      connected: true,
+      gatewayId: id,
+      bots: [],
+      tasksByBot: {},
+    });
+    const name = names.name ?? "homelab";
+    const state = { name, current: false, revoked: false, removal: null, ...entry };
+    const connection: ConnectionState = {
+      ...base,
+      machine: {
+        kept: state,
+        list: [{ ...state, id: "home-homelab", target: "homelab" }],
+        run: null,
+      },
+    };
+    const homes = [
+      home("home-here", "this Mac", "here"),
+      { ...home("home-homelab", "homelab", "ssh"), ownName: "homelab", ...names },
+    ];
+    return { connection, machines: machinesOf(connection, [], undefined, homes) };
+  };
+  const ssh = (machines: Machine[]) => machines.find((each) => each.kind === "ssh")!;
+
+  it("#4178: the Name row shows its own name, and the person's with its own name under it", () => {
+    const own = listed({});
+    const before = page(own.connection, ssh(own.machines));
+    expect(before).toContain(">Name</span><small>homelab</small>");
+    expect(before).toContain('aria-label="Rename homelab"');
+    expect(before).not.toContain("Its own name is");
+    const den = listed({ name: "Den · 3F9A", called: "Den" });
+    const after = page(den.connection, ssh(den.machines));
+    expect(after.replaceAll(/ id="[^"]*"/g, "")).toContain(
+      ">Name</span><small>Den</small><small>Its own name is homelab.</small>",
+    );
+    expect(after).toContain('aria-label="Rename Den · 3F9A"');
+  });
+
+  it("#4178: one listed past what the window is told of is still set up again by its SSH name", () => {
+    const { connection } = listed({});
+    const { list: _, ...machine } = connection.machine!;
+    const home: BotHome = {
+      id: "home-homelab",
+      name: "Den",
+      ownName: "homelab",
+      called: "Den",
+      kind: "ssh",
+      current: false,
+      connected: false,
+      gatewayId: null,
+      bots: [],
+      tasksByBot: {},
+    };
+    const machines = machinesOf({ ...connection, machine: { ...machine, kept: null } }, [], "", [
+      home,
+    ]);
+    expect(ssh(machines)).toMatchObject({ name: "Den", target: "homelab" });
+  });
+
+  it("#4178: this Mac has no Name row", () => {
+    const { connection, machines } = listed({});
+    const here = machines.find((each) => each.kind === "here")!;
+    expect(page(connection, here)).not.toContain('data-testid="computer-name"');
+  });
+
+  it("#4178: why Connect again failed names it by the person's name, and its command by the SSH name", () => {
+    const { connection, machines } = listed(
+      { name: "Den", called: "Den", connected: false, ended: true },
+      { revoked: true, failed: { state: "sign-in-failed" } },
+    );
+    const html = page(connection, ssh(machines));
+    expect(html).toContain("Den");
+    expect(html).toContain("<code>ssh homelab</code>");
+    expect(html).not.toContain("ssh Den");
+  });
+
+  it.each<[string, object, string]>([
+    [
+      "SSH settings, for an unknown host key",
+      { state: "host-unknown", runOnce: "ssh homelab" },
+      "homelab isn't one of your known SSH hosts yet.",
+    ],
+    [
+      "own choice, for one not reached",
+      { state: "unreachable" },
+      "Check that Den is on and online.",
+    ],
+  ])("#4178: why Connect again failed says the name of the person's %s", (_, failed, line) => {
+    const { connection, machines } = listed(
+      { name: "Den", called: "Den", connected: false, ended: true },
+      { revoked: true, failed },
+    );
+    expect(page(connection, ssh(machines))).toContain(line);
+  });
+});
+
+describe("#4227: why Connect again failed, on that computer's page", () => {
+  /** homelab over SSH, its session there ended, with `change` in its entry; in use or not. */
+  const ended = (current: boolean, change: object): ConnectionState => {
+    const state = { name: "homelab", current, revoked: true, removal: null };
+    return {
+      ...(current ? onBox(ENDED) : base),
+      machine: {
+        kept: state,
+        list: [{ ...state, id: "home-homelab", target: "homelab", ...change }],
+        run: null,
+      },
+    };
+  };
+  const drawn = (current: boolean, change: object) => {
+    const connection = ended(current, change);
+    return page(
+      connection,
+      machinesOf(connection, []).find((each) => each.kind === "ssh")!,
+    );
+  };
+
+  it.each<[string, string, string | null, string]>([
+    [
+      "unreachable",
+      "Can't reach homelab.",
+      "Check that homelab is on and online. Then",
+      "Try again",
+    ],
+    ["not-installed", "Clawtrate isn't installed on homelab any more.", null, "Install again"],
+    [
+      "not-running",
+      "Clawtrate isn't running on homelab.",
+      "Press Try again to start it",
+      "Try again",
+    ],
+    [
+      "no-session",
+      "Clawtrate isn't running on homelab.",
+      "It starts when you sign in",
+      "Try again",
+    ],
+    [
+      "other-version",
+      "homelab runs another version.",
+      "Update Clawtrate on both computers, then",
+      "Try again",
+    ],
+    [
+      "check-ended",
+      "Tailscale's check for homelab ended.",
+      "Try again to get a new one.",
+      "Try again",
+    ],
+    ["connect-failed", "Couldn't connect this Mac to homelab.", "Press Try again.", "Try again"],
+  ])("#4227: %s, in use or not", (state, title, line, button) => {
+    for (const current of [false, true]) {
+      const html = drawn(current, { failed: { state } });
+      expect(html).toContain(`>${title}</small>`);
+      if (line !== null) expect(html).toContain(`<small>${line}`);
+      expect(html).toContain(`>${button}</button>`);
+      expect(html).not.toContain(">Connect again<");
+      expect(html).not.toContain("went unused for 30 days");
+    }
+  });
+
+  it("#4269: another version there says to update both computers, as the newer one may be either", () => {
+    for (const current of [false, true])
+      expect(drawn(current, { failed: { state: "other-version" } })).toContain(
+        "Update Clawtrate on both computers, then press Try again.",
+      );
+  });
+
+  it("#4227: one a removal was started on before a relaunch offers Remove, and no Connect again", () => {
+    // Its session there may have ended first, or not.
+    for (const revoked of [true, false]) {
+      const html = drawn(false, { revoked, unfinished: true });
+      expect(html).toContain(">Not connected<");
+      expect(html).toContain(">Remove Clawtrate from homelab…<");
+      expect(html).not.toMatch(/>(Connect again|Retry|Try again|Switch)</);
+    }
+  });
+});
+
+it("#4509: a computer's own name under the person's is the one the host shows, and ssh keeps the full one", () => {
+  const own = { ownName: "box.local", ownShown: "box" };
+  const rowOf = (called: string) =>
+    machinesOf(base, [], "darwin", [hereHome, { ...sshHome("box", called), ...own, called }])[1];
+  expect(rowOf("Desk")).toMatchObject({ called: "Desk", ownName: "box", target: "box.local" });
+  // Named by the person as it reads now: one name, said once.
+  const row = rowOf("box");
+  expect(row).toMatchObject({ name: "box", ownName: "box" });
+  expect(row).not.toHaveProperty("called");
 });

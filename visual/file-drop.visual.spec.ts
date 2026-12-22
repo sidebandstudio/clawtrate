@@ -125,7 +125,7 @@ test.describe("a file dragged over the conversation", () => {
     page,
   }) => {
     await open(page);
-    const large = { name: "large.bin", type: "application/octet-stream", bytes: 21 * 1024 * 1024 };
+    const large = { name: "large.bin", type: "application/octet-stream", bytes: 33 * 1024 * 1024 };
     await holdFiles(page, [large]);
     await hover(page);
     await fire(page, "drop", TRANSCRIPT);

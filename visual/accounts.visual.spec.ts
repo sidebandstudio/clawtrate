@@ -19,7 +19,8 @@ import {
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+// Settings → Accounts is an OpenClaw gateway's, so every scene here is on one (`gateway=on`).
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 /** Settings, on Accounts. */
 async function accounts(page: Page) {
@@ -51,7 +52,11 @@ const SCENES: Scene[] = [
   // Settings → Accounts
   { name: "settings-accounts", query: ADMIN, ready: accounts },
   { name: "settings-accounts-unlabelled", query: `${ADMIN}&labels=none`, ready: accounts },
-  { name: "settings-accounts-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: accounts },
+  {
+    name: "settings-accounts-read",
+    query: `gateway=on&scene=main&${OTTO_DISK}&access=read`,
+    ready: accounts,
+  },
   { name: "settings-accounts-empty", query: `${ADMIN}&accounts=none`, ready: accounts },
   // Marlow's and Pip's reads failed while the others answered: the note says whose (#1292).
   {

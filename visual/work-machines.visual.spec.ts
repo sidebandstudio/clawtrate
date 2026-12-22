@@ -1,0 +1,210 @@
+// Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
+// with its bots and its state; Add a computer with a work code made; a computer's page, connected
+// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone.
+// The engine's shell and answers are the test's; every name, address and code is made up.
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+type Host = {
+  clawtrateFixture: {
+    invoke(command: BridgeCommand): Promise<unknown>;
+    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  };
+  workCalls: BridgeCommand[];
+};
+
+/** MacBook Pro, connected, and MacBook Air, away for 71 minutes. */
+const MACHINES: WorkMachine[] = [
+  {
+    id: "machine-pro",
+    name: "MacBook Pro",
+    lastSeenAt: NOW.getTime(),
+    connected: true,
+  },
+  {
+    id: "machine-air",
+    name: "MacBook Air",
+    lastSeenAt: NOW.getTime() - 71 * 60_000,
+    connected: false,
+  },
+];
+
+/** The machine each bot works on. */
+const WORKS_ON: Record<string, string> = {
+  pip: "machine-pro",
+  marlow: "machine-pro",
+  "clawtrate-main-bot": "machine-air",
+  otto: "machine-air",
+};
+
+const CODE = {
+  kind: "made",
+  code: "PICTURESONLYABCDEFGH",
+  expiresAt: NOW.getTime() + 5 * 60_000,
+  host: "mac-mini.example.invalid",
+  engineId: "engine-pictures-only",
+};
+
+/**
+ * This Mac's engine with the computers above in its shell, each bot working on its own, and the
+ * commands answered here; Settings opens on Computers.
+ */
+async function open(page: Page, theme: Theme) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
+  await page.evaluate(
+    ({ machines, code, on }) => {
+      const host = window as unknown as Host;
+      const fixture = host.clawtrateFixture;
+      host.workCalls = [];
+      const { invoke } = fixture;
+      fixture.invoke = async (command) => {
+        if (command.type === "machinesFound") return [];
+        if (command.type === "workCode") return code;
+        if (command.type !== "workMachineRemove") return invoke(command);
+        host.workCalls.push(command);
+        // As the engine's next shell says it: the machine gone, its bots back here, none chosen.
+        const { machineId } = command;
+        fixture.setState((state) => ({
+          ...state,
+          workMachines: state.workMachines!.filter((each) => each.id !== machineId),
+          bots: state.bots.map(({ worksOn, ...bot }) =>
+            worksOn === machineId
+              ? { ...bot, needsSubscription: true as const }
+              : { ...bot, ...(worksOn && { worksOn }) },
+          ),
+        }));
+        return { kind: "removed" };
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, engine: true, computer: "This Mac" },
+        workMachines: machines,
+        bots: state.bots.map((bot) => (on[bot.id] ? { ...bot, worksOn: on[bot.id]! } : bot)),
+      }));
+    },
+    { machines: MACHINES, code: CODE, on: WORKS_ON },
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  await expect(settings.getByRole("heading", { name: "Computers" })).toBeVisible();
+  return settings;
+}
+
+const workRow = (settings: ReturnType<Page["getByRole"]>, name: string) =>
+  settings.locator('[data-machine="work"]').filter({ hasText: name });
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    const name = (scene: string) => `work-machines-${scene}-${theme}-${size.name}.png`;
+
+    test.describe(`Settings › Computers, the computers that run your bots, ${theme}, at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("F-710 the list: where your bots live, then each computer that runs them, with its bots and its state", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await expect(settings.locator('[data-machine="here"]')).toContainText(
+          "This MacYour botsYour bots live here",
+        );
+        const rows = settings.locator('[data-machine="work"]');
+        await expect(rows).toHaveCount(2);
+        await expect(rows.first()).toContainText("MacBook ProMarlow and Pip work here");
+        await expect(rows.first()).toContainText("Connected");
+        await expect(rows.last()).toContainText("MacBook AirJuniper and Otto work here");
+        await expect(rows.last()).toContainText("Last seen today 4:29 PM");
+        // Apart from the phones and apps that share the bots.
+        await expect(settings.getByText("Phones and other apps")).toBeVisible();
+        await picture(page, name("list"));
+      });
+
+      test("F-710 Add a computer: a work code, good once, and the command that joins with it", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await settings.getByRole("button", { name: /^Add a computer/ }).click();
+        const add = settings.getByTestId("add-computer");
+        await expect(add).toContainText("Run your bots on another computer");
+        await expect(add.getByRole("button", { name: /^Set up over SSH/ })).toBeVisible();
+        await add.getByRole("button", { name: "Make a code" }).click();
+        await expect(add.getByTestId("work-code-text")).toHaveText("PICTURESONLYABCDEFGH");
+        await expect(add).toContainText("Good once, until 5:45 PM.");
+        await expect(add).toContainText(
+          "clawtrate-engine work on && clawtrate-engine work join --address wss://mac-mini.example.invalid --engine engine-pictures-only",
+        );
+        await picture(page, name("add"));
+      });
+
+      test("F-272 a computer's page, connected: the bots that work there, and Remove", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await workRow(settings, "MacBook Pro").locator(".mh-open").click();
+        const shown = settings.getByTestId("work-machine-page");
+        await expect(shown).toContainText("Connected");
+        await expect(shown.getByRole("heading", { name: "Bots that work here" })).toBeVisible();
+        await expect(shown.getByTestId("work-machine-bots")).toContainText("Marlow");
+        await expect(shown.getByTestId("work-machine-bots")).toContainText("Pip");
+        await expect(
+          shown.getByRole("button", { name: "Remove MacBook Pro from This Mac…" }),
+        ).toBeVisible();
+        await picture(page, name("page"));
+      });
+
+      test("F-710 a computer that is away: not connected, and when This Mac last heard from it", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await workRow(settings, "MacBook Air").locator(".mh-open").click();
+        const shown = settings.getByTestId("work-machine-page");
+        await expect(shown).toContainText("Not connected");
+        await expect(shown).toContainText("Last seen today 4:29 PM");
+        await picture(page, name("away"));
+      });
+
+      test("F-710 Remove while it is away: the bots that need a subscription here, then gone at once", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await workRow(settings, "MacBook Air").locator(".mh-open").click();
+        await settings.getByRole("button", { name: "Remove MacBook Air from This Mac…" }).click();
+        const sheet = page.getByTestId("work-machine-remove");
+        await expect(
+          sheet.getByRole("heading", { name: "Remove MacBook Air from This Mac?" }),
+        ).toBeVisible();
+        await expect(sheet).toContainText(
+          "Juniper and Otto need a subscription on This Mac before they can work there. Their working folders stay on MacBook Air.",
+        );
+        const bots = sheet.getByTestId("work-remove-bots");
+        await expect(bots).toContainText("JuniperNo subscription chosen");
+        await expect(bots).toContainText("OttoNo subscription chosen");
+        await picture(page, name("remove"));
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        expect(await page.evaluate(() => (window as unknown as Host).workCalls)).toEqual([
+          { type: "workMachineRemove", machineId: "machine-air" },
+        ]);
+        await expect(settings.getByTestId("machine-removed")).toContainText(
+          "Removed MacBook Air from This Mac.",
+        );
+        await expect(settings.locator('[data-machine="work"]')).toHaveCount(1);
+        await picture(page, name("removed"));
+      });
+    });
+  }
+}

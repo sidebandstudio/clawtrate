@@ -5,7 +5,6 @@
 // how each looks (cards.css).
 
 import {
-  MAX_INTER_SESSION,
   selectLateQuestions,
   selectStartedTasks,
   tasksShownHere,
@@ -47,14 +46,7 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
-import {
-  botMessageKey,
-  mayDispatch,
-  nameOf,
-  routineMessage,
-  sentToTask,
-  sentVerb,
-} from "./model.ts";
+import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
@@ -85,11 +77,17 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
+  notesShown = true,
   onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
+  /**
+   * Whether the conversation draws the bot's progress notes. One it leaves out is no row for a card
+   * to follow: the card would be left out with it.
+   */
+  notesShown?: boolean;
   /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
   onTarget?: () => void;
   children: ReactNode;
@@ -142,7 +140,7 @@ export function CardScope({
           runs: transcript.runs,
           approvals: transcript.approvals,
           questions: transcript.questions,
-          items: transcript.items,
+          items: notesShown ? transcript.items : transcript.items.filter((item) => !item.progress),
           interSession: transcript.interSession,
         },
         cards.selected,
@@ -150,7 +148,7 @@ export function CardScope({
         lateQuestions,
         { inTime },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime, notesShown],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -366,8 +364,6 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
           card={card}
           task={sentToTask(card, listed, env.taskKey)}
           read={cards.rawState(card.stepId)}
-          related={related(env, cards.selected, card.recipient.sessionKey, card.recipient.agentId)}
-          partial={partialHistory(env.transcript)}
         />
       );
     }
@@ -388,84 +384,6 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       return <StartedTaskCardView card={card} read={cards.rawState(card.stepId)} />;
     }
   }
-}
-
-/**
- * Whether what this viewer holds of the task may leave out some of its
- * messages: history has earlier pages, which the engine does not load
- * (`hasMore`); runs or a run's steps were let go under the engine's bounds
- * (`runsOmitted`, `omittedSteps`); or the incoming messages fill their bound.
- */
-function partialHistory(transcript: Transcript): boolean {
-  return (
-    transcript.hasMore ||
-    transcript.runsOmitted > 0 ||
-    transcript.runs.some((run) => run.omittedSteps > 0) ||
-    transcript.interSession.length >= MAX_INTER_SESSION
-  );
-}
-
-/** Every message between this task's bot and one recipient that this task holds, oldest first. */
-function related(
-  env: CardEnv,
-  selected: ReturnType<typeof useCards>["selected"],
-  sessionKey: string | null,
-  agentId: string | null,
-) {
-  const sender = env.bot;
-  const same = (key: string | null, agent: string | null) =>
-    (sessionKey !== null && key === sessionKey) || (agentId !== null && agent === agentId);
-  const sent = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.text)
-    .map((card) => ({
-      id: card.id,
-      who: sender ?? {
-        id: "bot",
-        name: "The bot",
-        emoji: null,
-        avatarUrl: null,
-        theme: null,
-        model: null,
-        isDefault: false,
-      },
-      verb: sentVerb(botMessageKey(card)),
-      text: card.text!,
-      at: card.requestedAt,
-    }));
-  const replies = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.reply)
-    .map((card) => ({
-      id: `${card.id}:reply`,
-      who: recipientBot(env, card.recipient.agentId),
-      verb: "replied",
-      text: card.reply!.text,
-      at: card.resultAt,
-    }));
-  const incoming = env.transcript.interSession
-    .filter((message) => same(message.sourceSessionKey, message.senderAgentId))
-    .map((message) => ({
-      id: message.itemId,
-      who: recipientBot(env, message.senderAgentId),
-      verb: "sent",
-      text: message.text,
-      at: message.timestamp,
-    }));
-  return [...sent, ...replies, ...incoming].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-}
-
-function recipientBot(env: CardEnv, id: string | null) {
-  const name = nameOf(env.bots, id, "another bot");
-  return (
-    env.bots.find((bot) => bot.id === id) ?? {
-      id: id ?? name,
-      name,
-      emoji: null,
-      avatarUrl: null,
-      theme: null,
-      model: null,
-      isDefault: false,
-    }
-  );
 }
 
 /**

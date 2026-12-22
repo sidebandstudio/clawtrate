@@ -13,6 +13,7 @@ import {
   MAX_NOTIFY_BOT_ID_CHARS,
   MAX_NOTIFY_GATEWAY_ID_CHARS,
   MAX_NOTIFY_TASK_ID_CHARS,
+  MAX_REQUESTS_TOLD,
   MAX_TASK_NOTIFY_CHOICES,
   QUIET_HOURS_DEFAULT,
   type NoticeState,
@@ -23,7 +24,11 @@ import { describe, expect, it } from "vitest";
 import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  electronNotifier,
   followEngine,
+  LATE_LOOK_MS,
+  LATE_LOOKS,
+  MAX_CHOICE_WAIT_MS,
   MAX_REQUESTS_KEPT,
   NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
@@ -38,6 +43,7 @@ import {
   systemNotifierFor,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
+import { notificationCenter } from "./notification-center.ts";
 
 const GATEWAY = "c".repeat(64);
 
@@ -198,6 +204,8 @@ async function host(
     /** In place of the stand-in that `shown` lists. */
     system?: SystemNotifier;
     homes?: Parameters<typeof startNotifications>[0]["homes"];
+    ownEngine?: string;
+    openedWith?: string;
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -230,6 +238,8 @@ async function host(
     focused: () => options.focused ?? false,
     current: () => now,
     ...(options.homes && { homes: options.homes }),
+    ...(options.ownEngine && { ownEngine: options.ownEngine }),
+    ...(options.openedWith && { openedWith: options.openedWith }),
     now: () => clock.at,
     setTimer: (run, ms) => {
       const timer = { run, ms, cleared: false };
@@ -1840,9 +1850,9 @@ it("#3875 review: on macOS past MAX_REQUESTS_KEPT waiting questions the oldest i
     true,
   );
   expect(shown.map((each) => each.closes)).toEqual([...Array(36).fill(1), ...Array(63).fill(0), 1]);
-  // A stop closes what is still kept: no more than the limit was ever open.
+  // Closed once each, whatever comes after: a quit leaves the 63 still waiting (#3938).
   app.notifications.stop();
-  expect(shown.every((each) => each.closes === 1)).toBe(true);
+  expect(shown.map((each) => each.closes)).toEqual([...Array(36).fill(1), ...Array(63).fill(0), 1]);
 });
 
 it.each([true, false])(
@@ -2072,5 +2082,412 @@ describe("#3875 review: on macOS a notification marked to close is held until El
     expect(run.made).toHaveLength(100);
     expect(run.alive()).toBe(MAX_REQUESTS_KEPT);
     expect(run.made.slice(100 - MAX_REQUESTS_KEPT).every(({ held }) => held.deref())).toBe(true);
+  });
+});
+
+describe("notifications across launches on macOS", () => {
+  const A = "agent:marlow:a";
+  const B = "agent:pip:b";
+  const QUESTION = "Tidy the notes\nHas a question for you.";
+  const APPROVAL = "Tidy the notes\nNeeds your approval.";
+  const FAILED = "Tidy the notes\nCouldn't finish.";
+  /** Waiting on the engine's approval `requestId`. */
+  const approvalFor = (key: string, requestId: string) =>
+    task(key, {
+      status: "waiting",
+      waitingFor: "approval",
+      asking: { requestId, kind: "approval", prompt: "Run it?", createdAt: 1 },
+    });
+  type Center = ReturnType<typeof notificationCenter>;
+  /** The app on `center`, as each launch of it runs, once it has looked there. */
+  const launch = async (center: Center, options: Parameters<typeof host>[0] = {}) => {
+    const app = await host({
+      platform: "darwin",
+      system: electronNotifier(center.launch(), center.asked),
+      ...options,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    return app;
+  };
+  /** Marlow's task asks `q1`. */
+  const ask = (app: Awaited<ReturnType<typeof host>>) => {
+    app.notifications.update(state([task(A)]), false);
+    app.notifications.update(state([askingFor(A, "q1")]), true);
+  };
+  /** A state of a computer that hasn't answered this launch. */
+  const unread = () => {
+    const base = state([]);
+    return { ...base, connection: { ...base.connection, status: "connecting" } } as NoticeState;
+  };
+
+  it("#3938: a quit leaves a waiting question's notification; an approval's on the engine that stops with the app, and every other, closes", async () => {
+    const center = notificationCenter();
+    const app = await launch(center, { ownEngine: GATEWAY });
+    const c = "agent:pip:c";
+    app.notifications.update(state([task(A), task(B), task(c)]), false);
+    app.notifications.update(
+      state([askingFor(A, "q1"), approvalFor(B, "a1"), task(c, { status: "failed" })]),
+      true,
+    );
+    expect(center.bodies()).toEqual([QUESTION, APPROVAL, FAILED]);
+    const [question] = center.ids();
+    expect(app.notifications.stop()).toEqual([question]);
+    expect(center.bodies()).toEqual([QUESTION]);
+    // The quit's own end asks once more: the same one is held while Electron takes the rest out.
+    center.end(app.notifications.stop());
+    expect(center.bodies()).toEqual([QUESTION]);
+  });
+
+  it("#3938: where nothing can hold it, a waiting question's notification goes as the app's process ends", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    ask(app);
+    app.notifications.stop();
+    center.end();
+    expect(center.bodies()).toEqual([]);
+  });
+
+  it("#3938: a question answered, or whose task is removed, while the app is quitting isn't held, and its notification goes", async () => {
+    for (const after of [[ended(A)], []]) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      ask(app);
+      expect(app.notifications.stop()).toHaveLength(1);
+      app.notifications.update(state(after), true);
+      expect(app.notifications.stop()).toEqual([]);
+      expect(center.bodies()).toEqual([]);
+    }
+  });
+
+  it("#3938: held at a quit and answered before the next start, a question's notification goes at that start", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    ask(app);
+    center.end(app.notifications.stop());
+    expect(center.bodies()).toEqual([QUESTION]);
+    const next = await launch(center);
+    next.notifications.update(state([ended(A)]), false);
+    expect(center.bodies()).toEqual([]);
+  });
+
+  it("#3938: held at a quit and its task removed before the next start, a question's notification goes at that start", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    ask(app);
+    center.end(app.notifications.stop());
+    expect(center.bodies()).toEqual([QUESTION]);
+    const next = await launch(center);
+    next.notifications.update(state([]), false);
+    expect(center.bodies()).toEqual([]);
+  });
+
+  it("#3938: a quit leaves an approval's notification when its engine goes on without the app", async () => {
+    const center = notificationCenter();
+    const app = await launch(center, { ownEngine: "another engine" });
+    app.notifications.update(state([task(A), task(B)]), false);
+    app.notifications.update(state([askingFor(A, "q1"), approvalFor(B, "a1")]), true);
+    center.end(app.notifications.stop());
+    expect(center.bodies()).toEqual([QUESTION, APPROVAL]);
+  });
+
+  it("#3938: a quit closes the notification of a computer the app has forgotten, and leaves one it can't reach now", async () => {
+    const center = notificationCenter();
+    const clients = new Map(
+      ["kept", "forgotten"].map((id) => [
+        id,
+        { state: { ...state([task(A)]), botHomeId: id }, handlingEvent: () => true },
+      ]),
+    );
+    const app = await launch(center, {
+      homes: { homeClients: () => clients, useBotHome: () => true },
+    });
+    const now = () => app.notifications.update(clients.get("kept")!.state, true);
+    now();
+    for (const [id, client] of clients)
+      client.state = { ...state([askingFor(A, id)]), botHomeId: id };
+    now();
+    expect(center.ids()).toHaveLength(2);
+    const [kept] = center.ids();
+    clients.get("kept")!.state = { ...unread(), botHomeId: "kept" } as never;
+    clients.delete("forgotten");
+    now();
+    center.end(app.notifications.stop());
+    expect(center.ids()).toEqual([kept]);
+  });
+
+  it("#3938: a question's notification macOS delivers as the app quits stays; any other closes once it is", async () => {
+    const center = notificationCenter();
+    const app = await launch(center, { ownEngine: GATEWAY });
+    app.notifications.update(state([task(A), task(B)]), false);
+    center.hold();
+    app.notifications.update(state([askingFor(A, "q1"), approvalFor(B, "a1")]), true);
+    app.notifications.stop();
+    center.deliver();
+    expect(center.bodies()).toEqual([QUESTION]);
+  });
+
+  it("#3937: one left by a force quit closes once its request is answered, however late the engine's state comes", async () => {
+    const center = notificationCenter();
+    // No stop: the app was forced to quit.
+    ask(await launch(center));
+    const app = await launch(center);
+    app.notifications.update(unread(), false);
+    expect(center.bodies()).toEqual([QUESTION]);
+    // The computer answers at last, and its task has moved on.
+    app.notifications.update(state([ended(A)]), false);
+    expect(center.bodies()).toEqual([]);
+    expect(center.looks()).toBe(1);
+  });
+
+  it("#3937: one whose state is there before Notification Center answers closes too", async () => {
+    const center = notificationCenter();
+    ask(await launch(center));
+    const app = await host({
+      platform: "darwin",
+      system: electronNotifier(center.launch(), center.asked),
+    });
+    app.notifications.update(state([ended(A)]), false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(center.bodies()).toEqual([]);
+  });
+
+  it("#3937 #3938: kept at a quit, a question's notification stays while it waits, over another launch too, and goes once answered", async () => {
+    const center = notificationCenter();
+    const first = await launch(center, { ownEngine: GATEWAY });
+    ask(first);
+    center.end(first.notifications.stop());
+    for (let i = 0; i < 2; i++) {
+      const app = await launch(center, { ownEngine: GATEWAY });
+      app.notifications.update(unread(), false);
+      app.notifications.update(state([askingFor(A, "q1")]), false);
+      center.end(app.notifications.stop());
+      expect(center.bodies()).toEqual([QUESTION]);
+    }
+    const last = await launch(center, { ownEngine: GATEWAY });
+    last.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(center.bodies()).toEqual([QUESTION]);
+    last.notifications.update(state([ended(A)]), true);
+    expect(center.bodies()).toEqual([]);
+  });
+
+  it("#3937: as many as were kept all close, and a notification that names no request is left alone", async () => {
+    const center = notificationCenter();
+    const keys = Array.from({ length: MAX_REQUESTS_KEPT }, (_, at) => `agent:marlow:q${at}`);
+    const first = await launch(center);
+    first.notifications.update(state(keys.map((key) => task(key))), false);
+    first.notifications.update(state(keys.map((key) => askingFor(key, key))), true);
+    expect(center.ids()).toHaveLength(MAX_REQUESTS_KEPT);
+    const others = ["0b9e", "clawtrate-request:", "clawtrate-request:[1]", "clawtrate-request:{}"];
+    for (const id of others) center.put(id, "Finished.");
+    const app = await launch(center);
+    app.notifications.update(state(keys.map((key) => ended(key))), false);
+    expect(center.ids()).toEqual(others);
+    app.notifications.stop();
+    expect(center.ids()).toEqual(others);
+  });
+
+  it("#3937: another engine's state, or one not read on this connection, closes nothing", async () => {
+    const center = notificationCenter();
+    ask(await launch(center));
+    const app = await launch(center);
+    app.notifications.update(state([ended(A)], "another engine"), false);
+    const old = state([ended(A)]);
+    app.notifications.update(
+      { ...old, connection: { ...old.connection, connectedAt: 2 } } as NoticeState,
+      false,
+    );
+    expect(center.bodies()).toEqual([QUESTION]);
+  });
+
+  it("#3937: the same question asked again after a relaunch has one notification, the new one", async () => {
+    const center = notificationCenter();
+    ask(await launch(center));
+    const [before] = center.ids();
+    const app = await launch(center);
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    app.notifications.update(state([task(A)]), true);
+    app.notifications.update(state([askingFor(A, "q1")]), true);
+    expect(center.bodies()).toEqual([QUESTION]);
+    expect(center.ids()).not.toEqual([before]);
+  });
+
+  it("#3938: clicked after a relaunch, one opens its request: at once, or when its computer has answered", async () => {
+    const target = { ...TARGET_A, botId: "marlow", card: "question", requestId: "q1" };
+    for (const late of [false, true]) {
+      const center = notificationCenter();
+      const first = await launch(center);
+      ask(first);
+      first.notifications.stop();
+      const app = await launch(center);
+      app.notifications.update(late ? unread() : state([askingFor(A, "q1")]), false);
+      center.click(QUESTION);
+      expect(app.chosen()).toBe(late ? 0 : 1);
+      if (late) app.notifications.update(state([askingFor(A, "q1")]), false);
+      expect(app.chosen()).toBe(1);
+      expect(app.notifications.take()).toEqual(target);
+      // Once: nothing waits to open it again.
+      app.notifications.update(state([task(A)]), true);
+      expect(app.chosen()).toBe(1);
+      expect(app.armed()).toEqual([]);
+    }
+  });
+
+  it("#3938: the notification the app was opened with opens its request", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    ask(first);
+    first.notifications.stop();
+    // The click starts the app: macOS has taken the notification, and no launch hears it.
+    const openedWith = center.click(QUESTION);
+    const app = await launch(center, { openedWith });
+    app.notifications.update(unread(), false);
+    expect(app.chosen()).toBe(0);
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(app.chosen()).toBe(1);
+    expect(app.notifications.take()).toMatchObject({ taskKey: A, requestId: "q1" });
+    // Any other notification that opened it opens nothing.
+    const other = await launch(center, { openedWith: "0b9e" });
+    other.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(other.chosen()).toBe(0);
+  });
+
+  it("#3938: a click whose computer doesn't answer within MAX_CHOICE_WAIT_MS opens nothing later, nor after another choice or a quit", async () => {
+    for (const end of ["time", "another choice", "a quit"] as const) {
+      const center = notificationCenter();
+      ask(await launch(center));
+      const app = await launch(center);
+      app.notifications.update(unread(), false);
+      center.click(QUESTION);
+      const [timer] = app.armed();
+      expect(timer!.ms).toBe(MAX_CHOICE_WAIT_MS);
+      if (end === "time") timer!.run();
+      else if (end === "a quit") app.notifications.stop();
+      else app.notifications.choose({ ...TARGET_A, botId: "marlow", card: null });
+      const before = app.chosen();
+      app.notifications.update(state([askingFor(A, "q1")]), false);
+      expect(app.chosen()).toBe(before);
+    }
+  });
+
+  it("#3937: the app looks in Notification Center only once it has shown a question's or an approval's, since looking asks for permission", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    first.notifications.update(state([task(B)]), false);
+    first.notifications.update(state([task(B, { status: "failed" })]), true);
+    expect(center.bodies()).toEqual([FAILED]);
+    await launch(center);
+    expect(center.looks()).toBe(0);
+    ask(await launch(center));
+    expect(center.looks()).toBe(0);
+    await launch(center);
+    expect(center.looks()).toBe(1);
+  });
+
+  /** Runs the timers `app` sets, `most` at most: how many ran, each `LATE_LOOK_MS` after. */
+  const runLooks = (app: Awaited<ReturnType<typeof host>>, most = 2 * LATE_LOOKS) => {
+    let ran = 0;
+    for (; ran < Math.min(most, app.armed().length); ran++) {
+      expect(app.armed()[ran]!.ms).toBe(LATE_LOOK_MS);
+      app.armed()[ran]!.run();
+    }
+    return ran;
+  };
+
+  it("#3954: a question's notification macOS delivers after it was closed is taken out at the next look", async () => {
+    const cases = [true, false].flatMap((taken) => [0, LATE_LOOKS - 1].map((n) => ({ taken, n })));
+    for (const { taken, n: before } of cases) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      center.hold();
+      ask(app);
+      if (taken) center.take();
+      // Nothing was closed: nothing is looked for.
+      expect(app.armed()).toEqual([]);
+      app.notifications.update(state([ended(A)]), true);
+      // Answered before the system took it, it is closed as the system does.
+      center.take();
+      expect(runLooks(app, before)).toBe(before);
+      center.deliver();
+      expect(center.bodies()).toEqual([QUESTION]);
+      app.armed()[before]!.run();
+      expect(center.bodies()).toEqual([]);
+    }
+  });
+
+  it("#3954: one macOS never delivers is looked for LATE_LOOKS times, and then no more", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    center.hold();
+    ask(app);
+    center.take();
+    app.notifications.update(state([ended(A)]), true);
+    expect(runLooks(app)).toBe(LATE_LOOKS);
+    expect(center.removals()).toBe(LATE_LOOKS);
+    // One closed later is looked for as long.
+    app.notifications.update(state([task(B)]), false);
+    app.notifications.update(state([askingFor(B, "q2")]), true);
+    center.take();
+    app.notifications.update(state([ended(B)]), true);
+    expect(app.armed()).toHaveLength(LATE_LOOKS + 1);
+  });
+
+  it("#3954: many closed together have one look between them, and one shown again for the same request stays", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    center.hold();
+    ask(app);
+    center.take();
+    app.notifications.update(state([ended(A)]), true);
+    // As many other requests as the app remembers telling of, so the first is told of again.
+    const keys = Array.from({ length: MAX_REQUESTS_TOLD }, (_, at) => `agent:pip:q${at}`);
+    app.notifications.update(state([ended(A), ...keys.map((key) => task(key))]), true);
+    app.notifications.update(state([ended(A), ...keys.map((key) => askingFor(key, key))]), true);
+    center.take();
+    app.notifications.update(state([task(A), ...keys.map((key) => ended(key))]), true);
+    app.notifications.update(state([askingFor(A, "q1"), ...keys.map((key) => ended(key))]), true);
+    center.take();
+    center.deliver();
+    expect(center.ids()).toHaveLength(keys.length + 2);
+    const again = center.ids().at(-1);
+    expect(app.armed()).toHaveLength(1);
+    runLooks(app);
+    expect(center.ids()).toEqual([again]);
+    expect(center.bodies()).toEqual([QUESTION]);
+  });
+
+  it("#3954: one delivered late while the app quits is taken out before its process ends, and a waiting question's stays", async () => {
+    for (const timed of [true, false]) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      center.hold();
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), askingFor(B, "q2")]), true);
+      center.take();
+      app.notifications.update(state([ended(A), askingFor(B, "q2")]), true);
+      const left = app.notifications.stop();
+      expect(left).toHaveLength(1);
+      center.deliver();
+      expect(center.ids()).toHaveLength(2);
+      // The quit is slow enough for a look, or ends before one.
+      if (timed) app.armed()[0]!.run();
+      else center.end(app.notifications.stop());
+      expect(center.ids()).toEqual(left);
+    }
+  });
+
+  it("#3938 on Windows and other systems a quit closes every notification, none has an id, and no launch looks for earlier ones", async () => {
+    for (const platform of ["win32", "linux"]) {
+      const center = notificationCenter();
+      center.asked.mark();
+      const app = await launch(center, { platform, ownEngine: "another engine" });
+      ask(app);
+      expect(center.ids().every((id) => id.startsWith("made-"))).toBe(true);
+      expect(center.bodies()).toEqual([QUESTION]);
+      expect(app.notifications.stop()).toEqual([]);
+      expect(center.bodies()).toEqual([]);
+      expect(center.looks()).toBe(0);
+      // Nor is one looked for once closed (#3954).
+      expect(app.armed()).toEqual([]);
+    }
   });
 });

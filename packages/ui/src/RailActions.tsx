@@ -486,6 +486,10 @@ export type RailNotice = {
   tone: "danger" | "info";
   action?: NoticeAction;
   second?: NoticeAction;
+  /** The engine it is about: shown only while the window is on it. None: on any. */
+  on?: string;
+  /** Whether it is still so: it goes once it isn't. None: always. */
+  still?: () => boolean;
 };
 
 /** What can take the keyboard, for the control that follows a notice. */

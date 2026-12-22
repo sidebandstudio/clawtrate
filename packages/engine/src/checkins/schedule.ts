@@ -1,4 +1,5 @@
 import { Cron } from "croner";
+import type { RoutineScheduleKind } from "../wire/frames.ts";
 
 export type Schedule =
   | { kind: "once"; at: number }
@@ -13,8 +14,19 @@ export const MIN_EVERY_MS = 60_000;
 export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
 /** The last time a date can hold. */
 const MAX_TIME = 8.64e15;
-/** The shortest time between two runs of a check-in a bot made: checked as it is made and as it fires. */
+/**
+ * The shortest time between two runs of a check-in a bot made: checked as it is made and as it
+ * fires. A routine of anyone's that the bot reschedules is held to it from that routine's last run,
+ * and a time the bot sets in work a routine's run led to, from that run (`routineRunOf`). Turning a
+ * routine on again is not: it runs at the times its schedule already had.
+ */
 export const BOT_MIN_EVERY_MS = 10 * 60_000;
+/**
+ * Whether a run at `next` comes sooner than that after one at `ran`, counted from the start of its
+ * minute: a run is a few seconds late at times, and the bot is told, and gives, times to the minute.
+ */
+export const isTooSoonAfter = (next: number, ran: number): boolean =>
+  next < ran - (ran % 60_000) + BOT_MIN_EVERY_MS;
 /** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
 export const CRON_FIELDS = 5;
 
@@ -67,6 +79,51 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
     default:
       return { refused: "A schedule is once, every or cron." };
   }
+}
+
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/**
+ * The days a plain `<minute> <hour> * * <days>` expression runs on, in week order; or undefined.
+ * Reads the days the Routines page reads: numbers, names, ranges, lists and steps.
+ */
+function plainDays(days: string): number[] | undefined {
+  // A range that ends on Sunday ends on 7, as the cron library reads it.
+  const numbered = days
+    .replace(/-sun/gi, "-7")
+    .replace(/sun|mon|tue|wed|thu|fri|sat/gi, (name) =>
+      String(DAY_NAMES.indexOf(name.toLowerCase())),
+    );
+  const found = new Set<number>();
+  for (const part of numbered.split(",")) {
+    const range = /^(?:[*?]|0*([0-7])(?:-0*([0-7]))?)(?:\/0*([1-9]\d*))?$/.exec(part);
+    if (range === null) return undefined;
+    const from = Number(range[1] ?? 0);
+    const to = Number(range[2] ?? range[1] ?? 7);
+    if (to < from) return undefined;
+    for (let day = from; day <= to; day += Number(range[3] ?? 1)) found.add(day % 7);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * The minute, hour and days (0 Sunday to 6 Saturday, in week order) of a cron expression that runs
+ * at one time of day on set days, as the Routines page writes one; undefined for any other.
+ */
+export function timeOnDays(
+  expression: string,
+): { minute: number; hour: number; days: number[] } | undefined {
+  const parts = /^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/.exec(expression);
+  const days = parts === null ? undefined : plainDays(parts[3]!);
+  const [minute, hour] = [Number(parts?.[1]), Number(parts?.[2])];
+  if (days === undefined || minute > 59 || hour > 23) return undefined;
+  return { minute, hour, days };
+}
+
+/** A schedule's kind, as a routine's line names a change of it. */
+export function scheduleKind(schedule: Schedule): RoutineScheduleKind {
+  if (schedule.kind !== "cron") return schedule.kind;
+  return timeOnDays(schedule.expression) === undefined ? "cron" : "days";
 }
 
 /** How many times `nextRun` asks the cron library before it gives up on a `cron`. */

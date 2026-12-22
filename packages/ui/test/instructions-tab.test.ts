@@ -39,29 +39,35 @@ const connection = {
   gatewayId: "engine-a",
   target: 1,
   connectedAt: 1,
-  canAdmin: true,
+  canManage: true,
   engine: true,
   gatewayUrl: null,
   deviceId: null,
 };
 const state = {
   connection,
-  bots: [{ id: "pip", name: "Pip" }],
+  bots: [{ id: "pip", name: "Pip", instructionsRev: 0 }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
 let guide = "";
+let instructions = "Waters the beds.";
 let soul = "Calm.";
 let failWrite: string | null = null;
 /** While set, a write waits for it before it answers. */
 let held: Promise<void> | null = null;
+/** While set, a read waits for it before it answers with what the files held when it began. */
+let heldRead: Promise<void> | null = null;
 /** The file as another writer left it, answered to a write as "changed". */
 let changedTo: InstructionRead | null = null;
 const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
-    if (command.type === "readBotInstructions")
-      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
+    if (command.type === "readBotInstructions") {
+      const files = [read("AGENTS.md", instructions, guide), read("SOUL.md", soul)];
+      if (heldRead !== null) await heldRead;
+      return files;
+    }
     if (command.type === "writeBotInstruction") {
       await held;
       if (failWrite !== null) throw new Error(failWrite);
@@ -103,12 +109,15 @@ beforeEach(() => {
   failWrite = null;
   changedTo = null;
   guide = "";
+  instructions = "Waters the beds.";
   soul = "Calm.";
   parses.length = 0;
-  connection.canAdmin = true;
+  connection.canManage = true;
   connection.engine = true;
   backs = 0;
   held = null;
+  heldRead = null;
+  state.bots[0]!.instructionsRev = 0;
 });
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
@@ -203,7 +212,7 @@ describe("F-772: the Instructions tab", () => {
   });
 
   it("without admin access the file is text, read only, with no field and no Save", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     expect(fields()).toHaveLength(0);
     expect(button("Save")).toBeUndefined();
@@ -286,6 +295,34 @@ describe("F-772: the Instructions tab", () => {
     await act(async () => release());
     expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
     expect(back().props.disabled).toBe(false);
+  });
+
+  it("#4202: a read that began before a save is ignored when it arrives, and the files are read again", async () => {
+    await open();
+    // The bot changes its instructions from a chat: the page reads them again, and that read waits.
+    let release = () => {};
+    heldRead = new Promise((done) => (release = done));
+    state.bots[0]!.instructionsRev = 1;
+    await type("Plans my week.");
+    heldRead = null;
+    await press("Save");
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    expect(field().props.value).toBe("Plans my week.");
+    // The bot adds to what was saved, and the older read arrives with the text the save replaced.
+    instructions = "Plans my week and the garden.";
+    await act(async () => release());
+    expect(field().props.value).toBe("Plans my week and the garden.");
+    expect(button("Save")!.props.disabled).toBe(true);
+  });
+
+  it("#4202: Cancel after a save puts the saved text back, not the text before it", async () => {
+    await open();
+    await type("Plans my week.");
+    await press("Save");
+    await type("Plans my month.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
   });
 
   it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
@@ -384,7 +421,7 @@ describe("F-040: a file's preview", () => {
   });
 
   it("without admin the preview still shows, from a pressed toggle, and one that can't be drawn is the file's text", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     const eye = () => named("Preview formatting")!;
     expect(eye().props["aria-pressed"]).toBe(false);

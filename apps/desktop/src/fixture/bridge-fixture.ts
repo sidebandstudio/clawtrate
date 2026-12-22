@@ -2,7 +2,13 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { engineWelcomed, withEngineTier } from "./engine-connection.ts";
 import { otherComputerAnswer } from "./other-computer.ts";
+import {
+  backgroundEngineAnswer,
+  backgroundEngineOf,
+  onBackgroundEngine,
+} from "./background-engine.ts";
 import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
@@ -64,6 +70,7 @@ import {
   type ConnectAttempt,
   repairOutcome,
   type HelpRead,
+  type MemoryItems,
   type SetupState,
   initialComputerState,
 } from "@clawtrate/core";
@@ -123,6 +130,7 @@ import {
   botFileAnswer,
   botFileSave,
   botFileSaveHanded,
+  botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
   type SavedFile,
@@ -140,6 +148,7 @@ import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts"
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { SKILL_COMMANDS, skillCommands } from "./skills.ts";
+import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -213,7 +222,8 @@ export type SceneName = (typeof SCENES)[number] | CardSceneName;
 
 type Step = { after: number; change: (state: ClawtrateState) => ClawtrateState };
 
-const connected: ConnectionState = {
+/** The gateway the scenes with `gateway=on` connect to: a read-only pairing, as OpenClaw grants first. */
+const gatewayConnected: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   gatewayUrl: GATEWAY_URL,
@@ -235,8 +245,18 @@ const connected: ConnectionState = {
   },
 };
 
-function loaded(now: number): ClawtrateState {
+/** This Mac's own engine, letting its owner in: the connection the shipped app has. */
+const engineConnected = engineWelcomed(
+  { ...initialState.connection, deviceId: DEVICE_ID },
+  GATEWAY_ID,
+  0,
+);
+
+const linked = (gateway: boolean) => (gateway ? gatewayConnected : engineConnected);
+
+function loaded(now: number, gateway: boolean): ClawtrateState {
   const bots = fixtureBots();
+  const connected = linked(gateway);
   return {
     connection: { ...connected, connectedAt: now - 1000 },
     discovery: {
@@ -422,8 +442,14 @@ function failTranscript(state: ClawtrateState, key: string, keepItems: boolean):
 }
 
 /** The scene's first state, and the changes that follow it. */
-function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: Step[] } {
-  const base = loaded(now);
+function scene(
+  name: SceneName,
+  now: number,
+  gateway: boolean,
+): { initial: ClawtrateState; steps: Step[] } {
+  const base = loaded(now, gateway);
+  if (!gateway && (name === "rail-read" || name === "read-wait" || name === "message-actions-read"))
+    base.connection = withEngineTier(base.connection, "read");
   if (isCardScene(name)) return { initial: cardScene(name, now).change(base), steps: [] };
   if (isRailScene(name)) return { initial: railScene(name, base, now), steps: [] };
   switch (name) {
@@ -539,14 +565,14 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return {
         initial: {
           ...initialState,
-          connection: connected,
+          connection: linked(gateway),
           discovery: { ...base.discovery, status: "loading" },
         },
         steps: [],
       };
     case "empty":
       return {
-        initial: { ...initialState, connection: connected, discovery: base.discovery },
+        initial: { ...initialState, connection: linked(gateway), discovery: base.discovery },
         steps: [],
       };
     // The bot list at scale: the scene's bots and more, to 16 and to 100 (`crowdBots`).
@@ -561,16 +587,19 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "zero-tasks":
       return { initial: { ...base, tasksByBot: { ...base.tasksByBot, marlow: [] } }, steps: [] };
     case "first-bot":
-    case "first-bot-zero":
+    case "first-bot-zero": {
+      // A gateway's own bot `main` is out of view at first; an engine has no bot of its own.
+      const own = name === "first-bot" && gateway;
       return {
         initial: {
           ...base,
-          bots: name === "first-bot" ? base.bots.filter((bot) => bot.id === "main") : [],
-          tasksByBot: name === "first-bot" ? { main: [] } : {},
+          bots: own ? base.bots.filter((bot) => bot.id === "main") : [],
+          tasksByBot: own ? { main: [] } : {},
           transcripts: {},
         },
         steps: [],
       };
+    }
     case "disconnected":
       return { initial: withConnection(base, { status: "disconnected" }), steps: [] };
     case "offline-unreachable":
@@ -694,8 +723,19 @@ export function createFixtureBridge(
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
+    /**
+     * This Mac's background engine (`?background=`, `background-engine.ts`): what the desktop host
+     * found there, and what every press of its buttons ends in (`?backgroundanswer=`).
+     */
+    background?: string | null;
+    backgroundAnswer?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
+    /**
+     * `gateway=on`: an OpenClaw gateway's read-only pairing instead of this Mac's own engine, for
+     * the scenes of what only a gateway connection shows. Gone with the gateway's screens (#3889).
+     */
+    gateway?: boolean;
     /**
      * Briefs (`?briefs=on`, `briefs.ts`): an engine that keeps them, Marlow's brief routine, the
      * briefs its runs published in Marlow's main chat, and the question one of them answers.
@@ -801,7 +841,18 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  const { initial, steps } = scene(name, now);
+  // Only OpenClaw upgrades a pairing, separates answering from writing, has the Computer Use
+  // plugin, or judges a bot's name from its edits of its own file. The engine keeps a retry's
+  // files itself.
+  const gateway =
+    options.gateway === true ||
+    isBotNameScene(name) ||
+    name.startsWith("access-") ||
+    name === "approval-readonly" ||
+    name === "question-readonly" ||
+    name.startsWith("not-run-computer-use") ||
+    name === "not-run-files-gone";
+  const { initial, steps } = scene(name, now, gateway);
   // The Work pane's Files scenes add the disk task's file runs, and answer the file commands.
   const fileParams = options.files ?? { state: null, checkout: false, failFirstOpen: false };
   const fileAnswer = fileAnswers(now, fileParams);
@@ -929,9 +980,18 @@ export function createFixtureBridge(
       accountParams,
     );
   if (options.taskModel) state = withTaskModels(state, options.taskModel);
-  // `delete=keep`: an engine that keeps a deleted routine to put back says so as it welcomes.
-  if (routineParams.remove === "keep")
-    state = { ...state, connection: { ...state.connection, routineRestore: true } };
+  // The plain routines scenes predate briefs and guarded edits. Only `delete=keep` offers Undo.
+  if (routineParams.state !== "none" || routineParams.remove === "keep")
+    state = {
+      ...state,
+      connection: {
+        ...state.connection,
+        briefs: false,
+        briefRoutines: false,
+        routineGuards: false,
+        routineRestore: routineParams.remove === "keep",
+      },
+    };
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -984,15 +1044,17 @@ export function createFixtureBridge(
     const write = !computerParams.readOnly;
     state = {
       ...state,
-      connection: {
-        ...state.connection,
-        scopes: write
-          ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
-          : ["operator.read"],
-        canWrite: write,
-        canAnswer: write,
-        canApprove: write,
-      },
+      connection: state.connection.engine
+        ? state.connection
+        : {
+            ...state.connection,
+            scopes: write
+              ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
+              : ["operator.read"],
+            canOperate: write,
+            canAnswer: write,
+            canApprove: write,
+          },
       transcripts: withComputerRuns(state.transcripts, now, computerParams),
     };
   }
@@ -1037,6 +1099,9 @@ export function createFixtureBridge(
   };
   // Last, over what the scene and its access set: this Mac's engine, as its owner.
   if (options.wifi) state = onThisMac(state, options.wifi);
+  const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
+  if (backgroundEngine)
+    state = onBackgroundEngine(state, backgroundEngine, options.background === "ready");
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
@@ -1139,6 +1204,10 @@ export function createFixtureBridge(
   const outside = outsideList(now, routineParams);
   const routineCommand = routineCommands(now, routineParams, outside);
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
+  const references = referenceCommands(
+    Date.now,
+    (botId) => memoryItems({ type: "listMemoryItems", botId }) as Promise<MemoryItems>,
+  );
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
@@ -1176,7 +1245,7 @@ export function createFixtureBridge(
       sent.push(command);
       if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
         throw new Error("This change was made for another gateway, so nothing was sent.");
-      if (!state.connection.canAdmin) throw new Error("Changing a bot's job needs admin access.");
+      if (!state.connection.canManage) throw new Error("Changing a bot's job needs admin access.");
       const job = cleanJob(command.job);
       if (!job) throw new Error(NEEDS_A_JOB);
       jobs = { ...jobs, [command.botId]: job };
@@ -1284,7 +1353,7 @@ export function createFixtureBridge(
     // A skill note's undo (F-560): the gateway's answer, for a connection with admin access.
     if (command.type === "undoSkillChange") {
       sent.push(command);
-      if (!state.connection.canAdmin) throw new Error("missing scope: operator.admin");
+      if (!state.connection.canManage) throw new Error("missing scope: operator.admin");
       return { undone: true };
     }
     if (
@@ -1293,7 +1362,7 @@ export function createFixtureBridge(
       command.type === "writeMemory"
     ) {
       sent.push(command);
-      if (command.type === "writeMemory" && !state.connection.canAdmin)
+      if (command.type === "writeMemory" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memory(command);
     }
@@ -1308,16 +1377,26 @@ export function createFixtureBridge(
       command.type === "addMemoryItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
+      if (command.type !== "listMemoryItems" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
-      if (writes && !state.connection.canAdmin)
+      if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
-      return skills(command as Parameters<typeof skills>[0]);
+      const answer = await skills(command as Parameters<typeof skills>[0]);
+      if (command.type === "addBotSkill" || command.type === "removeBotSkill")
+        references.noteSkill(command);
+      return answer;
+    }
+    if (REFERENCE_COMMANDS.includes(command.type)) {
+      sent.push(command);
+      const writes = command.type === "addBotReference" || command.type === "removeBotReference";
+      if (writes && !state.connection.canManage)
+        throw new Error("Changing a bot's files requires admin access.");
+      return references.run(command as Parameters<typeof references.run>[0]);
     }
     // On an engine that keeps briefs, its brief routines are read where they are kept: the state.
     const brief = briefCommand(command, () => state, set);
@@ -1427,14 +1506,19 @@ export function createFixtureBridge(
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture")
-      return pictureAnswer(command.artifactId, command.offset);
+    if (command.type === "readChatPicture") {
+      // At once, as many checks draw a picture and never wait for it, unless a test holds it.
+      const read = pictureAnswer(command.artifactId, command.offset);
+      return new Promise((resolve) => timers.atOnce(() => resolve(read)));
+    }
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
       const read = botPageAnswer(command) ?? botFileAnswer(command);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
+    // The samples are no engine's record: a check that shows an exchange answers it itself.
+    if (command.type === "readExchange") return { status: "unsupported" };
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.
@@ -1669,7 +1753,7 @@ export function createFixtureBridge(
           else {
             // Paired afresh: a new pairing, so a new target.
             target += 1;
-            const loadedNow = loaded(Date.now());
+            const loadedNow = loaded(Date.now(), gateway);
             const next = search.ids
               ? { ...loadedNow, transcripts: withMessageIds(loadedNow.transcripts) }
               : loadedNow;
@@ -2005,6 +2089,15 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return (await wifi.value) as BridgeResultFor<C>;
     }
+    const background = backgroundEngine
+      ? backgroundEngineAnswer(command, options.backgroundAnswer ?? null, (run) =>
+          timers.deferred(run, 0),
+        )
+      : undefined;
+    if (background) {
+      sent.push({ ...command });
+      return (await background.value) as BridgeResultFor<C>;
+    }
     const other = options.other
       ? otherComputerAnswer(command, options.other, () => state, set)
       : undefined;
@@ -2132,17 +2225,23 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.engine
-      ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
-      : options.other || options.wifi
-        ? { ...FIXTURE_INFO, kind: "desktop" }
-        : options.phone
-          ? {
-              ...FIXTURE_INFO,
-              kind: "desktop",
-              setup: { look: true, pair: true, platform: "darwin", phone: true },
-            }
-          : FIXTURE_INFO,
+    info: {
+      ...FIXTURE_INFO,
+      ...(!gateway && { engine: true }),
+      ...((options.engine ||
+        options.other ||
+        options.wifi ||
+        options.phone ||
+        backgroundEngine) && {
+        kind: "desktop",
+      }),
+      ...(options.phone &&
+        !options.engine &&
+        !options.other &&
+        !options.wifi && {
+          setup: { look: true, pair: true, platform: "darwin", phone: true },
+        }),
+    },
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -2162,7 +2261,10 @@ export function createFixtureBridge(
           })()
         : {}),
     ...(options.desktopHanded
-      ? { saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)) }
+      ? {
+          saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+          saveHandedFiles: botFilesSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+        }
       : {}),
     ...(options.desktopPictures
       ? {

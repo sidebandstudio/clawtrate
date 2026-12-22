@@ -247,3 +247,44 @@ it("#3524: a listener that fails releases its timers before the next listen", ()
   second.cancel();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("#3665: a pause drops the phrase being heard and everything after it until the listening goes on", () => {
+  const speech = scriptedCallSpeech({ readyAfterMs: 0 });
+  const events: SpeechEvent[] = [];
+  const listening = speech.listen((event) => events.push(event));
+  speech.say("What time");
+  vi.advanceTimersByTime(SAY_WORD_MS);
+  events.length = 0;
+  let paused = 0;
+  listening.pause(() => paused++);
+  expect(paused).toBe(1);
+  expect(speech).toMatchObject({ microphoneOn: true, hearing: false });
+  expect(speech.say("Nothing")).toBe(false);
+  vi.advanceTimersByTime(5_000);
+  expect(events).toEqual([]);
+  listening.resume();
+  expect(speech.hearing).toBe(true);
+  speech.say("Now");
+  vi.advanceTimersByTime(SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(events.filter((event) => event.kind === "words")).toEqual([
+    { kind: "words", text: "Now", final: false },
+    { kind: "words", text: "Now", final: true },
+  ]);
+  listening.cancel();
+  listening.pause(() => paused++);
+  expect(paused).toBe(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("#3665: a scripted listening paused before the microphone is on still says when it is, and hears once resumed", () => {
+  const speech = scriptedCallSpeech();
+  const events: SpeechEvent[] = [];
+  const listening = speech.listen((event) => events.push(event));
+  listening.pause(() => {});
+  vi.advanceTimersByTime(120);
+  expect(events).toEqual([{ kind: "ready" }]);
+  expect(speech).toMatchObject({ microphoneOn: true, hearing: false });
+  listening.resume();
+  expect(speech.say("Hi")).toBe(true);
+  listening.cancel();
+});

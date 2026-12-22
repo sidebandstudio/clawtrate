@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
+import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
@@ -64,6 +65,8 @@ const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
 /** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
 const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
+/** The clients a card is checked on: those, and the releases checked for briefs. */
+const CARDS = PINNED.filter((each) => each.asks || each.rowsOnly || each.briefsOnly);
 
 // Only the released sources and their dependencies are shared. Each case
 // starts its own client process and engine, with its own record.
@@ -1100,6 +1103,65 @@ describe.each(ROWS)(
   },
 );
 
+describe.each(ROWS)(
+  "$tag, showing a call that read a file the person gave the bot",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3867: draws it exactly as the same call without the file, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same read twice in one turn: the second with the file the engine found it read. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "Read",
+          detail: "/work/references/trip.txt",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-named`,
+          filesRead: [{ name: "trip.txt", addedAt: 1 }],
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "When does it leave?" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.filesRead ?? null),
+      ).toEqual([null, [{ name: "trip.txt", addedAt: 1 }]]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
 // it out, in a snapshot and live, and draws the rest of the conversation as before.
 describe.each(ROWS)(
@@ -1141,6 +1203,359 @@ describe.each(ROWS)(
       expect(held().lines).toHaveLength(2);
       const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
       expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot's own change to what it runs on, its Undo, and its check of a subscription are line kinds
+// no released app draws: each leaves them out, in a snapshot and live, and draws the rest as before.
+describe.each(ROWS)(
+  "$tag, given a bot's lines about its model and a subscription",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4093: leaves the lines out in a snapshot and live, throws nothing on an Undo, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const record = e.record();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      let calls = 0;
+      /** A command as the bot's tools commit it. */
+      const fromTool = (kind: string, payload: Record<string, unknown>) => {
+        const { receipt, events } = record.commit({
+          id: `${REPORT_ID_PREFIX}older-${++calls}`,
+          kind,
+          payload,
+          at: 5000 + calls,
+        });
+        expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+        return events;
+      };
+      const moved = (model: string) =>
+        fromTool("bot.update", { botId: "ada", model, effort: null, by: "bot", taskId });
+      /** A turn the person asked for, begun and finished. */
+      const asked = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      const kinds = new Set(["runs-on-changed", "subscription-checked"]);
+      /** The task's messages as the engine holds them: the new lines, and every other. */
+      const held = () => {
+        const messages = record.snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => kinds.has(String(each.line?.kind));
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      asked("Use the bigger model");
+      moved("gpt-big");
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "models",
+        models: 1,
+      });
+      expect(held().lines).toHaveLength(2);
+
+      const { port } = await serve(record);
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live: another change, its Undo marking the line, and another check.
+      asked("Try the small one");
+      const changed = moved("gpt-small").find((each) => each.kind === "message.sent");
+      const line = (changed?.payload as { line?: { changeId?: string } } | undefined)?.line;
+      e.ok("bot.runs-on.undo", { botId: "ada", changeId: String(line?.changeId) });
+      // The Undo's own effect: the line it names is marked undone in the record.
+      const undone = record
+        .snapshot(taskId)
+        .messages.find(
+          (each) => each.line?.kind === "runs-on-changed" && each.line.changeId === line?.changeId,
+        )?.line;
+      expect(undone).toMatchObject({ undone: true });
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "signed-in",
+        models: 0,
+      });
+      expect(held().lines).toHaveLength(4);
+      // A message after the Undo and the check: drawn only once the app took both before it.
+      asked("And after that");
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot's change to its own settings leaves a line of a kind no released app draws, its Undo marks
+// that line, and the shell's bot carries a count (`instructionsRev`) none reads: each app leaves
+// the line out, in a snapshot, live and once undone, keeps the bot, and throws nothing.
+describe.each(ROWS)(
+  "$tag, given a bot's change to its own settings",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4094: leaves the line out in a snapshot, live and once undone, keeps the bot, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn, which changed the bot's job unless `changing` is false; that change's ids. */
+      const turn = (text: string, changing = true) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        const change = { botId: "ada", taskId, setting: "job", before: null, after: "hash" };
+        const made = changing
+          ? e.ok("bot.setting.change", { ...change, job: "Plans hikes." })
+          : null;
+        e.ok("turn.end", { turnId: id, status: "finished" });
+        const { changeId, messageId } = made?.events[0]?.payload ?? {};
+        return { changeId, messageId };
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "bot-setting-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Plan hikes");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history.filter((id) => held().lines.includes(id))).toEqual([]);
+
+      // Live, as a later turn writes another, and as a person undoes it.
+      const later = turn("Again");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history.filter((id) => held().lines.includes(id))).toEqual([]);
+      e.ok("bot.setting.undo", later);
+      expect(e.record().snapshot(taskId).messages.at(-1)?.line).toMatchObject({ undone: true });
+      expect(e.record().view((state) => state.bot("ada")?.instructionsRev)).toBe(3);
+      // A later turn, drawn once what came before it has been.
+      turn("Thanks", false);
+      const undone = await older.look((seen) =>
+        held().rest.every((id) => seen.history.includes(id)),
+      );
+      expect(undone.history.filter((id) => held().lines.includes(id))).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.bots).toContain("ada");
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot's own change to how hard it thinks, or its fast mode turned off, leaves a line no released
+// app draws: each leaves it out, in a snapshot and live, as its Undo marks it, and draws the rest
+// of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot's own change to its effort or fast mode",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3873: leaves the effort and fast mode lines out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      const listed = { isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: null };
+      db.prepare(
+        "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
+      ).run("codex", JSON.stringify([{ id: "gpt", name: "GPT", fast: true, ...listed }]));
+      db.close();
+      e.ok("bot.update", { botId: "ada", model: "gpt", effort: "medium", fast: true });
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn in which the bot makes one change to its own effort or fast mode. */
+      const turn = (text: string, change: Record<string, unknown>) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        const made = e.ok("bot.run-setting.change", { botId: "ada", taskId, ...change });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+        return made.receipt.commandId;
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "run-setting-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      const harder = turn("Think harder", { setting: "effort", effort: "high" });
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as Undo marks the first line and the bot leaves another.
+      e.ok("bot.run-setting.undo", { botId: "ada", changeId: harder });
+      turn("Not so fast", { setting: "fast" });
+      expect(held().lines).toHaveLength(2);
+      // An ordinary message after it: once the app has that one, it has been sent the line too.
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot's own change to its routine leaves a line no released app draws: each leaves it out, in a
+// snapshot and live, as its Undo marks it, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot's own change to its routine",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4118: leaves the routine line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "cron", expression: "0 8 * * *", timeZone: "Europe/Berlin" };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      /** A turn in which the bot makes one change to its routine. */
+      const turn = (text: string, change: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("checkin.bot.change", { botId: "ada", taskId, checkInId: routine, change });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "routine-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Pause my tides", "paused");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as Undo marks the first line and the bot leaves another.
+      e.ok("checkin.line.undo", { messageId: held().lines[0] });
+      turn("Remove my tides", "removed");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("#4168: leaves out a routine line that names a change of its kind of schedule, in a snapshot and live, draws the rest as before, and reads a refused Undo's words", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "every", ms: 30 * 60_000, anchor: 0 };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      e.ok("message.send", { taskId, text: "Run my tides on Mondays" });
+      const { id } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+      const days = { kind: "cron", expression: "0 8 * * 1", timeZone: "Europe/Berlin" };
+      const changed = e.ok("checkin.bot.change", {
+        botId: "ada",
+        taskId,
+        checkInId: routine,
+        change: "schedule",
+        schedule: days,
+      });
+      e.ok("turn.end", { turnId: id, status: "finished" });
+      const sent = changed.events.find((event) => event.kind === "message.sent");
+      expect((sent?.payload as { line: unknown }).line).toMatchObject({
+        change: "schedule",
+        kinds: { from: "every", to: "days" },
+      });
+      const messages = () => e.record().snapshot(taskId).messages;
+      const rest = () =>
+        messages()
+          .filter((each) => each.line?.kind !== "routine-changed")
+          .map((each) => each.id);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(kept.history).toEqual(rest());
+
+      // Live: another change of kind, then an ordinary message, held once the line was sent.
+      const cron = { ...days, expression: "0 8 1 * *" };
+      const bot = { botId: "ada", taskId };
+      e.ok("checkin.bot.change", {
+        ...bot,
+        checkInId: routine,
+        change: "schedule",
+        schedule: cron,
+      });
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(live.history).toEqual(rest());
+
+      // A refusal with a kind this app doesn't know is read as any other: by its words.
+      const brief = (name: string) =>
+        String(
+          e.ok("checkin.create", {
+            botId: "ada",
+            name,
+            text: "Write the brief.",
+            schedule: days,
+            purpose: "brief",
+            reads: [{ kind: "tasks" }],
+            deliver: { chat: true, phone: false },
+            target: "one-task",
+            taskId,
+          }).receipt.made[0],
+        );
+      // Removed now by the server's clock, which the app's Undo is timed by: within its hour.
+      const removed = e.ok(
+        "checkin.bot.change",
+        { ...bot, checkInId: brief("Morning brief"), change: "removed" },
+        Date.now(),
+      );
+      brief("Evening brief");
+      const line = removed.events.find((event) => event.kind === "message.sent");
+      const messageId = String((line?.payload as { messageId: unknown }).messageId);
+      expect(await older.ask(`undo ${messageId}`)).toEqual({
+        error:
+          "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that " +
+          "one, and Undo works again. A removed routine can be put back for an hour.",
+      });
       const { state } = (await older.ask("state")) as { state: Held };
       expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
@@ -1569,6 +1984,283 @@ describe.each(ROWS)(
   },
 );
 
+// An email a bot asks to send is shown whole only to an app that says it understands it. An app from
+// before sees a request that names the account and offers Don't send alone, in a snapshot and live,
+// and holds none of the email. Its Don't send works, from a paired copy of it too.
+describe.each(ROWS)(
+  "$tag, following a task where a bot asks to send an email",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4108: shows Don't send alone and none of the email, its Don't send declines it from a paired device, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const body = "The shed key is under the blue pot.";
+      const ask = (requestId: string) => {
+        e.ok("message.send", { taskId, text: "Send the note" });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.request", {
+          turnId: id,
+          requestId,
+          kind: "approval",
+          prompt: "Send this email from desk@example.com?",
+          options: [
+            { id: "send", label: "Send" },
+            { id: "decline", label: "Don't send" },
+          ],
+          status: "open",
+          action: {
+            kind: "access",
+            mail: {
+              from: "desk@example.com",
+              to: ["shed@example.com"],
+              cc: [],
+              bcc: [],
+              subject: "The shed",
+              body,
+              digest: "d".repeat(64),
+              state: "waiting",
+            },
+          },
+        });
+        return id;
+      };
+      const words =
+        "A bot wants to send an email from desk@example.com. Update Clawtrate to see the email and decide.";
+      // Drawn as an approval, the one choice is a denial; drawn as a question, it is its label.
+      const offered = [["deny"], ["Don't send"]];
+      type Cards = {
+        cards: { words: string; offers: string[] }[];
+        held: boolean;
+        thrown: string[];
+      };
+      const cards = async (older: App, count: number) => {
+        for (let tries = 0; ; tries++) {
+          const seen = (await older.ask(`cards ${body}`)) as Cards;
+          if (seen.cards.length >= count || seen.thrown.length > 0) return seen;
+          if (tries > 200) throw new Error(`Never drawn as wanted: ${JSON.stringify(seen)}`);
+          await new Promise((done) => setTimeout(done, 25));
+        }
+      };
+      const first = ask("mail-1");
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await cards(older, 1);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.cards.map((card) => card.words)).toEqual([words]);
+      expect(offered).toContainEqual(kept.cards[0]!.offers);
+      expect(kept.held).toBe(false);
+
+      // Live, as the first is voided and the bot asks again in a later turn.
+      e.ok("mail.state", { turnId: first, requestId: "mail-1", state: "voided" });
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      const second = ask("mail-2");
+      const live = await cards(older, 2);
+      expect(live.thrown).toEqual([]);
+      expect(live.cards.map((card) => card.words)).toEqual([words, words]);
+      expect(offered).toContainEqual(live.cards[1]!.offers);
+      expect(live.held).toBe(false);
+
+      // Its one button, on a paired copy of the release: the engine takes it, and nothing goes.
+      expect(await older.ask("decline")).toEqual({ declined: expect.any(String), thrown: [] });
+      const mail = e.record().view((state) => state.request(second, "mail-2")?.action?.mail);
+      expect(mail?.state).toBe("declined");
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// The engine puts up the card for a bot's call of one of its own tools itself: an ordinary approval,
+// so an app from before shows its words and answers it, from a paired copy of it too.
+describe.each(ROWS)(
+  "$tag, following a task where the engine asks about a bot's call",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4168: shows the card, its Allow and its Deny are the person's answer, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Tell Otto about the tide" });
+      const { id: turnId } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      const ask = (requestId: string, message: string) =>
+        e.ok("turn.request", {
+          turnId,
+          requestId,
+          kind: "approval",
+          prompt: `Message Otto: ${message}`,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+          text: `${message}\nBring the long ropes.`,
+        });
+      const answered = (requestId: string) =>
+        e.record().view((state) => state.request(turnId, requestId)?.answer);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      for (const [press, optionId] of [
+        ["allow", "allow_once"],
+        ["decline", "decline"],
+      ] as const) {
+        const requestId = `tool-${randomUUID()}`;
+        ask(requestId, `The tide tables changed: ${press}.`);
+        await vi.waitFor(async () => {
+          const { cards } = (await older.ask("cards none")) as { cards: { words: string }[] };
+          expect(cards.at(-1)?.words).toBe(`Message Otto: The tide tables changed: ${press}.`);
+        }, 5000);
+        const pressed = press === "allow" ? "allowed" : "declined";
+        expect(await older.ask(press)).toEqual({ [pressed]: expect.any(String), thrown: [] });
+        expect(answered(requestId)).toEqual({ optionId });
+      }
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, showing a message a bot sent itself from another task of its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4327: it is drawn as a message from the bot, whose task it was written in it opens, and the call that sent it as an ordinary call, nothing thrown", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      // Ada starts a task of its own with start_task, which runs and ends.
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: own, text: "Plan the garden" });
+      const adaTurn = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: adaTurn, subscriptionId: "codex" });
+      const startedBy = { botId: "ada", taskId: own, turnId: adaTurn, tool: "start_task" };
+      const start = { botId: "ada", text: "Draw the beds.", title: "Garden plan", startedBy };
+      const garden = String(e.ok("task.start", start).events[0]?.taskId);
+      e.ok("turn.end", { turnId: adaTurn, status: "finished" });
+      const first = e.turns(garden)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      // From another task of Ada's, message_task sends to it, and its turn runs there.
+      const other = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: other, text: "Order the seeds" });
+      const otherTurn = e.turns(other)[0]!.id;
+      e.ok("turn.begin", { turnId: otherTurn, subscriptionId: "codex" });
+      const from = { taskId: other, turnId: otherTurn };
+      e.ok("task.write", { botId: "ada", taskId: garden, text: "Water the beds.", from });
+      e.ok("turn.item", {
+        turnId: otherTurn,
+        itemId: "call-1",
+        kind: "tool_call",
+        status: "completed",
+        title: "message_task",
+        engineTool: "message_task",
+        engineTitle: "Garden plan",
+      });
+      e.ok("turn.end", { turnId: otherTurn, status: "finished" });
+      const written = e.turns(garden).at(-1)!;
+      e.ok("turn.begin", { turnId: written.id, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId: written.id, messageId: "ada-1", text: "Done.", whole: true });
+      e.ok("turn.end", { turnId: written.id, status: "finished" });
+      expect(e.record().snapshot(garden).messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: "Water the beds.", fromBot: "ada", fromTask: other }),
+        ]),
+      );
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, garden);
+      await holding(older);
+      const seen = await details(older, (got) => got.senders.length > 0);
+      expect(seen.thrown).toEqual([]);
+      // The bot's own message, from the bot, opening the task it was written in; the brief that
+      // started the task is never one.
+      expect(seen.senders).toEqual([{ label: "Ada", agent: "ada", from: other }]);
+      const shown = await older.look((got) => got.runs.some((run) => run.id === written.id));
+      expect(shown.runs.find((run) => run.id === written.id)).toMatchObject({
+        state: "completed",
+      });
+
+      // The task that sent it: the call is an ordinary call, never a Messaged card.
+      const sender = await app(dir, port, other);
+      await holding(sender);
+      const there = await details(sender, (got) => got.calls.length > 0);
+      expect(there.thrown).toEqual([]);
+      for (const call of there.calls) expect(call.card).toBe(false);
+      expect(there.calls.every((call) => call.messaged === null)).toBe(true);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      expect(sender.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot that asks to turn its Ask before changes off: an app from before the card draws a question
+// with the engine's own words and both choices, and each choice does what it says. Its line, once
+// allowed, is of a kind no such app draws: it is left out.
+describe.each(CARDS)(
+  "$tag, following a task where a bot asks to turn its Ask before changes off",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4144: shows the open card with both buttons, each does what it says, and the line is left out", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("bot.update", { botId: "ada", permissions: "ask" });
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      let turnId = "";
+      const ask = (requestId: string) => {
+        // At the server's own time, which an app's answer is kept with.
+        e.ok("message.send", { taskId, text: "Stop asking me" }, Date.now());
+        turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.request", stopAskingRequest(turnId, requestId, "Ada"));
+      };
+      const permissions = () => e.record().view((state) => state.bot("ada")?.permissions);
+      type Cards = { cards: { words: string; offers: string[] }[]; thrown: string[] };
+      const card = { words: STOP_ASKING_WORDS.prompt("Ada"), offers: ["Allow", "Don't allow"] };
+      ask("card-1");
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const drawn = (count: number) =>
+        vi.waitFor(async () => {
+          const seen = (await older.ask("cards none")) as Cards;
+          expect(seen).toMatchObject({ cards: Array(count).fill(card), thrown: [] });
+        }, 5000);
+      await drawn(1);
+      expect(await older.ask("choose Don't allow")).toEqual({ chosen: "Don't allow", thrown: [] });
+      expect(permissions()).toBe("ask");
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      // Live, in a later turn.
+      ask("card-2");
+      await drawn(2);
+      expect(await older.ask("choose Allow")).toEqual({ chosen: "Allow", thrown: [] });
+      expect(permissions()).toBe("full");
+      e.ok("turn.end", { turnId, status: "finished" });
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const { messages } = e.record().snapshot(taskId);
+      const line = messages.find((each) => each.line?.kind === "asking-turned-off")!;
+      const last = messages.at(-1)!.id;
+      const { history } = await older.look((seen) => seen.history.includes(last));
+      expect(history).not.toContain(line.id);
+
+      // A card closed by a change can't be answered from it either.
+      e.ok("bot.update", { botId: "ada", permissions: "ask" });
+      e.ok("turn.end", { turnId: e.turns(taskId).at(-1)!.id, status: "finished" });
+      ask("card-3");
+      await drawn(3);
+      e.ok("bot.update", { botId: "ada", permissions: "full" });
+      const status = () => e.record().view((state) => state.request(turnId, "card-3")?.status);
+      expect(status()).toBe("closed");
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(
@@ -1774,6 +2466,51 @@ describe.each(PINNED)(
       };
       await check(older);
       await check(await app(dir, port, taskId));
+    });
+  },
+);
+
+// A release from before `fromBot` names a found message only by its role and the bot whose task it
+// is in, and opens it under that bot. The brief of a task a bot started is sent as that bot's own
+// words, so it names that bot (#4355). A message another bot sent stays under the task it is in,
+// so it still opens there, and the release names it as the person's, as it did before.
+describe.each(PINNED)(
+  "$tag, searching the messages of tasks a bot started",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4355: names the bot as the sender of the brief of a task it started", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const startedBy = { botId: "ada", taskId: own };
+      const start = (botId: string, text: string) => {
+        const { events } = e.ok("task.start", { botId, text, startedBy });
+        const sent = events.find((event) => event.kind === "message.sent");
+        return { taskId: String(events[0]?.taskId), messageId: String(sent?.payload.messageId) };
+      };
+      const brief = start("ada", "Prune the ferns");
+      const toBo = start("bo", "Water the ferns");
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      for (let tries = 0; ; tries++) {
+        const { tasks } = ((await older.ask("state")) as { state: Held }).state;
+        if (tasks.ada?.includes(brief.taskId) && tasks.bo?.includes(toBo.taskId)) break;
+        if (tries > 200) throw new Error(`Never listed: ${JSON.stringify(tasks)}`);
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      const found = (await older.ask("search ferns")) as {
+        hits: { messageId: string; botId: string; role: string }[];
+        thrown: string[];
+      };
+      expect(found.thrown).toEqual([]);
+      expect(found.hits).toHaveLength(2);
+      expect(found.hits).toEqual(
+        expect.arrayContaining([
+          { messageId: brief.messageId, botId: "ada", role: "assistant" },
+          { messageId: toBo.messageId, botId: "bo", role: "user" },
+        ]),
+      );
     });
   },
 );

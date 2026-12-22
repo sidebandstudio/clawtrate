@@ -134,7 +134,7 @@ export function TaskModel({
   task: Task;
   transcript: Transcript | undefined;
   connection: ConnectionState;
-  /** The connection may send to this task (`canWrite`, not a read-only viewer). */
+  /** The connection may send to this task (`canOperate`, not a read-only viewer). */
   interactive: boolean;
   /** The Details tab is the one in view: the models are read only then. */
   visible: boolean;
@@ -173,9 +173,12 @@ export function TaskModel({
   useEffect(() => {
     scopeNow.current = scope;
   }, [scope]);
-  const readKey = scope;
+  // The catalog is the bot's agent's and subscription's as well: a move of the bot reads it again.
+  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
+  const readKey = JSON.stringify([scope, runsOn?.provider ?? null, runsOn?.account ?? null]);
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
-  // Only the newest read's answer is taken, and none after the task or connection changed.
+  // Only the newest read's answer is taken, and none after the task, connection or bot's
+  // subscription changed.
   const reads = useRef(0);
   useEffect(() => {
     if (!visible || !interactive || read === null) return;

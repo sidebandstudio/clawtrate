@@ -5,6 +5,7 @@ import {
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
+  type ReferenceRead,
   type PendingCard,
   type Run,
   type RunState,
@@ -44,9 +45,32 @@ export const commandArgs = (item: WorkItem): { command: string } | null =>
   item.title.trim() === "" || item.title === COMMAND_TOOL ? null : { command: item.title };
 
 /**
+ * The calls whose item holds one of their arguments as its detail, by the item's title: Claude
+ * Code's read, grep and glob, and an ACP agent's read. Each is the tool the screens read it as,
+ * and that argument.
+ */
+const DETAIL_ARGS = new Map<string, readonly [tool: string, arg: string]>([
+  ["Read", ["read", "path"]],
+  ["Grep", ["grep", "pattern"]],
+  ["Glob", ["glob", "pattern"]],
+]);
+
+const detailCall = (item: WorkItem) =>
+  item.kind === "tool_call" ? DETAIL_ARGS.get(item.title) : undefined;
+
+/** A `DETAIL_ARGS` call's argument: none once it failed, when its detail is its error. */
+const detailArg = (item: WorkItem): string | null =>
+  detailCall(item) !== undefined &&
+  item.status !== "failed" &&
+  typeof item.detail === "string" &&
+  item.detail !== ""
+    ? item.detail
+    : null;
+
+/**
  * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
- * a command is its command line, a file change its path, a search its query. Any other is drawn
- * as the call its title names.
+ * a command is its command line, a file change its path, a search its query, a call in
+ * `DETAIL_ARGS` its detail. Any other is drawn as the call its title names.
  */
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
@@ -56,8 +80,12 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
       return { toolName: "edit", args: { path: item.title } };
     case "search":
       return { toolName: "web_search", args: { query: item.title } };
-    case "tool_call":
-      return { toolName: item.title, args: {} };
+    case "tool_call": {
+      const known = detailCall(item);
+      if (known === undefined) return { toolName: item.title, args: {} };
+      const value = detailArg(item);
+      return { toolName: known[0], args: value === null ? {} : { [known[1]]: value } };
+    }
     default:
       return { toolName: null, args: {} };
   }
@@ -91,15 +119,18 @@ function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
 }
 
 /**
- * The bot a call messaged, by its id and its name, the task the call started and that task's first
- * turn when the engine named it (`messagedOf`).
+ * The bot a call messages, by its id and its name, what it asked, and once it started a task that
+ * task and its first turn when the engine named it (`messagedOf`).
  */
 export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
+const messagedStep = ({ name: _name, ...messaged }: Messaged): NonNullable<Step["messaged"]> =>
+  messaged;
+
 /**
- * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
- * (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task of the bot's own
- * a `start_task` call started, which makes the call the "Started a task" card's
+ * `messaged`: the bot a `message_bot` call messages, and the task it started. The call is then the
+ * Messaged card's (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task
+ * of the bot's own a `start_task` call started, which makes the call the "Started a task" card's
  * (`Step.startedTask`). Either one's Raw is the engine's record alone: its tool, its result and the
  * task it started; the engine keeps no input.
  */
@@ -109,7 +140,11 @@ export function stepOf(
   startedTask: string | null = null,
 ): Step {
   const reasoning = item.kind === "thinking";
-  const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
+  // A `DETAIL_ARGS` call's detail is its argument, not what it said.
+  const detail =
+    typeof item.detail === "string" && item.detail !== "" && detailArg(item) === null
+      ? item.detail
+      : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
   const { toolName, args } =
@@ -153,13 +188,7 @@ export function stepOf(
     ...(messaged === null
       ? {}
       : {
-          messaged: {
-            botId: messaged.botId,
-            taskId: messaged.taskId,
-            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
-            ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
-            ...(messaged.replied ? { replied: true as const } : {}),
-          },
+          messaged: messagedStep(messaged),
         }),
     ...(startedTask === null ? {} : { startedTask }),
     // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
@@ -187,12 +216,45 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   };
 }
 
+/** How Codex and Claude Code record a step that calls the engine's own `send_gmail`. */
+const SEND_GMAIL_TITLES: ReadonlySet<string> = new Set([
+  "clawtrate: send_gmail",
+  "mcp__clawtrate__send_gmail",
+]);
+
+/**
+ * Whether the turn's one unfinished action is an email whose own card says how it ended, so the
+ * run needn't ask the person to check that action. The step's recorded name is enough here, and
+ * marks nothing: each call opens at most one card, so a card more than the finished calls of that
+ * name is the unfinished call's, and another server's tool of the same name only keeps the line.
+ */
+function emailSaysHowItEnded(
+  items: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): boolean {
+  const actions = items.filter((each) => each.kind !== "thinking");
+  const unfinished = actions.filter(
+    (each) => each.status === "interrupted" || each.status === "running",
+  );
+  const sends = (each: WorkItem) => each.kind === "tool_call" && SEND_GMAIL_TITLES.has(each.title);
+  if (unfinished.length !== 1 || !sends(unfinished[0]!)) return false;
+  const finished = actions.filter(
+    (each) => sends(each) && (each.status === "completed" || each.status === "failed"),
+  );
+  const cards = requests.filter((request) => request.action?.mail !== undefined);
+  return cards.length > finished.length;
+}
+
 /**
  * What a restart did to the turn, from its record alone (`Turn.recovery`), with where Review work
  * takes the person when it is an action: the one it names, or else the turn's last action, never
  * its thinking. Where it is a reply is found from the turn's replies (`recoveryReplies`).
  */
-function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "recovery"> {
+function recoveryOfTurn(
+  turn: Turn,
+  items: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): Pick<Run, "recovery"> {
   const kept = recoveryOf(turn.recovery);
   if (kept === undefined) return {};
   const { boundary } = kept;
@@ -205,7 +267,9 @@ function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "reco
     recovery: {
       outcome: kept.outcome,
       ...(kept.reasons === undefined ? {} : { reasons: [...kept.reasons] }),
-      ...(kept.action === true ? { action: true as const } : {}),
+      ...(kept.action === true && !emailSaysHowItEnded(items, requests)
+        ? { action: true as const }
+        : {}),
       ...(item === undefined ? {} : { target: { kind: "step" as const, id: item.id } }),
     },
   };
@@ -239,6 +303,18 @@ export function recoveryReplies(
   return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
 }
 
+/**
+ * The files the person gave the bot that a turn's items read, as the engine recorded them: each
+ * once, in the order first read, as it was when last read. Nothing for a turn that read none.
+ */
+function filesReadOf(items: readonly WorkItem[]): Pick<Run, "filesRead"> {
+  const read = new Map<string, ReferenceRead>();
+  for (const { filesRead } of items)
+    for (const { name, addedAt } of filesRead ?? [])
+      read.set(name, { name, addedAt: Math.max(addedAt, read.get(name)?.addedAt ?? 0) });
+  return read.size === 0 ? {} : { filesRead: [...read.values()] };
+}
+
 export type ReplyInfo = {
   messageId: string;
   text: string;
@@ -260,6 +336,9 @@ export function runOf(
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
+  const approvals = new Map(
+    requests.flatMap((r) => (r.itemId === undefined ? [] : [[r.itemId, r] as const])),
+  );
   return {
     id: turn.id,
     bound: true,
@@ -278,7 +357,15 @@ export function runOf(
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
     textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
-    steps: items.map((item) => stepOf(item, messaged(item), startedTask(item))),
+    steps: items.map((item) => {
+      const step = stepOf(item, messaged(item), startedTask(item));
+      const approval = approvals.get(item.id);
+      if (approval === undefined) return step;
+      // The call waits on its approval while it is open; the link stays, so its card can say which
+      // approval it waited on.
+      const waiting = approval.status === "open" && step.status === "running";
+      return { ...step, approvalId: cardId(approval), status: waiting ? "waiting" : step.status };
+    }),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests
@@ -304,7 +391,9 @@ export function runOf(
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
               : {}),
-            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
+            ...((turn.failureKind === "model-refused" ||
+              turn.failureKind === "busy" ||
+              turn.failureKind === "other") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""
               ? { detail: turn.failureDetail }
@@ -327,7 +416,8 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
-    ...recoveryOfTurn(turn, items),
+    ...recoveryOfTurn(turn, items, requests),
+    ...filesReadOf(items),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

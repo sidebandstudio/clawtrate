@@ -40,7 +40,7 @@ async function ada() {
   const { clock, release, turns } = held();
   const started = await engine(turns, { agent: { clock } });
   const me = await peer(started.address);
-  const adaId = await bot(me, "Ada");
+  const adaId = await bot(me, "Ada", undefined, "full");
   const key = botMainConversation(adaId, me.client.state.tasksByBot[adaId] ?? []).key;
   await me.apply({ type: "openSession", key });
   await until(me.client, (state) => state.transcripts[key]?.status === "ready");
@@ -138,7 +138,7 @@ describe("the line a bot made a bot, on the engine", () => {
     const { me, make } = await ada();
     const line = await make();
     const state = me.client.state;
-    const viewer = { ...state, connection: { ...state.connection, canAdmin: false } };
+    const viewer = { ...state, connection: { ...state.connection, canManage: false } };
     expect(drawn(viewer, line).buttons).toEqual(["Open"]);
   });
 

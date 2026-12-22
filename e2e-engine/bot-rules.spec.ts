@@ -1,10 +1,13 @@
 // A person gives a bot rules the engine enforces, through the bridge as the Rules page sends them:
 // the app reads whether each holds, a call they deny is blocked and its row reaches the app, and the
-// tools the bot's agent reported are there to choose from. No page: a viewer of the web host sends
-// what a screen sends, on an engine of this file's own whose scripted agents report made-up tools
-// (recording-engine.ts).
+// tools the bot's agent reported are there to choose from. A viewer of the web host sends what a
+// screen sends, on an engine whose scripted agents report made-up tools (recording-engine.ts). Then
+// the Rules page and the chat of a bot whose program can't hold a rule for one of its servers.
+// Last, the chat of a bot that tries one of the engine's own tools its rules deny.
 import { expect, test } from "@playwright/test";
 import { SCRIPTED_TOOLS } from "../apps/desktop/src/engine/scripted-agents.ts";
+import type { ScriptStep } from "../packages/agents/src/index.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { openMain, openViewer, sendFrom, stampOf, type Viewer } from "./viewer.ts";
 
@@ -76,4 +79,136 @@ test("#3548: rules set through the bridge block a denied call, its row reaches t
   await expect(setRules({ deny: ["rm -rf"] })).rejects.toThrow(/not a tool/);
   await setRules(null);
   await expect.poll(() => botOf(botId)?.rules).toBeUndefined();
+});
+
+test("#4320: a rule Codex can't be held to is not offered, says it isn't enforced, and stops the run", async ({
+  page,
+}) => {
+  const codex = await startRecordingEngine({ tools: ["mcp__mail"], unheld: ["mcp__docs"] });
+  const screen = await openViewer(codex.url);
+  try {
+    const { botId } = await screen.call<{ botId: string }>({
+      type: "createBot",
+      name: "Juniper",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "default",
+      effort: null,
+      job: "Sorts the notes.",
+      stamp: stampOf(screen),
+    });
+    const bot = () => screen.state().bots.find((each) => each.id === botId);
+    await expect.poll(() => bot()?.name).toBe("Juniper");
+    const key = await openMain(screen, botId);
+    await sendFrom(screen, key, "Hello");
+    await expect.poll(() => bot()?.tools).toEqual(["mcp__mail"]);
+
+    await page.goto(codex.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Juniper(,|$)/ })
+      .click();
+    if (!(await page.getByTestId("work-panel").isVisible()))
+      await page.keyboard.press("ControlOrMeta+\\");
+    await openBotSettings(page);
+    const settings = page.getByTestId("bot-settings");
+    await settings.locator('[data-bs="rules"]').click();
+    const choices = settings.getByRole("combobox", { name: "Rule to add" });
+    await expect(choices).toContainText("Can't use mail");
+    await expect(choices).not.toContainText("docs");
+
+    // One set all the same, as when a bot moves here from another program.
+    await screen.call({
+      type: "setBotRules",
+      botId,
+      rules: { deny: ["mcp__docs"] },
+      stamp: stampOf(screen),
+    });
+    const row = settings.locator('[data-rule="mcp__docs"]');
+    await expect(row).toContainText("Can't use docs");
+    await expect(row).toContainText("Not enforced on Codex");
+    const turns = codex.turns.length;
+    await sendFrom(screen, key, "Hello again");
+    await expect(page.getByTestId("transcript").getByRole("alert")).toContainText(
+      "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.",
+    );
+    expect(codex.turns).toHaveLength(turns);
+  } finally {
+    screen.close();
+    await codex.stop();
+  }
+});
+
+test("#4320: a bot that can't message other bots is blocked when it tries, and the chat says so", async ({
+  page,
+}) => {
+  const answer = (text: string): ScriptStep[] | undefined =>
+    text.includes("Tell Bo")
+      ? [
+          {
+            type: "tool",
+            id: "tell",
+            tool: "message_bot",
+            input: { bot: "Bo", message: "The tide tables changed." },
+          },
+          { type: "say", pieces: ["I couldn't tell Bo."] },
+        ]
+      : undefined;
+  const engine = await startRecordingEngine({ answer });
+  const screen = await openViewer(engine.url);
+  try {
+    const make = async (name: string, provider: string) => {
+      const { botId } = await screen.call<{ botId: string }>({
+        type: "createBot",
+        name,
+        avatar: null,
+        account: null,
+        provider,
+        model: "default",
+        effort: null,
+        job: "Watches the harbour.",
+        stamp: stampOf(screen),
+      });
+      await expect
+        .poll(() => screen.state().bots.find((each) => each.id === botId)?.name)
+        .toBe(name);
+      return botId;
+    };
+    await make("Bo", "codex");
+    const botId = await make("Juniper", "codex");
+    await screen.call({
+      type: "setBotRules",
+      botId,
+      rules: { deny: ["mcp__clawtrate__message_bot"] },
+      stamp: stampOf(screen),
+    });
+    const bot = () => screen.state().bots.find((each) => each.id === botId);
+    await expect
+      .poll(() => bot()?.rules?.status.deny)
+      .toEqual({ mcp__clawtrate__message_bot: "bypassable" });
+    await sendFrom(screen, await openMain(screen, botId), "Tell Bo about the tide");
+
+    const show = async () => {
+      await page.goto(engine.url);
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Juniper(,|$)/ })
+        .click();
+    };
+    await show();
+    const chat = page.getByTestId("transcript");
+    const row = chat.getByText(
+      "Blocked: using clawtrate's message bot. Rule: Can't use clawtrate to message bot.",
+    );
+    await expect(chat).toContainText("I couldn't tell Bo.");
+    await expect(row).toHaveCount(1);
+    await show();
+    await expect(row).toHaveCount(1);
+    // Nothing reached Bo.
+    expect(engine.turns.filter((text) => text.includes("The tide tables changed."))).toEqual([]);
+  } finally {
+    screen.close();
+    await engine.stop();
+  }
 });

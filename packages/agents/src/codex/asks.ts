@@ -29,6 +29,8 @@ export class OpenAsks {
       options: part.options,
       status: "open",
       ...(part.action === undefined ? {} : { action: part.action }),
+      ...(ask.itemId === undefined ? {} : { itemId: ask.itemId }),
+      ...part.details,
     }));
     const asked: Asked = { rpcId, ask, turn, answers: events.map(() => undefined), events };
     for (const event of events) this.#byEvent.set(event.id, asked);

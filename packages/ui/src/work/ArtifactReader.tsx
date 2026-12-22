@@ -72,6 +72,7 @@ import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./R
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells, KeptRange } from "./cells-quote.ts";
+import { CITED_WORDS, markGone } from "./cited-place.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -105,9 +106,17 @@ import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
 import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
-import { TableView } from "./TableView.tsx";
+import { namedOpening, TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
-import { keepCells, keepPlayed, keepZoom, keptCells, keptPlayed, keptZoom } from "./read-places.ts";
+import {
+  keepCells,
+  keepPlayed,
+  keepZoom,
+  keptCells,
+  keptPlayed,
+  keptZoom,
+  type ShownAs,
+} from "./read-places.ts";
 
 import type { ArtifactRequest } from "./artifact-request.ts";
 export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
@@ -236,6 +245,9 @@ function unreadableWhy(
   return {};
 }
 
+/** Requests whose named place was used: each opens there once, never again when kept open. */
+const placed = new WeakSet<ArtifactRequest>();
+
 /**
  * Read the file through the host, with the stamp of the gateway that drew its row: the host
  * refuses it once that gateway is gone, and drops an answer a reconnect or a switch crossed.
@@ -263,6 +275,8 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
+        // Only the engine's answer that the file isn't there makes it gone (#3880).
+        if (read.gone) markGone(file);
         return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes);
@@ -300,6 +314,7 @@ export function ArtifactReader({
   others = [],
   creature = null,
   stepper = null,
+  alone = false,
 }: {
   /** The bot's creature, for the reading view's title pill. */
   creature?: ReactNode;
@@ -319,6 +334,11 @@ export function ArtifactReader({
   steps?: ReactNode;
   /** The other text files handed over in this task, to compare this one with (F-638). */
   others?: readonly Handed[];
+  /**
+   * Opened away from the conversation it was handed over in: nothing here goes to that chat, asks
+   * about the file or gives it the whole window.
+   */
+  alone?: boolean;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -406,6 +426,14 @@ export function ArtifactReader({
       onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
     };
   }, [version, zoomWhere]);
+  // The place an answer named (#3880), for this opening only: the table or the pages drawn first
+  // take it, and a table drawn again, or the file opened again, is where the person left it.
+  const [openAt] = useState(() => (request.at && !placed.has(request) ? request.at : null));
+  useEffect(() => {
+    if (request.at) placed.add(request);
+  }, [request]);
+  const pending = useRef(openAt);
+  const [noPage, setNoPage] = useState(false);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -455,7 +483,23 @@ export function ArtifactReader({
       onZoom: setZoom,
       onScale: setScale,
       slot,
-      place: version !== null ? { where: artifactWhere(request), version } : null,
+      place:
+        version !== null
+          ? {
+              where: artifactWhere(request),
+              version,
+              start: {
+                page: () => {
+                  const at = pending.current;
+                  return at && "page" in at ? at.page : null;
+                },
+                took: () => {
+                  pending.current = null;
+                },
+                none: () => setNoPage(true),
+              },
+            }
+          : null,
       find:
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
@@ -474,13 +518,8 @@ export function ArtifactReader({
   );
   // Asking keeps the person with the file (#3864): in the whole window the conversation's own
   // composer floats over the file, and the passage waits in it there.
-  const { action: ask, ask: askQuote } = useAskAboutThis({
-    bridge,
-    bodyRef,
-    title: file.name,
-    place,
-    announce,
-  });
+  const asking = useAskAboutThis({ bridge, bodyRef, title: file.name, place, announce });
+  const { action: ask, ask: askQuote } = alone ? { action: null, ask: null } : asking;
 
   // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
   // pages, and the file handed to the host as a chosen file is when a message goes.
@@ -596,17 +635,57 @@ export function ArtifactReader({
   // And kept with the file's place as they change, for this content (#3864): the file opens again,
   // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
   // drawn, so a table drawn again (Source, then Preview, or another sheet and back) finds them.
+  // Opened at a row an answer named (#3880), the first table drawn takes it instead.
+  // The order and filter of each table outlive one drawing of it too, but not the file's closing.
+  const [shownAs] = useState(() => new Map<string | null, ShownAs>());
   const keptRange = useMemo(
     () =>
       version === null
         ? null
         : {
+            shownAs: (sheet: string | null) => shownAs.get(sheet) ?? null,
+            showAs: (sheet: string | null, now: ShownAs) => void shownAs.set(sheet, now),
             kept: (sheet: string | null) => keptCells(zoomWhere, version, sheet),
             keep: (sheet: string | null, kept: Parameters<typeof keepCells>[3]) =>
               keepCells(zoomWhere, version, sheet, kept),
+            at: (sheet: string | null) => {
+              const at = pending.current;
+              return sheet === null && at && "row" in at ? at.row : null;
+            },
+            took: () => {
+              pending.current = null;
+            },
           },
-    [version, zoomWhere],
+    [version, zoomWhere, shownAs],
   );
+  // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
+  // be in the file, and the reader already says only part is shown.
+  const table = content?.body === "table" ? content.table : null;
+  const noRow =
+    openAt !== null &&
+    "row" in openAt &&
+    table !== null &&
+    content?.preview?.cut == null &&
+    openAt.row > table.totalRows;
+  // A row the table shows is in the table's view; one it doesn't leaves the view as it was.
+  const rowShown =
+    openAt !== null &&
+    "row" in openAt &&
+    table !== null &&
+    namedOpening(openAt.row, table.rows.length - 1, table.columns) !== null;
+  useLayoutEffect(() => {
+    if (rowShown) setView("preview");
+  }, [rowShown, setView]);
+  const placeNote =
+    openAt !== null && (noRow || (noPage && "page" in openAt))
+      ? CITED_WORDS.noPlace(file.name, openAt)
+      : null;
+  const saidPlace = useRef<string | null>(null);
+  useEffect(() => {
+    if (!placeNote || saidPlace.current === placeNote) return;
+    saidPlace.current = placeNote;
+    announce(placeNote);
+  }, [placeNote, announce]);
   return (
     <AskCells.Provider value={cells}>
       <KeptRange.Provider value={keptRange}>
@@ -670,6 +749,7 @@ export function ArtifactReader({
             wide={wide}
             backLabel={backLabel}
             actionNote={actionNote}
+            placeNote={placeNote}
             headingRef={headingRef}
             bodyRef={bodyRef}
             onBack={onBack}
@@ -688,6 +768,7 @@ export function ArtifactReader({
             onShowInChat={() =>
               onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
             }
+            alone={alone}
             tools={tools}
             steps={steps}
             reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
@@ -744,6 +825,7 @@ export function ArtifactView({
   wide,
   backLabel,
   actionNote,
+  placeNote = null,
   headingRef,
   bodyRef,
   onBack,
@@ -765,6 +847,7 @@ export function ArtifactView({
   steps,
   onCompare,
   compare = null,
+  alone = false,
 }: {
   /** The reading view (the file in the whole window): its bar replaces the head. */
   reading?: {
@@ -783,6 +866,8 @@ export function ArtifactView({
   wide: boolean;
   backLabel: string;
   actionNote: string | null;
+  /** The row or page an answer named that the file doesn't have (#3880). */
+  placeNote?: string | null;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
   bodyRef?: React.RefObject<HTMLDivElement | null>;
   onBack: () => void;
@@ -815,6 +900,8 @@ export function ArtifactView({
   onCompare?: () => void;
   /** The comparison, in the body's place while it shows. */
   compare?: ReactNode;
+  /** Away from its conversation (`ArtifactReader`): no way to that chat or the whole window. */
+  alone?: boolean;
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
@@ -995,35 +1082,38 @@ export function ArtifactView({
             <InfoTip id={factsId} about={name} describes={false} />
             <HeadActions actions={headActions} width={headWidth} />
             {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
-            {(phase.status === "loading" ||
-              (phase.status === "failed" && !phase.gone) ||
-              (content && content.body !== "none")) && (
-              <button
-                type="button"
-                className="icon-button"
-                data-variant="quiet"
-                aria-label={wideName}
-                aria-pressed={wide}
-                title={wide ? `${wideName} (Esc)` : wideName}
-                onClick={() => onWide(!wide)}
-                data-testid="artifact-wide"
-              >
-                {wide ? <CollapseIcon /> : <ExpandIcon />}
-              </button>
-            )}
+            {!alone &&
+              (phase.status === "loading" ||
+                (phase.status === "failed" && !phase.gone) ||
+                (content && content.body !== "none")) && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-variant="quiet"
+                  aria-label={wideName}
+                  aria-pressed={wide}
+                  title={wide ? `${wideName} (Esc)` : wideName}
+                  onClick={() => onWide(!wide)}
+                  data-testid="artifact-wide"
+                >
+                  {wide ? <CollapseIcon /> : <ExpandIcon />}
+                </button>
+              )}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
             <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
           </InfoCard>
-          <div className="reader-source-row">
-            <p className="reader-source">
-              <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
-                Show in chat
-              </button>
-            </p>
-            {steps}
-          </div>
+          {!alone && (
+            <div className="reader-source-row">
+              <p className="reader-source">
+                <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
+                  Show in chat
+                </button>
+              </p>
+              {steps}
+            </div>
+          )}
         </>
       )}
       {actionNote && (
@@ -1060,6 +1150,12 @@ export function ArtifactView({
         </div>
       )}
       {tools?.bar}
+      {placeNote && (
+        // Said aloud by the reader as the file opens; here it stays in sight, over the file.
+        <p className="reader-why artifact-cut" data-testid="cited-no-place">
+          {placeNote}
+        </p>
+      )}
       <ArtifactState
         file={file}
         sentAt={sentAt}

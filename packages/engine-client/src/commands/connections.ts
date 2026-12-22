@@ -1,16 +1,19 @@
-// The owner's choices on a Google account: a bot's abilities set to Allow or Off, and the account's
-// recent attempts. Each is held to the connection the window drew them on.
+// The owner's choices on a Google account: a bot's abilities set to Allow or Off, its sending set to
+// Ask or Off, all of a bot's access removed, and the account's recent attempts. Each is held to the
+// connection the window drew them on.
 import {
   GOOGLE_ABILITIES,
   randomId,
   type GoogleAbility,
   type GoogleActivity,
+  type GoogleSendActivity,
   type HelloStamp,
 } from "@clawtrate/core";
-import type { ConnectionAccess } from "@clawtrate/engine/wire";
+import type { ConnectionAccess, ConnectionCapability } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { NotAvailable } from "../errors.ts";
-import type { Handlers } from "../session.ts";
+import { monotonic } from "../clock.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import type { Handlers, Viewer } from "../session.ts";
 import { heldToHello } from "./bots.ts";
 
 /** Pages of 100 read at most: the engine keeps 1,000 attempts across its accounts. */
@@ -34,6 +37,7 @@ function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: strin
 
 const isAbility = (value: string): value is GoogleAbility =>
   (GOOGLE_ABILITIES as readonly string[]).includes(value);
+const isSend = (value: string): value is "send" => value === "send";
 
 /**
  * The account, on the connection the window drew, whose own shell said its grants are known: a
@@ -45,18 +49,77 @@ function grantsKnownOn(client: EngineClient, stamp: HelloStamp, connectionId: st
   return account;
 }
 
-/**
- * A grant write, sent once under its own id: never sent again, here or on a later connection. A
- * drop before its answer ends it unknown, and nothing goes for it on the next socket.
- */
-const writeGrant = (
-  client: EngineClient,
+/** How long one press may take in all: each step's answer, and the shell that shows it. */
+const PRESS_MS = 30_000;
+
+type WriteGrant = (
   kind: string,
   payload: Parameters<EngineClient["commandOnce"]>[1],
-) => client.commandOnce(kind, payload, `grant:${randomId()}`);
+) => ReturnType<EngineClient["commandOnce"]>;
+
+/**
+ * One press's grant writes, each sent once under its own id: never sent again, here or on a later
+ * connection. A drop before its answer ends it unknown, and nothing goes for it on the next
+ * socket. So does `PRESS_MS`: what waits then is let go, and no further step is sent.
+ */
+async function pressed<T>(
+  { client, clock }: Viewer,
+  press: (writeGrant: WriteGrant) => Promise<T>,
+): Promise<T> {
+  const elapsed = () => clock.elapsed?.() ?? monotonic();
+  const deadline = elapsed() + PRESS_MS;
+  const over = new AbortController();
+  const cancel = clock.after(PRESS_MS, () => over.abort());
+  try {
+    const result = await press((kind, payload) => {
+      // After a stall an answer can be read before the timer that was due first.
+      if (elapsed() >= deadline) over.abort();
+      return client.commandOnce(kind, payload, `grant:${randomId()}`, over.signal);
+    });
+    // The last answer can beat a delayed timer too. Only the record may change what is shown.
+    if (over.signal.aborted || elapsed() >= deadline) throw new OutcomeUnknownError();
+    return result;
+  } finally {
+    cancel();
+  }
+}
+
+/** The account's attempts since `since` on what `takes` accepts, newest first. */
+async function attempts<A extends string>(
+  { stamp, connectionId, since }: { stamp: HelloStamp; connectionId: string; since: number },
+  { client, signal }: Viewer,
+  takes: (capability: string) => capability is A,
+) {
+  const found: (Omit<GoogleActivity, "ability"> & { ability: A })[] = [];
+  let before: number | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    ownAccount(client, stamp, connectionId);
+    const answer = (await client.read("connection.log", {
+      connectionId,
+      ...(before !== undefined && { before }),
+    })) as { entries: ConnectionAccess[]; before?: number };
+    if (signal.aborted) break;
+    ownAccount(client, stamp, connectionId);
+    for (const { id, at, botId, botSequence, capability, outcome } of answer.entries) {
+      if (at < since || !takes(capability)) continue;
+      // A name only for the bot that tried: a later bot can take its id.
+      const bot = client.bot(botId);
+      const botName = bot && bot.botSequence === botSequence ? bot.name : null;
+      found.push({ id, at, botId, botName, ability: capability, outcome });
+    }
+    const last = answer.entries.at(-1);
+    if (answer.before === undefined || last === undefined || last.at < since) break;
+    before = answer.before;
+  }
+  return found;
+}
 
 export const CONNECTION_COMMANDS = {
-  async setGoogleAccess({ stamp, connectionId, botId, abilities, mode, reviewed }, { client }) {
+  async setGoogleAccess({ stamp, connectionId, botId, abilities, mode, reviewed }, viewer) {
+    const { client } = viewer;
+    // Never Ask and never sending, whatever a caller passes: those are `setGoogleSend`'s.
+    if ((mode !== "off" && mode !== "allow") || !abilities.every(isAbility))
+      throw new NotAvailable();
     const account = grantsKnownOn(client, stamp, connectionId);
     // Only a confirmed, connected account offers access, and only what its sign-in holds.
     if (
@@ -68,47 +131,51 @@ export const CONNECTION_COMMANDS = {
       throw new NotAvailable();
     // The first change is held to what the owner saw; each next one to the change before it. Each
     // is checked again on its own connection first: one cut off, or a connection gone, ends the rest.
-    let seen = reviewed;
-    for (const capability of abilities) {
-      grantsKnownOn(client, stamp, connectionId);
-      const { sequence } = await writeGrant(client, "grant.set", {
-        connectionId,
-        botId,
-        capability,
-        mode,
-        reviewed: seen,
-      });
-      seen = sequence;
-    }
-  },
-  async readGoogleActivity({ stamp, connectionId, since }, { client, signal }) {
-    const found: GoogleActivity[] = [];
-    let before: number | undefined;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      ownAccount(client, stamp, connectionId);
-      const answer = (await client.read("connection.log", {
-        connectionId,
-        ...(before !== undefined && { before }),
-      })) as { entries: ConnectionAccess[]; before?: number };
-      if (signal.aborted) break;
-      ownAccount(client, stamp, connectionId);
-      for (const entry of answer.entries) {
-        if (entry.at < since || !isAbility(entry.capability)) continue;
-        // A name only for the bot that tried: a later bot can take its id.
-        const bot = client.bot(entry.botId);
-        found.push({
-          id: entry.id,
-          at: entry.at,
-          botId: entry.botId,
-          botName: bot && bot.botSequence === entry.botSequence ? bot.name : null,
-          ability: entry.capability,
-          outcome: entry.outcome,
+    await pressed(viewer, async (writeGrant) => {
+      let seen = reviewed;
+      for (const capability of abilities) {
+        grantsKnownOn(client, stamp, connectionId);
+        const { sequence } = await writeGrant("grant.set", {
+          connectionId,
+          botId,
+          capability,
+          mode,
+          reviewed: seen,
         });
+        seen = sequence;
       }
-      const last = answer.entries.at(-1);
-      if (answer.before === undefined || last === undefined || last.at < since) break;
-      before = answer.before;
-    }
-    return found;
+    });
   },
+  async setGoogleSend({ stamp, connectionId, botId, mode, reviewed }, viewer) {
+    const { client } = viewer;
+    if (mode !== "off" && mode !== "ask") throw new NotAvailable();
+    const account = grantsKnownOn(client, stamp, connectionId);
+    // Off always goes. Ask needs a bot listed now, the engine to offer Gmail on this connection, and
+    // a confirmed, connected account whose sign-in holds the permission a draft and an email share.
+    if (
+      mode === "ask" &&
+      (client.bot(botId) === undefined ||
+        client.state.connection.googleMail !== true ||
+        !account.confirmed ||
+        account.state !== "connected" ||
+        !account.offered.includes("draft"))
+    )
+      throw new NotAvailable();
+    await pressed(viewer, (writeGrant) =>
+      writeGrant("grant.set", { connectionId, botId, capability: "send", mode, reviewed }),
+    );
+  },
+  async removeGoogleAccess({ stamp, connectionId, botId, reviewed }, viewer) {
+    // It only takes away, so it goes whatever the account's state or the groups offered now. The
+    // engine refuses it when the bot or the account changed since `reviewed`.
+    grantsKnownOn(viewer.client, stamp, connectionId);
+    const { made } = await pressed(viewer, (writeGrant) =>
+      writeGrant("grant.remove", { connectionId, botId, reviewed }),
+    );
+    return made as ConnectionCapability[];
+  },
+  readGoogleActivity: (command, viewer): Promise<GoogleActivity[]> =>
+    attempts(command, viewer, isAbility),
+  readGoogleSendActivity: (command, viewer): Promise<GoogleSendActivity[]> =>
+    attempts(command, viewer, isSend),
 } satisfies Handlers;

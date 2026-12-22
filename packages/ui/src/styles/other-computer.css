@@ -21,8 +21,14 @@
 /* A card outside Settings keeps Settings' inset. */
 .other-sheet .settings-card,
 .other-screen .settings-card,
-.empty-way-in .settings-card {
+.empty-way-in .settings-card,
+.fr-page > .settings-card {
   padding: 0 16px;
+}
+
+/* On the first run's page, as far from the welcome as that page's parts are. */
+.fr-page > .settings-card {
+  margin-top: 22px;
 }
 
 /* A row of a card's actions: the way back first, the other at the row's end. */
@@ -132,6 +138,26 @@
   overflow-wrap: anywhere;
 }
 
+.other-added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.other-added:has(p:empty) {
+  margin: 0;
+}
+
+div.other-added p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
 .other-sheet .form-error {
   margin: 0 0 14px;
 }
@@ -207,6 +233,11 @@
 .other-screen-card {
   width: min(520px, 100%);
   animation: other-in 160ms ease-out;
+}
+
+/* Focus the cover gave its card's title shows no box, as on the sheets' titles. */
+.other-screen .settings-card-title:focus {
+  outline: none;
 }
 
 /* Loading the other machine's bots: three characters over a title and one line, centred. Each
@@ -312,14 +343,22 @@
   }
 }
 
-.rail:has(> .rail-cover) > .bot-list {
-  flex: 0 0 auto;
+/* In one pane the card is under the other computers' bots: whole, while a long list scrolls. A very
+   short window scrolls the whole rail instead (app.css). */
+@media (min-height: 551px) {
+  .rail:has(> .rail-cover) > .bot-list,
+  .rail:has(> .rail-cover) .rail-roster-view {
+    flex: 0 1 auto;
+  }
 }
 
 .rail-cover {
   display: grid;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+}
+
+.rail:has(> .rail-settings) > .rail-cover {
+  display: none;
 }
 
 @keyframes other-in {
@@ -441,6 +480,10 @@
     display: inline;
   }
 
+  .mh-stop {
+    display: none;
+  }
+
   /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
   .mh-cards .settings-card-row.mh-row {
     gap: 8px;
@@ -495,6 +538,40 @@
   margin-left: 0;
 }
 
+/* Another computer's page: its state and button at the row's end or, where all three don't fit,
+   together under how it is reached, so no word is cut. */
+.mh-away-end {
+  display: contents;
+}
+
+.mh-away-end > .button {
+  flex: none;
+}
+
+@container (max-width: 520px) {
+  .settings-card-row.mh-away {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .mh-away > .settings-card-text {
+    flex: 999 1 auto;
+  }
+
+  .mh-away .settings-card-title {
+    white-space: normal;
+  }
+
+  .mh-away-end {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+  }
+}
+
 /* Remove, at the end and set apart, as Delete bot… is. */
 .mh-remove {
   margin: 16px 2px 0;
@@ -514,6 +591,12 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  /* The gap a sheet has under its title, also where Close is taller than the title. */
+  margin-bottom: 8px;
+}
+
+.b-confirm .mh-remove-head h2 {
+  margin: 0;
 }
 
 .mh-remove-head .icon-button {
@@ -611,10 +694,34 @@
   padding: 0 14px;
 }
 
+.pd-rename > small {
+  flex: 1 0 100%;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .pd-section > .pd-note {
   margin: 0 0 10px;
 }
 
 .mh-cards > .pd-section + .settings-card {
   margin-top: 12px;
+}
+
+/* A work code, then where to use it, one under the other. */
+.settings-card > .settings-card-row.mh-work-code {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.mh-work-code > .fr-code {
+  margin: 0;
+}
+
+/* Remove's bots, apart from its buttons. */
+.mh-work-bots {
+  margin-bottom: var(--space-5);
 }

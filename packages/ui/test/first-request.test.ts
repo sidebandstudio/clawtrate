@@ -5,6 +5,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
   initialAccountsState,
+  MADE_THEN_REMOVED,
   initialState,
   type AccountsState,
   type ClawtrateBridge,
@@ -25,23 +26,40 @@ import {
   attemptFor,
   attemptHeld,
   attemptOn,
-  attemptStands,
-  createsLeftFor,
+  answeredAway,
+  canFinish,
+  comesDue,
+  connectionKey,
+  createFailed,
+  createsAway,
+  goAgain,
+  holdCreate,
+  openedDraft,
+  choiceGoneAway,
   choiceGoneWords,
   choicesUsable,
   CREATE,
   CREATE_AND_ASK,
   createOutcome,
+  createRefusedWords,
   draftHere,
+  draftTaken,
   FILL_EXAMPLE,
   FIRST_REQUEST_EXAMPLE,
+  firstDraft,
   firstRequestAsk,
   heldAskFor,
   keptAttempt,
+  madeAlready,
+  madeAway,
   madeBotNow,
+  notMadeStill,
+  openFrom,
+  type HeldAsk,
   type HeldDraft,
   type Listing,
   type MadeBot,
+  type NotMade,
   listedSince,
   placeOnce,
   requestLine,
@@ -49,8 +67,8 @@ import {
   unsentDraft,
   type CreateChoices,
 } from "../src/bots/first-request.ts";
-import type { SetupAsk } from "../src/bots/setup-ask.ts";
-import { remember } from "../src/bots/memory.ts";
+import { sendSetup, type SetupAsk } from "../src/bots/setup-ask.ts";
+import { recall, remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -121,8 +139,8 @@ const connection: ConnectionState = {
   gatewayId: READ.gatewayId,
   target: READ.target,
   connectedAt: READ.connectedAt,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };
@@ -134,7 +152,7 @@ const connection: ConnectionState = {
 function draw(request: string | undefined, first = false, listed = accounts) {
   const typed = request === undefined ? {} : { request };
   if (first)
-    remember("first-bot", {
+    remember(firstDraft(READ.gatewayId), {
       target: READ.target,
       url: connection.gatewayUrl,
       gatewayId: READ.gatewayId,
@@ -190,9 +208,13 @@ beforeAll(() => {
 });
 afterEach(() => {
   remember("new-bot", null);
-  remember("first-bot", null);
-  remember("new-bot-create", null);
-  remember("first-bot-create", null);
+  remember(firstDraft(ON), null);
+  remember(firstDraft("another"), null);
+  for (const on of [ON, "another"])
+    for (const first of [false, true]) {
+      const kept = keptAttempt(on, first);
+      if (kept) attemptDone(kept, first);
+    }
 });
 
 describe("New bot's first request", () => {
@@ -260,6 +282,17 @@ describe("New bot's first request", () => {
     expect(createOutcome(new Error(CHANGED_WHILE_CHOOSING))).toBe("not-sent");
     expect(createOutcome(new Error("A bot is already called Ada."))).toBe("refused");
     expect(createOutcome(new Error("The bot was not made (no folder)."))).toBe("refused");
+  });
+
+  it("#4268: a Create whose bot was made, then removed since, says so above Create instead of Couldn't create", () => {
+    expect(createRefusedWords("Ada", `${ELECTRON}Error: ${MADE_THEN_REMOVED}`)).toBe(
+      "Ada was made, then removed.",
+    );
+    expect(createRefusedWords("Ada", "The engine couldn't save the bot.")).toBe(
+      "Couldn't create Ada. The engine couldn't save the bot.",
+    );
+    // Answered, so the next press is a new Create.
+    expect(createOutcome(new Error(MADE_THEN_REMOVED))).toBe("refused");
   });
 
   it("#3734: every try of a Create goes under its id until the engine answers it", () => {
@@ -421,7 +454,7 @@ describe("New bot's first request", () => {
     expect(keptAttempt(ON)).toEqual(kept);
     expect(text(html)).toContain(unconfirmedWords("Ada"));
     expect(text(html)).toContain(
-      "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made.",
+      "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made. If you close this, Clawtrate tries again by itself.",
     );
     expect(html).toContain('data-testid="create-unconfirmed"');
     // What the Create sent stays as shown: no way back to the name and job, the plan held.
@@ -482,49 +515,206 @@ describe("New bot's first request", () => {
     attemptDone(there);
   });
 
-  it("#3734: once the window is on another engine, a Create sent to the one before ends, New bot's and first setup's", () => {
-    const lost = attemptAfter(
-      attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
-      new Error("The engine didn't confirm it."),
-    )!;
-    const first = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
-    // The same engine again, as a reconnect makes it: both stand.
-    createsLeftFor(ON);
-    expect(attemptStands(lost)).toBe(true);
-    expect(attemptStands(first, true)).toBe(true);
-    // Another engine: both end.
-    createsLeftFor("another");
-    expect(attemptStands(lost)).toBe(false);
-    expect(attemptStands(first, true)).toBe(false);
-    expect(keptAttempt(ON)).toBeNull();
-    expect(keptAttempt(ON, true)).toBeNull();
-    // Back on the first engine, nothing of either is there to try.
-    createsLeftFor(ON);
-    expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
-    // A Create pressed on the other engine stands there, and a new one is under its own id.
-    const there = attemptFor(lost, "", [], "another", CHOSE);
+  it("#3931: a Create stays through a switch to another engine, New bot's and first setup's, and goes again once back", () => {
+    const now = connectionKey(connection);
+    const pressed = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE, false, now);
+    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    const first = attemptHeld(attemptFor(null, "Plan my month.", [], ON, CHOSE, true, now), true);
+    // On the connection it went on, with nothing listed since, a lost Create waits.
+    const otto = [{ id: "otto" }];
+    expect(comesDue(lost, otto, connection)).toBe(false);
+    expect(comesDue(lost, otto, { ...connection, connectedAt: 10 })).toBe(true);
+    // The other engine has none of them, and a Create pressed there is its own.
+    createsAway("another");
+    expect(keptAttempt("another")).toBeNull();
+    const there = attemptFor(null, "", [], "another", { ...CHOSE, name: "Bo" });
     expect(there.id).not.toBe(lost.id);
-    expect(attemptStands(there)).toBe(true);
-    attemptDone(there);
+    expect(keptAttempt(ON)).toMatchObject({ id: lost.id, request: "Plan my week." });
+    expect(keptAttempt(ON, true)).toMatchObject({ id: first.id, request: "Plan my month." });
+    // Back on the very same connection: it goes again, as it was sent, under its id.
+    createsAway(ON);
+    const back = keptAttempt(ON)!;
+    expect(comesDue(back, otto, connection)).toBe(true);
+    const again = goAgain(back, ["otto"], now, false);
+    expect(again).toMatchObject({ id: lost.id, choices: CHOSE, request: "Plan my week." });
+    expect(comesDue(again, otto, connection)).toBe(false);
   });
 
-  it("#3734: a Create ends only by its own id: a late answer for an older one leaves a newer one on the same engine standing", () => {
+  it("#3931: a Create that failed with New bot closed is said once, only on its engine, and New bot opens with what was typed", () => {
+    const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", typed);
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    const close = holdCreate(sent, false);
+    close();
+    // While it waits, New bot on another engine starts empty.
+    expect(openedDraft()).toBeNull();
+    const refusal = new Error("A bot is already called Ada.");
+    const said: NotMade[] = [];
+    // With no shell to say it, it is held to go again.
+    answeredAway(sent, false, { error: refusal }, connection);
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, again: true });
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    // Refused while the window is on another engine: nothing is said there, New bot stays empty
+    // there, and it is held to go again on its own.
+    answeredAway(sent, false, { error: refusal }, { gatewayId: "another", target: 2 });
+    expect(said).toEqual([]);
+    expect(openedDraft()).toBeNull();
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, unconfirmed: true, again: true });
+    // Back on its engine, which refuses it again, it is said once, for that engine.
+    answeredAway(sent, false, { error: refusal }, connection);
+    answeredAway(sent, false, { error: refusal }, connection);
+    leave();
+    expect(said).toMatchObject([
+      { why: "Couldn't create Ada. A bot is already called Ada.", on: ON, first: false },
+    ]);
+    expect(keptAttempt(ON)).toBeNull();
+    expect(openedDraft()).toBe(typed);
+  });
+
+  it("#3931: New bot opened from what was said of a refused Create has what was typed for it, not a draft of another computer, which comes after it", () => {
+    const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", typed);
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    holdCreate(sent, false)();
+    // Another New bot, begun on another computer while it waited, and left.
+    const there = { draft: { name: "Bo", request: "Plan my month." }, step: "account" };
+    remember("new-bot", there);
+    const said: NotMade[] = [];
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    answeredAway(sent, false, { error: new Error("A bot is already called Ada.") }, connection);
+    openFrom(said[0]!);
+    expect(openedDraft()).toBe(typed);
+    // Used, the other one is New bot's again, and Ada's words aren't put by twice.
+    remember("new-bot", null);
+    expect(openedDraft()).toBe(there);
+    remember("new-bot", null);
+    expect(openedDraft()).toBeNull();
+
+    // First setup's says so, and what was typed is that computer's own.
+    const theirs = { gatewayId: "another", name: "Cy" };
+    remember(firstDraft("another"), theirs);
+    const mine = { gatewayId: ON, name: "Ada", request: "Plan my week." };
+    remember(firstDraft(ON), mine);
+    const first = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
+    holdCreate(first, true)();
+    answeredAway(first, true, { error: new Error("A bot is already called Ada.") }, connection);
+    leave();
+    expect(said[1]).toMatchObject({ on: ON, first: true });
+    openFrom(said[1]!);
+    expect(recall(firstDraft(ON))).toBe(mine);
+    expect(recall(firstDraft("another"))).toBe(theirs);
+    expect(openedDraft()).toBeNull();
+  });
+
+  it("#3931: what was said of a Create that couldn't be confirmed is dropped once it goes again or ends", () => {
+    const said: NotMade[] = [];
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
     for (const first of [false, true]) {
-      // Pressed on this engine, ended by a switch away and back; then a new Create pressed here.
-      const older = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE, first);
-      createsLeftFor("another");
-      createsLeftFor(ON);
-      const newer = attemptFor(null, "Plan my month.", ["otto"], ON, CHOSE, first);
-      expect(newer.id).not.toBe(older.id);
-      // The older one's answer comes late: it ends nothing but itself.
-      expect(attemptStands(older, first)).toBe(false);
-      attemptDone(older, first);
-      expect(attemptStands(newer, first)).toBe(true);
-      expect(keptAttempt(ON, first)).toEqual(newer);
-      // Its own answer ends it.
-      attemptDone(newer, first);
-      expect(keptAttempt(ON, first)).toBeNull();
+      const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE, first);
+      choiceGoneAway(attemptHeld(sent, first), first);
+      const failed = said.at(-1)!;
+      expect(failed).toMatchObject({ on: ON, first, waits: sent.id });
+      expect(notMadeStill(failed)).toBe(true);
+      // Its subscription can answer again: New bot sends it again, and it makes its bot.
+      const again = attemptFor(keptAttempt(ON, first), "Plan my week.", [], ON, CHOSE, first);
+      expect(again.id).toBe(sent.id);
+      expect(notMadeStill(failed)).toBe(false);
+      attemptDone(again, first);
+      expect(notMadeStill(failed)).toBe(false);
+      // Ended by a subscription picked in its place: another Create never brings it back.
+      choiceGoneAway(attemptHeld(attemptFor(null, "", [], ON, CHOSE, first), first), first);
+      const ended = said.at(-1)!;
+      attemptDone(keptAttempt(ON, first)!, first);
+      attemptFor(null, "", [], ON, CHOSE, first);
+      expect(notMadeStill(ended)).toBe(false);
     }
+    leave();
+  });
+
+  it("#3931: a Create answered with its bot while New bot, opened again, holds it keeps that bot, to finish without its subscription", () => {
+    const gone = { ...accounts, accounts: [] };
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    expect(canFinish(sent, gone, "this Mac")).toBe(false);
+    const close = holdCreate(sent, false);
+    const made = { botId: "ada", missing: [], createdAt: 5 };
+    answeredAway(sent, false, { made }, connection);
+    const held = keptAttempt(ON)!;
+    expect(held).toMatchObject({ id: sent.id, again: true, made });
+    expect(canFinish(held, gone, "this Mac")).toBe(true);
+    expect(madeAlready(held, gone, "this Mac")).toEqual(made);
+    // While its subscription can answer, the engine is asked again.
+    expect(madeAlready(held, accounts, "this Mac")).toBeNull();
+    // A try whose answer is lost forgets nothing.
+    const again = attemptFor(held, held.request, [], ON, CHOSE);
+    expect(attemptAfter(again, new Error("The engine didn't confirm it."))).toMatchObject({ made });
+    close();
+  });
+
+  it("#3931: New bot leaves the subscriptions off while its Create is on its way, and offers them once its answer is lost", () => {
+    const work: GatewayAccount = { ...CODEX, id: "codex:work", title: "Work" };
+    const gone = { ...accounts, accounts: [work] };
+    const row = (html: string) => /<button[^>]*data-value="codex:work"[^>]*>/.exec(html)![0];
+    for (const first of [false, true]) {
+      const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE, first);
+      expect(row(draw("Plan my week.", first, gone))).toContain('aria-disabled="true"');
+      attemptAfter(sent, new Error("The engine didn't confirm it."), first);
+      expect(row(draw("Plan my week.", first, gone))).not.toContain("aria-disabled");
+    }
+  });
+
+  it("#3931: a Create whose bot was made, then removed since, is said by the shell in the words New bot has for it", () => {
+    const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", typed);
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    holdCreate(sent, false)();
+    const said: NotMade[] = [];
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    // As Electron passes it on: the words, after its own prefix.
+    const error = new Error(`${ELECTRON}Error: ${MADE_THEN_REMOVED}`);
+    answeredAway(sent, false, { error }, connection);
+    leave();
+    expect(said).toMatchObject([{ why: "Ada was made, then removed.", on: ON }]);
+    expect(keptAttempt(ON)).toBeNull();
+    expect(openedDraft()).toBe(typed);
+  });
+
+  it("#3931: a lost Create whose subscription can't be used is said in short by the shell, and New bot opened from there says why, with what was typed", () => {
+    const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", typed);
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    holdCreate(sent, false)();
+    const lost = attemptHeld(keptAttempt(ON)!);
+    // With no shell to say it, it stays due.
+    choiceGoneAway(lost, false);
+    expect(keptAttempt(ON)).toEqual(lost);
+    const said: NotMade[] = [];
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    choiceGoneAway(lost, false);
+    leave();
+    expect(said).toMatchObject([
+      { why: "Couldn't confirm Ada was made. Check your bots before you make it again.", on: ON },
+    ]);
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, told: true, typed });
+    const html = draw("Plan my week.", false, { ...accounts, accounts: [] });
+    expect(text(html)).toContain(choiceGoneWords("Ada"));
+    // Left before the subscriptions were read there, it is looked at again.
+    expect(attemptHeld(keptAttempt(ON)!)).not.toHaveProperty("told");
+  });
+
+  it("#3931: a bot made while the window is on another engine is finished once back, never from there", () => {
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    const given: string[] = [];
+    const leave = madeAway.set(({ bot }) => given.push(bot.botId) > 0);
+    const made = { botId: "ada", missing: [], createdAt: 5 };
+    answeredAway(sent, false, { made }, { gatewayId: "another", target: 2 });
+    expect(given).toEqual([]);
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, again: true });
+    answeredAway(sent, false, { made }, connection);
+    // Answered again, late: nothing more goes.
+    answeredAway(sent, false, { made }, connection);
+    leave();
+    expect(given).toEqual(["ada"]);
+    expect(keptAttempt(ON)).toBeNull();
   });
 
   it("#3734: a held Create's choices can be sent only while its plan and model still can", () => {
@@ -551,6 +741,8 @@ describe("New bot's first request", () => {
       "Couldn't confirm Ada was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for Ada before you make it again.",
     );
     expect(text(html)).not.toContain(unconfirmedWords("Ada"));
+    // Closing it tries nothing again, so it doesn't say so.
+    expect(text(html)).not.toContain("tries again by itself");
     expect(/<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     expect(/<button[^>]*data-testid="create-only"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     // What it was sent with stays as the draft holds it.
@@ -592,7 +784,7 @@ describe("New bot's first request", () => {
   it("#3734: a Create answered on its engine on a connection the dialog can't finish it on is held there, under its id", () => {
     const going = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
     const held = attemptHeld(going);
-    expect(held).toEqual({ ...going, unconfirmed: true });
+    expect(held).toEqual({ ...going, unconfirmed: true, again: true });
     expect(keptAttempt(ON)).toEqual(held);
     expect(keptAttempt("another")).toBeNull();
     // The next try there goes under the same id, with what its press chose and sent.
@@ -629,18 +821,37 @@ describe("A held Create's bot and a kept ask's bot: one bot on one engine", () =
 
   it("#3734: words a press didn't send go only to the bot they were typed for: one made again under its id gets an empty message field", () => {
     const held: HeldDraft = { draft: unsentDraft("ada", "", "Plan my week.")!, bot };
-    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 5 }]))).toBe(held.draft);
+    expect(draftHere([held], "ada", listing([{ id: "ada", createdAt: 5 }]))).toBe(held.draft);
     // Made again under its id, or removed: its message field stays empty.
-    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 9 }]))).toBeNull();
-    expect(draftHere(held, "ada", listing([]))).toBeNull();
+    expect(draftHere([held], "ada", listing([{ id: "ada", createdAt: 9 }]))).toBeNull();
+    expect(draftHere([held], "ada", listing([]))).toBeNull();
     // Another bot's conversation, another engine's list, or nothing held.
     const both = [
       { id: "ada", createdAt: 5 },
       { id: "bo", createdAt: 6 },
     ];
-    expect(draftHere(held, "bo", listing(both))).toBeNull();
-    expect(draftHere(held, "ada", listing(both, "another"))).toBeNull();
-    expect(draftHere(null, "ada", listing(both))).toBeNull();
+    expect(draftHere([held], "bo", listing(both))).toBeNull();
+    expect(draftHere([held], "ada", listing(both, "another"))).toBeNull();
+    expect(draftHere([], "ada", listing(both))).toBeNull();
+  });
+
+  it("#4096: one bot's unsent words stay through another bot's Create, and each message field gets only its own", () => {
+    const now = listing([
+      { id: "ada", createdAt: 5 },
+      { id: "bo", createdAt: 6 },
+    ]);
+    const ada = unsentDraft("ada", "", "Plan my week.")!;
+    const bo = unsentDraft("bo", "", "Sort my notes.")!;
+    let held = draftTaken([], ada, bot);
+    held = draftTaken(held, bo, { on: ON, botId: "bo", made: 6 });
+    // Ada's conversation is read only now: its field gets its own words, and Bo's gets Bo's.
+    expect(placeOnce(draftHere(held, "ada", now)!)).toBe("Plan my week.");
+    expect(placeOnce(draftHere(held, "bo", now)!)).toBe("Sort my notes.");
+    // Placed words are let go with the next bot's, and the same id on another engine is another bot.
+    const there = unsentDraft("ada", "", "Plan my month.")!;
+    held = draftTaken(held, there, { on: "another", botId: "ada", made: 5 });
+    expect(held.map((each) => each.draft)).toEqual([there]);
+    expect(draftHere(held, "ada", now)).toBeNull();
   });
 
   it("#3734: where a gateway keeps no record of when it made a bot, its id alone is matched", () => {
@@ -712,6 +923,42 @@ describe("Refused first requests, kept per engine and bot", () => {
     expect(heldAskFor(held, listed, "ada")).toBeNull();
   });
 
+  it("#4436: a request not sent yet stays through an ask to set its own bot up, sent or refused, until it goes", () => {
+    const ada = request("ada", "Refused.");
+    const ask: SetupAsk = { ...setUp("ada"), state: "send" };
+    let held = askTaken([], ada, madeOn(ON, "ada"));
+    held = askTaken(held, ask, madeOn(ON, "ada"));
+    // The ask to set up goes by itself, and the request is offered while it is on its way.
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ask);
+    const sending: SetupAsk = { ...ask, state: "sending" };
+    held = askBecame(held, ask, sending);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    // Sent, or refused with its own line: either way the request is still the one offered.
+    const refused: SetupAsk = { ...ask, state: "unasked" };
+    expect(heldAskFor(askBecame(held, sending, refused), listed, "ada")?.ask).toBe(ada);
+    held = askBecame(held, sending, null);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    expect(askBecame(held, ada, null)).toEqual([]);
+  });
+
+  it("#4436: a request and an ask to set its bot up, both still to send, go one after the other", () => {
+    const ada = request("ada");
+    const ask: SetupAsk = { ...setUp("ada"), state: "send" };
+    let held = askTaken(askTaken([], ada, madeOn(ON, "ada")), ask, madeOn(ON, "ada"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    const sending: SetupAsk = { ...ada, state: "sending" };
+    held = askBecame(held, ada, sending);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(sending);
+    expect(heldAskFor(askBecame(held, sending, null), listed, "ada")?.ask).toBe(ask);
+  });
+
+  it("#4436: a first request that went and whose answer was lost is never offered as unsent", async () => {
+    const lost = async () => {
+      throw Object.assign(new Error("The connection was lost."), { unanswered: true });
+    };
+    expect(await sendSetup(request("ada"), "ada-main", STAMP, lost, true)).toBeNull();
+  });
+
   it("#3734: a request goes once it is sent, and a refusal is kept in its place", () => {
     const ada = request("ada");
     const otto = request("otto", "Refused.");
@@ -724,6 +971,24 @@ describe("Refused first requests, kept per engine and bot", () => {
     const sent = askBecame(going, sending, null);
     expect(heldAskFor(sent, listed, "ada")).toBeNull();
     expect(heldAskFor(sent, listed, "otto")?.ask).toBe(otto);
+  });
+
+  it("#3932: a bot made with New bot closed goes to the shell while there is one, and its refused request stays its own", () => {
+    const ada = request("ada");
+    const made = { bot: madeOn(ON, "ada"), ask: ada, draft: undefined };
+    expect(madeAway.give(made)).toBe(false);
+    let held: HeldAsk[] = [];
+    const leave = madeAway.set(({ bot, ask }) => {
+      held = [...held, { ask: ask!, bot, away: true }];
+      return true;
+    });
+    expect(madeAway.give(made)).toBe(true);
+    leave();
+    expect(madeAway.give(made)).toBe(false);
+    // Refused, it is offered in its bot's chat, and another bot made since leaves it there.
+    const refused: SetupAsk = { ...ada, state: "unasked", refused: "No." };
+    held = askTaken(askBecame(held, ada, refused), request("otto"), madeOn(ON, "otto"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(refused);
   });
 
   it("#3734: a request is never offered to a bot made again under its id, or once its bot is removed", () => {

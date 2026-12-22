@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -78,6 +78,7 @@
       - button "Expand page"
       - iframe
       - group "The heading “Garden club budget”":
+        - text: The heading “Garden club budget”
         - 'textbox "Describe the edit: The heading “Garden club budget”"':
           - /placeholder: Describe the edit
           - text: Call it “Can we buy seedlings?”

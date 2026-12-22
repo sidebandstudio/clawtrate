@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
@@ -21,6 +22,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { stamped } from "./turns/speaker.ts";
 import type {
   Command,
   CommitResult,
@@ -57,11 +59,16 @@ export function openRecord(path: string, options: RecordOptions = {}): EngineRec
   return new EngineRecord(openDatabase(path), options);
 }
 
+/** How long a write that must follow one that failed waits before each of its few tries. */
+const RETRY_LATER_MS: readonly number[] = [1_000, 10_000, 60_000];
+
 /** The meta key of the port kept between starts. */
 const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const LAN_PORT = "lan_port";
+/** Before a new connection's id: its sign-in is being kept, and no account shows it yet. */
+const SIGN_IN = "sign_in:";
 
 const toReceipt = (row: Record<string, unknown>): Receipt => ({
   commandId: String(row.command_id),
@@ -74,7 +81,9 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
-    row.refused_kind === "active-run" || row.refused_kind === "group-unavailable"
+    row.refused_kind === "active-run" ||
+    row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "group-unavailable"
       ? row.refused_kind
       : null,
 });
@@ -82,6 +91,18 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** Only while a send call lives. No connection or device identity on the card or in its answer. */
+  readonly pendingMail = new Map<
+    string,
+    {
+      turnId: string;
+      digest: string;
+      connectionId: string;
+      approvedBy?: "owner" | (() => boolean);
+      /** Ends the call's wait once a disconnect, or the owner turning sending off, closed its card. */
+      stop?: () => void;
+    }
+  >();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -92,6 +113,7 @@ export class EngineRecord {
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
+  readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
@@ -266,6 +288,95 @@ export class EngineRecord {
     );
   }
 
+  /**
+   * The files a person gave the bot to use (#3857) and hasn't taken back, by name, with the hash
+   * and size of what they gave and when each was given, oldest first. Of what is in its
+   * `references/`, only a file of one of these names that still matches is theirs.
+   */
+  referencesGiven(botId: string): GivenReference[] {
+    return this.#db
+      .prepare(
+        `SELECT name, added_at, hash, size, imported FROM bot_references
+         WHERE bot_id = ? AND removed_at IS NULL ORDER BY added_at, name`,
+      )
+      .all(botId)
+      .map((row) => ({
+        name: String(row.name),
+        addedAt: Number(row.added_at),
+        hash: String(row.hash),
+        size: Number(row.size),
+        ...(row.imported === 1 && { imported: true as const }),
+      }));
+  }
+
+  /** Whether the file `name` with `hash` came to the bot with an import, taken back since or not. */
+  cameWithImport(botId: string, name: string, hash: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          "SELECT 1 FROM bot_references WHERE bot_id = ? AND name = ? AND hash = ? AND imported = 1",
+        )
+        .get(botId, name, hash) !== undefined
+    );
+  }
+
+  /** Whether the person ever gave the bot a file, taken back since or not. */
+  everGivenReferences(botId: string): boolean {
+    return (
+      this.#db.prepare("SELECT 1 FROM bot_references WHERE bot_id = ? LIMIT 1").get(botId) !==
+      undefined
+    );
+  }
+
+  /**
+   * The person gave the bot the file `name`, now in its `references/` with `hash` and `size`. It
+   * takes the place of any row of that name, taken back or not, always with a later time, so the
+   * two are told apart when given in the same millisecond, and `dropped` leave the record:
+   * rows of a name the folder takes as the same, and a missing one whose place it takes.
+   * `imported`: it came with an imported bot; given again by the person, it is theirs.
+   */
+  giveReference(
+    botId: string,
+    name: string,
+    at: number,
+    hash: string,
+    size: number,
+    dropped: readonly string[] = [],
+    imported = false,
+  ): void {
+    transaction(this.#db, () => {
+      const drop = this.#db.prepare("DELETE FROM bot_references WHERE bot_id = ? AND name = ?");
+      for (const each of dropped) drop.run(botId, each);
+      this.#db
+        .prepare(
+          `INSERT INTO bot_references (bot_id, name, added_at, hash, size, imported, removed_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = max(excluded.added_at, added_at + 1),
+             hash = excluded.hash, size = excluded.size, imported = excluded.imported,
+             removed_at = NULL`,
+        )
+        .run(botId, name, at, hash, size, imported ? 1 : 0);
+    });
+  }
+
+  /** The person took the file `name` back: it is no longer theirs, and the row says when. */
+  takeReference(botId: string, name: string, at: number): void {
+    this.#db
+      .prepare(
+        "UPDATE bot_references SET removed_at = ? WHERE bot_id = ? AND name = ? AND removed_at IS NULL",
+      )
+      .run(at, botId, name);
+  }
+
+  /** A removal of `name` that took it back at `at` failed: it is theirs again, as it was. */
+  untakeReference(botId: string, name: string, at: number): void {
+    this.#db
+      .prepare(
+        "UPDATE bot_references SET removed_at = NULL WHERE bot_id = ? AND name = ? AND removed_at = ?",
+      )
+      .run(botId, name, at);
+  }
+
   /** The machines bots work on that some bot works on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
@@ -304,9 +415,48 @@ export class EngineRecord {
     });
   }
 
+  /**
+   * Names the keychain entry a new account's sign-in is about to write: the keychain can't list
+   * its entries, and the engine may stop before the record has the account. `signInEnded` once it
+   * does, or once the entry is deleted.
+   */
+  signInStarted(connectionId: string): void {
+    writeMeta(this.#db, SIGN_IN + connectionId, 1);
+  }
+
+  signInEnded(connectionId: string): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(SIGN_IN + connectionId);
+  }
+
+  /** The connections whose sign-in started and never ended. */
+  signInsUnfinished(): string[] {
+    return this.#db
+      .prepare("SELECT key FROM meta WHERE key GLOB ? ORDER BY key")
+      .all(`${SIGN_IN}*`)
+      .map((row) => String(row.key).slice(SIGN_IN.length));
+  }
+
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
+    return transaction(
+      this.#db,
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
+      "DEFERRED",
+    );
+  }
+
+  /**
+   * Why `command` would be refused if it were committed now, by its own decider; undefined when it
+   * would not be. A decider is pure, so this only reads: nothing is written, and the ids it makes
+   * are thrown away. The commit still decides, as the state can change before it.
+   */
+  refusal(command: Command): string | undefined {
+    const decide = this.#deciders[command.kind];
+    if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
+    return this.view((state) => {
+      const decision = decide(state, command, randomUUID);
+      return "refused" in decision ? decision.refused : undefined;
+    });
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -371,9 +521,30 @@ export class EngineRecord {
     return this.#worker;
   }
 
+  /**
+   * A write that must follow one that failed, such as what became of an email: tried again after
+   * each of `delays` until it takes, and never waited for. Its tries end when the record closes.
+   */
+  retryLater(write: () => void, delays: readonly number[] = RETRY_LATER_MS): void {
+    const [delay, ...rest] = delays;
+    if (delay === undefined || !this.#db.isOpen) return;
+    const timer = setTimeout(() => {
+      this.#retries.delete(timer);
+      if (!this.#db.isOpen) return;
+      try {
+        write();
+      } catch {
+        this.retryLater(write, rest);
+      }
+    }, delay).unref();
+    this.#retries.add(timer);
+  }
+
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
     this.#accessExpiry.close();
+    for (const timer of this.#retries) clearTimeout(timer);
+    this.#retries.clear();
     void this.#worker?.stop();
     if (this.#db.isOpen) this.#db.close();
   }
@@ -425,7 +596,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot, this.pendingMail), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
@@ -460,7 +631,10 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
-    const events = decision.events.map((event) => this.#append(command, event));
+    // Who sent a client's messages and routines is the server's word, never the payload's.
+    const events = decision.events.map((event) =>
+      this.#append(command, stamped(command.kind, command.from, event)),
+    );
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {

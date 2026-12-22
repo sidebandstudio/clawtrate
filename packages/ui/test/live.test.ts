@@ -19,7 +19,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { canWrite } from "../src/access.ts";
+import { canOperate } from "../src/access.ts";
 import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
 import { handoffLines, handoffWords } from "../src/live.ts";
@@ -623,29 +623,33 @@ describe("the access tier", () => {
 
   it("F-456: the read tier may not write; the granted interactive scopes may, and a lost connection keeps the tier held", () => {
     expect(
-      canWrite(connection({ scopes: [...READ_SCOPES], requestedScopes: [...READ_SCOPES] })),
+      canOperate(
+        connection({ scopes: [...READ_SCOPES], gatewayRequestedScopes: [...READ_SCOPES] }),
+      ),
     ).toBe(false);
     expect(
-      canWrite(
+      canOperate(
         connection({
           scopes: [...INTERACTIVE_SCOPES],
-          requestedScopes: [...INTERACTIVE_SCOPES],
-          canWrite: true,
+          gatewayRequestedScopes: [...INTERACTIVE_SCOPES],
+          canOperate: true,
         }),
       ),
     ).toBe(true);
     // Approving and answering never stand in for writing.
     expect(
-      canWrite(
+      canOperate(
         connection({
           scopes: ["operator.read", "operator.approvals"],
           canApprove: true,
-          canWrite: false,
+          canOperate: false,
         }),
       ),
     ).toBe(false);
     expect(
-      canWrite(connection({ status: "reconnecting", requestedScopes: [...INTERACTIVE_SCOPES] })),
+      canOperate(
+        connection({ status: "reconnecting", gatewayRequestedScopes: [...INTERACTIVE_SCOPES] }),
+      ),
     ).toBe(true);
   });
 });

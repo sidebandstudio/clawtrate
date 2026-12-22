@@ -153,7 +153,13 @@ function NewBot({
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
-  const keyboard = useKeyboardHeight(wide);
+  const atAccessibilitySize = accessibilitySize(fontScale);
+  const keyboard = useKeyboardHeight(wide || atAccessibilitySize);
+  // With both buttons pinned above the keyboard, the job field can run under the header.
+  const scrollImport = atAccessibilitySize && keyboard > 0;
+  const importButton = onImport && (
+    <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
+  );
   const largeText = stacked(fontScale);
   const runtime = useRuntime();
   const { send, client, redact, engine, simulator } = runtime;
@@ -162,7 +168,7 @@ function NewBot({
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
-  const admin = connected && connection.canAdmin;
+  const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
   const onAccount = draft.step === "account" && hasJob;
   const [startLook] = useState(() => firstLook(simulator));
@@ -199,7 +205,7 @@ function NewBot({
   const [jobMissing, setJobMissing] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
-  const hadAdmin = useRef(connection.canAdmin);
+  const hadAdmin = useRef(connection.canManage);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -213,12 +219,12 @@ function NewBot({
       !hadAdmin.current &&
       connection.upgrade.status === "approved" &&
       connection.upgrade.scopes.includes(ADMIN_SCOPE);
-    hadAdmin.current = connection.canAdmin;
+    hadAdmin.current = connection.canManage;
     if (newlyGranted) {
       setGranted(true);
       announce("Admin access granted. You can change this now.");
     }
-  }, [admin, connection.canAdmin, connection.upgrade]);
+  }, [admin, connection.canManage, connection.upgrade]);
   useEffect(() => {
     if (!granted) return;
     const timer = setTimeout(() => setGranted(false), 4000);
@@ -249,7 +255,7 @@ function NewBot({
   const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
   const live = () => {
     const now = client.store.get().connection;
-    return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
+    return active.current && now.status === "connected" && now.canManage && sameStamp(stamp, now);
   };
   const submitted = draft.submittedJob;
   const retainedSubmission =
@@ -633,6 +639,7 @@ function NewBot({
                   </Txt>
                 )}
               </View>
+              {scrollImport && importButton}
             </ClockRow>
           )}
         </ScrollView>
@@ -654,9 +661,7 @@ function NewBot({
                   variant="primary"
                   onPress={() => changeStep("account")}
                 />
-                {onImport && (
-                  <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
-                )}
+                {!scrollImport && importButton}
               </View>
             </ClockRow>
           ) : !same ? (
@@ -720,7 +725,7 @@ function NewBot({
                 (on === undefined || shared.length > 0) &&
                 // At the accessibility sizes the page's own sentence says to choose: only a
                 // note that adds to it stays.
-                (on === undefined || answering.length === 0 || !accessibilitySize(fontScale)) && (
+                (on === undefined || answering.length === 0 || !atAccessibilitySize) && (
                   <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
                     {on === undefined
                       ? "Choose an account, or let the gateway choose."

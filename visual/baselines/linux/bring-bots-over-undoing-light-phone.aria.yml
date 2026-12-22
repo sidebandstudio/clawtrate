@@ -1,7 +1,14 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - heading "No bots to show" [level=1]
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - dialog "Undoing…":
   - heading "Undoing…" [level=2]

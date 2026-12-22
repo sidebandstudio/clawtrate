@@ -8,6 +8,8 @@ import {
   type ChatDocument,
   chatDocument,
   cleanFileName,
+  cleanLine,
+  cutText,
   emptyActivity,
   type EngineLine,
   type InterSessionMessage,
@@ -16,6 +18,8 @@ import {
   type MessageReaction,
   type MissedRun,
   MAX_HISTORY_ITEMS,
+  MAX_SHOWN_NAME_CHARS,
+  MAX_STEP_BODY_CHARS,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type RoutineBrief,
@@ -36,7 +40,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
 import {
   answeredByStanding,
   answerWords,
@@ -119,6 +123,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             sizeBytes: file.size,
             ...sent,
             ...(file.updates && { updates: file.updates }),
+            ...(file.page && { page: file.page }),
             ...documentOf(file),
           },
         ],
@@ -129,7 +134,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
  */
-function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
+function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
       return { kind: line.kind, product: line.product, at: line.at };
@@ -150,8 +155,9 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "skill-learned": {
-      const { botId, changeId, name, change, undone } = line;
-      return { kind: line.kind, botId, changeId, name, change, undone };
+      const { botId, changeId, name, change, noUndo, undone } = line;
+      const kind = line.kind;
+      return { kind, botId, changeId, name, change, ...(noUndo && { noUndo }), undone };
     }
     case "brief-proposed": {
       const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
@@ -163,6 +169,57 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
           ? null
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
+    }
+    case "runs-on-changed": {
+      const { botId, changeId, bot, from, to, undone } = line;
+      return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
+    }
+    case "subscription-added": {
+      const { subscriptionId, addId, agent, name, undone } = line;
+      return { kind: line.kind, subscriptionId, addId, agent, name, undone };
+    }
+    case "subscription-checked": {
+      const { check, agent, subscription, models } = line;
+      return { kind: line.kind, check, agent, subscription, models };
+    }
+    case "bot-setting-changed": {
+      const { botId, changeId, setting, undone } = line;
+      const said = { kind: line.kind, botId, changeId, setting, undone };
+      if (setting === "job" && typeof line.job === "string")
+        return { ...said, job: line.job, jobCut: line.jobCut === true };
+      return said;
+    }
+    case "asking-turned-off": {
+      const { botId, by, device } = line;
+      return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
+    }
+    case "run-setting-changed": {
+      // The words name the level as the engine says it; what Undo puts back stays the engine's.
+      const { botId, changeId, setting, undone } = line;
+      if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
+      return {
+        kind: line.kind,
+        botId,
+        changeId,
+        setting,
+        // None applies once undone where the model offers no level now.
+        ...(line.fromShown === null ? {} : { from: line.fromShown }),
+        to: line.to,
+        ...(line.from === null ? {} : { back: line.from }),
+        undone,
+      };
+    }
+    case "routine-changed": {
+      const { checkInId, name, change, until, kinds, undone } = line;
+      const kept = until === undefined ? {} : { until };
+      // Only kinds this build names: a newer engine's other kinds say the change as before.
+      const named =
+        kinds !== undefined &&
+        ROUTINE_SCHEDULE_KINDS.includes(kinds.from) &&
+        ROUTINE_SCHEDULE_KINDS.includes(kinds.to)
+          ? { kinds: { from: kinds.from, to: kinds.to } }
+          : {};
+      return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
     }
     default:
       return null;
@@ -190,14 +247,18 @@ const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) =>
 /**
  * In a task its own bot started (`start_task`), the message that started it: the bot's brief,
  * which the engine stores in the person's place without `fromBot`. Only the task's first message,
- * when the record reaches the task's start; a routine's run is never one.
+ * when the record reaches the task's start; a routine's run is never one. Nor is a message a client
+ * sent, which has its command: with the brief removed, the person's own message is the first.
  */
 function briefOf(record: TaskRecord): string | null {
   const { task, messages, earlier } = record;
   const first = messages[0];
   if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)
     return null;
-  return first.role === "person" && first.checkInId === null && first.fromBot === null
+  return first.role === "person" &&
+    first.checkInId === null &&
+    first.fromBot === null &&
+    first.commandId === null
     ? first.id
     : null;
 }
@@ -259,16 +320,21 @@ function buildTurnIndexes(
 }
 
 /**
- * The last call of its turn a bot message began after, as the engine counted them then
- * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
- * kept.
+ * The last call of its turn a bot message, a person's answer to its question, or a person's steer
+ * came after, as the engine counted them then (`callsBefore`), never by its time. Undefined when no
+ * call came first, or where it came was not kept.
  */
 function followsOf(
   callsByTurn: ReadonlyMap<string, readonly WorkItem[]>,
   message: Message,
 ): string | undefined {
   const before = message.callsBefore;
-  if (before === undefined || before === 0 || message.role !== "bot" || message.turnId === null)
+  if (
+    before === undefined ||
+    before === 0 ||
+    (message.role !== "bot" && message.answers === undefined && message.status !== "steered") ||
+    message.turnId === null
+  )
     return undefined;
   return callsByTurn.get(message.turnId)?.[before - 1]?.id;
 }
@@ -416,7 +482,7 @@ function itemOf(
     return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
-  const line = message.line === null ? null : drawnLine(message.line);
+  const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
@@ -439,10 +505,12 @@ function itemOf(
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
+    ...((message.quotes || message.replyTo) &&
+      message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     ...(missedRun === null ? {} : { missedRun }),
+    ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
@@ -573,6 +641,53 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   return index;
 }
 
+/**
+ * The bot a `message_bot` call names, as the engine finds it (`botNamed`): the one with that id,
+ * else the one with that name in any case; undefined for none or several.
+ */
+export function askedBotOf(bots: ReadonlyMap<string, string>, named: string): Named | undefined {
+  const own = bots.get(named);
+  if (own !== undefined) return { id: named, name: own };
+  const same = [...bots].filter(([, name]) => name.toLowerCase() === named.toLowerCase());
+  return same.length === 1 ? { id: same[0]![0], name: same[0]![1] } : undefined;
+}
+
+/** What a call asked, cut after a whole word when it is longer than a step keeps. */
+function requestOf({ asked }: WorkItem): Pick<Messaged, "asked" | "askedCut"> {
+  if (asked === undefined) return {};
+  const kept = cutText(asked, MAX_STEP_BODY_CHARS);
+  if (kept === asked) return { asked };
+  return { asked: kept.replace(/\s+\S*$/u, "") || kept, askedCut: true };
+}
+
+/**
+ * A `message_bot` call that started no task, as its card: one the engine refused, so that no bot was
+ * given it, named as it named the bot when the list holds none such. Any other says nothing of
+ * whether the bot was given it, so it is no card: one that runs names its task as soon as it starts
+ * it, and one that found an earlier turn's request starts none, and that request has its own line.
+ */
+function unsentOf(
+  item: WorkItem,
+  task: Task,
+  botNames: ReadonlyMap<string, string>,
+): Messaged | null {
+  if (item.askedBot === undefined || item.status !== "failed" || item.refused !== true) return null;
+  const bot = askedBotOf(botNames, item.askedBot);
+  if (bot?.id === task.botId) return null;
+  const name = bot?.name ?? cleanLine(item.askedBot, MAX_SHOWN_NAME_CHARS);
+  if (name === "") return null;
+  return { ...(bot && { botId: bot.id }), name, ...requestOf(item), outcome: "refused" };
+}
+
+/** What became of a message a bot was given, from its call and its run; nothing once just sent. */
+function outcomeOf(item: WorkItem): Pick<Messaged, "outcome"> {
+  if (item.status === "running") return { outcome: "waiting" };
+  if (item.targetEnd === "failed" || item.targetEnd === "stopped")
+    return { outcome: item.targetEnd };
+  if (item.status === "completed") return {};
+  return { outcome: item.status === "failed" ? "timed-out" : "cut-off" };
+}
+
 /** The handoff confirms the send. Older engines named only the started task. */
 function messagedOf(
   item: WorkItem,
@@ -582,9 +697,11 @@ function messagedOf(
   repliedFrom: ReadonlySet<string>,
 ): Messaged | null {
   const taskId = item.startedTaskId;
-  if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
+  if (item.kind !== "tool_call" || task === null) return null;
+  if (taskId === undefined) return unsentOf(item, task, botNames);
+  if (item.status !== "completed" && item.messagedBotId === undefined) return null;
   const botId = item.messagedBotId ?? listedIndex.ownerByTask.get(taskId);
-  if (botId === undefined || task === null || botId === task.botId) return null;
+  if (botId === undefined || botId === task.botId) return null;
   const name = botNames.get(botId);
   if (name === undefined && item.messagedBotId === undefined) return null;
   const listed = name !== undefined && (listedIndex.keysByBot.get(botId)?.has(taskId) ?? false);
@@ -594,13 +711,15 @@ function messagedOf(
       : listed
         ? undefined
         : "unlisted";
+  const replied = repliedFrom.has(taskId) || item.targetEnd === "replied";
   return {
     botId,
     name: name ?? "another bot",
     taskId,
+    ...requestOf(item),
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
-    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
+    ...(replied ? { replied: true as const } : outcomeOf(item)),
   };
 }
 
@@ -654,8 +773,13 @@ function outgoing(
     error: null,
     attachments: attachmentsOf(message),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.replyTo && {
+      replyToId: message.replyTo.messageId,
+      ...(message.commandId && { idempotencyKey: message.commandId }),
+    }),
     ...(message.call && { callId: message.call.id }),
+    // Where its turn was bound as it was queued, whatever its bot moved to since.
+    ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
   };
 }
 
@@ -959,7 +1083,7 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line) === null) {
+    } else if (message.line && drawnLine(message.line, message.id) === null) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
       // is left out (`drawnLine`).
       continue;

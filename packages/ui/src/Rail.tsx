@@ -43,7 +43,8 @@ import {
   type ReactNode,
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
-import { useBridge, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -54,7 +55,14 @@ import {
   type ShownStamp,
 } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { computerLabel, engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import {
+  allowedOn,
+  computerLabel,
+  engineMachine,
+  gatewayLabel,
+  machineName,
+  rowTime,
+} from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
@@ -129,6 +137,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
+import { backgroundFoot } from "./background-engine.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
@@ -527,6 +536,7 @@ function TaskRows({
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
   const offline = home && !home.connected;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(rowKey(bot, home));
   const rows = sortTasksPinnedFirst([
@@ -676,7 +686,10 @@ function TaskRows({
                 <RunTime start={task.runStartedAt} />
               )}
               <span className="task-mark" aria-hidden="true">
-                {state ? (
+                {/* A run waiting for a machine that isn't connected says so where its time was. */}
+                {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
+                  <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
+                ) : state ? (
                   <StateMark state={state} />
                 ) : unread ? (
                   <span className="unread-dot" />
@@ -1040,7 +1053,10 @@ export const Rail = memo(function Rail({
   const { saved } = connection;
   // Once nothing tries, the kept view isn't syncing: not connected, as without it.
   const stopped = wait.stage === "unreached" || wait.stage === "stopped";
+  // This Mac's background engine, once nothing starts or connects there: the foot says so.
+  const away = backgroundFoot(connection);
   const loading =
+    away ??
     footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
@@ -1071,7 +1087,7 @@ export const Rail = memo(function Rail({
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
-  const dot = saved ? "busy" : presenceDot(connection, catchingUp, updating);
+  const dot = away ? "error" : saved ? "busy" : presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
@@ -1124,7 +1140,8 @@ export const Rail = memo(function Rail({
     };
   }, [arranged, botHomes, bots]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
-  const offlineHomes = botHomes?.filter((home) => !home.connected) ?? [];
+  // One whose session ended isn't offline: no retry works, and its card or page connects it again.
+  const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
@@ -1222,7 +1239,7 @@ export const Rail = memo(function Rail({
     seen: string;
   } | null>(null);
   // A bot that leaves the list, or a connection that may no longer rename, ends its field.
-  const mayRename = interactive && connection.status === "connected" && connection.canAdmin;
+  const mayRename = interactive && connection.status === "connected" && connection.canManage;
   // Offered only on the bot list's own read of the live connection (`botListStamp`); a field
   // already open stays, and sends nothing once that read is no longer the live one.
   const botsShown = botListStamp(connection, discovery);
@@ -3120,6 +3137,7 @@ export const Rail = memo(function Rail({
               bots={bots}
               tasksByBot={tasksByBot}
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
+              on={allowedOn(connection)}
               onOpen={openTask}
             />
           )}

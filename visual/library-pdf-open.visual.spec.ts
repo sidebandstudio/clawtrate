@@ -7,7 +7,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ENGINE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
-const GATEWAY = ENGINE.replace("&wifi=off", "");
+const GATEWAY = `gateway=on&${ENGINE.replace("&wifi=off", "")}`;
 
 test.use(contextFor(WIDE, "dark"));
 

@@ -137,6 +137,37 @@ test.describe("approvals", () => {
     }
   });
 
+  test("#4365: words the bot says before it asks never take the card away: with thinking and commands off, an approval shows while it waits and once answered, and a started task's line stays, live and after a reload", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Lapwing");
+    await openMain(page, "Lapwing");
+    await send(page, "Say it first, then empty the barrel");
+    const approval = transcript(page).getByTestId("approval-card");
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(approval).toHaveCount(1);
+      await expect(approval).toContainText("Empty the rain barrel?");
+      await expect(approval.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+    }
+    await approval.getByRole("button", { name: "Allow", exact: true }).click();
+
+    const reply = said(page, "The barrel is empty and noted.");
+    const started = transcript(page).getByTestId("started-task-card");
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(reply).toHaveCount(1);
+      await expect(approval).toHaveCount(1);
+      await expect(approval.locator(".tag")).toHaveText("Allowed once");
+      await expect(started).toHaveCount(1);
+      await expect(started.locator(".started-title")).toHaveText("note the barrel");
+      // In the order they came, above the answer.
+      expect(await top(approval)).toBeLessThan(await top(started));
+      expect(await top(started)).toBeLessThan(await top(reply));
+    }
+  });
+
   test("#3705: Always allow: the card asks in words, the bot then runs that exact command without asking, and Remove in Rules brings the card back", async ({
     page,
   }) => {
@@ -181,9 +212,10 @@ test.describe("approvals", () => {
       // Rules lists it in words; Remove has the bot ask again.
       await line.getByRole("button", { name: "Rules" }).click();
       const allowed = page.getByTestId("bot-allowed");
-      await expect(allowed.getByRole("listitem")).toHaveText([
-        `Run a command${SPRINKLER.command}Remove`,
-      ]);
+      await expect(allowed.getByRole("listitem")).toHaveText([/^Run a command.*Remove$/u]);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText(SPRINKLER.command);
+      // The engine says when it was allowed: today, in this test.
+      await expect(allowed.locator(".b-allowed-at")).toHaveText(/^\p{L}+ \d+$/u);
       await allowed
         .getByRole("button", { name: `Remove Run a command: ${SPRINKLER.command}` })
         .click();
@@ -448,7 +480,7 @@ test.describe("a message to another bot", () => {
   test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open lands on the message in the other bot's task, open and focused, and back", async ({
     page,
   }) => {
-    await seedBot(own.url, "Sanderling");
+    await seedBot(own.url, "Sanderling", "full");
     const turnstone = await seedBot(own.url, "Turnstone");
     await openMain(page, "Sanderling");
     await send(page, "Please message Turnstone about the shed key under the pot");
@@ -458,7 +490,7 @@ test.describe("a message to another bot", () => {
     // The call did not wait: Turnstone's reply came back to this task, so the line says Replied.
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     // The other bot's agent was given the words, in a task the call started: as Sanderling's
     // brief, in a handoff of its own, which the sender's own text never is.
@@ -477,7 +509,7 @@ test.describe("a message to another bot", () => {
     await botRow(page, "Sanderling").click();
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
@@ -503,7 +535,7 @@ test.describe("a message to another bot", () => {
   test("F-119 F-124: a Messaged card keeps the send when its task is settled or deleted, live and after a reload", async ({
     page,
   }) => {
-    await seedBot(own.url, "Skimmer");
+    await seedBot(own.url, "Skimmer", "full");
     const recipient = await seedBot(own.url, "Shearwater");
     await openMain(page, "Skimmer");
     await send(page, "Please message Shearwater about the garden gate");
@@ -523,7 +555,7 @@ test.describe("a message to another bot", () => {
     const key = target()!.key;
     const check = async (state: string) => {
       // Its reply came back here before the task went: Replied stays.
-      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Replied.");
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater: the garden gate. Replied.");
       await expect(card.getByText(state, { exact: true })).toBeVisible();
       await expect(open).toHaveCount(0);
     };
@@ -545,7 +577,7 @@ test.describe("a message to another bot", () => {
   test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
     page,
   }) => {
-    await seedBot(own.url, "Oystercatcher");
+    await seedBot(own.url, "Oystercatcher", "full");
     await seedBot(own.url, "Sandpiper");
     await openMain(page, "Oystercatcher");
     await send(
@@ -562,7 +594,7 @@ test.describe("a message to another bot", () => {
       await expect(started.locator(".started-title")).toHaveText("water the beans");
       await expect(messaged.locator(":scope > summary")).toHaveAttribute(
         "aria-label",
-        "Messaged Sandpiper. Replied.",
+        "Messaged Sandpiper: the gate latch. Replied.",
       );
     }
 
@@ -583,7 +615,7 @@ test.describe("a message to another bot", () => {
   test("F-122: the other bot asks its own person: its question is answered in its task, and its turn goes on there", async ({
     page,
   }) => {
-    await seedBot(own.url, "Avocet");
+    await seedBot(own.url, "Avocet", "full");
     await seedBot(own.url, "Shrike");
     await openMain(page, "Avocet");
     await send(page, "Please message Shrike about how to pick a trail for Saturday");
@@ -603,7 +635,7 @@ test.describe("a message to another bot", () => {
 test("F-628: a bot makes a bot with the person in its main conversation: two question cards, each answer the person's message, Made, Open, and Undo, each read from the engine", async ({
   page,
 }) => {
-  await seedBot(own.url, "Brambling");
+  await seedBot(own.url, "Brambling", "full");
   await openMain(page, "Brambling");
   await send(page, "Please make a bot for the allotment");
   // The bot asks with the engine's own question cards: the name, then what it's for.
@@ -647,7 +679,8 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   page,
 }) => {
   await seedBot(own.url, "Chiffchaff");
-  await openMain(page, "Chiffchaff");
+  // The run line shows only with Show commands on (#3888).
+  await openMain(page, "Chiffchaff", `${own.url}&commands=show`);
   await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
@@ -657,7 +690,7 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
   await expect(botRow(page, "Bittern")).toHaveCount(0);
 
-  // Commands are hidden by default: the call is listed under its run's line.
+  // The bot's own tool folds the call under its run's line.
   const line = transcript(page).getByTestId("run-line").last();
   await line.locator(":scope > summary").click();
   const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
@@ -676,8 +709,8 @@ test.describe("calls of another tool server's tools", () => {
     transcript(page).locator(`[data-testid="tool-call"][data-call="${call}"]`);
 
   /**
-   * The latest turn's steps, listed under the line its run left once that line is opened:
-   * commands are hidden by default, so a finished turn draws its steps only there.
+   * The latest turn's line, opened. These checks show commands, since only then does a finished
+   * turn draw its steps, in place, and its line (#3888).
    */
   async function openLastRun(page: Page) {
     const line = transcript(page).getByTestId("run-line").last();
@@ -695,7 +728,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Wryneck");
-    await openMain(page, "Wryneck");
+    await openMain(page, "Wryneck", `${own.url}&commands=show`);
     await send(page, "Please call the coder");
     await expect(said(page, "The coder has it.")).toHaveCount(1);
     for (const reloaded of [false, true]) {
@@ -726,7 +759,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Siskin");
-    await openMain(page, "Siskin");
+    await openMain(page, "Siskin", `${own.url}&commands=show`);
     await send(page, "Please make a slow call");
     // Let go once the agent's script has reached its pause, with its call running.
     await expect.poll(() => own.pausing()).toBe(1);

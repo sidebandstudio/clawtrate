@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
+import { botFile, defineTool, madeBefore, refuse, type ToolContext } from "./tool.ts";
 
 const MB = 1024 * 1024;
 
@@ -84,7 +85,14 @@ export const sendFile = defineTool({
   },
 });
 
-/** Only a successful commit makes a delivery, whether it is a file or an inline page. */
+const PAGE = "application/vnd.clawtrate.page";
+
+/**
+ * Only a successful commit makes a delivery, whether it is a file or an inline page. A turn that
+ * retries one stopped on a usage limit delivers nothing for a file an earlier attempt sent already
+ * under the same name with the same bytes: it is told of that one, once for each time it was sent
+ * (`madeBefore`). A page that revises another is that one only when it revises the same page.
+ */
 export function deliver(
   context: ToolContext,
   name: string,
@@ -93,9 +101,37 @@ export function deliver(
   caption?: string,
   path?: string,
   document?: string,
+  revises?: string,
 ) {
-  const hash = context.files.hold(bytes);
+  const page = type === PAGE;
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
+  const told = (fileId: string | undefined): string => {
+    if (page) {
+      return "Published " + name + " in the conversation. No extra link or attachment is needed.";
+    }
+    // A picture already opens in its own viewer. A document link names only the handoff
+    // this task recorded. It carries no path, download ticket or authority to read a file.
+    if (type.startsWith("image/") || fileId === undefined) return sent;
+    const link = [context.record.engineId, context.taskId, fileId]
+      .map(encodeURIComponent)
+      .join("/");
+    return `${sent}\nLink in this task: clawtrate://file/${link}`;
+  };
+  const before = madeBefore(context, (state, turnId) => {
+    const same = createHash("sha256").update(bytes).digest("hex");
+    return state
+      .filesHandedIn(context.taskId, turnId)
+      .filter(
+        (each) =>
+          each.name === name &&
+          each.hash === same &&
+          each.type === type &&
+          (!page || each.updates === revises),
+      );
+  });
+  // Its row names no file: the file stays shown once, where the earlier attempt sent it.
+  if (before !== undefined) return { text: told(before.id), existed: true as const };
+  const hash = context.files.hold(bytes);
   try {
     const result = context.commit("file.send", {
       taskId: context.taskId,
@@ -106,6 +142,7 @@ export function deliver(
       ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
       ...(document === undefined ? {} : { document }),
+      ...(revises === undefined ? {} : { revises }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
@@ -114,27 +151,13 @@ export function deliver(
       file && typeof file === "object" && "name" in file && typeof file.name === "string"
         ? file.name
         : undefined;
-    const page = type === "application/vnd.clawtrate.page";
     const title = page ? recorded?.replace(/\.html?$/i, "") : recorded;
-    const titled = (text: string) => (title === undefined ? text : { text, title });
-    if (page)
-      return titled(
-        "Published " + name + " in the conversation. No extra link or attachment is needed.",
-      );
-    // A picture already opens in its own viewer. A document link names only the handoff
-    // this task recorded. It carries no path, download ticket or authority to read a file.
-    if (
-      type.startsWith("image/") ||
-      !file ||
-      typeof file !== "object" ||
-      !("id" in file) ||
-      typeof file.id !== "string"
-    )
-      return titled(sent);
-    const link = [context.record.engineId, context.taskId, file.id]
-      .map(encodeURIComponent)
-      .join("/");
-    return titled(`${sent}\nLink in this task: clawtrate://file/${link}`);
+    const fileId =
+      file && typeof file === "object" && "id" in file && typeof file.id === "string"
+        ? file.id
+        : undefined;
+    const text = told(fileId);
+    return title === undefined ? text : { text, title };
   } finally {
     context.files.release(hash);
     // A refused file is not kept.

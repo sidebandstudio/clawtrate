@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
-import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
+import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
+import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { isClosedTo } from "./bots/bot.ts";
-import { linkBotSkills } from "./bots/index.ts";
+import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
+import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import type { WaitForYes } from "./devices/devices.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
@@ -52,9 +54,11 @@ import {
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
+import { computerNames } from "./computer-names.ts";
 import { ENGINE_RULES } from "./rules.ts";
-import { createSituation, type Computer } from "./situation.ts";
+import { botsToAsk, createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
@@ -62,11 +66,14 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
-import { TOOLS_RULES } from "./tools/index.ts";
+import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { createMachineHub } from "./remote.ts";
+import { keepWork, type KeptWork } from "./keep-work.ts";
+import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
+import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -86,7 +93,8 @@ import {
 } from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
-import { EngineClosingError, type Worker } from "./worker.ts";
+import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
   google?: GoogleOptions;
@@ -99,6 +107,11 @@ export interface StartEngineOptions {
   runsOnItsOwn?: boolean;
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
+  /**
+   * When a device that joins with a code from the control socket waits for a yes from a device
+   * already connected (`WaitForYes`); "never" without it.
+   */
+  waitForYes?: WaitForYes;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -163,10 +176,16 @@ export interface StartEngineOptions {
   /**
    * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
    * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
-   * person at this computer. Without it, the shell has no `lan` and the calls are refused. `openssl`
-   * runs only at a `lan.on` that needs a certificate, never at a start.
+   * person at this computer. Without it, the shell has no `lan` and the calls are refused.
    */
   lan?: LanSetUp;
+  /**
+   * This computer's `work` home (`work.ts`), for an engine started for the person at this
+   * computer: once it has joined another engine there, this engine moves its own bots there when a
+   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * it, the shell has no `work` and `bots.move` is refused.
+   */
+  workHome?: string;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -213,6 +232,11 @@ export interface Engine {
   engineId: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
   held?: { why: "failing" | "no-copy" };
+  /**
+   * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
+   * the link there (`startWork`'s `own`); none while it holds its record closed.
+   */
+  own?: OwnBots;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -445,6 +469,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
+  let own: OwnBots | undefined;
+  let ownWork: KeptWork | undefined;
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
@@ -492,6 +518,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       taskFiles?.close();
       tunnel?.close();
       const lanClosed = lan?.close();
+      const workClosed = ownWork?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -503,6 +530,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await accountsClosed;
       await serverClosed;
       await lanClosed;
+      await workClosed;
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
@@ -516,10 +544,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
-    // A subscription's home is never the engine's own folder or inside it.
+    // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
+    // only while its own last look hasn't found it signed in.
     const deciders = {
-      ...subscriptionDeciders({ engineHome: folder }),
+      ...subscriptionDeciders({
+        engineHome: folder,
+        signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
+      }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      // A new grant only for a group this build offers, never on an account being disconnected.
+      "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
@@ -600,10 +635,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clearAttempt(folder);
       retireAtCommit(folder, version, options.programRoot);
     }
+    // Before any app is let in, and while no call of this process can send: an email the process
+    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
+    // it left waiting has no call to send it, and closes unanswered.
+    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
+      record.commit({
+        id: `mail-restarted:${randomUUID()}`,
+        kind: "mail.restarted",
+        payload: {},
+        at: clock.now(),
+      });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const elsewhereRules = `${ENGINE_RULES}\n${TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
-    const resolveBot = createBotResolver({ record, botsRoot, rules, profile });
+    const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
@@ -623,8 +669,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
     accounts = googleAccounts(record, options.google);
+    const { setUp } = options;
+    // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
+    programs = createAgentWork({
+      record,
+      agents,
+      env: { ...env },
+      cwd: folder,
+      clock,
+      ...(setUp === undefined ? {} : { setUp }),
+    });
+    const names = computerNames(record.deviceRows(), options.computer?.host);
     tools = createToolEndpoint({
       record,
+      programs,
       botsRoot,
       home: folder,
       files,
@@ -635,6 +693,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         : COMPUTER_USE && options.control?.platform === "darwin"
           ? { computerHost: null }
           : {}),
+      computerName: names.own,
     });
     const held = record;
     uploads = createUploads({
@@ -644,28 +703,54 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       clock,
     });
-    const { setUp } = options;
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
-        // The bots it is told of (situation.ts), so its cards name no bot it can't message.
-        names: (botId) =>
-          held
-            .shell()
-            .bots.filter(
-              (bot) =>
-                bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
-            )
-            .map(({ id, name }) => ({ id, name })),
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
+        names: (botId, machineId) =>
+          held.view((state) =>
+            botsToAsk(state.bots(), botId, machineId).map(({ id, name }) => ({ id, name })),
+          ),
+        // Before the runner, a restart's `turns.recover` starts what waits for it.
+        back: (machineId) => {
+          if (runner === undefined) return;
+          try {
+            // Nothing is written for a link nothing waits for.
+            const waits = held.view((state) =>
+              state
+                .unfinishedTurns()
+                .some((turn) => turn.status === "queued" && turn.worksOn === machineId),
+            );
+            if (!waits) return;
+            held.commit({
+              id: `${REPORT_ID_PREFIX}machine.back:${randomUUID()}`,
+              kind: "machine.back",
+              payload: { machineId },
+              at: clock.now(),
+            });
+          } catch {
+            // The record was closed first: the next start's `turns.recover` starts them.
+          }
+        },
+        land: moveLander({ record, botsRoot, now: clock.now }),
       });
-    programs = createAgentWork({
+    own = ownBots({
       record,
-      agents,
-      env: { ...env },
-      cwd: folder,
-      clock,
-      ...(setUp === undefined ? {} : { setUp }),
+      botsRoot,
+      closeBot: async (botId) => runner?.closeBot(botId),
+      now: clock.now,
     });
+    if (options.workHome !== undefined) {
+      ownWork = keepWork({
+        home: options.workHome,
+        agents,
+        env,
+        own,
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
+        clock,
+        ...(log && { log }),
+      });
+    }
     const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
     const port = suggested ?? kept ?? fixedPort?.fallback;
@@ -707,7 +792,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     }
     const screen =
-      options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
+      options.control?.platform === "linux" &&
+      !tools.computer &&
+      virtualScreen(env, record, names.own);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -717,6 +804,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
         tools.computer &&
         (options.computerHost?.preview
@@ -738,12 +826,31 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: {
         ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
+        // A host may come without a view, so one that has it, or a virtual screen, takes this over.
+        ...VIEW_UNAVAILABLE_CALLERS,
         ...tools.computer,
         ...(screen && { "computer.view": screen }),
         ...uploads.callers,
         ...heldUntilWorking(namer.callers),
         ...heldUntilWorking(asker.callers),
         ...heldUntilWorking(programs.callers),
+        // A person here lets a machine bring its own engine's bots, while it is linked.
+        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          if (
+            !Number.isSafeInteger(bots) ||
+            (bots as number) < 1 ||
+            (bots as number) > MOVE_BOTS_MAX
+          ) {
+            return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
+          }
+          return typeof machineId === "string" && machines.allowMoves(machineId, bots as number)
+            ? { value: null }
+            : { refused: "That machine isn't connected." };
+        },
+        "bots.move": async () => ({ refused: MOVE_NOT_JOINED }),
+        // A move drops bots from the record: only on the engine an update ends on.
+        ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         ...(IN_APP_UPDATE &&
@@ -760,9 +867,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
+      ...(ownWork && { ownWork }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(options.waitForYes && { waitForYes: options.waitForYes }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -788,6 +897,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const made = { record, namer, tools };
     const runWork = (): void => {
       const { record, namer, tools } = made;
+      removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
@@ -825,10 +935,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
         },
-        ...(machines && { machines }),
+        ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
       worker = record.startWorker({
+        wakes: runner.wakes,
         handlers: {
           ...runner.handlers,
           ...namer.handlers,
@@ -853,10 +964,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         pools: namer.pools,
       });
       // The check-ins that come due from now on.
+      const scheduledFrom = clock.now();
       scheduler = createCheckInScheduler({
         record,
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        ...(machines && {
+          away: (botId) => {
+            // Until a machine has had time to dial again after the home starts (its longest wait
+            // between dials, and the dial), a routine's run waits for it as a message does.
+            if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
+            const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
+            if (machine === null || machines.linked(machine)) return undefined;
+            return names.machine(machine) ?? ITS_MACHINE;
+          },
+        }),
       });
       scheduler.start();
       markWorking();
@@ -889,6 +1011,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   return {
     port: server.port,
     engineId: record.engineId,
+    ...(own && { own }),
     close: () => (closing ??= shutDown()),
   };
 }

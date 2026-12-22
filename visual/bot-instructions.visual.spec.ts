@@ -12,8 +12,9 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const TAB = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
-const ADMIN = `${TAB}&access=admin`;
+const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
+const TAB = `${SETTINGS}&access=read`;
+const ADMIN = `${SETTINGS}&access=admin`;
 type Fixture = {
   clawtrateFixture: {
     sent: Array<Record<string, unknown>>;
@@ -103,7 +104,7 @@ for (const size of [WIDE, PHONE]) {
     test("a Personality changed elsewhere while it was edited is shown with the gateway's text", async ({
       page,
     }) => {
-      await open(page, `${ADMIN}&instructions=changed`);
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
       await openPersonality(page);
       await soul(page).fill("Brisk and exact.\n");
       await save(page).click();
@@ -239,7 +240,7 @@ test.describe("bot instructions behaviour", () => {
   test("F-040: a file changed elsewhere: Save mine over it writes, held to the version shown", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
     await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
     await save(page).click();
@@ -259,7 +260,7 @@ test.describe("bot instructions behaviour", () => {
   test("F-040: Use the gateway's replaces the person's text with the gateway's", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
     await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
     await save(page).click();

@@ -4,7 +4,13 @@
 // user it was reached as, the port the package checked (`port`), and the two commands the package
 // builds (`runOnce`, `lingerCommand`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
-import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
+import {
+  COMPUTERS_BUSY,
+  type MachineCall,
+  type MachineResult,
+  type MachineRun,
+} from "@clawtrate/core";
+import { namesInLine } from "../bots/runs-on-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -85,6 +91,8 @@ export const MACHINE_WORDS = {
   signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
   unreachable: (name: string) => `Can't reach ${name}.`,
   checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
+  /** The same for one already added: it has no name to check any more. */
+  checkOn: (name: string) => `Check that ${name} is on and online.`,
   checkTailscale: (name: string) => `Check that ${name} is on and connected to Tailscale.`,
   sshFailed: "Clawtrate couldn't use your SSH setup.",
   rootTitle: "Clawtrate doesn't run bots as root.",
@@ -123,6 +131,8 @@ export const MACHINE_WORDS = {
     `It starts when you sign in on ${name}. Sign in there, then press Try again.`,
   connectFailed: (here: string, name: string) => `Couldn't connect ${here} to ${name}.`,
   couldntSetUp: (name: string) => `Couldn't set up ${name}.`,
+  otherVersion: (name: string) => `${name} runs another version`,
+  otherVersionLine: "Update Clawtrate on both computers, then press Try again.",
 } as const;
 
 const W = MACHINE_WORDS;
@@ -183,17 +193,20 @@ export const unknownStop = (name: string): StopWords => ({
 
 /**
  * The desk's words for the result a run stopped at; `unknownStop`'s for a state the table has none
- * for. `tailscale`: the name is one ssh reaches over Tailscale.
+ * for. `tailscale`: the name is one ssh reaches over Tailscale. `added`: the machine is one already
+ * added, connecting again. `name`: what the machine is called here; a command, and a line about the
+ * SSH settings, go by the name ssh knows (`run.name`).
  */
 export function stopWords(
   run: MachineRun,
   stop: { call: MachineCall; result: MachineResult },
   here: string,
   tailscale: boolean,
+  added = false,
+  name = run.name,
 ): StopWords {
-  const { name } = run;
   const { call, result } = stop;
-  const ssh = { command: `ssh ${name}` };
+  const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
   switch (result.state) {
@@ -206,7 +219,7 @@ export function stopWords(
     case "host-unknown": {
       const runOnce = (result as { runOnce?: unknown }).runOnce;
       return {
-        title: W.hostUnknown(name),
+        title: W.hostUnknown(run.name),
         line: [W.hostUnknownLine],
         ...(typeof runOnce === "string" ? { code: runOnce } : {}),
         ...tryAgain,
@@ -214,19 +227,21 @@ export function stopWords(
     }
     case "sign-in-failed":
       return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
-    case "unreachable":
+    case "unreachable": {
+      const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {
         title: W.unreachable(name),
-        line: [tailscale ? W.checkTailscale(name) : W.checkOnline(name), " ", W.thenTryAgain],
+        line: [tailscale ? W.checkTailscale(name) : online, " ", W.thenTryAgain],
         ...tryAgain,
       };
+    }
     case "ssh-failed":
       return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
     case "key-not-kept":
       return {
         title: W.keyNotKept(name),
-        line: [W.keyNotKeptLine(name)],
-        info: [W.keyNotKeptInfo(name)],
+        line: [W.keyNotKeptLine(run.name)],
+        info: [W.keyNotKeptInfo(run.name)],
         ...tryAgain,
       };
     case "unsupported-system":
@@ -235,7 +250,7 @@ export function stopWords(
       return {
         title: W.lookFailed(name),
         line: [W.pressTryAgain],
-        info: [W.lookFailedInfo(name), { command: `ssh ${name} true` }, W.printsNothing],
+        info: [W.lookFailedInfo(name), { command: `ssh ${run.name} true` }, W.printsNothing],
         ...tryAgain,
       };
     case "no-download":
@@ -272,6 +287,17 @@ export function stopWords(
       if (call === "connect" && run.results.keepRunning?.state === "no-session")
         return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
       return { title: notRunning, line: [W.notRunningLine], ...tryAgain };
+    // Connect again's own (`KeptMachineEntry.failed`).
+    case "no-session":
+      return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
+    case "other-version":
+      return { title: W.otherVersion(name), line: [W.otherVersionLine], ...tryAgain };
+    case "check-ended":
+      return {
+        title: MACHINES_WORDS.checkEnded(name),
+        line: [MACHINES_WORDS.checkEndedLine],
+        ...tryAgain,
+      };
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
     default:
@@ -291,21 +317,21 @@ export const MACHINES_WORDS = {
   /** What else search finds the section by. */
   foundBy: ["computer", "machine", "server", "SSH", "phone", "iPhone", "pair", "devices"],
   yourBots: "Your bots",
+  /** The grey line of the computer whose bots Settings shows now, first in the list. */
+  liveHere: "Your bots live here",
   how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
   connected: (how: string) => `Connected · ${how}`,
   /** The words at a row's end, as the rail says them. */
   connectedWord: "Connected",
   notConnected: "Not connected",
-  /** This computer's own line: where the bots live, and where they don't yet. */
+  /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string) => `Bots work while ${here} is on.`,
-  hereOff: (here: string) => `Bots here work while ${here} is on.`,
-  /** Before the line above, while the bots live here and there are none. */
-  noBots: "No bots yet.",
+  hereOff: (here: string) => `Bots here work while ${here} is on`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
   switch: "Switch",
   add: "Add a computer",
-  addLine: "Over SSH, or with a setup code",
+  addLine: "To run your bots, or over SSH",
   phonesLine: (name: string) => `Connect a phone to ${name}`,
   /** The phone row while a setup run holds the machine: why Make a code waits. */
   phoneSettingUp: (name: string) => `Setting up ${name}. Make a code once it's done.`,
@@ -321,7 +347,12 @@ export const MACHINES_WORDS = {
     `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
   phoneFailed: "Couldn't make a code for your phone. Press Try again.",
   details: "Details",
+  /** What another computer is called here, with Rename; and its own name under one of the person's. */
+  nameRow: "Name",
+  ownName: (name: string) => `Its own name is ${name}.`,
   endedLine: "It was removed there, or went unused for 30 days.",
+  /** The same, once the app saw that another engine answers there. */
+  replacedLine: "Another Clawtrate answers there now.",
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,
@@ -347,6 +378,11 @@ export const MACHINES_WORDS = {
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
+  /** The service there is off, and what was left of the removal failed. */
+  halfRemoved: (name: string) =>
+    `Clawtrate was stopped on ${name} but couldn't be deleted. Bots there aren't running.`,
+  /** No answer came: it may be removed, or not. */
+  unconfirmed: (name: string) => `Couldn't confirm that ${name} was removed.`,
   tryAgain: "Try again",
   onlyHere: (here: string) => `Only remove it from ${here}`,
   onlyHereInfo: (name: string) =>
@@ -358,15 +394,81 @@ export const MACHINES_WORDS = {
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
+  /** The same, pressed while a removal runs, or a setup in this window. */
+  busy: COMPUTERS_BUSY,
+  /** A removal whose write to the list failed: nothing else changed. */
+  saveFailed: (name: string) => `Couldn't update the list of computers. ${name} is still on it.`,
+  /**
+   * A setup code pasted on `name`'s page that was for `other`: added now, connected already, or
+   * listed and not connected until now.
+   */
+  codeAdded: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} was added. ${name} still isn't connected.`,
+  codeConnected: (other: string, name: string) =>
+    `That code was for ${other}, which is already connected. ${name} still isn't.`,
+  codeReconnected: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} is connected again. ${name} still isn't.`,
+  /** For one listed already whose connection isn't up yet: nothing is said of that here. */
+  codeUsed: (other: string, name: string) =>
+    `That code was used for ${other}. ${name} still isn't connected.`,
+  /** The same four, for another one that goes by the same name. */
+  codeAddedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+  codeConnectedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}, which is already connected. This one still isn't.`,
+  codeReconnectedAlike: (name: string) =>
+    `That code was for another Clawtrate, also called ${name}. It's connected again. This one still isn't.`,
+  codeUsedAlike: (name: string) =>
+    `That code was used for another Clawtrate, also called ${name}. This one still isn't connected.`,
+  /** A Remove for a computer the list no longer has. */
+  gone: (name: string) => `${name} isn't on this list anymore.`,
+  // A computer that joined the engine with a code to run its bots.
+  workHere: (names: readonly string[]) =>
+    names.length === 0
+      ? "No bots work here yet"
+      : `${namesInLine(names)} ${names.length === 1 ? "works" : "work"} here`,
+  botsHere: "Bots that work here",
+  noBotsHere: "No bots work here yet.",
+  /** Remove's sheet: the bots that start no work on the home until a subscription is chosen. */
+  needSubscription: (names: readonly string[], home: string) =>
+    names.length === 1
+      ? `${names[0]} needs a subscription on ${home} before it can work there.`
+      : `${namesInLine(names)} need a subscription on ${home} before they can work there.`,
+  foldersStay: (bots: number, name: string) =>
+    bots === 1 ? `Its working folder stays on ${name}.` : `Their working folders stay on ${name}.`,
+  noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
+  noSubscription: "No subscription chosen",
+  removeWorkFailed: (name: string) => `Couldn't remove ${name}. Press Try again.`,
+  // Add a computer: a code for one to join, and setting one up over SSH.
+  workTitle: "Run your bots on another computer",
+  workLine: (home: string) =>
+    `Your bots stay on ${home}. Make a code here, then use it on the other computer.`,
+  makeCode: "Make a code",
+  making: "Making a code…",
+  goodOnce: (time: string) => `Good once, until ${time}.`,
+  joinThere: "On the other computer, run this, then paste the code:",
+  noAddress: (home: string) =>
+    `${home} has no address another computer can reach yet, over Tailscale or the same Wi-Fi.`,
+  codeFailed: "Couldn't make a code. Press Try again.",
+  sshTitle: "Set up over SSH",
+  sshLine: "Or connect one with a setup code. Its bots live there.",
 } as const;
 
+/** The package's removal steps that come once the service there is off and nothing runs. */
+const AFTER_SERVICE: readonly string[] = ["root", "home", "link", "program"];
+
 /**
- * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
- * claims nothing of what is still there.
+ * What a removal that failed says, by the package's `at`: one it couldn't reach claims nothing of
+ * what is still there, and one whose answer was lost, or a press whose own answer never came
+ * (`unconfirmed`), may have been done. One that failed after its service was off says that part is
+ * done. One whose write here failed says the computer is still listed.
  */
 export const removeFailed = (result: MachineResult, name: string) => {
+  if (result.state === "save-failed") return MACHINES_WORDS.saveFailed(name);
   const at = atOf(result);
-  return at === "reach" || at === "no-answer"
-    ? MACHINES_WORDS.cantReach(name)
+  if (result.state === "unconfirmed" || at === "no-answer") return MACHINES_WORDS.unconfirmed(name);
+  if (at === "reach") return MACHINES_WORDS.cantReach(name);
+  return at !== null && AFTER_SERVICE.includes(at)
+    ? MACHINES_WORDS.halfRemoved(name)
     : MACHINES_WORDS.cantRemove(name);
 };

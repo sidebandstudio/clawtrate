@@ -23,7 +23,9 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
- * is about (`RefusalKind` for a command or `AskEndKind` for a question).
+ * is about (`RefusalKind` for a command or an Undo, or `AskEndKind` for a question);
+ * `connectionId` with a Google sign-in's `already-connected`, the account row the engine already
+ * keeps.
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
@@ -31,12 +33,14 @@ export class EngineRefusal extends Error {
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
   readonly kind: RefusalKind | AskEndKind | undefined;
+  readonly connectionId: string | undefined;
 
   constructor(
     reason: string,
     taskId?: string,
     linkState?: RefusedLinkState,
     kind?: RefusalKind | AskEndKind,
+    connectionId?: string,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -44,12 +48,15 @@ export class EngineRefusal extends Error {
     this.taskId = taskId;
     this.linkState = taskId === undefined ? undefined : linkState;
     this.kind = kind;
+    this.connectionId = kind === "already-connected" ? connectionId : undefined;
   }
 }
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" || kind === "group-unavailable" ? kind : undefined;
+  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+    ? kind
+    : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -58,8 +65,11 @@ export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
 export type Went = { id: string | null; sends: number };
 
-/** A command the engine took: the sequence it reached and the ids it made, in order. */
-export type Committed = { sequence: number; made: string[] };
+/**
+ * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
+ * it (`at`, none from an engine before it).
+ */
+export type Committed = { sequence: number; made: string[]; at?: number };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
@@ -196,13 +206,25 @@ export function createRequests(prefix: string, support: () => Support = () => ({
       payload: Payload,
       id: string,
       send: ((frame: Request) => boolean) | null,
+      signal?: AbortSignal,
     ) {
-      return new Promise<unknown>((resolve, reject) => {
+      let detach: (() => void) | undefined;
+      const asked = new Promise<unknown>((resolve, reject) => {
+        if (signal?.aborted) return reject(new OutcomeUnknownError());
         if (send === null) return reject(new Error(NOT_CONNECTED));
         if (pending.has(id)) return reject(new Error(ALREADY_WAITING));
         const frame: Request = { t: "command", id, kind, payload };
         const went: Went = { id, sends: 0 };
         pending.set(id, { frame, went, once: false, oneShot: true, resolve, reject });
+        if (signal) {
+          const stop = () => {
+            if (pending.get(id)?.went !== went) return;
+            pending.delete(id);
+            reject(new OutcomeUnknownError());
+          };
+          signal.addEventListener("abort", stop, { once: true });
+          detach = () => signal.removeEventListener("abort", stop);
+        }
         let taken: boolean;
         try {
           taken = send(frame);
@@ -215,6 +237,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           reject(new Error(NOT_CONNECTED));
         }
       });
+      return detach ? asked.finally(detach) : asked;
     },
     /** On a new connection, repeat only requests that still mean the same thing. */
     resend(send: (frame: Request) => void, now: Support) {
@@ -258,13 +281,20 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             ? kindOf(frame.kind)
             : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
               ? frame.kind
-              : ASK_END_KINDS.find((known) => known === frame.kind);
+              : frame.kind === "undo-unfinished"
+                ? frame.kind
+                : ASK_END_KINDS.find((known) => known === frame.kind);
+        const connectionId =
+          frame.t === "answer" && typeof frame.connectionId === "string"
+            ? frame.connectionId
+            : undefined;
         return entry.reject(
-          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
+          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind, connectionId),
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      entry.resolve({ sequence: frame.sequence, made: frame.made });
+      const { sequence, made, at } = frame;
+      entry.resolve(at === undefined ? { sequence, made } : { sequence, made, at });
     },
   };
 }

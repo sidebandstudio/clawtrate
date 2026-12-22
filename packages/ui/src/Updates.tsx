@@ -8,7 +8,7 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
@@ -520,12 +520,10 @@ export function Updates({
   download,
   restart,
   setBackgroundDownload,
+  setIdleInstall,
   waitingMessages = "",
-  last = null,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
-  /** The card's last row, after this build's notes: "Credits and licenses". */
-  last?: ReactNode;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const engineResult = useEngineResult(true);
@@ -533,8 +531,8 @@ export function Updates({
   if (!s)
     return (
       <div className="updates-section">
-        {/* The card, its status row and its last row are keyed: they stay the same nodes when the
-            settings are read, so focus on any of them survives. */}
+        {/* The card and its status row are keyed: they stay the same nodes when the settings are
+            read, so focus on either survives. */}
         <div key="card" className="facts settings-card updates-card">
           <div
             key="result"
@@ -558,7 +556,6 @@ export function Updates({
               </button>
             )}
           </div>
-          <Fragment key="last">{last}</Fragment>
         </div>
       </div>
     );
@@ -787,6 +784,29 @@ export function Updates({
             />
           </div>
         )}
+        {/* A Mac's alone, and only while it has updates to install. */}
+        {backgroundSwitch && s.backgroundDownload && s.idleInstall !== undefined && (
+          <div className="settings-card-row idle-install">
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="idle-install-label">
+                Install while this Mac is idle
+              </span>
+              <small id="idle-install-line">
+                Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
+                working or waiting for you.
+              </small>
+            </span>
+            <button
+              type="button"
+              className="b-switch"
+              role="switch"
+              aria-checked={s.idleInstall}
+              aria-labelledby="idle-install-label"
+              aria-describedby="idle-install-line"
+              onClick={() => void setIdleInstall(!s.idleInstall)}
+            />
+          </div>
+        )}
         {/* Notes from the site, not the app's own status: outside the status row, under their build. */}
         {s.whatsNew?.coming.map((build, index) => (
           <WhatsNew
@@ -800,7 +820,6 @@ export function Updates({
         {s.whatsNew?.running && (
           <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
         )}
-        <Fragment key="last">{last}</Fragment>
       </div>
       {confirm && state.kind === "verified" && (
         <Confirm

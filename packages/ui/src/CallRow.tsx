@@ -9,6 +9,7 @@ import { createContext, useContext, useId, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { CALL_WORDS, callLength, callSubject, callTime, heardSplit, saidWords } from "./calls.ts";
 import { ChevronIcon, HangUpIcon, ThumbDownIcon, ThumbUpIcon, WaveIcon } from "./icons.tsx";
+import { NewerNote } from "./search/found.tsx";
 
 /**
  * The calls opened in one task's transcript, by id: a row drawn anew (an earlier page moving it
@@ -35,7 +36,7 @@ export function CallRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -44,7 +45,7 @@ export function CallRow({
   taskKey: string;
   bot: string;
   /** The connection may operate the task: Good call and Bad call can be pressed. */
-  canWrite: boolean;
+  canOperate: boolean;
   /** Says a refused write, as the chat's announcer does. */
   announce: (text: string) => void;
   opened: OpenedCalls;
@@ -56,7 +57,7 @@ export function CallRow({
       said={said}
       taskKey={taskKey}
       bot={bot}
-      canWrite={canWrite}
+      canOperate={canOperate}
       announce={announce}
       opened={opened}
     />
@@ -115,7 +116,7 @@ function EndedRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -123,7 +124,7 @@ function EndedRow({
   said: readonly TranscriptItem[];
   taskKey: string;
   bot: string;
-  canWrite: boolean;
+  canOperate: boolean;
   announce: (text: string) => void;
   opened: OpenedCalls;
 }) {
@@ -138,6 +139,8 @@ function EndedRow({
     else opened.delete(call.id);
     setOpen(next);
   };
+  // Only the person on a call rates it. An engine that doesn't say whose it is leaves both.
+  const rated = call.yours !== false;
   // A press is one write: the feedback the record doesn't hold yet, or null to take it back.
   const rate = (feedback: "good" | "bad") =>
     void bridge
@@ -183,29 +186,33 @@ function EndedRow({
           )}
           <ChevronIcon className="call-row-chevron" />
         </button>
-        <span className="call-row-rule" aria-hidden="true" />
-        <button
-          type="button"
-          className="icon-button call-row-rate"
-          aria-label={CALL_WORDS.good}
-          title={CALL_WORDS.good}
-          aria-pressed={call.feedback === "good"}
-          disabled={!canWrite}
-          onClick={() => rate("good")}
-        >
-          <ThumbUpIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button call-row-rate"
-          aria-label={CALL_WORDS.bad}
-          title={CALL_WORDS.bad}
-          aria-pressed={call.feedback === "bad"}
-          disabled={!canWrite}
-          onClick={() => rate("bad")}
-        >
-          <ThumbDownIcon />
-        </button>
+        {rated && (
+          <>
+            <span className="call-row-rule" aria-hidden="true" />
+            <button
+              type="button"
+              className="icon-button call-row-rate"
+              aria-label={CALL_WORDS.good}
+              title={CALL_WORDS.good}
+              aria-pressed={call.feedback === "good"}
+              disabled={!canOperate}
+              onClick={() => rate("good")}
+            >
+              <ThumbUpIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button call-row-rate"
+              aria-label={CALL_WORDS.bad}
+              title={CALL_WORDS.bad}
+              aria-pressed={call.feedback === "bad"}
+              disabled={!canOperate}
+              onClick={() => rate("bad")}
+            >
+              <ThumbDownIcon />
+            </button>
+          </>
+        )}
       </div>
       {/* Opened by the row's button, and by Find or a jump to a line inside, which open the fold. */}
       <details
@@ -273,6 +280,7 @@ export function CallLines({ said, bot }: { said: readonly TranscriptItem[]; bot:
                 </span>
               )}
             </span>
+            <NewerNote message={item.messageId} />
           </li>
         );
       })}

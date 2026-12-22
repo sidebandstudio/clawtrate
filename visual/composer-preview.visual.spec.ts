@@ -610,7 +610,7 @@ test.describe("an attached picture's thumbnail", () => {
     page,
   }) => {
     await watchBitmaps(page);
-    await open(page);
+    await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`, "light");
     await attach(page, [HARBOUR, NOTES]);
     await expect(chip(page, "harbour.png").getByTestId("chip-preview")).toBeVisible();
     await holdDecodes(page);

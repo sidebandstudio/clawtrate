@@ -98,6 +98,10 @@ function lastWords(routine: Routine, now: number): string {
 const runningNow = (routine: Routine) =>
   routine.runningAt !== null || (routine.lastTurn === "running" && !routine.waitingSessionKey);
 
+/** A one-time routine its bot's daily limit skipped: it is off with no run made, and Run now runs it. */
+const skippedOnce = (routine: Routine) =>
+  !routine.enabled && routine.schedule.kind === "at" && routine.lastSkip === "run-limit";
+
 /** A row's line under its name: who, how often, and what is happening now. */
 function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: number }) {
   const who = routine.madeBy === "bot" ? `Made by ${bot}` : bot;
@@ -111,6 +115,7 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
   return (
     <span className="r-row-line">
       {who} · {cadence(routine)}
+      {skippedOnce(routine) && "\u00a0· Skipped"}
       {runningNow(routine) && " · Running now"}
       {routine.enabled && routine.lastStatus === "error" && (
         <>
@@ -128,7 +133,10 @@ export function rowLabel(routine: Routine, bot: string, now: number): string {
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
   const how = cadence(routine);
-  if (!routine.enabled) return `${routine.name}, ${bot}${waiting}, paused, ${how}${made}`;
+  if (!routine.enabled) {
+    const skipped = skippedOnce(routine) ? ", skipped" : "";
+    return `${routine.name}, ${bot}${waiting}, paused, ${how}${skipped}${made}`;
+  }
   const next =
     routine.nextRunAt === null
       ? ", no next run"

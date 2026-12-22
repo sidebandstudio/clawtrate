@@ -108,7 +108,8 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.background-download > .b-switch {
+.background-download > .b-switch,
+.idle-install > .b-switch {
   flex: none;
 }
 /* Credits and licenses, the card's last row, named like the rows above it. */

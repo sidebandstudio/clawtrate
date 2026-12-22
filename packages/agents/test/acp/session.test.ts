@@ -96,8 +96,59 @@ describe("a turn's words", () => {
     expect(heard.of("work_item").at(-1)).toMatchObject({
       kind: "tool_call",
       status: "completed",
-      title: "Read a.ts",
+      title: "Read",
     });
+  });
+
+  it("#3867: come with the files a read names, kept once it completes without them, and none for another kind", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await acp.next("session/prompt");
+    const call = (toolCallId: string, kind: string, path: string) =>
+      acp.update({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: `Look at ${path}`,
+        kind,
+        status: "in_progress",
+        locations: [{ path }],
+      });
+    call("c1", "read", "/work/references/trip.txt");
+    call("c2", "search", "/work/references/seat.txt");
+    for (const toolCallId of ["c1", "c2"])
+      acp.update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    const done = heard.of("work_item").filter((item) => item.status === "completed");
+    expect(done.map((item) => [item.id, item.reads])).toEqual([
+      ["t1:tool:c1", ["/work/references/trip.txt"]],
+      ["t1:tool:c2", undefined],
+    ]);
+  });
+
+  it("#4472: count a call as a read only when the agent reported it as one, whatever its title", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await acp.next("session/prompt");
+    acp.update({ sessionUpdate: "tool_call", toolCallId: "c1", title: "Read", kind: "other" });
+    acp.update({ sessionUpdate: "tool_call", toolCallId: "c2", title: "Look", kind: "read" });
+    for (const [toolCallId, path] of [
+      ["c1", "/work/references/seat.txt"],
+      ["c2", "/work/references/trip.txt"],
+    ] as const)
+      acp.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        locations: [{ path }],
+      });
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    const done = heard.of("work_item").filter((item) => item.status === "completed");
+    expect(done.map((item) => [item.id, item.reads])).toEqual([
+      ["t1:tool:c1", undefined],
+      ["t1:tool:c2", ["/work/references/trip.txt"]],
+    ]);
   });
 
   it("are nobody's when said outside a prompt", async () => {

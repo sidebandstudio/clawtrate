@@ -76,7 +76,7 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
   chosenText,
@@ -266,7 +266,7 @@ export function Composer({
     | "sendLimits"
     | "hello"
     | "status"
-    | "canWrite"
+    | "canOperate"
     | "engine"
     | "computer"
     | "replyQuotes"
@@ -383,7 +383,16 @@ export function Composer({
         ? chosenMode
         : null;
   const name = bot ? bot.name : firstMessage.name;
-  const view = composerView(transcript, name, connected, answersHere, chosen?.mode ?? null);
+  // The engine keeps no message for later: while it is away, Send waits with the words here.
+  const engineAway = connection.engine === true && !connected;
+  const view = composerView(
+    transcript,
+    name,
+    connected,
+    answersHere,
+    chosen?.mode ?? null,
+    engineAway,
+  );
   const pending =
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
@@ -604,7 +613,7 @@ export function Composer({
     const state = client.store.get();
     const waits = sendWait(opened, state);
     if (waits) return setNotice({ title: W.stopNow, reason: waitWords(waits, state.connection) });
-    if (!canWrite(state.connection))
+    if (!canOperate(state.connection))
       return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
     asking.current = true;
     letGo(runId);
@@ -639,7 +648,9 @@ export function Composer({
             : null
         : skill.pendingChip
           ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-          : (commandRefusal ?? attach.view.sendReason));
+          : engineAway
+            ? waitWords(wait ?? "waiting", connection)
+            : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;

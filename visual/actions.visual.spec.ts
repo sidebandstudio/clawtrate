@@ -1,10 +1,13 @@
 // The action cards (docs/design/conversation.md, sections 7 to 9): each
 // scene matches its approved baseline at 1440, 1100, 800 and 390 px in both
 // themes, and the cards behave as the design says. The scenes are written in
-// the gateway's own shapes and go through the engine
+// the gateway's own shapes and go through the engine, but for actions-thought
+// and actions-question, which are the engine's own record folded by its client
 // (apps/desktop/src/fixture/actions.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { WorkItem } from "../packages/engine/src/wire/frames.ts";
+import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import {
   contextFor,
   expect,
@@ -64,6 +67,59 @@ async function setState(page: Page, change: string, arg?: unknown) {
       fixture.setState((state) => apply(state, value));
     },
     [change, arg] as const,
+  );
+}
+
+/**
+ * The scene's thought with its Raw answered as the engine client reads it
+ * (packages/engine-client/src/commands/extras.ts), from the record the fixture folded.
+ */
+async function thoughtRawAsTheEngineReads(page: Page) {
+  const key = "agent:otto:disk-space";
+  const step = await page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }).clawtrateFixture
+        .getState()
+        .transcripts[key]!.runs[0]!.steps.find((each) => each.kind === "reasoning")!,
+    key,
+  );
+  const item: WorkItem = {
+    id: step.id.replace(/^reasoning:/, ""),
+    turnId: "run-1",
+    taskId: key,
+    kind: "thinking",
+    status: "completed",
+    title: step.title,
+    detail: step.output?.text ?? null,
+    ordinal: 1,
+  };
+  const client = {
+    record: () => ({ items: [item] }),
+    hideOwn: (text: string) => text,
+    read: async () => ({ item, cut: false }),
+  };
+  const read = await EXTRA_COMMANDS.readStepRaw({ type: "readStepRaw", key, stepId: step.id }, {
+    client,
+    mine: (each: string) => each,
+  } as never);
+  await page.evaluate(
+    ({ key, read }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: {
+          invoke: (command: { type: string }) => Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) =>
+        command.type === "readStepRaw" ? read : invoke(command);
+      // The conversation takes the bridge's invoke as it draws: draw it again to take this one.
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]! } },
+      }));
+    },
+    { key, read },
   );
 }
 
@@ -228,7 +284,7 @@ test.describe("action cards", () => {
   test("a question takes its own ask_user call's place, found by the gateway's question id; an ask_user that failed first stays a failed action", async ({
     page,
   }) => {
-    await open(page, "actions-question");
+    await open(page, "actions-question", "light", "&gateway=on");
     const question = page.getByTestId("question-card");
     await expect(question).toHaveCount(1);
     // The failed call is an ordinary failed action, in its place among the reads.
@@ -314,7 +370,7 @@ test.describe("action cards", () => {
     await expect(next).toHaveAttribute("data-fold", "11");
   });
 
-  test("F-090: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted", async ({
+  test("F-090 #3888: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted, with no failed count", async ({
     page,
   }) => {
     await open(page, "actions-retained-history");
@@ -330,7 +386,7 @@ test.describe("action cards", () => {
     const fold = cards(page).first();
     await expect(line(fold)).toHaveAccessibleName(/, 1 failed$/);
     await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      "Worked · 150 actions · 1 failed",
+      "Worked · 150 actions",
     );
   });
 
@@ -355,7 +411,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What the gateway sent" });
+      return card.getByRole("region", { name: "What this Mac sent" });
     };
     const absent = await raw("old-absent");
     await expect(absent.getByTestId("raw-missing")).toHaveText("ArgumentsArguments weren't kept.");
@@ -373,7 +429,7 @@ test.describe("action cards", () => {
   }) => {
     // One call of a reloaded run: the engine's step holds the call's start as history sent it,
     // and no result.
-    await open(page, "actions-short");
+    await open(page, "actions-short", "light", "&gateway=on");
     await setState(
       page,
       `const key = "agent:otto:disk-space"; const t = state.transcripts[key]; const base = t.runs[0];
@@ -504,7 +560,7 @@ test.describe("action cards", () => {
     await expect(page.locator(".thought")).toHaveCount(0);
   });
 
-  test("F-090: each run with actions ends with one run line: worked, failed count; a run with no action has none", async ({
+  test("F-090 #3888: each run with actions ends with one run line: worked, never a failed count; a run with no action has none", async ({
     page,
   }) => {
     await open(page, "actions-short");
@@ -514,9 +570,9 @@ test.describe("action cards", () => {
     await expect(run.locator("summary")).toHaveAccessibleName("Worked · 2 actions");
     await open(page, "actions-failed");
     await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      /^Worked · 6 actions · 2 failed · 1 unavailable$/,
+      /^Worked · 6 actions · 1 unavailable$/,
     );
-    await expect(page.getByTestId("run-line").locator(".run-failed")).toHaveText("2 failed");
+    await expect(page.getByTestId("run-line").locator("summary")).not.toContainText("failed");
     await open(page, "actions-thought");
     await expect(page.getByTestId("run-line")).toHaveCount(0);
     // Opened, the run line is the run's record, only what the gateway reported, with its id to copy.
@@ -540,8 +596,9 @@ test.describe("action cards", () => {
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    // The check's time runs on the page's clock, held from before the page loads.
-    await page.clock.install({ time: NOW });
+    // The check's time runs on the page's clock, held from before the page loads. The clock
+    // starts a minute early: it runs until held, and holding at a time it has passed throws.
+    await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
     await page.clock.pauseAt(NOW);
     await open(page, "actions-short", "dark");
     const run = page.getByTestId("run-line");
@@ -686,7 +743,7 @@ test.describe("action cards", () => {
     ]);
     expect(Math.abs(words - list)).toBeLessThanOrEqual(1);
     // Yesterday's run and today's, both open: each line copies its own run's id, whole.
-    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed`);
+    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed&commands=show`);
     const runs = page.getByTestId("run-line");
     await expect(runs).toHaveCount(2);
     for (const each of await runs.all()) await line(each).click();
@@ -755,7 +812,7 @@ test.describe("action cards", () => {
     const timedOut = commands.locator(".fold-rows .step").nth(1);
     await timedOut.locator(":scope > summary").click();
     await timedOut.getByRole("tab", { name: "Raw" }).click();
-    await expect(timedOut.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(timedOut.getByRole("region", { name: "What this Mac sent" })).toContainText(
       "Command timed out after 120 seconds.",
     );
     // A mixed fold: the first problem in row order, its count, and a waiting member waits.
@@ -835,7 +892,7 @@ test.describe("action cards", () => {
       "ENOENT: no such file or directory",
     );
     await rows.nth(1).getByRole("tab", { name: "Raw" }).click();
-    await expect(rows.nth(1).getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(rows.nth(1).getByRole("region", { name: "What this Mac sent" })).toContainText(
       "read",
     );
   });
@@ -864,7 +921,7 @@ test.describe("action cards", () => {
     const raw = command.getByRole("tab", { name: "Raw" });
     await expect(raw).toBeFocused();
     await expect(raw).toHaveAttribute("aria-selected", "true");
-    const panel = command.getByRole("region", { name: "What the gateway sent" });
+    const panel = command.getByRole("region", { name: "What this Mac sent" });
     await expect(panel).toContainText("exec");
     await expect(panel).toContainText("tail -n 2 logs/backup-2026-11-15.log");
     await expect(panel).toContainText("03:25:03 backup: finished ok");
@@ -885,9 +942,10 @@ test.describe("action cards", () => {
     page,
   }) => {
     await open(page, "actions-thought");
+    await thoughtRawAsTheEngineReads(page);
     const thought = page.locator(".thought");
     await expect(thought).toHaveCount(1);
-    // History keeps no times for a reasoning block: the line says "Thought", never a zero.
+    // The engine keeps no start for a thought first reported done: the line says "Thought", never a zero.
     await expect(thought.locator("summary")).toHaveText("Thought");
     await expect(thought).toHaveAttribute("data-place", "reply");
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeHidden();
@@ -898,8 +956,8 @@ test.describe("action cards", () => {
     await thought.locator("summary").click();
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeVisible();
     await thought.getByRole("button", { name: "Raw" }).click();
-    await expect(thought.getByRole("region", { name: "What the gateway sent" })).toContainText(
-      '"type": "thinking"',
+    await expect(thought.getByRole("region", { name: "What this Mac sent" })).toContainText(
+      '"kind": "thinking"',
     );
   });
 
@@ -1001,7 +1059,11 @@ test.describe("action cards", () => {
   test("F-423: the Thought line of reasoning that led to a Messaged card's call is inside that card, not left in the conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=messaged-started&commands=show&thinking=show", "light");
+    await openFixture(
+      page,
+      "gateway=on&scene=messaged-started&commands=show&thinking=show",
+      "light",
+    );
     const card = page.getByTestId("messaged-card");
     await expect(card).toHaveCount(1);
     // Reasoning before the send, as the engine records it: a reasoning step before the call.

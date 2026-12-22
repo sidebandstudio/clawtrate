@@ -198,8 +198,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 80 || ran.numPassedTests !== 80) {
-              console.error("Expected 80 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 122 || ran.numPassedTests !== 122) {
+              console.error("Expected 122 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -269,6 +269,8 @@ jobs:
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
       # The iPhone Swift checks require Mac frameworks and no Simulator.
       - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
+      # The engine's certificate as LibreSSL and macOS read it.
+      - run: pnpm exec vitest run packages/engine/test/lan-certificate.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -280,7 +282,9 @@ jobs:
       - run: pnpm exec vitest run apps/desktop/test/update/asar-trees.test.ts
         env:
           CLAWTRATE_ELECTRON_FS_TESTS: "1"
+      # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
+        timeout-minutes: 5
 
   # Unsigned Mac packaging, ad hoc signed and not notarized.
   # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
@@ -491,7 +495,9 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
+      # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
+        timeout-minutes: 5
 
   # Build the unsigned installer, install it, check the shortcut and launch, then uninstall.
   windows-package:

@@ -2,20 +2,35 @@
 // files as they are. Secure storage can answer again later in that run, and the person can pair a
 // computer then. These check that the computers kept before are still kept after that save: the
 // computers' store on its own, then the app's host over real engines in this process, which stand
-// in for computers paired by setup code and for a machine reached over SSH. Every box here is a
-// made-up sealing that can be told to say no: no real secure storage is touched.
+// in for computers paired by setup code and for a machine reached over SSH. Both lists' stores are
+// also checked when secure storage answers but can't open the file. Every box here is a made-up
+// sealing that can be told to say no: no real secure storage is touched.
 import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import {
+  sealedMachineStore,
+  withMachines,
+  type KeptMachine,
+  type KeptMachines,
+} from "../../src/host/machines.ts";
 import {
   sealedComputerStore,
+  UNOPENED_COPIES,
   withOtherComputer,
   type ComputerStore,
   type KeptComputer,
@@ -24,7 +39,11 @@ import { startHostRuntime } from "../../src/host/runtime.ts";
 import { savedViews } from "../../src/host/saved-view.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
 
-/** A sealing by XOR with `key` that secure storage says is there while `state.available` says so. */
+/**
+ * A sealing by XOR with `key` that secure storage says is there while `state.available` says so.
+ * It refuses to open the next `state.unopenable` files it is given, whatever they hold. While
+ * `state.answer` is pending it says nothing, as when the system waits for the person.
+ */
 function switchable(key = 0x5a) {
   const state = {
     available: true,
@@ -33,12 +52,15 @@ function switchable(key = 0x5a) {
     decrypted: 0,
     encrypted: 0,
     refuseFrom: Infinity,
+    unopenable: 0,
     hold: Promise.resolve() as Promise<unknown>,
+    answer: null as Promise<unknown> | null,
   };
   const waiting: { n: number; started: () => void }[] = [];
   const box: SecretBox = {
     available: async () => {
       state.asked += 1;
+      if (state.answer !== null) await state.answer;
       return state.available;
     },
     encrypt: async (text) => {
@@ -53,6 +75,10 @@ function switchable(key = 0x5a) {
     },
     decrypt: async (data) => {
       state.decrypted += 1;
+      if (state.unopenable > 0) {
+        state.unopenable -= 1;
+        throw new Error("Secure storage couldn't open it.");
+      }
       const text = Buffer.from(Buffer.from(data).map((byte) => byte ^ key)).toString("utf8");
       // Another key's file reads as no JSON: refused, as a box refuses data that isn't its own.
       JSON.parse(text);
@@ -259,6 +285,439 @@ describe("the computers' store, after a launch that couldn't read it", () => {
   });
 });
 
+const machine = (n: number, current = false): KeptMachine => ({
+  name: `box-${n}`,
+  device: { id: `box-device-${n}`, token: `box-token-${n}` },
+  current,
+  id: `machine-${n}`,
+});
+
+/** What the machines' file at `path` holds, unsealed. */
+const machinesOnDisk = (path: string) => onDisk(path) as unknown as KeptMachines | null;
+
+/** `list` kept over SSH as the file holds it, then a store that loaded it while secure storage said no. */
+async function skippedMachines(list: object) {
+  const path = join(tempDir("kept-"), "machine");
+  const sealer = switchable();
+  await writeFile(path, await sealer.box.encrypt(JSON.stringify(list)));
+  sealer.state.available = false;
+  const store = sealedMachineStore(path, sealer.box);
+  expect(await store.load()).toBeNull();
+  return { path, store, ...sealer };
+}
+
+describe("the store of the machines over SSH, after a launch that couldn't read it", () => {
+  it("#4082: the first save once secure storage answers keeps the machines kept before, none of them in use", async () => {
+    const before = { ...machine(1, true), others: [machine(2)] };
+    const { path, store, state, box } = await skippedMachines(before);
+    // Still no answer: nothing is written, and the save says so.
+    expect(await store.save(machine(3, true))).toBe(false);
+    expect(machinesOnDisk(path)).toEqual(before);
+    state.available = true;
+    expect(await store.save(machine(3, true))).toBe(true);
+    const kept = { ...machine(3, true), others: [machine(1), machine(2)] };
+    expect(machinesOnDisk(path)).toEqual(kept);
+    expect(await sealedMachineStore(path, box).load()).toEqual(kept);
+    // A later save in that run keeps them too, with none of its own left.
+    await store.save(null);
+    expect(machinesOnDisk(path)).toEqual({ ...machine(1), others: [machine(2)] });
+  });
+
+  it("#4082: an entry that can't be read is written back exactly", async () => {
+    const damaged = {
+      name: "box-9",
+      device: { id: "box-device-9" },
+      current: true,
+      more: [1, null],
+    };
+    const { path, store, state } = await skippedMachines({
+      ...machine(1, true),
+      others: [damaged, machine(2)],
+    });
+    state.available = true;
+    await store.save(machine(3, true));
+    expect(machinesOnDisk(path)).toEqual({
+      ...machine(3, true),
+      others: [machine(1), machine(2), damaged],
+    });
+  });
+
+  it("#4082: only a machine saved with the same id or the same pairing takes a carried one's place, never one with its name", async () => {
+    const { path, store, state } = await skippedMachines({
+      ...machine(1, true),
+      others: [machine(2), machine(3)],
+    });
+    state.available = true;
+    const sameId = { ...machine(4), id: "machine-1" };
+    const samePairing = { ...machine(5), device: machine(2).device };
+    const sameName = { ...machine(6, true), name: "box-3" };
+    await store.save({ ...sameName, others: [sameId, samePairing] });
+    expect(machinesOnDisk(path)).toEqual({
+      ...sameName,
+      others: [sameId, samePairing, machine(3)],
+    });
+  });
+});
+
+/** A list's store, either kind, as the tests below use it. */
+type ListStore = { load(): Promise<unknown>; save(kept: unknown): Promise<boolean> };
+
+const lists = [
+  {
+    what: "computers paired by setup code",
+    file: "other-computer",
+    make: sealedComputerStore as unknown as (path: string, box: SecretBox | null) => ListStore,
+    entry: computer as (n: number, current?: boolean) => object,
+  },
+  {
+    what: "machines over SSH",
+    file: "machine",
+    make: sealedMachineStore as unknown as (path: string, box: SecretBox | null) => ListStore,
+    entry: machine as (n: number, current?: boolean) => object,
+  },
+] as const;
+
+/** A list as its store hands it over: the first entry, with the others under it. */
+const listed = (first: object, ...others: object[]) => ({
+  ...first,
+  ...(others.length === 0 ? {} : { others }),
+});
+
+/** The copies kept beside the file at `path`, oldest first. */
+const copiesOf = (path: string) =>
+  readdirSync(dirname(path))
+    .filter((name) => name.startsWith(`${basename(path)}.unopened-`))
+    .sort((a, b) => Number(a.split("-").pop()) - Number(b.split("-").pop()))
+    .map((name) => join(dirname(path), name));
+
+describe.each(lists)(
+  "the store of the $what, when its file is there and can't be opened",
+  (list) => {
+    const { make, entry } = list;
+    /** Two entries kept, the first in use, sealed by the box every launch here shares. */
+    async function kept() {
+      const path = join(tempDir("kept-"), list.file);
+      const sealer = switchable();
+      await make(path, sealer.box).save(listed(entry(1, true), entry(2)));
+      return { path, before: readFileSync(path), ...sealer };
+    }
+    /** What a launch's first load reads, with its store. */
+    async function launch(path: string, box: SecretBox) {
+      const store = make(path, box);
+      return { store, read: await store.load() };
+    }
+
+    it("#4191: opening fails once at the first load, a new one is saved, and the next launch has them all", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      const first = await launch(path, box);
+      expect(first.read).toBeNull();
+      expect(await first.store.save(entry(3, true))).toBe(true);
+      // The file as it was is kept beside the new one, exactly.
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(entry(3, true));
+      const next = await launch(path, box);
+      // This launch's in use, the earlier ones after it, none of them in use.
+      expect(next.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+    });
+
+    it("#4191: opening fails once at the first save after a launch without secure storage, and the next launch has them all", async () => {
+      const { path, before, state, box } = await kept();
+      state.available = false;
+      const first = await launch(path, box);
+      expect(first.read).toBeNull();
+      expect(await first.store.save(entry(3, true))).toBe(false);
+      expect(readFileSync(path)).toEqual(before);
+      state.available = true;
+      state.unopenable = 1;
+      expect(await first.store.save(entry(3, true))).toBe(true);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(entry(3, true));
+      expect((await launch(path, box)).read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+    });
+
+    it("#4191: a file that never opens stays beside the new one, byte for byte, tried once at each launch", async () => {
+      const path = join(tempDir("kept-"), list.file);
+      // Sealed with a key that is gone: it never opens again.
+      await make(path, switchable(0x33).box).save(listed(entry(1, true), entry(2)));
+      const before = readFileSync(path);
+      const { box, state } = switchable();
+      let n = 3;
+      for (const launchNo of [1, 2, 3]) {
+        const tries = state.decrypted;
+        const { store, read } = await launch(path, box);
+        expect(read, `launch ${launchNo}`).toEqual(launchNo === 1 ? null : entry(n - 1, true));
+        // The file, then the copy from the second launch on: each tried once, and only at the load.
+        expect(state.decrypted - tries).toBe(launchNo === 1 ? 1 : 2);
+        await store.save(entry(n, true));
+        await store.save(listed(entry(n)));
+        await store.save(entry(n, true));
+        expect(state.decrypted - tries).toBe(launchNo === 1 ? 1 : 2);
+        expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+        expect(onDisk(path)).toEqual(entry(n, true));
+        n += 1;
+      }
+    });
+
+    it("#4191: a write refused, failing on the disk, or cut off by a quit leaves the file as it was, with no copy", async () => {
+      const ways = {
+        refused: (state: ReturnType<typeof switchable>["state"]) => {
+          state.refuse = true;
+          return () => (state.refuse = false);
+        },
+        "the disk": (_: unknown, path: string) => {
+          // The new file can't be written beside it, as on a full disk.
+          mkdirSync(`${path}.next`);
+          return () => rmSync(`${path}.next`, { recursive: true });
+        },
+        "a quit": (state: ReturnType<typeof switchable>["state"]) => {
+          state.hold = new Promise(() => {});
+          return () => (state.hold = Promise.resolve());
+        },
+      };
+      for (const [way, cut] of Object.entries(ways)) {
+        const { path, before, state, box, encrypting } = await kept();
+        state.unopenable = 1;
+        const { store } = await launch(path, box);
+        const after = cut(state, path);
+        const started = encrypting(state.encrypted + 1);
+        const saving = store.save(entry(3, true));
+        await started;
+        // A quit: that write never lands, and the next launch reads what is on disk.
+        if (way !== "a quit") await expect(saving, way).rejects.toThrow();
+        after();
+        // The file is as it was, under its own name only.
+        expect(readFileSync(path), way).toEqual(before);
+        expect(copiesOf(path), way).toEqual([]);
+        // The next launch opens it.
+        const next = await launch(path, box);
+        expect(next.read, way).toEqual(listed(entry(1, true), entry(2)));
+        await next.store.save(listed(entry(4, true), entry(1), entry(2)));
+        expect(copiesOf(path), way).toEqual([]);
+        expect((await launch(path, box)).read, way).toEqual(
+          listed(entry(4, true), entry(1), entry(2)),
+        );
+      }
+    });
+
+    it("#4191: after a write that failed, the next one in the same run keeps exactly one copy", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      expect(readFileSync(path)).toEqual(before);
+      expect(copiesOf(path)).toEqual([]);
+      state.refuse = false;
+      expect(await store.save(entry(3, true))).toBe(true);
+      expect(await store.save(listed(entry(4, true), entry(3)))).toBe(true);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(listed(entry(4, true), entry(3)));
+    });
+
+    it("#4191: after a write that failed and a relaunch, one removed stays removed, and an entry that can't be used is saved once", async () => {
+      const { path, state, box } = await kept();
+      const odd = { odd: "kept as it is" };
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify(listed(entry(1, true), entry(2), odd))),
+      );
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      state.refuse = false;
+      // The file fails to open once more. Then the first entry is removed once it is listed again.
+      state.unopenable = 1;
+      let removed = false;
+      for (const launchNo of [1, 2, 3, 4]) {
+        const next = await launch(path, box);
+        const { others = [], ...first } = (next.read ?? {}) as { others?: object[] };
+        const list = [first, ...others].filter((each) => Object.keys(each).length > 0);
+        const isFirst = (each: object) =>
+          JSON.stringify({ ...each, current: true }) === JSON.stringify(entry(1, true));
+        if (removed) expect(list.some(isFirst), `launch ${launchNo}`).toBe(false);
+        else removed = list.some(isFirst);
+        const left = list.filter((each) => !isFirst(each));
+        await next.store.save(left.length > 0 ? listed(left[0]!, ...left.slice(1)) : entry(4));
+      }
+      expect(removed).toBe(true);
+      expect(copiesOf(path)).toEqual([]);
+      expect(JSON.stringify(onDisk(path)).split(odd.odd)).toHaveLength(2);
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "#4191: with the folder impossible to list, a save says it wasn't kept and every file is as it was",
+      async () => {
+        const { path, state, box } = await kept();
+        // A copy already waits, and the file can't be opened either.
+        state.unopenable = 1;
+        await (await launch(path, box)).store.save(entry(3, true));
+        const [copy] = copiesOf(path);
+        const was = [readFileSync(path), readFileSync(copy!)];
+        state.unopenable = 2;
+        const { store } = await launch(path, box);
+        const folder = dirname(path);
+        // Files in it can still be written and moved, but not listed.
+        chmodSync(folder, 0o300);
+        try {
+          expect(await store.save(entry(4, true))).toBe(false);
+        } finally {
+          chmodSync(folder, 0o700);
+        }
+        expect(readdirSync(folder).sort()).toEqual([basename(path), basename(copy!)].sort());
+        expect([readFileSync(path), readFileSync(copy!)]).toEqual(was);
+        // Listed again, the next save goes through and keeps the file too.
+        expect(await store.save(entry(4, true))).toBe(true);
+        expect(copiesOf(path)).toHaveLength(2);
+      },
+    );
+
+    it("#4191: a second file that can't be opened while a copy waits is kept too, and both come back", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const second = readFileSync(path);
+      // The file and the copy both fail to open at the next launch.
+      state.unopenable = 2;
+      const next = await launch(path, box);
+      expect(next.read).toBeNull();
+      await next.store.save(entry(4, true));
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before, second]);
+      const third = await launch(path, box);
+      // The newest file's first, then the copies', the newer one first.
+      expect(third.read).toEqual(listed(entry(4, true), entry(3), entry(1), entry(2)));
+      await third.store.save(listed(entry(4, true), entry(3), entry(1), entry(2)));
+      expect(copiesOf(path)).toEqual([]);
+    });
+
+    it(`#4191: at ${UNOPENED_COPIES} copies waiting, a file that can't be opened stays as it is and nothing is removed`, async () => {
+      const { path, before, state, box } = await kept();
+      for (let i = 0; i < UNOPENED_COPIES; i += 1) {
+        state.unopenable = 1 + i;
+        const { store } = await launch(path, box);
+        await store.save(entry(10 + i, true));
+      }
+      const copies = copiesOf(path).map((at) => readFileSync(at));
+      expect(copies).toHaveLength(UNOPENED_COPIES);
+      expect(copies[0]).toEqual(before);
+      const last = readFileSync(path);
+      state.unopenable = 1 + UNOPENED_COPIES;
+      const { store } = await launch(path, box);
+      // Kept only while the app runs, as without secure storage.
+      expect(await store.save(entry(99, true))).toBe(false);
+      expect(readFileSync(path)).toEqual(last);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual(copies);
+    });
+
+    it("#4191: no file is an empty list, and its first save keeps no copy", async () => {
+      const path = join(tempDir("kept-"), list.file);
+      const { box, state } = switchable();
+      const { store, read } = await launch(path, box);
+      expect(read).toBeNull();
+      expect(state.asked).toBe(0);
+      await store.save(entry(3, true));
+      expect(copiesOf(path)).toEqual([]);
+      expect(readdirSync(dirname(path))).toEqual([list.file]);
+    });
+
+    it("#4191: with every entry forgotten and no file left, a waiting copy is still tried at the next launch", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(null);
+      expect(existsSync(path)).toBe(false);
+      expect(copiesOf(path)).toHaveLength(1);
+      expect((await launch(path, box)).read).toEqual(listed(entry(1), entry(2)));
+    });
+
+    it("#4191: a copy goes only once a save after it came back lands, and one removed then stays removed", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const next = await launch(path, box);
+      expect(next.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // Its first computer forgotten; the write refused, then landing.
+      state.refuse = true;
+      await expect(next.store.save(listed(entry(3, true), entry(2)))).rejects.toThrow();
+      expect(copiesOf(path)).toHaveLength(1);
+      state.refuse = false;
+      await next.store.save(listed(entry(3, true), entry(2)));
+      expect(copiesOf(path)).toEqual([]);
+      expect((await launch(path, box)).read).toEqual(listed(entry(3, true), entry(2)));
+    });
+
+    it("#4218: one saved again after a launch without secure storage costs its earlier entry nothing until a save lands", async () => {
+      const { path, before, state, box } = await kept();
+      state.available = false;
+      const { store } = await launch(path, box);
+      state.available = true;
+      // The same computer again: its save fails, so the host lets it go and lists it no more.
+      state.refuse = true;
+      await expect(store.save(entry(1, true))).rejects.toThrow();
+      expect(readFileSync(path)).toEqual(before);
+      state.refuse = false;
+      await store.save(entry(3, true));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // Saved for good, it takes that entry's place, and forgetting it brings nothing back.
+      await store.save(listed(entry(3, true), entry(1)));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      await store.save(entry(3, true));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(2)));
+    });
+
+    it("#4218: a used copy that is still there brings nothing back, and an entry that can't be used is saved once", async () => {
+      const { path, state, box } = await kept();
+      const odd = { odd: "kept as it is" };
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify(listed(entry(1, true), entry(2), odd))),
+      );
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const [copy] = copiesOf(path);
+      const bytes = readFileSync(copy!);
+      const back = await launch(path, box);
+      expect(back.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // One of its computers removed, by the save that uses the copy.
+      const left = listed(entry(3, true), entry(2));
+      await back.store.save(left);
+      for (const launchNo of [1, 2, 3]) {
+        // There again, as when it couldn't be deleted or the app quit just before.
+        await writeFile(copy!, bytes);
+        const next = await launch(path, box);
+        expect(next.read, `launch ${launchNo}`).toEqual(left);
+        await next.store.save(left);
+        expect(copiesOf(path)).toEqual([]);
+        expect(JSON.stringify(onDisk(path)).split(odd.odd)).toHaveLength(2);
+      }
+    });
+
+    // Guards what already held: a list that says which copies it used isn't left over for them.
+    it("#4218: with every entry forgotten, neither a used copy nor the file is left", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const next = await launch(path, box);
+      expect(copiesOf(path)).toHaveLength(1);
+      await next.store.save(null);
+      expect(readdirSync(dirname(path))).toEqual([]);
+      expect((await launch(path, box)).read).toBeNull();
+    });
+
+    it("#4191: the copy and the new file are both sealed, and only this user can read them", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      expect(copiesOf(path)).toHaveLength(1);
+      for (const at of [path, ...copiesOf(path)]) {
+        expect(readFileSync(at).toString("utf8"), at).not.toContain("token");
+        if (process.platform !== "win32") expect(statSync(at).mode & 0o777, at).toBe(0o600);
+      }
+    });
+  },
+);
+
 const SECRET = "owner-secret-3872-5d1e-8a0c-4f6b";
 
 /** This Mac's engine, as the app runs it: one for each launch, stopped with it. */
@@ -325,7 +784,9 @@ async function launch(
   transport: ReturnType<typeof boxTransport>["transport"],
   open: (url: string) => EngineSocket = (url) => new WebSocket(url) as unknown as EngineSocket,
   sealer: SecretBox | null = kept.box,
+  listWaitMs?: number,
 ) {
+  const wait = listWaitMs === undefined ? {} : { listWaitMs };
   let saving: Promise<unknown> = Promise.resolve();
   let stopped = false;
   let late = 0;
@@ -345,6 +806,7 @@ async function launch(
     open,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    ...wait,
   });
   // Only pairing writes count toward encrypting() or wait on a held pairing save.
   // The other stores share availability and can still flush when the host stops.
@@ -357,6 +819,7 @@ async function launch(
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    ...wait,
   });
   const settle = async () => {
     for (let seen: Promise<unknown> | null = null; seen !== saving;) await (seen = saving);
@@ -492,6 +955,10 @@ const recordsOf = (kept: Profile) => {
   return [first, ...others];
 };
 
+/** Each computer kept: its pairing, the engine it is of, and whether it still has a session there. */
+const sessionsOf = (kept: Profile) =>
+  recordsOf(kept).map((each) => [each.device.id, each.engineId, each.device.token !== ""]);
+
 /** The code homes a launch shows once every one of them is let in. */
 const codeHomesOnce = (runtime: Awaited<ReturnType<typeof launch>>["runtime"]) =>
   until(runtime.client.store, (state) => {
@@ -590,6 +1057,44 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       await c.devices(),
       (await box.devices()).length,
     ]).toEqual([1, 1, 1, 1]);
+  });
+
+  it("#4082: machines over SSH kept before are all back after adding another once it answers", async () => {
+    const box = await engineBox();
+    await seedBox(box.owner, "Bo");
+    const ssh = boxTransport(box).transport;
+    const kept = profile();
+    /** Adds the machine `name` in a launch, and waits for its run to end. */
+    const add = async ({ runtime }: Host, name: string) => {
+      runtime.add(name);
+      const run = await until(runtime.client.store, (state) => {
+        const ran = state.connection.machine?.run;
+        return ran?.name === name && ran.status !== "running" && ran;
+      });
+      expect(run.status).toBe("done");
+    };
+    const first = await launch(kept, ssh);
+    await add(first, "box");
+    await add(first, "mini");
+    await first.quit();
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    expect(second.runtime.client.state.connection.machine).toBeUndefined();
+    kept.state.available = true;
+    await add(second, "studio");
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    const list = third.runtime.client.state.connection.machine?.list;
+    expect(list?.map((each) => [each.name, each.current])).toEqual([
+      ["studio", true],
+      ["box", false],
+      ["mini", false],
+    ]);
+    // Each still on the session it was let in with.
+    await homesOnce(third.runtime, ["here", "ssh", "ssh", "ssh"]);
+    expect(await box.devices()).toHaveLength(3);
   });
 
   it("#3872: what that run pairs again or forgets stays that way, and nothing it never showed is lost", async () => {
@@ -745,7 +1250,39 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       [...fourth.runtime.pairings().values()].every((device) => device !== older.device.id),
     );
     await fourth.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    // Never taken for that engine: it keeps its own engine's id and has no session to use again. It
+    // stays in the list, not connected, until it is removed.
+    expect(sessionsOf(kept)).toEqual([
+      [newer.device.id, a.id, true],
+      [older.device.id, a.id, false],
+    ]);
+  }, 40_000);
+
+  it("#4269: once another engine answers at a computer's address, its entry says so, also after a relaunch", async () => {
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const codeHome = ({ runtime }: Host) =>
+      runtime.client.state.botHomes?.find((home) => home.kind === "code");
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+
+    const swapped = relay(a.url);
+    swapped.answer.set("*", "another-engine");
+    const second = await launch(kept, ssh, swapped.open);
+    await until(second.runtime.client.store, () => codeHome(second)?.ended);
+    expect(codeHome(second)).toMatchObject({ replaced: true });
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    expect(codeHome(third)).toMatchObject({ ended: true, replaced: true });
+    // A new code there connects it again, and nothing of that is left.
+    expect(await third.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await until(third.runtime.client.store, () => codeHome(third)?.connected);
+    expect(codeHome(third)).not.toHaveProperty("replaced");
+    await third.quit();
   }, 40_000);
 
   it("#3872: the newer pairing let in later in the same launch leaves the older one connected, and nothing moves", async () => {
@@ -812,7 +1349,10 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       [...third.runtime.pairings().values()].every((device) => device !== older.device.id),
     );
     await third.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(sessionsOf(kept)).toEqual([
+      [newer.device.id, a.id, true],
+      [older.device.id, a.id, false],
+    ]);
   }, 40_000);
 
   it("#3872: pairing a computer again while one of its two pairings is turned away replaces the first, once the new one is on disk", async () => {
@@ -971,7 +1511,10 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     );
     expect([...fourth.runtime.pairings().values()]).toEqual([newer.device.id]);
     await fourth.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(sessionsOf(kept)).toEqual([
+      [older.device.id, a.id, false],
+      [newer.device.id, a.id, true],
+    ]);
     expect(await b.deviceIds()).toEqual([older.device.id]);
   }, 40_000);
 
@@ -1145,6 +1688,190 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     await host.quit();
     expect(recordsOf(kept).map((each) => each.device.id)).toEqual([replacement]);
   }, 40_000);
+
+  it("#4218: pairing a computer again never costs its earlier pairing while the new one isn't saved", async () => {
+    const [a, b] = await Promise.all([computerWith("Ada"), computerWith("Bea")]);
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+    const earlier = await a.deviceIds();
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    // Secure storage is back, and the one save of the new pairing fails.
+    kept.state.available = true;
+    kept.state.refuse = true;
+    expect(await second.runtime.connect(await a.link())).toMatchObject({ kind: "failed" });
+    kept.state.refuse = false;
+    // The new pairing is let go there, never the earlier one.
+    expect(await a.deviceIds()).toEqual(earlier);
+    expect(await second.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    const homes = await homesOnce(third.runtime, ["here", "code", "code"]);
+    const engines = homes.filter((home) => home.kind === "code").map((home) => home.gatewayId);
+    expect(engines.sort()).toEqual([a.id, b.id].sort());
+    expect(await a.deviceIds()).toEqual(earlier);
+  }, 30_000);
+
+  /**
+   * One computer by setup code and the machine `box` kept, the first of them in use, and what `more`
+   * did after; then a launch secure storage keeps waiting.
+   */
+  async function waiting(more: (first: Host) => Promise<void> = async () => {}) {
+    const box = await engineBox();
+    await seedBox(box.owner, "Bo");
+    const ssh = boxTransport(box).transport;
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const first = await launch(kept, ssh);
+    first.runtime.add("box");
+    await until(
+      first.runtime.client.store,
+      (state) => state.connection.machine?.run?.status === "done",
+    );
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "ssh", "code"]);
+    await more(first);
+    await first.quit();
+    const files = [readFileSync(kept.machine), readFileSync(kept.computer)];
+    const answer = Promise.withResolvers<void>();
+    kept.state.answer = answer.promise;
+    const second = await launch(kept, ssh, undefined, undefined, 50);
+    // Started on this Mac, connected, with neither list there yet.
+    expect(second.runtime.client.state.connection.status).toBe("connected");
+    expect(second.runtime.client.state.botHomes).toBeUndefined();
+    return { a, box, ssh, kept, files, second, answer: () => answer.resolve() };
+  }
+
+  it("#4218: the app starts while secure storage waits for the person, and its computers appear once it answers", async () => {
+    const { a, box, second, answer } = await waiting();
+    answer();
+    const homes = await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    // Nobody is moved: the app stays on the computer it opened on.
+    expect(homes.find((home) => home.current)?.kind).toBe("here");
+    // Each on the session it had, and usable as at any launch.
+    expect([await a.devices(), (await box.devices()).length]).toEqual([1, 1]);
+    const other = homes.find((home) => home.kind === "code")!.id;
+    await until(second.runtime.client.store, () => second.runtime.useBotHome(other));
+    expect(currentHome(second)).toBe(other);
+  }, 30_000);
+
+  /** The home of `kind` a launch lists first. */
+  const homeOf = (host: Host, kind: string) =>
+    host.runtime.client.state.botHomes!.find((home) => home.kind === kind)!.id;
+  /** Switches to the home `id`, and waits for that to be written. */
+  const switchTo = async (host: Host, id: string) => {
+    await until(host.runtime.client.store, () => host.runtime.useBotHome(id));
+    await host.runtime.written();
+  };
+
+  it("#4218: a list that comes late still says which computer was in use, so after a change that writes it an ordinary launch opens there", async () => {
+    for (const kind of ["ssh", "code"] as const) {
+      const bea = await computerWith("Bea");
+      let used = "";
+      const { ssh, kept, second, answer } = await waiting(async (first) => {
+        used = homeOf(first, kind);
+        if (kind === "code")
+          expect(await first.runtime.connect(await bea.link())).toEqual({ kind: "connected" });
+        else {
+          first.runtime.add("mini");
+          await until(first.runtime.client.store, ({ connection: { machine } }) => {
+            return machine?.run?.name === "mini" && machine.run.status === "done";
+          });
+        }
+        await switchTo(first, used);
+      });
+      answer();
+      const homes = await homesOnce(second.runtime, ["here", "ssh", "code", kind]);
+      expect(homes.find((home) => home.current)?.kind).toBe("here");
+      // Another computer of that list is removed: the whole list is written.
+      const other = homes.find((home) => home.kind === kind && home.id !== used)!.id;
+      const { runtime } = second;
+      expect(
+        await (kind === "ssh" ? runtime.forgetHere(other) : runtime.forget(other)),
+      ).toMatchObject({ state: "removed" });
+      await second.quit();
+
+      kept.state.answer = null;
+      const third = await launch(kept, ssh);
+      await homesOnce(third.runtime, ["here", "ssh", "code"]);
+      expect(currentHome(third), kind).toBe(used);
+      await third.quit();
+    }
+  }, 60_000);
+
+  it("#4218: after a list that came late, the computer the person switches to is where the next launch opens", async () => {
+    // box was in use: a switch to the computer by setup code.
+    const box = await waiting((first) => switchTo(first, homeOf(first, "ssh")));
+    box.answer();
+    await homesOnce(box.second.runtime, ["here", "ssh", "code"]);
+    const code = homeOf(box.second, "code");
+    await switchTo(box.second, code);
+    await box.second.quit();
+    box.kept.state.answer = null;
+    const next = await launch(box.kept, box.ssh);
+    await homesOnce(next.runtime, ["here", "ssh", "code"]);
+    expect(currentHome(next)).toBe(code);
+
+    // The computer by setup code was in use: a switch to box, and back to this Mac.
+    const ada = await waiting();
+    ada.answer();
+    await homesOnce(ada.second.runtime, ["here", "ssh", "code"]);
+    await switchTo(ada.second, homeOf(ada.second, "ssh"));
+    await switchTo(ada.second, homeOf(ada.second, "here"));
+    await ada.second.quit();
+    ada.kept.state.answer = null;
+    const last = await launch(ada.kept, ada.ssh);
+    const homes = await homesOnce(last.runtime, ["here", "ssh", "code"]);
+    // By its kind: each launch here starts an engine of its own for this Mac, with an id of its own.
+    expect(homes.find((home) => home.current)?.kind).toBe("here");
+  }, 60_000);
+
+  it("#4218: a code pasted before secure storage answers waits for the list, and takes the place of that computer in it", async () => {
+    const { a, ssh, kept, second, answer } = await waiting();
+    const pasted = second.runtime.connect(await a.link());
+    await new Promise((done) => setTimeout(done, 100));
+    // The code isn't used up while the list may hold that computer already.
+    expect(await a.devices()).toBe(1);
+    answer();
+    expect(await pasted).toEqual({ kind: "connected" });
+    await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    await second.quit();
+    kept.state.answer = null;
+    expect(recordsOf(kept).map((each) => each.engineId)).toEqual([a.id]);
+    await homesOnce((await launch(kept, ssh)).runtime, ["here", "ssh", "code"]);
+  }, 30_000);
+
+  it("#4218: an Add pressed before secure storage answers sets up that computer in the list, never twice", async () => {
+    const { box, second, answer } = await waiting();
+    second.runtime.add("box");
+    await new Promise((done) => setTimeout(done, 100));
+    expect(second.runtime.client.state.connection.machine?.run ?? null).toBeNull();
+    answer();
+    const run = await until(second.runtime.client.store, (state) => {
+      const ran = state.connection.machine?.run;
+      return ran?.name === "box" && ran.status !== "running" && ran;
+    });
+    expect(run).toMatchObject({ name: "box", status: "done" });
+    await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    expect(await box.devices()).toHaveLength(1);
+  }, 30_000);
+
+  it("#4218: a quit before secure storage answers ends at once and leaves both lists as they were", async () => {
+    const { a, ssh, kept, files, second } = await waiting();
+    const pasted = second.runtime.connect(await a.link());
+    await second.quit();
+    expect(await pasted).toMatchObject({ kind: "failed" });
+    expect([readFileSync(kept.machine), readFileSync(kept.computer)]).toEqual(files);
+    kept.state.answer = null;
+    await homesOnce((await launch(kept, ssh)).runtime, ["here", "ssh", "code"]);
+    expect(await a.devices()).toBe(1);
+  }, 30_000);
 
   it("#3872: quitting waits for a pairing write that is held, and revokes neither device", async () => {
     const a = await computerWith("Ada");

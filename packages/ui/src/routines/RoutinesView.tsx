@@ -35,7 +35,7 @@ import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
-  canAdmin,
+  canManage,
   DeleteRoutine,
   deletesAtOnce,
   routineEntries,
@@ -707,6 +707,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  onUnsaved,
 }: {
   state: ClawtrateState;
   /** The verified id of the engine or gateway these routines are on; null until it is known. */
@@ -722,6 +723,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** Told whether the open editor holds changes that aren't saved. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const now = useNow();
   const bridge = useBridge();
@@ -841,7 +844,7 @@ export function RoutinesView({
     if (filteredBotMissing) onNav({ ...nav, bot: null });
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
-  const admin = canAdmin(state.connection);
+  const admin = canManage(state.connection);
   const granted = useGranted(state.connection);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
@@ -1449,6 +1452,7 @@ export function RoutinesView({
           state={state}
           target={editor}
           onClose={closeEditor}
+          {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {
             setEditor(null);
             haptic("confirm");

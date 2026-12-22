@@ -17,6 +17,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { subscriptionNameOf } from "../../engine/src/wire/subscription-name.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { accountInSentence, accountName } from "../src/bots/words.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -92,8 +93,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 
@@ -112,7 +113,7 @@ function draw(
     host?: boolean;
   } = {},
 ): string {
-  const connection = { ...connectionOf(engine), canAdmin: admin };
+  const connection = { ...connectionOf(engine), canManage: admin };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = { ...initialState, connection, accounts, bots: [bot] };
   const bridge = {
@@ -343,6 +344,19 @@ describe("an account inside a sentence", () => {
     expect(accountInSentence(work, folded)).toBe("Work");
     const gateway = { ...initialAccountsState, accounts: [GATEWAY_CODEX], labels: true };
     expect(accountInSentence(GATEWAY_CODEX, gateway)).toBe(accountName(GATEWAY_CODEX, gateway));
+  });
+
+  it("#4119: a named subscription's plan starts lower-case there too, and its own name and another agent's never do", () => {
+    const both = (agent: string, name: string) =>
+      (["start", "inside"] as const).map((place) =>
+        subscriptionNameOf(agent, name, place).replaceAll("\u00a0", " "),
+      );
+    expect(both("codex", "Side")).toEqual(["Your ChatGPT plan · Side", "your ChatGPT plan · Side"]);
+    expect(both("claude", "Your Team")).toEqual([
+      "Your Claude plan · Your Team",
+      "your Claude plan · Your Team",
+    ]);
+    expect(both("opencode", "Side")).toEqual(["OpenCode · Side", "OpenCode · Side"]);
   });
 });
 

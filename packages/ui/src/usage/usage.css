@@ -424,7 +424,8 @@
   text-align: left;
 }
 
-/* The runs counted, apart from the limits: a row for each bot, routine or source, with its count. */
+/* What used the plans, apart from the limits: a card for each, with a row for each bot, task,
+   routine or source and its share; or, from an older engine, one card with their runs counted. */
 .c-runs {
   display: flex;
   flex-direction: column;
@@ -443,12 +444,23 @@
   padding: 12px 0;
 }
 
+.c-run-row .b-row-main {
+  overflow-wrap: anywhere;
+}
+
+.c-use-plan {
+  margin: 0 2px 8px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
 .c-run-count {
+  flex: none;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* Recorded runs opens on a press: its heading is the button, and the counts are read then. */
+/* The group opens on a press: its heading is the button, and its figures are read then. */
 .c-runs-toggle {
   display: inline-flex;
   align-items: center;

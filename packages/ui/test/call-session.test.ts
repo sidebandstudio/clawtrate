@@ -18,7 +18,13 @@ const KEY = "agent:otto:disk";
 const start = { type: "startCall", key: KEY, voice: null, pace: 1 };
 const end = { type: "endCall", key: KEY, callId: "c1" };
 const cut = { ...end, incomplete: true };
-const heard = (upTo: number) => ({ type: "heard", key: KEY, callId: "c1", messageId: "r1", upTo });
+const heard = (upTo: number, messageId = "r1") => ({
+  type: "heard",
+  key: KEY,
+  callId: "c1",
+  messageId,
+  upTo,
+});
 const said = (text: string) => ({ type: "sendSpoken", key: KEY, callId: "c1", text });
 const ended = { kind: "ended" } as const;
 
@@ -88,8 +94,8 @@ function harness({
     session.start();
     await run();
   };
-  const sync = (replies: TranscriptItem[], working = false) =>
-    session.sync({ call: call(), replies, working });
+  const sync = (replies: TranscriptItem[], working = false, asking = false) =>
+    session.sync({ call: call(), replies, working, asking });
   const off = (line: CallLine | null) => {
     expect(session.view()).toEqual({ phase: "off", line });
     expect(speech.microphoneOn).toBe(false);
@@ -319,6 +325,27 @@ it("#3530: stopping just the first reading records its cut and starts the next",
   h.off(ended);
 });
 
+it("#3665: hanging up keeps each reply still waiting to be read as not heard, but an empty one", async () => {
+  const h = harness();
+  await h.open();
+  h.sync([reply("r1", "One"), reply("r2", "Two"), reply("r3", ""), reply("r4", "Four")]);
+  await run(240);
+  expect(h.voice.spoken).toEqual(["One", "Two"]);
+  h.session.hangUp();
+  expect(h.sent).toEqual([start, heard(0, "r2"), heard(0, "r4"), cut]);
+  h.off(ended);
+});
+
+it("#3665: a call that ended elsewhere writes nothing of the replies still waiting", async () => {
+  const h = harness();
+  await h.open();
+  h.sync([reply("r1", "One two"), reply("r2", "Next")]);
+  const over = call({ ended: "disconnected", endedAt: 1 });
+  h.session.sync({ call: over, replies: [], working: false });
+  expect(h.sent).toEqual([start]);
+  h.off({ kind: "dropped" });
+});
+
 it("#3530: a report inside stop cannot start a queued reply or duplicate either hang-up write", async () => {
   const voice = scriptedVoice();
   const speak = voice.speak;
@@ -338,8 +365,9 @@ it("#3530: a report inside stop cannot start a queued reply or duplicate either 
   await run(240);
   h.session.hangUp();
   expect(h.voice.spoken).toEqual(["One two"]);
-  expect(h.sent).toEqual([start, heard(3), cut]);
+  expect(h.sent).toEqual([start, heard(3), heard(0, "r2"), cut]);
   expect(h.endings).toEqual([
+    { microphone: false, playing: false },
     { microphone: false, playing: false },
     { microphone: false, playing: false },
   ]);
@@ -436,7 +464,7 @@ it("#3530: a voice failure inside speak ends the call and never reads the next r
   h.sync([reply("r1", "First"), reply("r2", "Second")]);
   h.off({ kind: "failed", message });
   expect(h.voice.spoken).toEqual(["First"]);
-  expect(h.sent).toEqual([start, heard(0), cut]);
+  expect(h.sent).toEqual([start, heard(0), heard(0, "r2"), cut]);
 });
 
 it("#3530: a hang-up during a level inside speak stops the returned playback before writing", async () => {
@@ -493,7 +521,7 @@ it("#3530: leaving when a reply is selected never starts playback after hang-up"
   h.sync([reply("r1", "Hello")]);
   h.off(ended);
   expect(h.voice.spoken).toEqual([]);
-  expect(h.sent).toEqual([start, end]);
+  expect(h.sent).toEqual([start, heard(0), cut]);
 });
 
 it("#3530: a finished reply leaves the session working until the turn ends", async () => {
@@ -710,4 +738,259 @@ it("#3535: disconnect while starting releases the listener and never writes thro
   pending.resolve({ callId: "c1" });
   await run();
   expect(h.sent).toEqual([start]);
+});
+
+it("#3665: the listening pauses once words are sent, and a reply is read only when nothing more is heard", async () => {
+  const h = harness({ speech: scriptedCallSpeech({ readyAfterMs: 0, pausedAfterMs: 50 }) });
+  await h.open();
+  expect(h.speech.hearing).toBe(true);
+  h.speech.say("Hi");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(h.speech.hearing).toBe(false);
+  expect(h.speech.say("Ignored")).toBe(false);
+  h.sync([reply("r1", "One")], true);
+  expect(h.session.view().phase).toBe("speaking");
+  await run(49);
+  expect(h.voice.spoken).toEqual([]);
+  await run(1);
+  expect(h.voice.spoken).toEqual(["One"]);
+  await run(240);
+  expect(h.session.view().phase).toBe("working");
+  expect(h.speech.hearing).toBe(false);
+  h.sync([reply("r1", "One")]);
+  expect(h.session.view().phase).toBe("listening");
+  expect(h.speech.hearing).toBe(true);
+  // The microphone stayed open from turn to turn.
+  expect(h.speech.listens).toBe(1);
+  expect(h.sent).toEqual([start, said("Hi")]);
+  h.speech.say("Bye");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(h.sent).toEqual([start, said("Hi"), said("Bye")]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a reply that comes while the person speaks drops that phrase, and waits for the pause", async () => {
+  const h = harness({ speech: scriptedCallSpeech({ readyAfterMs: 0, pausedAfterMs: 50 }) });
+  await h.open();
+  h.speech.say("Wait a");
+  await run(SAY_WORD_MS);
+  h.sync([reply("r1", "One")]);
+  expect(h.speech.hearing).toBe(false);
+  await run(49);
+  expect(h.voice.spoken).toEqual([]);
+  await run(1 + 240 + SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(h.voice.spoken).toEqual(["One"]);
+  expect(h.session.view()).toMatchObject({ phase: "listening", hearing: "" });
+  expect(h.sent).toEqual([start]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it.each(["mute", "stopSpeaking", "hangUp"] as const)(
+  "#3665: %s before the pause has taken hold leaves no reply to start later twice or after the end",
+  async (press) => {
+    const h = harness({ speech: scriptedCallSpeech({ readyAfterMs: 0, pausedAfterMs: 50 }) });
+    await h.open();
+    h.sync([reply("r1", "One")]);
+    expect(h.voice.spoken).toEqual([]);
+    h.session[press]();
+    // The reply that was stopped is kept as not heard at all.
+    expect(h.sent).toEqual(
+      { mute: [start], stopSpeaking: [start, heard(0)], hangUp: [start, heard(0), cut] }[press],
+    );
+    await run(500);
+    // Muted, nothing is heard at once, so the reply is read. Stopped or hung up, it never is.
+    expect(h.voice.spoken).toEqual(press === "mute" ? ["One"] : []);
+    h.session.hangUp();
+    h.off(ended);
+  },
+);
+
+it("#3665: an open request lets the microphone go, and listening comes back when it closes", async () => {
+  const h = harness();
+  await h.open();
+  h.speech.say("Which one");
+  await run(SAY_WORD_MS);
+  h.sync([], true, true);
+  expect(h.session.view()).toMatchObject({ phase: "listening", asking: true, hearing: "" });
+  expect(h.speech.microphoneOn).toBe(false);
+  expect(h.speech.say("The first")).toBe(false);
+  h.sync([], true, true);
+  expect(h.speech.listens).toBe(1);
+  h.sync([], false, false);
+  expect(h.session.view()).toMatchObject({ phase: "listening", asking: false });
+  expect(h.speech.listens).toBe(2);
+  expect(h.speech.hearing).toBe(true);
+  h.speech.say("Thanks");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(h.sent).toEqual([start, said("Thanks")]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a request answered while the bot goes on working opens no microphone until its turn is over", async () => {
+  const h = harness();
+  await h.open();
+  h.speech.say("Hi");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.sync([], true, true);
+  expect(h.speech.microphoneOn).toBe(false);
+  h.sync([], true);
+  expect(h.speech.microphoneOn).toBe(false);
+  h.sync([reply("r1", "One")], false);
+  expect(h.voice.spoken).toEqual(["One"]);
+  expect(h.speech.microphoneOn).toBe(false);
+  await run(240);
+  expect(h.speech.hearing).toBe(true);
+  expect(h.speech.listens).toBe(2);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a request that opens during a reply lets it finish, and a call muted meanwhile stays muted", async () => {
+  const h = harness();
+  await h.open();
+  h.sync([reply("r1", "One two")]);
+  h.sync([reply("r1", "One two")], true, true);
+  expect(h.session.view()).toMatchObject({ phase: "speaking", asking: true });
+  h.session.mute();
+  await run(480);
+  expect(h.voice).toMatchObject({ spoken: ["One two"], stops: 0, speaking: false });
+  h.sync([reply("r1", "One two")]);
+  expect(h.session.view()).toMatchObject({ phase: "listening", asking: false, muted: true });
+  expect(h.speech.microphoneOn).toBe(false);
+  h.session.unmute();
+  expect(h.speech.hearing).toBe(true);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: Unmute with a request open, or while a reply is read, waits for the person's turn", async () => {
+  const h = harness();
+  await h.open();
+  h.session.mute();
+  h.sync([], true, true);
+  h.session.unmute();
+  expect(h.session.view()).toMatchObject({ muted: false, asking: true });
+  expect(h.speech.microphoneOn).toBe(false);
+  h.sync([reply("r1", "One")]);
+  expect(h.session.view().phase).toBe("speaking");
+  h.session.mute();
+  h.session.unmute();
+  expect(h.speech.microphoneOn).toBe(false);
+  await run(240);
+  expect(h.speech.hearing).toBe(true);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a reply that was cut short is never read, also once its run is forgotten", async () => {
+  const h = harness();
+  await h.open();
+  const replies = [reply("r1", "One"), reply("r2", "Half a")];
+  h.session.sync({ call: call(), replies, cut: new Set(["r2"]), working: false });
+  await run(240);
+  h.sync(replies);
+  await run(500);
+  expect(h.voice.spoken).toEqual(["One"]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a reply is read once its run is over, and a progress note never is", async () => {
+  const h = harness();
+  await h.open();
+  h.speech.say("What's on");
+  await run(2 * SAY_WORD_MS + SAY_PAUSE_MS);
+  const note = reply("n1", "Let me look at your calendar.");
+  const both = [note, reply("r1", "Two meetings.")];
+  const during = (replies: TranscriptItem[], unfinished: string[]) =>
+    h.session.sync({
+      call: call(),
+      replies,
+      unfinished: new Set(unfinished),
+      working: true,
+      asking: false,
+    });
+  // The engine marks a note only when an action follows it.
+  during([note], ["n1"]);
+  during([{ ...note, progress: true }], ["n1"]);
+  during([{ ...note, progress: true }, both[1]!], ["n1", "r1"]);
+  await run(5_000);
+  expect(h.voice.spoken).toEqual([]);
+  expect(h.session.view().phase).toBe("working");
+  h.sync([{ ...note, progress: true }, both[1]!]);
+  expect(h.voice.spoken).toEqual(["Two meetings."]);
+  await run(1_000);
+  expect(h.session.view().phase).toBe("listening");
+  expect(h.voice.spoken).toEqual(["Two meetings."]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: the microphone counts as on only once it says so: at the start, after Unmute and after a card", async () => {
+  const h = harness({ speech: scriptedCallSpeech({ readyAfterMs: 120 }) });
+  const comesOn = async (phase: string) => {
+    expect(h.session.view()).toMatchObject({ phase, ready: false });
+    expect(h.speech.say("Too early")).toBe(false);
+    await run(119);
+    expect(h.session.view()).toMatchObject({ phase, ready: false });
+    await run(1);
+    expect(h.session.view()).toMatchObject({ phase: "listening", ready: true });
+    expect(h.speech.hearing).toBe(true);
+  };
+  h.session.start();
+  await comesOn("calling");
+  h.session.mute();
+  expect(h.session.view()).toMatchObject({ muted: true, ready: false });
+  h.session.unmute();
+  await comesOn("listening");
+  h.sync([], false, true);
+  expect(h.session.view()).toMatchObject({ asking: true, ready: false });
+  h.sync([], false, false);
+  await comesOn("listening");
+  // A pause keeps the microphone on.
+  h.sync([reply("r1", "One")]);
+  expect(h.session.view()).toMatchObject({ phase: "speaking", ready: true });
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3665: a microphone that doesn't come back after Unmute ends the call with its own message", async () => {
+  for (const [event, line] of [
+    [
+      { kind: "refused", what: "microphone" },
+      { kind: "refused", what: "microphone" },
+    ],
+    [{ kind: "failed", message: "The microphone didn’t start." }, null],
+  ] as const) {
+    const speech = scriptedCallSpeech({ readyAfterMs: 0 });
+    const listen = speech.listen;
+    const h = harness({ speech });
+    await h.open();
+    h.session.mute();
+    speech.listen = (report) => {
+      const handle = listen(() => {});
+      setTimeout(() => report(event), 50);
+      return handle;
+    };
+    h.session.unmute();
+    expect(h.session.view()).toMatchObject({ phase: "listening", ready: false });
+    await run(50);
+    h.off(line ?? event);
+  }
+});
+
+it("#3665: Mute lets the microphone go for good, also when it lets a waiting reply with no words finish", async () => {
+  const h = harness({ speech: scriptedCallSpeech({ readyAfterMs: 0, pausedAfterMs: 50 }) });
+  await h.open();
+  h.sync([reply("r1", "")]);
+  h.session.mute();
+  await run(500);
+  expect(h.session.view()).toMatchObject({ phase: "listening", muted: true });
+  expect(h.speech.microphoneOn).toBe(false);
+  expect(h.speech.listens).toBe(1);
+  h.session.hangUp();
+  h.off(ended);
 });

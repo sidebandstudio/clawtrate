@@ -149,7 +149,7 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText(/Bots here work while this Mac is on/).click();
+    await page.getByText("Your bots live here").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
@@ -203,7 +203,9 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
     await expect(runsOn).toHaveAccessibleName(/^Runs on, GitHub Copilot\b/);
     // Not offered until Copilot's asking is checked on the real program: the setting isn't there.
     await expect(tab.getByTestId("bot-ask-first")).toHaveCount(0);
-    await expect(tab.getByText("Permissions", { exact: true })).toHaveCount(0);
+    // Its daily run limit is the engine's own, whatever the agent, so Permissions holds that alone.
+    await expect(tab.getByText("Permissions", { exact: true })).toBeVisible();
+    await expect(tab.getByTestId("bot-run-limit")).toBeVisible();
     await picture(page, "bot-settings");
 
     await runsOn.click();

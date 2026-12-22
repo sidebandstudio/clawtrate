@@ -2,13 +2,13 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { ComputerPreview } from "../computer.ts";
 
-type Probe = "?" | "a" | "r" | "s" | "i";
+type Probe = "?" | "a" | "r" | "s" | "i" | "k" | `p${string}`;
 export type MacConsole = string | { paired: string };
 
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
 export function macPipe(
   binary: MacConsole,
-  role: "full" | "mini" | "check" | "session",
+  role: "full" | "mini" | "check" | "session" | "input",
   userStopped?: () => void,
 ) {
   function begin() {

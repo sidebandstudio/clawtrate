@@ -16,8 +16,6 @@ import {
   type UsagePeriod,
 } from "@clawtrate/core";
 import {
-  createContext,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -72,7 +70,7 @@ import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
 import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
-import { ValueRow, Words } from "../components/FormWords.tsx";
+import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
@@ -125,9 +123,6 @@ type Detail =
 
 const gap = S["space-3"];
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
-
-/** Whether the profile is on screen and not under one of its pages. */
-const Uncovered = createContext(true);
 
 /**
  * React Native content as one row of the form. Sized to its content, React Native would lay it
@@ -196,12 +191,7 @@ function RowProblem({
   retry: () => void;
   retryId?: string | undefined;
 }) {
-  // SwiftUI text has no alert role: the problem is read out when it appears, or when the page
-  // over the profile closes on it.
-  const uncovered = useContext(Uncovered);
-  useEffect(() => {
-    if (uncovered) AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-  }, [text, uncovered]);
+  useFormAlert(text);
   return (
     <>
       <Words color="text-muted">{text}</Words>
@@ -232,7 +222,11 @@ function RowResult<T>({
   return children(result.value);
 }
 
-/** A switch of the bot's own on the engine, saved as it is turned, with its refusal under it. */
+/**
+ * A switch of the bot's own on the engine, saved as it is turned, with its refusal under it. It is
+ * the system's switch: a React Native switch hosted in a form row stopped taking presses once the
+ * form redrew the rows around it, until the page was scrolled (#4412).
+ */
 function BotSwitch({
   id,
   label,
@@ -251,9 +245,10 @@ function BotSwitch({
   const { client, redactExcerpt } = useRuntime();
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
+  useFormAlert(failure);
   const change = async (next: boolean) => {
     const now = client.store.get();
-    if (!shown || !now.connection.canAdmin || pending !== null) return;
+    if (!shown || !now.connection.canManage || pending !== null) return;
     setPending(next);
     setFailure(undefined);
     try {
@@ -265,13 +260,12 @@ function BotSwitch({
     }
   };
   return (
-    <FastModeRow
+    <FormSwitch
       id={id}
       label={label}
-      line={line}
+      line={failure ?? line}
       on={pending ?? on}
-      disabled={!shown || pending !== null}
-      failure={failure}
+      held={!shown || pending !== null}
       onSwitch={change}
     />
   );
@@ -526,11 +520,16 @@ export function BotProfile({
       JSON.stringify([settingsKey, effortSaves]),
     ),
   );
-  const [agents, retryAgents] = useKeyedRead(scope, () =>
-    ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
+  const instructionsKey = scope === null ? null : JSON.stringify([scope, bot.instructionsRev ?? 0]);
+  const [agents, retryAgents] = useKeyedRead(instructionsKey, () =>
+    ask(
+      "agents",
+      () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md"),
+      instructionsKey!,
+    ),
   );
-  const [soul, retrySoul] = useKeyedRead(scope, () =>
-    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md")),
+  const [soul, retrySoul] = useKeyedRead(instructionsKey, () =>
+    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md"), instructionsKey!),
   );
   const [memory, retryMemory] = useKeyedRead(scope, () =>
     ask("memory", () => send({ type: "listMemory", botId: bot.id })),
@@ -636,7 +635,7 @@ export function BotProfile({
   // The engine's scopes are its own, not the gateway's: every device it lets in reads.
   const jobScope =
     roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
-      ? scope
+      ? instructionsKey
       : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
@@ -646,10 +645,10 @@ export function BotProfile({
     sameRoutineGateway(stamp, connection) &&
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
-      (connection.status === "connected" && connection.canAdmin));
+      (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
-    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+    visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
     settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
@@ -853,12 +852,16 @@ export function BotProfile({
                       scope={jobScope}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                       load={() =>
-                        ask("job", async () => {
-                          const result = await send({ type: "readBotJob", botId: bot.id });
-                          if (!sameStamp(stamp, result.stamp))
-                            throw new Error("The bot profile's connection changed.");
-                          return result;
-                        })
+                        ask(
+                          "job",
+                          async () => {
+                            const result = await send({ type: "readBotJob", botId: bot.id });
+                            if (!sameStamp(stamp, result.stamp))
+                              throw new Error("The bot profile's connection changed.");
+                            return result;
+                          },
+                          jobScope!,
+                        )
                       }
                     />
                     {offline && <Txt color="text-muted">{notConnected(machine)}</Txt>}
@@ -909,19 +912,17 @@ export function BotProfile({
                             );
                           }}
                         </RowResult>
-                        <Native>
-                          <BotSwitch
-                            key={bot.id}
-                            id="bot-uses-profile"
-                            label={USES_PROFILE}
-                            line={usesProfileLine(name)}
-                            on={usesProfile}
-                            shown={identityStamp}
-                            save={(on, stamp) =>
-                              send({ type: "setBotUsesProfile", botId: bot.id, on, stamp })
-                            }
-                          />
-                        </Native>
+                        <BotSwitch
+                          key={bot.id}
+                          id="bot-uses-profile"
+                          label={USES_PROFILE}
+                          line={usesProfileLine(name)}
+                          on={usesProfile}
+                          shown={identityStamp}
+                          save={(on, stamp) =>
+                            send({ type: "setBotUsesProfile", botId: bot.id, on, stamp })
+                          }
+                        />
                       </>
                     ) : (
                       <>
@@ -981,24 +982,22 @@ export function BotProfile({
                 )}
                 {engine && (
                   <FormSection {...titled(PERMISSIONS)}>
-                    <Native>
-                      <BotSwitch
-                        key={bot.id}
-                        id="bot-ask-first"
-                        label={ASK_FIRST_LABEL}
-                        line={askFirstLine(name)}
-                        on={bot.permissions === "ask"}
-                        shown={identityStamp}
-                        save={(on, stamp) =>
-                          send({
-                            type: "setBotPermissions",
-                            botId: bot.id,
-                            permissions: on ? "ask" : "full",
-                            stamp,
-                          })
-                        }
-                      />
-                    </Native>
+                    <BotSwitch
+                      key={bot.id}
+                      id="bot-ask-first"
+                      label={ASK_FIRST_LABEL}
+                      line={askFirstLine(name)}
+                      on={bot.permissions === "ask"}
+                      shown={identityStamp}
+                      save={(on, stamp) =>
+                        send({
+                          type: "setBotPermissions",
+                          botId: bot.id,
+                          permissions: on ? "ask" : "full",
+                          stamp,
+                        })
+                      }
+                    />
                     {!offline && rulesOffered(bot, agent) && (
                       <OpenRow
                         id="profile-rules"
@@ -1065,28 +1064,26 @@ export function BotProfile({
                     </RowResult>
                   )}
                   {settings.status === "ready" && fastShown && (
-                    <Native>
-                      <ProfileFastMode
-                        key={settingsKey}
-                        botId={bot.id}
-                        modelName={namedModel}
-                        shown={
-                          modelKey !== null && details.status === "loading" ? null : identityStamp
-                        }
-                        setting={settings.value}
-                        model={details.status === "ready" ? details.value : null}
-                        refused={fastRefusedNow}
-                        onRefused={() =>
-                          setFastRefused({
-                            scope,
-                            model:
-                              client.store.get().bots.find((each) => each.id === bot.id)?.model ??
-                              null,
-                            details,
-                          })
-                        }
-                      />
-                    </Native>
+                    <ProfileFastMode
+                      key={settingsKey}
+                      botId={bot.id}
+                      modelName={namedModel}
+                      shown={
+                        modelKey !== null && details.status === "loading" ? null : identityStamp
+                      }
+                      setting={settings.value}
+                      model={details.status === "ready" ? details.value : null}
+                      refused={fastRefusedNow}
+                      onRefused={() =>
+                        setFastRefused({
+                          scope,
+                          model:
+                            client.store.get().bots.find((each) => each.id === bot.id)?.model ??
+                            null,
+                          details,
+                        })
+                      }
+                    />
                   )}
                 </FormSection>
                 {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
@@ -1143,7 +1140,7 @@ export function BotProfile({
                     </RowResult>
                   </FormSection>
                 )}
-                {engine && !offline && connection.canAdmin && (
+                {engine && !offline && connection.canManage && (
                   <FormSection modifiers={[surface]}>
                     <UIButton
                       testID="profile-delete"
@@ -1188,7 +1185,7 @@ export function BotProfile({
                     items={pageItems!}
                     bot={name}
                     usesProfile={usesProfile}
-                    canEdit={connection.canAdmin && roster !== null}
+                    canEdit={connection.canManage && roster !== null}
                     missingFolder={folderWords(bot)}
                     inRail={foldedBar || left > 0}
                     clean={clean}
@@ -1243,7 +1240,7 @@ export function BotProfile({
                         agent={agent}
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
-                        shown={visible && scope !== null && connection.canAdmin ? roster : null}
+                        shown={visible && scope !== null && connection.canManage ? roster : null}
                       />
                     )}
                   </>

@@ -95,7 +95,7 @@ test("F-771: on a gateway connection a PDF row keeps its icon and nothing is rea
   page,
 }) => {
   await page.addInitScript(() => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []));
-  await openFixture(page, COVERS.replace("&wifi=off", ""));
+  await openFixture(page, `gateway=on&${COVERS.replace("&wifi=off", "")}`);
   // The picture's row is read and drawn, so reads are being seen.
   await expect(pdfRow(page, "usage.png").locator("img.file-thumb")).toBeVisible();
   await expect(pdfRow(page, "quarterly.pdf").locator(".file-icon svg")).toBeVisible();

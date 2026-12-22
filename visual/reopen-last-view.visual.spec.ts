@@ -15,6 +15,7 @@ import {
   settle,
   SIZES,
 } from "./fixture.ts";
+import { markReadingLine, readingLineSamples, watchReadingLine } from "./reading-line.ts";
 
 const KEY = "agent:otto:disk-space";
 const HOLD = "You can send when this chat finishes syncing.";
@@ -99,7 +100,7 @@ async function reopen(
           connection: {
             ...state.connection,
             status: "connecting" as const,
-            canWrite: false,
+            canOperate: false,
             engine: true,
             computer: "studio",
             otherComputer: {
@@ -331,13 +332,16 @@ test.describe("The reader's place through the restore", () => {
     page,
   }) => {
     await reopen(page, true, 0, 0, "&long=1000", { index: 500, offset: -20 });
-    const item = await keptId(page, 500);
-    const kept = await where(page, item);
-    expect(kept.inView).toBe(true);
+    expect((await where(page, await keptId(page, 500))).inView).toBe(true);
+    // Read in every frame as it is painted. Between two frames the browser can have laid out older
+    // messages the chat has yet to make room for: a place read there is one nobody sees.
+    await markReadingLine(page);
+    await watchReadingLine(page);
     await expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
     await settle(page);
-    const drawn = await where(page, item);
-    expect(Math.abs(drawn.top - kept.top)).toBeLessThanOrEqual(4);
+    const { samples } = await readingLineSamples(page);
+    expect(samples.length).toBeGreaterThan(0);
+    expect(Math.max(...samples) - Math.min(...samples)).toBeLessThanOrEqual(4);
   });
 
   test("F-104: a chat read at its end opens there, and follows what comes live", async ({

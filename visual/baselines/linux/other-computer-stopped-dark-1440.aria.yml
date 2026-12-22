@@ -7,7 +7,6 @@
     - listitem:
       - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
   - status
   - button "Routines"
   - button "studio, not connected."

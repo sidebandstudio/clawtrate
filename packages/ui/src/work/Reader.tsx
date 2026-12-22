@@ -119,7 +119,8 @@ export function Reader({
   focusStep: string | null;
   backLabel: string;
   onBack: () => void;
-  onShowInChat: (stepId: string) => void;
+  /** Null while the chat draws no steps, with Show commands off (#3888). */
+  onShowInChat: ((stepId: string) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
@@ -634,7 +635,7 @@ function SourceLine({
 }: {
   step: FileSource | null;
   bot: string;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
 }) {
   if (!step)
     return (
@@ -656,14 +657,16 @@ function SourceLine({
         {verb} by {bot}
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        onClick={() => onShowInChat(step.stepId)}
-      >
-        Show in chat
-      </button>
+      {onShowInChat && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => onShowInChat(step.stepId)}
+        >
+          Show in chat
+        </button>
+      )}
     </p>
   );
 }
@@ -689,7 +692,7 @@ function Outcome({
   hasContent: boolean;
   onRetry: () => void;
   sourceStep: FileSource | null;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   facts: {
     name: string;
     path: string;
@@ -749,7 +752,7 @@ function Outcome({
           </button>
         </p>
       )}
-      {sourceStep && (
+      {sourceStep && onShowInChat && (
         <p className="reader-why">
           <button
             type="button"
@@ -962,7 +965,7 @@ function ChangesView({
   changes: FileSource[];
   checkout: boolean;
   focusStep: string | null;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   now: number;
 }) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
@@ -1061,14 +1064,16 @@ function ChangesView({
                       +{counts.added} −{counts.removed}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    onClick={() => onShowInChat(change.source.stepId)}
-                  >
-                    Show in chat
-                  </button>
+                  {onShowInChat && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      onClick={() => onShowInChat(change.source.stepId)}
+                    >
+                      Show in chat
+                    </button>
+                  )}
                 </p>
                 {change.source.created && <p className="change-note">Created in this task</p>}
                 {change.state === "loading" && <div className="skeleton-row" aria-busy="true" />}

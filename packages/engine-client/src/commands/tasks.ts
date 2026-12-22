@@ -1,7 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
 import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import { arrivedSend, type EngineClient } from "../client.ts";
+import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -42,6 +42,7 @@ function send(
   linkKeys?: readonly string[],
   replyTo?: string,
   quotes?: ReplyQuote[],
+  sendId?: string,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -51,12 +52,13 @@ function send(
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
   };
-  return client.sending(taskId, shown, async (outgoing) => {
+  const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
     const payload = { taskId, text, ...links, ...reply, ...(quotes?.length && { quotes }) };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
-  });
+  };
+  return client.sending(taskId, shown, go, sendId);
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
@@ -93,7 +95,7 @@ export const TASK_COMMANDS = {
   },
 
   async openSession(command, viewer) {
-    viewer.open(command.key);
+    viewer.open(command.key, command.preview === true, command.spare === true);
   },
   async closeSession(command, viewer) {
     viewer.close(command.key);
@@ -152,6 +154,7 @@ export const TASK_COMMANDS = {
           linkKeys,
           replyToId,
           command.quotes,
+          command.sendId,
         ),
       };
     }
@@ -267,6 +270,18 @@ export const TASK_COMMANDS = {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const optionId = optionFor(request, command.decision);
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
+    // An email goes only as it was shown: Send names it by the digest the card showed.
+    if (request.action?.mail !== undefined) {
+      const send = command.decision === "allow-once";
+      if (send && typeof command.shownDigest !== "string") throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        answer: { optionId },
+        ...(send && { digest: command.shownDigest }),
+      });
+      return;
+    }
     const permission = request.action?.computer;
     const install = permission === "consent" && request.action?.installClawtrate === true;
     if (install && request.action?.reinstallFor !== undefined && command.decision === "deny") {

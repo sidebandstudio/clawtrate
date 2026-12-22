@@ -302,7 +302,8 @@ describe("a folded run's line", () => {
     );
     expect(summary(one).props["aria-label"]).toBe("Rendered “Tide tables” · Clawtrate · 0:04");
     expect(text(summary(one))).toBe("Rendered “Tide tables”0:04");
-    // A call that failed keeps the pill: the call itself stays in view with its error.
+    // A call that failed keeps the pill: the call itself stays in view with its error, and the
+    // line never counts it (#3888).
     const failed = drawn(
       createElement(RunLineView, {
         runId: "run-1",
@@ -312,7 +313,8 @@ describe("a folded run's line", () => {
         single: { ...render, isError: true, text: "Script error." },
       }),
     );
-    expect(summary(failed).props["aria-label"]).toBe("1 action · 0:04 · 1 failed");
+    expect(summary(failed).props["aria-label"]).toBe("1 action · 0:04");
+    expect(text(summary(failed))).toBe("0:04");
   });
 
   it("is the run line as it was for a run with no Clawtrate tool", () => {
@@ -321,6 +323,27 @@ describe("a folded run's line", () => {
     );
     expect(summary(plain).props["aria-label"]).toBe("Worked for 4s · 2 actions");
     expect(summary(plain).props.className).toBe("event-line");
+  });
+
+  it("#3888: never says how many of the run's actions failed, drawn or read", () => {
+    const line = {
+      ...ended(3, 4_500),
+      label: "Couldn't finish after 4s",
+      shown: 2,
+      failed: 2,
+      problems: ["1 unavailable"],
+      text: "Couldn't finish after 4s · 3 actions · 2 shown · 2 failed · 1 unavailable",
+    };
+    const plain = drawn(createElement(RunLineView, { runId: "run-1", line, model: null }));
+    expect(summary(plain).props["aria-label"]).toBe(
+      "Couldn't finish after 4s · 3 actions · 2 shown · 1 unavailable",
+    );
+    expect(text(summary(plain))).not.toContain("failed");
+    const fold = drawn(
+      createElement(RunLineView, { runId: "run-1", line, model: null, fold: true }),
+    );
+    expect(summary(fold).props["aria-label"]).toBe("3 actions · 0:04 · 1 unavailable");
+    expect(text(summary(fold))).not.toContain("failed");
   });
 });
 
@@ -342,6 +365,12 @@ describe("the action an opened live row is on", () => {
     expect(facts(ownCall("render_page", undefined, { isError: true, text: "Script error." }))).toBe(
       "An HTML page. Script error.",
     );
+  });
+
+  it("#4327: names the task a message went to, or a task, and the tasks it listed", () => {
+    expect(facts(ownCall("message_task", "Garden plan"))).toBe("Garden plan. Done.");
+    expect(facts(ownCall("message_task"))).toBe("A task. Done.");
+    expect(facts(ownCall("list_tasks"))).toBe("Tasks. Done.");
   });
 
   it("keeps a command's whole line in bold", () => {

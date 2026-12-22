@@ -524,6 +524,15 @@ describe("the engine's process, from the main process", () => {
     expect(engine.running()).toMatchObject({ port: 4100 });
   });
 
+  it("#3860: the stored file's line is the engine's own, in an entry with nothing else in it", async () => {
+    const line =
+      "A file no task needs any more could not be removed; the engine tries again later.";
+    expect({ ...(await import("@clawtrate/engine/file-not-removed")) }).toEqual({
+      FILE_NOT_REMOVED_LINE: line,
+    });
+    expect(FILE_NOT_REMOVED_LINE).toBe(line);
+  });
+
   it("goes on in a process of its own once the reader of its standard error has closed, however many sweeps say it", async () => {
     // The main process's side alone, in a Node process of its own: the test plays the engine's
     // process, saying on standard input what the engine says on its port. Each word is taken on a

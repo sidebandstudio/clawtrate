@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -859,8 +860,11 @@ describe("the look at the agents' programs", () => {
       work.id,
     );
     const calls = claude.state.calls.length;
-    const refused = { refused: "Work's folder has moved or changed. Confirm it under Providers." };
-    expect(refused.refused).toBe(homeChangedLine("Work"));
+    const refused = {
+      refused:
+        "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
+    };
+    expect(refused.refused).toBe(homeChangedLine("Your Claude plan\u00a0·\u00a0Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
     expect(claude.state.calls).toHaveLength(calls);
@@ -1228,6 +1232,8 @@ describe("a sign-in", () => {
     expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
       value: { result: "started", id: expect.any(String) },
     });
+    // One of an agent's at a time.
+    await call("agent.sign-in.stop", { agent: "claude" });
     const work = addSubscription("claude");
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual({
       value: { result: "started", id: expect.any(String) },
@@ -1290,6 +1296,64 @@ describe("a sign-in", () => {
     expect(stand.launches).toHaveLength(1);
   });
 
+  it("#4127: an agent has one sign-in at a time whichever subscription it is for, and the refusal says whose is open", async () => {
+    const { folder, stand, call, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    const started = { value: { result: "started", id: expect.any(String) } };
+    // With the id of the one under way, for the app to name it (#4119).
+    const refused = (line: string, subscription: string) => ({
+      value: { result: "failed", reason: "signing-in", line, subscription },
+    });
+    const work = addSubscription("claude");
+    // Held from the press, before its look is in.
+    const first = call("agent.sign-in", { subscription: work.id });
+    const named =
+      "Claude Code is already signing in for your Claude plan\u00a0·\u00a0Work. Finish that first.";
+    for (const kind of ["agent.sign-in", "agent.sign-in.away"])
+      expect(await call(kind, { agent: "claude" })).toEqual(refused(named, work.id));
+    expect(await first).toEqual(started);
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(refused(named, work.id));
+    // Another agent's is its own.
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    expect(stand.launches).toHaveLength(2);
+
+    await call("agent.sign-in.stop", { subscription: work.id });
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
+    // The agent's own, beside Work, as Settings names it.
+    expect(await call("agent.sign-in", { subscription: work.id })).toEqual(
+      refused(
+        "Claude Code is already signing in for your Claude plan\u00a0·\u00a0Default. Finish that first.",
+        "claude",
+      ),
+    );
+    expect(stand.launches).toHaveLength(3);
+  });
+
+  it("#4119: a refused sign-in tells whoever waits for it the refusal: a moved folder, a subscription removed", async () => {
+    const { folder, stand, work, record, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const signal = new AbortController().signal;
+    const moved = addSubscription("claude");
+    renameSync(moved.home, join(tempDir("before-"), "home"));
+    mkdirSync(moved.home);
+    expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
+      line: "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
+    });
+    // Removed since the bot was told of it: the engine's own sentence, not "can't open a sign-in".
+    const { receipt } = record.commit({
+      id: "remove",
+      kind: "subscription.remove",
+      payload: { subscriptionId: moved.id },
+      at: 2,
+    });
+    expect(receipt.status).toBe("accepted");
+    expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
+      line: "That subscription does not exist.",
+    });
+    expect(stand.launches).toEqual([]);
+  });
+
   it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {
     const { folder, stand, clock, call, entry } = setUpWork();
     placeProgram(folder, "codex");
@@ -1344,8 +1408,105 @@ describe("a sign-in", () => {
     clock.advance(1);
     await waiting;
     expect(answer).toBe(false);
-    // The sign-in is over for the engine, and nothing waits on it any more.
+    // Once its program has exited, nothing waits on it any more.
+    child.exit(0);
     expect(await work.endSignInOf(stuck.id)).toBe(true);
+  });
+
+  /** A named Codex sign-in stopped while its program goes on running, until the test's `exit`. */
+  async function stillExiting() {
+    const e = setUpWork();
+    placeProgram(e.folder, "codex");
+    const { id, home } = e.addSubscription("codex");
+    const signIn = () => e.call("agent.sign-in", { subscription: id });
+    const stop = () => e.call("agent.sign-in.stop", { subscription: id });
+    expect(await signIn()).toMatchObject({ value: { result: "started" } });
+    const child = e.stand.children[0]!;
+    child.end = async () => void (child.ends += 1);
+    expect(await stop()).toEqual({ value: { result: "stopped" } });
+    await settle();
+    expect(child.ends).toBe(1);
+    /** How many times Codex was started to be looked at. */
+    const looks = () => e.codex.state.launches.length;
+    return { ...e, id, home, signIn, stop, exit: () => child.exit(0), looks };
+  }
+  const NOT_STARTED = { value: { result: "failed", reason: "could-not-start" } };
+
+  it("#4119: a sign-in waits for the one before to exit, then starts", async () => {
+    const e = await stillExiting();
+    const next = e.signIn();
+    await settle();
+    expect(e.stand.launches).toHaveLength(1);
+    e.exit();
+    expect(await next).toMatchObject({ value: { result: "started" } });
+    expect(e.stand.launches).toHaveLength(2);
+  });
+
+  it("#4119: a sign-in never starts, and never looks, on a folder replaced while it waited", async () => {
+    const e = await stillExiting();
+    const looks = e.looks();
+    const next = e.signIn();
+    await settle();
+    renameSync(e.home, join(tempDir("before-"), "home"));
+    mkdirSync(e.home);
+    e.exit();
+    expect(await next).toEqual(NOT_STARTED);
+    await settle();
+    expect([e.looks(), e.stand.launches.length]).toEqual([looks, 1]);
+    // Its place is given back: once the person confirms the folder, it can be signed in.
+    const payload = { subscriptionId: e.id };
+    e.record.commit({ id: "confirm", kind: "subscription.home.confirm", payload, at: 2 });
+    expect(await e.signIn()).toMatchObject({ value: { result: "started" } });
+  });
+
+  it("#4119: a sign-in stopped while it waits, or as the engine closes, looks at nothing and starts nothing", async () => {
+    const e = await stillExiting();
+    const looks = e.looks();
+    const stopped = e.signIn();
+    await settle();
+    expect(await e.stop()).toEqual({ value: { result: "stopped" } });
+    expect(await stopped).toEqual(NOT_STARTED);
+    const closing = e.signIn();
+    await settle();
+    await e.work.close();
+    expect(await closing).toHaveProperty("refused");
+    await settle();
+    expect([e.looks(), e.stand.launches.length]).toEqual([looks, 1]);
+  });
+
+  it("#4119: removing a subscription waits for the program of a sign-in stopped before it", async () => {
+    const e = await stillExiting();
+    let answer: boolean | undefined;
+    const waiting = e.work.endSignInOf(e.id).then((ended) => (answer = ended));
+    await settle();
+    expect(answer).toBeUndefined();
+    e.exit();
+    await waiting;
+    expect(answer).toBe(true);
+
+    // One that does not exit in time is said not to have, so its folder is kept.
+    const stuck = await stillExiting();
+    const late = stuck.work.endSignInOf(stuck.id);
+    await settle();
+    stuck.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await late).toBe(false);
+  });
+
+  it("#4119: a bot that asks while the one before is still exiting is told it is signing in, never that it couldn't start", async () => {
+    const e = await stillExiting();
+    const asked = e.work.signInUntilEnded(e.id, new AbortController().signal);
+    await settle();
+    e.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await asked).toEqual({
+      line: "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Work. Finish that first.",
+    });
+    // A call gets what a second sign-in gets, and either may be asked for again.
+    const called = e.signIn();
+    await settle();
+    e.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await called).toEqual({ value: { result: "failed", reason: "signing-in" } });
+    e.exit();
+    expect(await e.signIn()).toMatchObject({ value: { result: "started" } });
   });
 });
 

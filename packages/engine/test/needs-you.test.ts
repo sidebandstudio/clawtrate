@@ -136,6 +136,40 @@ describe("asking", () => {
     );
   });
 
+  it("#4299: an approval only the owner may allow says so in the list, and one without the mark sends nothing new", () => {
+    const record = testRecord();
+    const marked = newTask(record);
+    const card = {
+      kind: "approval",
+      prompt: "Open the page?",
+      options: [{ id: "yes", label: "Yes" }],
+      status: "open",
+    };
+    const turnId = started(record, marked);
+    run(record, "turn.request", { ...card, turnId, requestId: "a1", ownerOnly: true });
+    expect(listed(record, marked)?.asking).toEqual({
+      requestId: "a1",
+      turnId,
+      kind: "approval",
+      prompt: "Open the page?",
+      createdAt: expect.any(Number),
+      ownerOnly: true,
+      live: true,
+    });
+
+    const plain = newTask(record);
+    const plainTurn = started(record, plain);
+    run(record, "turn.request", { ...card, turnId: plainTurn, requestId: "a2" });
+    expect(Object.keys(listed(record, plain)?.asking ?? {})).toEqual([
+      "requestId",
+      "turnId",
+      "kind",
+      "prompt",
+      "createdAt",
+      "live",
+    ]);
+  });
+
   it("#3783: an approval its turn's end closed leaves nothing asking, and a question that stays open still asks", () => {
     const record = testRecord();
     const approving = newTask(record);

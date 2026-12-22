@@ -65,7 +65,7 @@ test.describe("a thread link in a message", () => {
       "Old router threadNo longer available",
     );
     await expect(sent.locator('.thread-link[data-state="elsewhere"]')).toHaveText(
-      "Trip planOn another gateway",
+      "Trip planOn another computer",
     );
     await open.click();
     await expect(page.locator("h1.task-line")).toContainText("Heat pump vs. gas furnace");
@@ -239,7 +239,10 @@ test.describe("what the composer keeps of a task: its key", () => {
   }) => {
     // A quote behind a command typed by hand: the send first reads the "/" list, held here, and
     // then the message itself is held.
-    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`);
+    await openFixture(
+      page,
+      `gateway=on&scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`,
+    );
     const opener = page
       .getByTestId("bot-file")
       .filter({ has: page.getByText("disk-report.md", { exact: true }) })
@@ -306,7 +309,7 @@ test.describe("what the composer keeps of a task: its key", () => {
   test("a task whose title carries a held credential can't be added, copied or sent", async ({
     page,
   }) => {
-    await openChat(page);
+    await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`);
     await page.locator(".show-all").click();
     const rename = async (from: string, to: string) => {
       await row(page, from).focus();
@@ -340,7 +343,7 @@ test.describe("what the composer keeps of a task: its key", () => {
   });
 
   test("a gateway command doesn't take tasks, chosen or typed; a skill does", async ({ page }) => {
-    await openChat(page);
+    await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`);
     await field(page).click();
     await mention(page, "weekly", "Weekly backup check");
     const words = "This command doesn't take tasks. Remove the command or the tasks to send it.";
@@ -381,7 +384,7 @@ test.describe("what the composer keeps of a task: its key", () => {
   test("a task that leaves the list isn't sent, and shows as gone until it comes off", async ({
     page,
   }) => {
-    await openChat(page);
+    await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`);
     await field(page).click();
     await mention(page, "weekly", "Weekly backup check");
     await mention(page, "cert", "Certificate renewal warning");

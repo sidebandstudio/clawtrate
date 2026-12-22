@@ -32,6 +32,14 @@
 //                answered with the save's outcome and the routine as the app read it first
 //   pause <id>   the app's switch turning a routine off, as its list sends it; answered with the
 //                outcome and the routine as the app read it first
+//   cards <words>  each request card the task shows: its words and what it offers, and whether the
+//                words given appear anywhere the app holds
+//   undo <id>    a command newer than this release, sent as its client sends any: Undo on a routine
+//                line; answered with what the app reads of a refusal
+//   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
+//                release, as a phone or another computer; answered with the card's id
+//   search <words>  the app's search of every bot's messages for the words: each hit's message, the
+//                bot it is under and who the app takes to have sent it (its role)
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -140,6 +148,37 @@ for await (const line of createInterface({ input: process.stdin })) {
       } finally {
         phone.stop();
       }
+    } else if (what === "decline" || what === "allow") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        const held = createEngineSession(phone);
+        await held.apply({ type: "openSession", key: taskId });
+        const waiting = () =>
+          phone.state.transcripts[taskId]?.approvals?.find((card) => card.status === "pending");
+        for (let tries = 0; waiting() === undefined; tries++) {
+          if (tries > 400) throw new Error("No approval card waits on the paired copy.");
+          await new Promise((done) => setTimeout(done, 25));
+        }
+        const card = waiting();
+        await held.apply({
+          type: "resolveApproval",
+          key: taskId,
+          approvalId: card.id,
+          decision: what === "allow" ? "allow-once" : "deny",
+          expiresInDays: null,
+        });
+        out({ [what === "allow" ? "allowed" : "declined"]: card.id, thrown });
+      } finally {
+        phone.stop();
+      }
     } else if (what === "connection") {
       const { status, retryAt } = client.state.connection;
       out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
@@ -156,6 +195,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     } else if (what === "askstop") {
       await session.apply({ type: "stopAskingAgent" });
       out({ done: true });
+    } else if (what === "search") {
+      const found = await session.apply({
+        type: "searchMessages",
+        query: line.slice("search ".length),
+        botId: null,
+      });
+      out({
+        hits: found.hits.map(({ messageId, botId, role }) => ({ messageId, botId, role })),
+        thrown,
+      });
     } else if (what === "look") out({ look: look() });
     else if (what === "connections") out({ offered, grants });
     else if (what === "limits") out({ windows, providers: client.state.usage?.limits.providers });
@@ -275,6 +324,40 @@ for await (const line of createInterface({ input: process.stdin })) {
         stamp: gatewayStamp(client.state.connection),
       });
       out({ paused, read: routine, thrown });
+    } else if (what === "undo") {
+      await client.command("checkin.line.undo", { messageId: arg });
+      out({ undone: arg });
+    } else if (what === "cards") {
+      const words = line.slice("cards ".length);
+      const transcript = client.state.transcripts[taskId];
+      out({
+        cards: [
+          ...(transcript?.questions ?? []).map((card) => ({
+            words: card.questions[0]?.question ?? null,
+            offers: card.questions[0]?.options.map((option) => option.label) ?? [],
+          })),
+          ...(transcript?.approvals ?? []).map((card) => ({
+            words: card.plugin?.title ?? null,
+            offers: card.allowedDecisions,
+          })),
+        ],
+        held: JSON.stringify(client.state).includes(words),
+        thrown,
+      });
+    } else if (what === "choose") {
+      const label = line.slice("choose ".length);
+      const card = (client.state.transcripts[taskId]?.questions ?? []).find(
+        (each) => each.status === "pending",
+      );
+      const { id, options } = card.questions[0];
+      const option = options.find((each) => each.label === label).index;
+      await session.apply({
+        type: "answerQuestion",
+        key: taskId,
+        questionId: card.id,
+        answers: { [id]: [{ option }] },
+      });
+      out({ chosen: label, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

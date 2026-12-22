@@ -50,7 +50,7 @@ export function MemoryReceipt({ row, taskKey }: { row: MemoryReceiptRow; taskKey
           change,
           item.botId,
           state.bots,
-          row.writes && state.connection.canAdmin === true,
+          row.writes && state.connection.canManage === true,
         )
       : null;
   // One line: the engine's refusal of an Undo takes its place, never beside it.

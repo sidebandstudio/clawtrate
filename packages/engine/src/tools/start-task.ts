@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { MAX_TASK_CHAIN } from "./record.ts";
-import { defineTool, MAX_TASKS_PER_TURN, startCounted } from "./tool.ts";
+import { defineTool, MAX_TASKS_PER_TURN, startCounted, startRefusal } from "./tool.ts";
+
+/** The task a call starts: the bot's own, with its first message, title and hand-off. */
+const startOf = (botId: string, text: string, title: string | undefined, handoff: string) => ({
+  botId,
+  text,
+  ...(handoff !== "background" && { handoff }),
+  ...(title === undefined ? {} : { title }),
+});
 
 export const startTask = defineTool({
   name: "start_task",
@@ -11,7 +19,7 @@ export const startTask = defineTool({
     "go with the brief and this turn ends on success. Only use 'background' for independent " +
     "work when you still have a different job here. Returns the new task's id, " +
     `which read_task reads. One turn can start at most ${MAX_TASKS_PER_TURN} tasks, with ` +
-    `start_task and message_bot together, and tasks started from tasks go at most ` +
+    `start_task, message_bot and message_task together, and tasks started from tasks go at most ` +
     `${MAX_TASK_CHAIN} deep.`,
   input: {
     handoff: z
@@ -28,24 +36,23 @@ export const startTask = defineTool({
       .optional()
       .describe("A short name for the task; made from the message when left out."),
   },
+  refusal({ message, title, handoff }, context) {
+    return startRefusal(context, startOf(context.botId, message, title, handoff), "start_task");
+  },
   run({ message, title, handoff }, context) {
-    const events = startCounted(
+    const { taskId, found } = startCounted(
       context,
-      {
-        botId: context.botId,
-        text: message,
-        ...(handoff !== "background" && { handoff }),
-        ...(title === undefined ? {} : { title }),
-      },
+      startOf(context.botId, message, title, handoff),
       "start_task",
     );
-    const taskId = String(events[0]?.taskId);
     const next =
       handoff === "here"
         ? " The task owns the work. Its result will appear here automatically. End this turn now."
         : handoff === "task"
           ? " The work and result stay in that task. End this turn now."
           : "";
-    return { text: `Started task ${taskId}.${next}`, startedTaskId: taskId };
+    // One an earlier attempt of this turn started is named by the call that started it, alone.
+    const text = `Started task ${taskId}.${next}`;
+    return found ? text : { text, startedTaskId: taskId };
   },
 });

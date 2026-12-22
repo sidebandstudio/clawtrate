@@ -193,6 +193,20 @@ export const ENGINE_MADE = {
 };
 /** The name a bot takes in that turn. */
 export const ENGINE_RENAMED = "Sorrel";
+/** A turn asked this moves its bot to Garden Small (`ENGINE_MODELS`) and reads Codex's models again. */
+export const ENGINE_MOVE = "Move to the small model, then read the models again";
+/**
+ * A turn asked this sets its bot's job to `ENGINE_NEW_JOB`, replaces its instructions and turns on
+ * Ask before changes, with the engine's own-settings tools.
+ */
+export const ENGINE_OWN_SETTINGS = "Take the new job, rewrite your instructions and ask first";
+/** The job a bot sets itself in that turn. */
+export const ENGINE_NEW_JOB = "Waters the beds at dawn.";
+/**
+ * A turn asked this has its bot think harder, turn its fast mode off and move its one routine to
+ * Monday, Wednesday and Friday mornings, with the engine's own tools.
+ */
+export const ENGINE_RUN_SETTINGS = "Think harder, save the plan and water on set days";
 /** A turn asked this and a bot's name sends that bot `ENGINE_PASSED` with the engine's `message_bot`. */
 export const ENGINE_PASS_ON = "Pass the watering on to";
 /** What a bot sends another bot, on two lines: the folded row shows the first. */
@@ -294,6 +308,7 @@ export const ENGINE_CORRECTOR = "Keeps the club's meeting time right.";
 export const ENGINE_WAS = "The club meets on Mondays at noon.";
 export const ENGINE_NOW = "The club meets on Mondays at five.";
 export const ENGINE_CORRECTED = "I've corrected that.";
+export const ENGINE_PROPOSER = "Offers a weekday brief in this chat.";
 
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
@@ -382,6 +397,17 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
         say(ENGINE_LET_GO),
       ],
     ],
+  ],
+  [
+    ENGINE_PROPOSER,
+    ["08:00", "08:00", "08:30"].map((time): ScriptStep[] => [
+      {
+        type: "tool",
+        id: "propose-brief",
+        tool: "propose_brief",
+        input: { days: [1, 2, 3, 4, 5], time, time_zone: "America/New_York" },
+      },
+    ]),
   ],
   [
     ENGINE_CORRECTOR,
@@ -561,7 +587,8 @@ async function callTool(server: ToolServer, name: string, args: Record<string, u
   const { result } = (await answer.json()) as {
     result?: { isError?: boolean; content?: Content[] };
   };
-  if (!result || result.isError === true) throw new Error(`${name} refused`);
+  if (!result || result.isError === true)
+    throw new Error(`${name} refused: ${result?.content?.[0]?.text ?? "no reason given"}`);
   return result.content ?? [];
 }
 
@@ -578,6 +605,32 @@ async function handOver(cwd: string, server: ToolServer) {
 async function makeAndRename(server: ToolServer) {
   await callTool(server, "make_bot", ENGINE_MADE);
   await callTool(server, "rename_bot", { name: ENGINE_RENAMED });
+}
+
+async function moveAndRead(server: ToolServer) {
+  await callTool(server, "set_bot_model", { subscription: "codex", model: "garden-small" });
+  await callTool(server, "refresh_models", { subscription: "codex" });
+}
+
+async function setRunSettingsAndRoutine(server: ToolServer) {
+  // A look at the programs first, so the engine knows the model's levels.
+  await callTool(server, "list_subscriptions", {});
+  await callTool(server, "set_effort", { effort: "high" });
+  await callTool(server, "set_fast_mode", { on: false });
+  const [listed] = await callTool(server, "list_routines", {});
+  const { routines } = JSON.parse(listed?.text ?? "{}") as { routines: { id: string }[] };
+  await callTool(server, "change_routine_schedule", {
+    routine_id: routines[0]!.id,
+    days: ["monday", "wednesday", "friday"],
+    time: "07:00",
+    time_zone: "UTC",
+  });
+}
+
+async function setOwnSettings(server: ToolServer) {
+  await callTool(server, "set_job", { job: ENGINE_NEW_JOB });
+  await callTool(server, "set_instructions", { text: "Water before the sun is up.\n" });
+  await callTool(server, "set_asking", { on: true });
 }
 
 /** Tells whoever listens to `session` an event of the fixture's, as its program would. */
@@ -863,6 +916,22 @@ class LookedAgent extends ScriptedAgent {
         void makeAndRename(server)
           .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
           .finally(wake);
+      else if (turn.text.includes(ENGINE_MOVE))
+        void moveAndRead(server)
+          .catch((error: unknown) => console.error(`Moving the bot failed: ${String(error)}`))
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_OWN_SETTINGS))
+        void setOwnSettings(server)
+          .catch((error: unknown) =>
+            console.error(`Changing its settings failed: ${String(error)}`),
+          )
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_RUN_SETTINGS))
+        void setRunSettingsAndRoutine(server)
+          .catch((error: unknown) =>
+            console.error(`Changing its effort or routine failed: ${String(error)}`),
+          )
+          .finally(wake);
       else if (turn.text.includes(ENGINE_PASS_ON)) {
         const bot = turn.text.split(ENGINE_PASS_ON)[1]?.trim().split(/\s/)[0] ?? "";
         void callTool(server, "message_bot", { bot, message: ENGINE_PASSED })
@@ -1126,15 +1195,40 @@ export async function serveBehindEngine() {
 }
 
 /** Runs `work` as the engine's owner, once let in, and lets go after. */
-async function asOwner<T>(
+function asOwner<T>(
   url: string,
   credential: string,
   work: (client: EngineClient, session: BridgeSession) => Promise<T>,
 ): Promise<T> {
-  const client = createEngineClient({
-    credential,
-    open: (address) => new WebSocket(address) as unknown as EngineSocket,
+  return connectedAs(url, { credential, open }, work);
+}
+
+/** As `asOwner`, on a phone of the person's own let in with a code, and removed again at the end. */
+function asPhone<T>(
+  url: string,
+  credential: string,
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
+  return asOwner(url, credential, async (owner) => {
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    let deviceId: string | undefined;
+    const onPaired = (device: { id: string }) => void (deviceId = device.id);
+    try {
+      return await connectedAs(url, { pair: { code, name: "Phone" }, onPaired, open }, work);
+    } finally {
+      if (deviceId !== undefined) await owner.call("device.revoke", { deviceId });
+    }
   });
+}
+
+const open = (address: string) => new WebSocket(address) as unknown as EngineSocket;
+
+async function connectedAs<T>(
+  url: string,
+  who: Parameters<typeof createEngineClient>[0],
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
+  const client = createEngineClient(who);
   const session = createEngineSession(client);
   try {
     await client.connect({ url });
@@ -1217,6 +1311,17 @@ async function freeName(client: EngineClient, session: BridgeSession, name: stri
     await client.command("bot.remove", { botId: id });
     await settled(client, `${name}'s removal`, (state) => state.bots.every((bot) => bot.id !== id));
   }
+}
+
+/**
+ * Turns Ask before changes off, as its switch does: a new bot asks first, and a tool its script
+ * calls would wait on a card that no check answers.
+ */
+async function letAct(client: EngineClient, session: BridgeSession, botId: string) {
+  await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+  const { gatewayId, target } = client.state.connection;
+  const stamp = { gatewayId, target };
+  await session.apply({ type: "setBotPermissions", botId, permissions: "full", stamp });
 }
 
 /**
@@ -1397,7 +1502,7 @@ export function engineMessages(url: string, credential: string, key: string) {
   });
 }
 
-/** Writes a new file in the bot's own folder, as the owner does on the computer. */
+/** Sets up a file in a new bot's folder. */
 export function engineFile(
   url: string,
   credential: string,
@@ -1405,9 +1510,19 @@ export function engineFile(
   name: string,
   text: string,
 ) {
-  return asOwner(url, credential, (client) =>
-    client.call("bot.file.write", { botId, name, text, hash: null }),
-  );
+  return asOwner(url, credential, async (client) => {
+    let hash: string | null = null;
+    // The engine creates MEMORY.md with the bot. A null hash means the file is missing.
+    if (name === "MEMORY.md") {
+      const file = (await client.read("bot.file", { botId, name })) as {
+        text: string;
+        hash: string | null;
+      };
+      if (file.text !== "" || !file.hash) throw new Error("Expected an empty MEMORY.md.");
+      hash = file.hash;
+    }
+    return client.call("bot.file.write", { botId, name, text, hash });
+  });
 }
 
 /** The text of each item of the bot's memory, as the engine lists it. */
@@ -1591,6 +1706,7 @@ export function engineGoOn(url: string, credential: string, botId: string) {
  */
 export function engineQueuedRounds(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
     const { key } = await session.apply({
       type: "createTask",
       botId,
@@ -1674,13 +1790,13 @@ export function engineTaskEffort(url: string, credential: string, key: string, e
   );
 }
 
-/** The bot's model, effort and fast mode as the engine keeps them, read by its owner's client. */
+/** The bot's model, effort, fast mode and profile choice as the engine keeps them, read by its owner's client. */
 export function engineBotSettings(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
-    return { model: bot.model, effort: bot.effort, fast: bot.fast };
+    return { model: bot.model, effort: bot.effort, fast: bot.fast, usesProfile: bot.usesProfile };
   });
 }
 
@@ -1842,6 +1958,7 @@ export function engineHandedFiles(url: string, credential: string, botId: string
  */
 export function engineMadeLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
     for (const name of [ENGINE_MADE.name, ENGINE_RENAMED]) await freeName(client, session, name);
     const { key } = await settled(client, "the bot's main conversation", (state) =>
       state.tasksByBot[botId]?.find((task) => task.isMain),
@@ -1876,6 +1993,118 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
 }
 
 /**
+ * A task of the bot's whose second message, sent from a phone, moved it to Garden Small and read
+ * Codex's models again (`ENGINE_MOVE`): resolves with its key once both lines are in it and the turn
+ * has ended.
+ */
+export function engineMovedLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    // Said on the person's phone, whose words may have a bot moved as the computer's may.
+    await asPhone(url, credential, async (_phone, said) => {
+      await said.apply({ type: "openSession", key });
+      await said.apply({
+        type: "sendMessage",
+        key,
+        text: ENGINE_MOVE,
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await settled(client, "the move and models lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return (
+        kinds.includes("runs-on-changed") &&
+        kinds.includes("subscription-checked") &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose second message had it change its own job, instructions and Ask before
+ * changes (`ENGINE_OWN_SETTINGS`): resolves with its key once the three lines are in it and the
+ * turn has ended.
+ */
+export function engineOwnSettingLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    // Off, so the bot can also turn it on.
+    await letAct(client, session, botId);
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_OWN_SETTINGS,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the own-settings lines", (state) => {
+      const lines = (state.transcripts[key]?.items ?? []).filter(
+        (item) => item.engineLine?.kind === "bot-setting-changed",
+      );
+      return lines.length === 3 && runs(state)[1]?.state === "completed";
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose second message had it think harder, turn off fast mode, which its owner
+ * turned on first, and change when its one routine runs (`ENGINE_RUN_SETTINGS`): resolves with its
+ * key once the three lines are in it and the turn has ended.
+ */
+export function engineRunSettingLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
+    const { gatewayId, target } = client.state.connection;
+    await session.apply({ type: "setBotFastMode", botId, on: true, stamp: { gatewayId, target } });
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_RUN_SETTINGS,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the effort, fast mode and routine lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      const lines = kinds.filter(
+        (kind) => kind === "run-setting-changed" || kind === "routine-changed",
+      );
+      return lines.length === 3 && runs(state)[1]?.state === "completed";
+    });
+    return key;
+  });
+}
+
+/**
  * A task of `fromId`'s whose second message had its agent send `ENGINE_PASSED` to the bot named
  * `to` with `message_bot`, and the task of `to`'s that it started, once that task's first reply
  * has ended. Who sent the message is read from the engine's record of it, as the owner's client
@@ -1884,6 +2113,7 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
  */
 export function engineMessagedBot(url: string, credential: string, fromId: string, to: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, fromId);
     const { key } = await session.apply({
       type: "createTask",
       botId: fromId,

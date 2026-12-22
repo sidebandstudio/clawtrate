@@ -11,7 +11,7 @@ import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } 
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 test.use(contextFor(WIDE, "light"));
 
@@ -178,7 +178,8 @@ for (const first of ["pairing", "interactive"] as const) {
     await page.clock.install({ time: NOW });
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&access=read&admin=grant&pairing=grant`,
+      // Access grants are a gateway's pairing: the engine pairs a device once, with its tier.
+      `gateway=on&scene=main&${OTTO_DISK}&access=read&admin=grant&pairing=grant`,
       "light",
     );
     await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
@@ -213,7 +214,7 @@ for (const first of ["pairing", "interactive"] as const) {
 test("F-476: below admin there are no labels: accounts are told apart by their ids; nothing that would do nothing is offered", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "light");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "light");
   // On the read tier there is no "+".
   await expect(page.getByTestId("plus")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+n");
@@ -606,7 +607,11 @@ for (const size of [WIDE, PHONE]) {
 test("a read-only connection shows a bot's settings with every value, and changes nothing", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");
+  await openFixture(
+    page,
+    `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`,
+    "light",
+  );
   await onEngine(page, { listed: true });
   const settings = page.getByTestId("bot-settings");
   await expect(
@@ -624,7 +629,7 @@ test("a read-only connection shows a bot's settings with every value, and change
 test("F-480: Change model settled as the person moves to another bot leaves focus with them, not on that bot's model", async ({
   page,
 }) => {
-  await openFixture(page, `scene=not-run-api-key&${OTTO_DISK}&access=admin`, "light");
+  await openFixture(page, `gateway=on&scene=not-run-api-key&${OTTO_DISK}&access=admin`, "light");
   await holdFrames(page);
   await page.getByTestId("turn-error").getByRole("button", { name: "Change model" }).click();
   const model = page.getByTestId("model-select");

@@ -5,6 +5,7 @@
 // this sheet's state alone while it is open, and its pin only inside its link.
 
 import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
@@ -78,9 +79,9 @@ export function wifiOffered(
   );
 }
 
-/** This computer, as the code's line names it: its name without `.local`, else "this Mac". */
+/** This computer, as the code's line names it: its name as shown, else "this Mac". */
 export const computerName = (connection: ConnectionState) =>
-  connection.gatewayName?.replace(/\.local\.?$/i, "").trim() || connection.computer || "this Mac";
+  shownComputer(connection.gatewayName ?? "") || connection.computer || "this Mac";
 
 /** What the sheet shows: the Wi-Fi to turn on, as it turns on, why it couldn't, or the code. */
 export type WifiScreen =
@@ -134,7 +135,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
     connection.gatewayId,
     connection.target,
     connection.hello,
-    connection.canAdmin,
+    connection.canManage,
     machine,
   ]);
 
@@ -143,7 +144,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
  * engine, so its Make a code keeps focus; another engine, address, grant or machine is another row.
  */
 export const phoneRowKey = (connection: ConnectionState, machine: string) =>
-  JSON.stringify([connection.gatewayId, connection.target, connection.canAdmin, machine]);
+  JSON.stringify([connection.gatewayId, connection.target, connection.canManage, machine]);
 
 /**
  * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that

@@ -25,7 +25,7 @@ import { useBridge } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { gatewayTitle } from "../format.ts";
+import { computerTitle } from "../computer-title.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
 import { DesktopRow } from "./DesktopRow.tsx";
 import { ThisMacRow } from "./ThisMacRow.tsx";
@@ -69,7 +69,7 @@ export type ComputerTabProps = {
   interactive: boolean;
   visible: boolean;
   announce: (text: string) => void;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   /** Bring that question's card into view in the chat. */
   onShowQuestion: (questionId?: string) => void;
   /** Absent on a host pinned to the read tier: it never asks for more access. */
@@ -321,7 +321,7 @@ export function ComputerTab(props: ComputerTabProps) {
       {thisMac ? (
         <ThisMacRow
           bridge={bridge}
-          name={gatewayTitle(connection)}
+          name={computerTitle(connection)}
           pane={computer!.thisMac}
           connection={connection}
         />
@@ -329,7 +329,7 @@ export function ComputerTab(props: ComputerTabProps) {
         desktop && (
           <DesktopRow
             bridge={bridge}
-            name={gatewayTitle(connection)}
+            name={computerTitle(connection)}
             desktop={pane?.desktop ?? noDesktop}
             working={props.working}
           />

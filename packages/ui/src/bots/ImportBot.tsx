@@ -9,18 +9,27 @@
 
 import {
   cleanJob,
+  COMES_WITH_HEADING,
+  comesWithLine,
   copyName,
+  firstUnseen,
   gatewayStamp,
+  givenFileLine,
+  importUnseenLine,
   MAX_BOT_FILE_BYTES,
   MAX_BOT_FILE_PICTURE_SIDE,
+  madeWithout,
+  mayBeWithout,
   readBotFile,
   sameStamp,
+  shownExactly,
   type BotCopyOutcome,
   type BotFile,
   type ConnectionState,
   type CopyPlan,
   type ReadStamp,
   type ImportModelCheck,
+  utf8Bytes,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -31,6 +40,7 @@ import { Dialog } from "./Dialog.tsx";
 import {
   DROP_LIMIT,
   ENGINE_DROP_LIMIT,
+  ENGINE_REVIEW_NOTE,
   LABEL_CUT,
   labelCut,
   DROP_LINE,
@@ -56,7 +66,9 @@ import {
   reviewTitle,
   settingsRow,
   SHOW,
+  shownBot,
   sizeRefusal,
+  sizeWords,
   WITHOUT_MODEL,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -82,6 +94,8 @@ type Phase =
       botId: string | null;
       checking?: boolean;
     }
+  /** Made, without some of the file's files for the bot: `line` names them. */
+  | { at: "not-added"; botId: string; line: string }
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -91,6 +105,20 @@ const soulOf = (file: BotFile): string | null => {
   const soul = file.instructions["SOUL.md"];
   return soul !== undefined && soul.trim() !== "" ? soul : null;
 };
+
+/**
+ * A text of the file as it is, but each character that wouldn't show, or that changes the order of
+ * the rest, written as its code, and said to be: what the person reads is what the bot gets.
+ */
+function FileText({ text, bot }: { text: string; bot: string }) {
+  const unseen = firstUnseen(text);
+  return (
+    <>
+      {unseen !== undefined && <p className="b-hint">{importUnseenLine(bot, unseen)}</p>}
+      <pre className="b-export-text">{shownExactly(text)}</pre>
+    </>
+  );
+}
 
 /** The picture decoded in the page: it must decode, and be no larger than Clawtrate sends one. */
 function pictureCheck(url: string): Promise<string | null> {
@@ -238,7 +266,11 @@ export function ImportBot({
       setPhase({ at: "unconfirmed", chosen, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
     } else if (engine) {
-      onClose(outcome.plan.botId);
+      const { plan, notAdded, unsure } = outcome;
+      if (notAdded === undefined) return onClose(plan.botId);
+      const line = (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded);
+      setPhase({ at: "not-added", botId: plan.botId, line });
+      setSaid(line);
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -270,6 +302,8 @@ export function ImportBot({
         name: named,
         ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
         job: soul === null ? cleanJob(job) : "",
+        // The review above lists them.
+        ...(chosen.file.references === undefined ? {} : { references: true }),
       });
       ended(chosen, outcome);
     } catch {
@@ -319,7 +353,7 @@ export function ImportBot({
     const target =
       phase.at === "review" || phase.at === "choose"
         ? rootRef.current?.querySelector<HTMLElement>("[data-b-focus]")
-        : phase.at === "result" || phase.at === "unconfirmed"
+        : phase.at === "result" || phase.at === "unconfirmed" || phase.at === "not-added"
           ? rootRef.current?.querySelector<HTMLElement>("h2")
           : null;
     target?.focus();
@@ -328,7 +362,7 @@ export function ImportBot({
   let title = IMPORT_TITLE;
   let body: ReactNode;
   let foot: ReactNode;
-  if (elsewhere && phase.at !== "adding") {
+  if (elsewhere && phase.at !== "adding" && phase.at !== "not-added") {
     body = (
       <Note tone="warn" testId="import-elsewhere">
         <p>
@@ -398,10 +432,39 @@ export function ImportBot({
       </>
     );
     foot = <div className="b-actions b-delete-actions">{closeButton("Cancel")}</div>;
+  } else if (phase.at === "not-added") {
+    const { botId } = phase;
+    body = (
+      <Note tone="warn" testId="import-not-added">
+        <p>{phase.line}</p>
+      </Note>
+    );
+    foot = (
+      <div className="b-actions b-delete-actions">
+        {closeButton()}
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          onClick={() => close(botId)}
+        >
+          Open
+        </button>
+      </div>
+    );
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
         <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
+        {/* They are given only once the bot is known to be made. */}
+        {phase.listed === true && phase.chosen.file.references !== undefined && (
+          <p>
+            {madeWithout(
+              copyName(name) ?? name,
+              phase.chosen.file.references.map((file) => file.name),
+            )}
+          </p>
+        )}
       </Note>
     );
     foot = (
@@ -451,9 +514,10 @@ export function ImportBot({
     const check = phase.at === "review" ? phase.check : null;
     const settings = settingsRow(file, check, engine);
     const soul = engine ? soulOf(file) : null;
-    // The file's `SOUL.md` shown as the job is not shown again among its files.
-    const rows = fileRows(file).filter((row) => soul === null || row.name !== "SOUL.md");
+    // On the engine the job is written to `SOUL.md`, so that file has no row of its own.
+    const rows = fileRows(file).filter((row) => !engine || row.name !== "SOUL.md");
     const named = copyName(name);
+    const bot = shownBot(named ?? file.name);
     const canAdd =
       !adding &&
       offer === "ready" &&
@@ -484,7 +548,7 @@ export function ImportBot({
         ) : (
           <div className="b-field" data-testid="import-job">
             <span>{JOB_PROMPT}</span>
-            <pre className="b-export-text">{soul}</pre>
+            <FileText text={soul} bot={bot} />
           </div>
         )}
         {phase.at === "review" && phase.note && (
@@ -497,7 +561,7 @@ export function ImportBot({
         <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
         {engine && labelCut(file.label) && <p className="b-hint">{LABEL_CUT}</p>}
         <Note>
-          <p>{REVIEW_NOTE}</p>
+          <p>{engine ? ENGINE_REVIEW_NOTE : REVIEW_NOTE}</p>
         </Note>
         {check?.model === "unknown" && (
           <Note tone="warn" testId="import-models-unread">
@@ -529,7 +593,7 @@ export function ImportBot({
             return (
               <div key={row.name} className="b-import-row" data-testid={`import-file-${row.name}`}>
                 <p className="b-import-file">
-                  <span>{row.title}</span> <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
+                  <span>{row.title}</span>
                   {row.text !== null && (
                     <button
                       type="button"
@@ -548,12 +612,50 @@ export function ImportBot({
                       <ChevronIcon className="unfold-chevron" />
                     </button>
                   )}
+                  <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
                 </p>
                 <InfoCard id={info}>{instructionFileLine(row.name)}</InfoCard>
-                {open && row.text !== null && <pre className="b-export-text">{row.text}</pre>}
+                {open && row.text !== null && <FileText text={row.text} bot={bot} />}
               </div>
             );
           })}
+          {file.references !== undefined && (
+            <div className="b-import-row" data-testid="import-given">
+              <h3 className="b-group">{COMES_WITH_HEADING}</h3>
+              <p className="b-hint">{comesWithLine(bot)}</p>
+              {file.references.map((each) => {
+                const key = `given:${each.name}`;
+                const open = shown.has(key);
+                return (
+                  <div key={key} data-testid={`import-given-${each.name}`}>
+                    <p className="b-import-file">
+                      <span>
+                        {givenFileLine(each.name, sizeWords(utf8Bytes(each.text).length))}
+                      </span>
+                      <button
+                        type="button"
+                        className="unfold"
+                        aria-label={`${open ? HIDE : SHOW} ${each.name}`}
+                        aria-expanded={open}
+                        onClick={() =>
+                          setShown((was) => {
+                            const next = new Set(was);
+                            if (open) next.delete(key);
+                            else next.add(key);
+                            return next;
+                          })
+                        }
+                      >
+                        {open ? HIDE : SHOW}
+                        <ChevronIcon className="unfold-chevron" />
+                      </button>
+                    </p>
+                    {open && <FileText text={each.text} bot={bot} />}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <details className="b-import-row">
             <summary>{settings.title}</summary>
             <ul className="b-list">

@@ -8,11 +8,13 @@
     - heading "Settings" [level=2]
     - button "Your plan"
     - button "Subscriptions"
+    - button "Allowed without asking"
     - button "Computers"
     - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -26,20 +28,6 @@
   - heading "Phones and other apps" [level=4]
   - text: Connect a phone Makes a setup code to scan.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
-    - button "Close"
-    - status:
-      - paragraph: iPhone is connected
-      - paragraph: It can do everything in Clawtrate on this Mac.
-    - paragraph: If that wasn't your phone, remove it.
-    - button "Remove"
-    - button "Done"
-    - alertdialog "Remove iPhone?":
-      - heading "Remove iPhone?" [level=2]
-      - paragraph: It stops working at once and needs a new setup code to connect again.
-      - button "Cancel"
-      - button "Remove"
   - heading "Sharing" [level=4]
   - text: Reachable on your Wi-Fi Phones on the same Wi-Fi as this Mac.
   - button "Turn off sharing…"
@@ -51,3 +39,8 @@
   - button "Details"
   - status
 - status
+- alertdialog "Remove iPhone?":
+  - heading "Remove iPhone?" [level=2]
+  - paragraph: It stops working at once and needs a new setup code to connect again.
+  - button "Cancel"
+  - button "Remove"

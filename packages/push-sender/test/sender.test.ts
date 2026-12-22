@@ -130,6 +130,7 @@ describe("the push sender", () => {
       "question",
       "failed",
       "routine",
+      "disconnected",
     ]);
     for (const kind of Object.keys(PUSH_WORDS)) {
       expect((await push(address, kind)).status).toBe(200);
@@ -162,6 +163,16 @@ describe("the push sender", () => {
     expect(sent.aps).toMatchObject({ "mutable-content": 1 });
     expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
     expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
+  });
+
+  it("#2532: says a run its machine cut off is unconfirmed, never that it failed", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    expect((await push(address, "disconnected")).status).toBe(200);
+    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
+      aps: { alert: { body: "Disconnected. We couldn't confirm how this run ended." } },
+      kind: "disconnected",
+    });
   });
 
   it("F-709: the largest sealed brief fits APNs even when every id needs JSON escaping", async () => {

@@ -1,16 +1,30 @@
 // A task's calls in its chat: where each held call's row sits, which messages fold under it, and
 // what the row says.
-import type { TaskCall, TranscriptItem } from "@clawtrate/core";
+import {
+  initialState,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type TaskCall,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { canOperate } from "../src/access.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { CallRow } from "../src/CallRow.tsx";
 import {
   botAnswering,
   requestOpen,
   CALL_WORDS,
+  callOffer,
   callSubject,
   callTime,
+  cutReplies,
   foldCalls,
   heardSplit,
   subjectFloor,
+  unfinishedReplies,
 } from "../src/calls.ts";
 
 const item = (
@@ -173,6 +187,39 @@ describe("the row's words", () => {
   });
 });
 
+describe("cutReplies", () => {
+  it("#3665: are the reply each stopped or failed run left off in, and no reply of a run that finished", () => {
+    const of = (runId: string) => ({ runId });
+    const items = [
+      item("m1", 1, "Look into it"),
+      reply("m2", 2, "Looking now.", of("stopped")),
+      reply("m3", 3, "I found tw", of("stopped")),
+      reply("m4", 4, "All done.", of("completed")),
+      reply("m5", 5, "It broke be", of("failed")),
+      reply("m6", 6, "On it.", of("running")),
+      reply("m7", 7, "From before"),
+    ];
+    const runs = (["stopped", "completed", "failed", "running", "cancelled"] as const).map(
+      (state) => ({ id: state, state }),
+    );
+    expect([...cutReplies({ items, runs })]).toEqual(["m3", "m5"]);
+  });
+});
+
+describe("unfinishedReplies", () => {
+  it("#3665: are the replies of a run that goes on, also while it waits or stops", () => {
+    const states = ["running", "waiting", "stopping", "completed", "stopped", "failed"] as const;
+    const items = [
+      ...states.map((state, at) => reply(state, at, "Words.", { runId: state })),
+      reply("before", 9, "From before"),
+    ];
+    const runs = states.map((state) => ({ id: state, state }));
+    expect([...unfinishedReplies({ items, runs })]).toEqual(["running", "waiting", "stopping"]);
+    // Its run no longer held is over.
+    expect(unfinishedReplies({ items, runs: [] }).size).toBe(0);
+  });
+});
+
 describe("botAnswering", () => {
   const runs = (...states: ("queued" | "running" | "waiting" | "stopping" | "completed")[]) =>
     states.map((state) => ({ state }));
@@ -231,5 +278,67 @@ describe("botAnswering", () => {
     expect(botAnswering("working", runs("completed"))).toBe(true);
     expect(botAnswering("listening", runs("completed"))).toBe(false);
     expect(botAnswering("listening", runs())).toBe(false);
+  });
+});
+
+describe("callOffer", () => {
+  const engine = (scopes: string[], change: Partial<ConnectionState> = {}): ConnectionState => ({
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    calls: true,
+    gatewayId: "engine",
+    scopes,
+    canOperate: scopes.includes("operate"),
+    ...change,
+  });
+  /** Call on a task with a composer, `interactive` as the shell reads it. */
+  const offer = (connection: ConnectionState) =>
+    callOffer(connection, { interactive: canOperate(connection), elsewhere: false });
+
+  it("#4175: an engine owner's or operate device's Call stays, disabled with no words, while the connection is away", () => {
+    for (const scopes of [
+      ["read", "operate", "manage", "owner"],
+      ["read", "operate"],
+    ]) {
+      expect(offer(engine(scopes))).toEqual({ shown: true, disabled: false });
+      for (const status of ["reconnecting", "connecting", "disconnected"] as const)
+        expect(offer(engine(scopes, { status }))).toEqual({
+          shown: true,
+          disabled: true,
+          reason: null,
+        });
+    }
+  });
+
+  it("#4175: a read-only engine device has no Call, online or not", () => {
+    expect(offer(engine(["read"]))).toEqual({ shown: false });
+    expect(offer(engine(["read"], { status: "reconnecting" }))).toEqual({ shown: false });
+  });
+});
+
+describe("a finished call's row", () => {
+  it("#3665: offers Good call and Bad call on your own call, or when the engine doesn't say whose it is, and neither on someone else's", () => {
+    const row = (extra: Partial<TaskCall>) => {
+      const markup = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {} as ClawtrateBridge,
+          children: createElement(CallRow, {
+            call: call("c1", 1, { feedback: "good", ...extra }),
+            said: [],
+            taskKey: "t1",
+            bot: "Otto",
+            canOperate: true,
+            announce: () => {},
+            opened: new Set<string>(),
+          }),
+        }),
+      );
+      expect(markup).toContain(CALL_WORDS.row("Otto"));
+      return [CALL_WORDS.good, CALL_WORDS.bad].map((words) => markup.includes(words));
+    };
+    expect(row({ yours: true })).toEqual([true, true]);
+    expect(row({})).toEqual([true, true]);
+    expect(row({ yours: false })).toEqual([false, false]);
   });
 });

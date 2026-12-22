@@ -1109,6 +1109,7 @@ describe("the Messaged cards claim only what an event established", () => {
       "failed",
       "blocked",
       "not-sent",
+      "refused",
       "unknown",
       "delivery-unknown",
     ];

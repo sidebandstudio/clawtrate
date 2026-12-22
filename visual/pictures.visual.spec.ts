@@ -1,14 +1,14 @@
 // A picture a bot made, in the conversation (F-535): it matches its baseline at
 // 1440 and phone width in both themes, loaded and failed, and it is drawn only
-// from what the host read through the gateway's download. The scene is written
-// in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts); the live
-// check, on the engine, is e2e-engine/handed-files.spec.ts.
+// from what the host read. The scene is the task's events as the engine stores
+// them (apps/desktop/src/fixture/pictures.ts); the live check, on the engine, is
+// e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const ALT = "Picture made from the description: A sun over a green hill, in flat solid colours";
+const ALT = "A picture the bot handed over";
 
 const open = (page: Page, scene: string, theme: "light" | "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
@@ -67,7 +67,7 @@ for (const size of [WIDE, PHONE]) {
 test.describe("a picture the bot drew", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-535: a table the bot drew with code as a PNG and handed over with a MEDIA: line is drawn in the chat as a picture", async ({
+  test("F-535: a table the bot drew with code as a PNG and handed over is drawn in the chat as a picture", async ({
     page,
   }) => {
     await open(page, "pictures-drawn", "dark");
@@ -79,9 +79,7 @@ test.describe("a picture the bot drew", () => {
           .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 640),
       )
       .toBe(true);
-    // The gateway took the MEDIA: line out of the reply's text: only its words are left.
     await expect(page.getByText("Here it is as a picture.")).toBeVisible();
-    await expect(page.getByText("MEDIA:", { exact: false })).toHaveCount(0);
     await picture(page).scrollIntoViewIfNeeded();
     await settle(page);
     await expect(page).toHaveScreenshot("pictures-pictures-drawn-dark-1440.png");
@@ -91,13 +89,9 @@ test.describe("a picture the bot drew", () => {
 test.describe("pictures behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-535: the picture is drawn under the gateway's turn from the host's read, with its description as its text, and the address its message names is never loaded", async ({
+  test("F-535: the picture is drawn under the message that handed it over, from the host's read", async ({
     page,
   }) => {
-    const media: string[] = [];
-    page.on("request", (request) => {
-      if (request.url().includes("/api/chat/media/")) media.push(request.url());
-    });
     await open(page, "pictures", "dark");
     const turn = page
       .getByTestId("transcript-turn")
@@ -114,8 +108,7 @@ test.describe("pictures behaviour", () => {
         stamp: await drawnOn(page),
       },
     ]);
-    expect(media).toEqual([]);
-    // The turn that asked for it shows its card and no picture.
+    // The message that asked for it shows no picture.
     await expect(
       page
         .getByTestId("transcript-turn")
@@ -135,7 +128,7 @@ test.describe("pictures behaviour", () => {
     // Under the message's bubble, and above the line the bot said after sending it.
     const bubble = (await turn.getByText("Here is the picture.").boundingBox())!;
     const shown = (await img.boundingBox())!;
-    const after = (await turn.getByText("It fits the top of the newsletter.").boundingBox())!;
+    const after = (await page.getByText("It fits the top of the newsletter.").boundingBox())!;
     expect(shown.y).toBeGreaterThan(bubble.y);
     expect(shown.y + shown.height).toBeLessThan(after.y);
     expect(await sent(page)).toEqual([

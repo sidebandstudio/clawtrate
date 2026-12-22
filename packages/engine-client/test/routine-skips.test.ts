@@ -38,6 +38,7 @@ describe("#3537: why a run was skipped", () => {
       ["skipped-busy", "busy"],
       ["skipped-too-soon", "too-soon"],
       ["skipped-no-subscription", "no-subscription"],
+      ["skipped-away", "away"],
     ] as const;
     for (const [status, skip] of kinds) {
       expect(routineOf({ ...checkIn, lastStatus: status } as never)).toMatchObject({
@@ -46,6 +47,20 @@ describe("#3537: why a run was skipped", () => {
       });
       expect(runOf({ ...run, status } as never)).toMatchObject({ status: "skipped", skip });
     }
+  });
+
+  it("#4319: a routine and its run skipped for the bot's daily run limit say so", () => {
+    const status = "skipped-run-limit";
+    const reason = "Its bot had used its 20 runs for the day.";
+    expect(routineOf({ ...checkIn, lastStatus: status } as never)).toMatchObject({
+      lastStatus: "skipped",
+      lastSkip: "run-limit",
+    });
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "run-limit",
+      error: reason,
+    });
   });
 
   it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {

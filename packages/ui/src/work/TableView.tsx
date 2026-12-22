@@ -4,8 +4,9 @@
 // typed. The table is a grid with one tab stop: arrow keys move between cells, a press and a drag
 // (or Shift with a press or an arrow) select a range, which copies as tab-separated text; "Copy
 // table" copies the file as CSV, or the rows shown as a Markdown table. Sort, filter and selection
-// act on the rows the reader drew, in memory, and are gone when the item closes. Every cell is
-// drawn as text, and the clipboard is written only on a press or a key of the person's.
+// act on the rows the reader drew, in memory; sort and filter last while the file is open, through
+// Source and back (#1504), and are gone when it closes. Every cell is drawn as text, and the
+// clipboard is written only on a press or a key of the person's.
 
 import {
   useContext,
@@ -18,11 +19,12 @@ import {
   type PointerEvent,
 } from "react";
 import { CopyFace, useCopied } from "../copied.tsx";
+import { HighlightClass, highlights } from "../Find.tsx";
 import { htmlTable } from "../rich-copy.ts";
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
-import type { KeptCells } from "./read-places.ts";
+import type { KeptCells, ShownAs } from "./read-places.ts";
 import {
   copyIsPart,
   inRange,
@@ -78,7 +80,7 @@ export function openingRange(
 export function keptOf(
   range: CellRange,
   order: readonly number[],
-  shownAs: Pick<KeptCells, "sort" | "query">,
+  shownAs: ShownAs,
 ): KeptCells | null {
   const anchor = order[range.anchor.row];
   const focus = order[range.focus.row];
@@ -88,6 +90,69 @@ export function keptOf(
     anchor: { row: anchor, column: range.anchor.column },
     focus: { row: focus, column: range.focus.column },
   };
+}
+
+/**
+ * Where a table opens when an answer named its row `named` (#3880), as the question numbered its
+ * rows, the heading row 1, in the file's order: that row selected whole, or, for the heading, the
+ * table's top with nothing selected. Null when the row isn't among the `rows` drawn under the
+ * heading: the table opens as it was left.
+ */
+export function namedOpening(
+  named: number,
+  rows: number,
+  columns: number,
+): { range: CellRange | null } | null {
+  if (named === 1) return { range: null };
+  const row = named - 2;
+  if (row < 0 || row >= rows || columns === 0) return null;
+  return { range: { anchor: { row, column: 0 }, focus: { row, column: columns - 1 } } };
+}
+
+/** The headings' words the table's edge cuts, by their name among the page's highlights. */
+const CUT_WORDS = "clawtrate-table-cut";
+
+/** A heading whose first letter is of a script read from right to left. */
+const RIGHT_TO_LEFT = /^\P{L}*[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u;
+
+/**
+ * Leaves out each word of a heading that `box`'s left or right edge cuts (`table-view.css`), so a
+ * heading there is never cut in the middle of a word (#1504). The words before it stay, and it
+ * comes back once it is scrolled whole into view. A heading that fills the view keeps all its words.
+ */
+function markCutWords(box: HTMLElement) {
+  const registry = highlights();
+  if (!registry || !HighlightClass) return;
+  const left = box.getBoundingClientRect().left + box.clientLeft;
+  const right = left + box.clientWidth;
+  const cut: Range[] = [];
+  for (const heading of box.querySelectorAll(".table-sort")) {
+    const at = heading.getBoundingClientRect();
+    if (at.right <= left || at.left >= right || at.left < left === at.right > right) continue;
+    const text = heading.querySelector("span")?.firstChild;
+    if (!(text instanceof Text)) continue;
+    // Past the right edge the words after the one it cuts wait too, also on a line of their own.
+    // Read from right to left it is the first word that stands there: each is then judged alone.
+    const alone = RIGHT_TO_LEFT.test(text.data);
+    let over = false;
+    for (const { index, 0: word } of text.data.matchAll(/\S+/g)) {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      const drawn = range.getBoundingClientRect();
+      const past = drawn.right > right;
+      over ||= past && !alone;
+      if (over || past || drawn.left < left) cut.push(range);
+    }
+  }
+  // Most of a scroll cuts the words it cut before.
+  const was = [...(registry.get(CUT_WORDS) ?? [])];
+  const same = (range: Range, at: number) =>
+    range.startContainer === was[at]!.startContainer &&
+    range.startOffset === was[at]!.startOffset &&
+    range.endOffset === was[at]!.endOffset;
+  if (was.length === cut.length && cut.every(same)) return;
+  registry.set(CUT_WORDS, new HighlightClass(...cut));
 }
 
 /** The shortest the table's own scroll is made to fit the pane. */
@@ -114,10 +179,17 @@ export function TableView({
   const head = table.rows[0]!;
   const width = table.columns;
   const body = useMemo(() => table.rows.slice(1), [table]);
-  // The cells kept when the file was last open (#3864), with the order and filter they were in.
+  // The cells kept when the file was last open (#3864), with the order and filter they were in;
+  // opened at a row an answer named (#3880), that row in the file's order instead.
   const kept = useContext(KeptRange);
-  const [restored] = useState(() => kept?.kept(sheet) ?? null);
-  const [sort, setSort] = useState<Sort>(() => restored?.sort ?? null);
+  const [askedAt] = useState(() => kept?.at?.(sheet) ?? null);
+  const [named] = useState(() =>
+    askedAt === null ? null : namedOpening(askedAt, body.length, width),
+  );
+  const [restored] = useState(() => (named ? null : (kept?.kept(sheet) ?? null)));
+  // Drawn again while the file is open, in the order and with the filter it was left with (#1504).
+  const [opensAs] = useState(() => (named ? null : (kept?.shownAs(sheet) ?? restored)));
+  const [sort, setSort] = useState<Sort>(() => opensAs?.sort ?? null);
   // The table, or the chart drawn from the rows it shows (F-640): the choice is kept while the
   // file is open, each column's kind read from all the rows, so a filter never changes what
   // a column may be.
@@ -130,12 +202,18 @@ export function TableView({
     setSeen("table");
     queueMicrotask(() => tableTabRef.current?.focus());
   };
-  const [query, setQuery] = useState(() => restored?.query ?? "");
+  const [query, setQuery] = useState(() => opensAs?.query ?? "");
   /** The cell that holds the table's one tab stop; row -1 is the heading's. */
   const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
   // The same file rows and columns selected again, wherever they are shown now.
   const [range, setRange] = useState<CellRange | null>(() =>
-    openingRange(restored, shownOrder(body, restored?.query ?? "", restored?.sort ?? null), width),
+    named
+      ? named.range
+      : openingRange(
+          restored,
+          shownOrder(body, opensAs?.query ?? "", opensAs?.sort ?? null),
+          width,
+        ),
   );
   /** The latest thing said about the selection or a copy, politely. */
   const [said, setSaid] = useState("");
@@ -194,6 +272,7 @@ export function TableView({
     const left = box.scrollLeft > 1;
     const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
     setMore((now) => (now.left === left && now.right === right ? now : { left, right }));
+    markCutWords(box);
   };
   // The table's own scroll ends inside the pane, with room under it for the range's row while
   // there is one: the row never stands over a cell.
@@ -216,6 +295,8 @@ export function TableView({
   }, [hasRange]);
   // The pane's width, a filter and a sort all change what is out of view sideways.
   useLayoutEffect(measure, [shown]);
+  // Before another sheet's table, drawn in this one's place, marks its own.
+  useLayoutEffect(() => () => highlights()?.delete(CUT_WORDS), []);
   useEffect(() => {
     const box = scrollRef.current;
     if (!box || typeof ResizeObserver === "undefined") return;
@@ -291,17 +372,37 @@ export function TableView({
   // The selection is kept with the file's place as it changes, so expanding the viewer, closing it
   // and opening the file again finds the same cells selected.
   // Kept by the file's rows it covers, never by where they are shown, with the order and filter.
+  // Opened at the heading, the cells kept from before stay kept until a range is made here.
   const keep = kept?.keep;
+  const atHeading = useRef(named !== null && named.range === null);
   useEffect(() => {
+    if (atHeading.current && range === null) return;
+    atHeading.current = false;
     keep?.(sheet, range ? keptOf(range, order, { sort, query }) : null);
   }, [keep, range, order, sheet, sort, query]);
-  // A range the file opened with is brought into sight; the tab stop stays where it starts.
+  const showAs = kept?.showAs;
+  useEffect(() => showAs?.(sheet, { sort, query }), [showAs, sheet, sort, query]);
+  // The row named is opened at once: a table drawn again opens as it was left.
+  const took = kept?.took;
+  useEffect(() => {
+    if (askedAt !== null) took?.();
+  }, [askedAt, took]);
+  // A range the file opened with is brought into sight; the tab stop stays where it starts, unless
+  // the file was opened at a row an answer named: then the tab stop is on it, the heading's too.
   const opened = useRef(range);
   useLayoutEffect(() => {
     const at = opened.current;
     opened.current = null;
+    if (named?.range === null) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      elementAt({ row: -1, column: 0 })?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     if (!at) return;
     const { top, left } = rectOf(at);
+    if (named) {
+      setActive({ row: top, column: left });
+      setSaid(`${rangeWords(at)} selected`);
+    }
     elementAt({ row: top, column: left })?.scrollIntoView({ block: "center", inline: "nearest" });
     // Only once, as the table is first drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps

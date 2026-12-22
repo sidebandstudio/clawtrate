@@ -630,7 +630,7 @@ function pairedSettings(connected: boolean) {
         gatewayId: `engine-${generation}`,
         computer: session.computer,
         serverVersion: `1.${generation}.0`,
-        canAdmin: connected,
+        canManage: connected,
         status: connected ? "connected" : "disconnected",
         gatewayUrl: "wss://garden.example/ws",
       },
@@ -911,7 +911,7 @@ describe("Settings' access on iPhone", () => {
     const { renderer } = settings(send, {
       ...connected,
       scopes: ["operator.read"],
-      requestedScopes: ["operator.read"],
+      gatewayRequestedScopes: ["operator.read"],
     });
     press(renderer, "gateway-details-open");
     const [line] = drawn(renderer, "settings-access");
@@ -929,8 +929,8 @@ describe("Settings' access on iPhone", () => {
     const { renderer } = settings(() => Promise.resolve(), {
       ...connected,
       scopes: writes,
-      requestedScopes: writes,
-      canWrite: true,
+      gatewayRequestedScopes: writes,
+      canOperate: true,
     });
     press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
@@ -945,7 +945,7 @@ describe("the access line, rendered", () => {
     gatewayUrl,
     paired: true,
     scopes: ["operator.read"],
-    requestedScopes: ["operator.read"],
+    gatewayRequestedScopes: ["operator.read"],
   });
   function line(connection: typeof initialState.connection, cleartextShown = false) {
     const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
@@ -1894,7 +1894,7 @@ describe("iPhone Settings on the engine", () => {
     expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
     // A gateway still offers its request.
     const gateway = accessLine(
-      { ...connected, scopes: ["operator.read"], requestedScopes: ["operator.read"] },
+      { ...connected, scopes: ["operator.read"], gatewayRequestedScopes: ["operator.read"] },
       "write",
       false,
     );
@@ -2243,7 +2243,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     ...initialState.connection,
     status: "connected" as const,
     computer: "Garden Mac",
-    canAdmin: true,
+    canManage: true,
     scopes: ["read", "operate", "admin"],
   };
   const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
@@ -2722,7 +2722,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     status: "connected",
     computer: "Garden Mac",
     scopes: ["read", "operate", "manage"],
-    canAdmin: true,
+    canManage: true,
     serverVersion: "1.0.0",
   };
   const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
@@ -2867,7 +2867,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     const view = open(available, {
       ...managing,
       scopes: ["read", "operate"],
-      canAdmin: false,
+      canManage: false,
     });
     expect(view.sent()).toEqual([]);
     expect(visible(view.renderer, "engine-update-open")).toEqual([]);

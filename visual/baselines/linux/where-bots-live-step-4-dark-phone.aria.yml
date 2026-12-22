@@ -1,8 +1,6 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - text: Bots on another computer? Use this Mac to work with them.
@@ -30,4 +28,5 @@
         - listitem:
           - paragraph: Connecting this Mac…
   - paragraph: You can leave this page. Setup carries on.
+  - status
 - status

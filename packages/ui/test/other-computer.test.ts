@@ -4,6 +4,7 @@
 import {
   initialAccountsState,
   initialState,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -17,13 +18,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  addedNote,
   connectProblem,
   ConnectOtherBody,
   footWords,
   isTailscaleHost,
+  addedInUse,
   lineText,
   loadingWord,
   machineView,
+  onSavedMachine,
   OTHER_WORDS,
   OtherComputerCover,
   SavedWait,
@@ -67,8 +71,8 @@ const base: ConnectionState = {
   target: 1,
   connectedAt: 9,
   serverVersion: "1.0.0",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
 };
 const thisMac: ConnectionState = { ...base, engine: true, computer: "this Mac" };
 const studio = (change: Partial<ConnectionState>): ConnectionState => ({
@@ -155,6 +159,15 @@ describe("Connect to another computer", () => {
     expect(connectButton(invalid)).toContain('aria-disabled="true"');
   });
 
+  it("#4364: a code for a newer Clawtrate says to update, where a code it can't read is said", () => {
+    const newer = sheet({ kind: "newer" }, false, "clawtrate://enroll?v=9");
+    expect(newer).toContain(
+      '<p class="form-error">This code needs a newer Clawtrate. Update Clawtrate, then try again.</p>',
+    );
+    expect(newer).not.toContain("That isn't a setup code Clawtrate can use.");
+    expect(connectButton(newer)).toContain('aria-disabled="true"');
+  });
+
   it("calls where the bots live a computer", () => {
     const empty = sheet(null);
     expect(empty).toContain(">Connect to another computer</h2>");
@@ -202,6 +215,101 @@ describe("Connect to another computer", () => {
     });
     expect(connectProblem({ kind: "failed", name: "studio" }, "this Mac")).toEqual({
       line: "Couldn't connect to studio.",
+    });
+  });
+
+  it("#4401: a computer added whose bots aren't here yet is said to be added and still loading, never a failure", () => {
+    const answer = { kind: "added", name: "studio", homeId: "home-studio" } as const;
+    expect(connectProblem(answer, "this Mac")).toEqual({
+      line: "studio was added. Its bots are still loading.",
+      added: { homeId: "home-studio", name: "studio" },
+    });
+  });
+
+  it("#4401: once it is added, its line follows the computer: loading, offline with Retry, let go with a new code to paste, gone, and none once its bots are here", () => {
+    const home = (now: Partial<BotHome>): BotHome => ({
+      id: "home-studio",
+      name: "studio",
+      current: false,
+      connected: false,
+      bots: [],
+      tasksByBot: {},
+      ...now,
+    });
+    expect(addedNote(home({ connecting: true }), "studio")).toEqual({
+      line: "studio was added. Its bots are still loading.",
+    });
+    expect(addedNote(home({}), "studio")).toEqual({
+      line: "studio was added, but it's offline now.",
+      press: "retry",
+    });
+    expect(addedNote(home({ ended: true }), "studio")).toEqual({
+      line: "studio was added, but it's no longer connected. To use it again, paste a new setup code.",
+      press: "paste",
+    });
+    expect(addedNote(home({ ended: true, kind: "ssh" }), "studio")).toEqual({
+      line: "studio was added, but it's no longer connected. Connect it again from its page in Computers.",
+    });
+    expect(addedNote(undefined, "studio")).toEqual({
+      line: "studio isn't on this list anymore.",
+    });
+    expect(addedNote(home({ connected: true }), "studio")).toBeNull();
+  });
+
+  it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
+    const studio = { homeId: "home-studio", name: "studio" };
+    expect(connectProblem({ kind: "busy" }, "this Mac", studio)).toEqual({
+      line: "A computer is being added or removed. Try again when that's done.",
+    });
+    const elsewhere = "A computer is being set up in another window.";
+    expect(connectProblem({ kind: "busy" }, "this Mac", studio, elsewhere)).toEqual({
+      line: elsewhere,
+    });
+    expect(connectProblem({ kind: "gone" }, "this Mac", studio)).toEqual({
+      line: "studio isn't on this list anymore.",
+    });
+  });
+});
+
+describe("an engine at this computer's own address", () => {
+  const away = (host: string, change: Partial<ConnectionState> = {}, here = "this Mac") =>
+    unreachedWords(
+      studio({
+        status: "reconnecting",
+        wait: { since: 1, failed: 3, gaveUp: { why: "unreachable" } },
+        otherComputer: { name: "studio", host, current: true, here },
+        ...change,
+      }),
+    );
+
+  it("says to check that its engine is running on this Mac, or to connect with a new setup code; a computer elsewhere is still to be online", () => {
+    for (const host of ["127.0.0.1:4790", "localhost:4790", "[::1]:4790", "LOCALHOST:4790"])
+      expect(away(host)).toEqual({
+        title: "Can't reach studio.",
+        line: [
+          "Check that its engine is running on this Mac. If you set it up again, connect with a new setup code.",
+        ],
+      });
+    expect(lineText(away("localhost:4790", {}, "this PC")!.line)).toContain("running on this PC.");
+    for (const host of ["studio.example.net", "studio.example.net:4790", "localhost.example.net"])
+      expect(away(host)?.line).toEqual(["Check that the computer is online."]);
+    // Over SSH the address is `ssh`'s own name for a machine, and its words stay.
+    const machine = { kept: { name: "localhost", current: true } } as NonNullable<
+      ConnectionState["machine"]
+    >;
+    expect(away("localhost", { machine })?.line).toEqual(["Check that the computer is online."]);
+  });
+
+  it("says it couldn't confirm an engine at this Mac's address for a setup code that leads there; one elsewhere still says it couldn't be reached", () => {
+    const line = (name: string, here = "this Mac") =>
+      connectProblem({ kind: "unreachable", name }, here);
+    for (const address of ["127.0.0.1", "localhost", "[::1]"])
+      expect(line(address)).toEqual({
+        line: `Clawtrate couldn't confirm an engine at ${address} on this Mac. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
+      });
+    expect(line("localhost", "this PC").line).toContain("at localhost on this PC.");
+    expect(line("studio.example.net")).toEqual({
+      line: "Could not reach studio.example.net from this Mac.",
     });
   });
 });
@@ -401,7 +509,13 @@ describe("Settings › Machines", () => {
 
     it("says why the host stopped, and the one thing that fixes it", () => {
       const words = (gaveUp: WaitGaveUp) =>
-        unreachedWords(studio({ status: "reconnecting", wait: { since: at, failed: 1, gaveUp } }));
+        unreachedWords(
+          studio({
+            status: "reconnecting",
+            wait: { since: at, failed: 1, gaveUp },
+            otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
+          }),
+        );
       expect(words({ why: "unreachable" })).toEqual({
         title: "Can't reach studio.",
         line: ["Check that the computer is online."],
@@ -430,6 +544,54 @@ describe("Settings › Machines", () => {
       const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
       expect(unreachedWords(studio({ status: "error", error: mismatch }))).toBeNull();
       expect(unreachedWords({ ...thisMac, status: "error", error: malformed })).toBeNull();
+    });
+
+    it("#4178: under a name of the person's own, a command and the SSH settings still go by the SSH name", () => {
+      const words = (gaveUp: WaitGaveUp) =>
+        unreachedWords(
+          studio({
+            status: "reconnecting",
+            wait: { since: at, failed: 1, gaveUp },
+            otherComputer: { name: "Den", host: "homelab", current: true, here: "this Mac" },
+          }),
+        )!;
+      expect(words({ why: "unreachable" }).title).toBe("Can't reach Den.");
+      expect(words({ why: "sign-in-failed" }).title).toContain("Den");
+      expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
+        "Check that ssh homelab works in Terminal, then press Try again.",
+      );
+      expect(words({ why: "host-unknown", runOnce: "ssh homelab" }).title).toBe(
+        "homelab isn't one of your known SSH hosts yet.",
+      );
+      const kept = words({ why: "key-not-kept" });
+      expect(kept.title).toBe("Can't check Den's key");
+      expect(lineText(kept.line)).toContain("homelab");
+      expect(lineText(kept.line)).not.toContain("Den");
+    });
+
+    it("#4178: a finished setup is still the computer's in use under a name of the person's own", () => {
+      const kept = { name: "Den", current: true, revoked: false, removal: null };
+      const run = { name: "homelab", step: "connect", status: "done" as const, results: {} };
+      const machine = { kept, list: [{ ...kept, id: "home-homelab", target: "homelab" }], run };
+      expect(addedInUse(studio({ machine }))).toBe(run);
+      expect(addedInUse(studio({ machine: { ...machine, run: { ...run, name: "mini" } } }))).toBe(
+        null,
+      );
+    });
+
+    it("#4178: a machine over SSH called what this Mac is called is told apart from it by id", () => {
+      const kept = { name: "this Mac", current: true, revoked: false, removal: null };
+      const list = [{ ...kept, id: "home-homelab", target: "homelab" }];
+      const connection = { ...thisMac, machine: { kept, list, run: null } };
+      // Its client isn't up yet: the window shows this Mac's engine.
+      expect(onSavedMachine({ botHomeId: "home-here", connection })).toBe(false);
+      expect(onSavedMachine({ botHomeId: "home-homelab", connection })).toBe(true);
+      // An earlier host lists no ids.
+      const named = { ...connection, machine: { kept, run: null } };
+      expect(onSavedMachine({ botHomeId: "home-homelab", connection: named })).toBe(true);
+      expect(
+        onSavedMachine({ botHomeId: "home-homelab", connection: { ...named, computer: "mini" } }),
+      ).toBe(false);
     });
 
     it("this computer's own engine: slow, then unreached, once the window has seen it away for 15 seconds and for five minutes", () => {

@@ -1,12 +1,13 @@
 // Settings › App access's words: an account's state, a bot's line, the three asks naming who loses
 // access, an attempt's outcome, and which attempts are today's.
-import type { GoogleAccount, GoogleActivity } from "@clawtrate/core";
+import { HostReplyLost, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_WORDS,
   accountLine,
   allowedFor,
   botLine,
+  changeFailed,
   outcomeWord,
   renewFor,
   startOfDay,
@@ -67,6 +68,20 @@ describe("App access words", () => {
     expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
       "Update the engine to choose which bots can use this account.",
     );
+  });
+
+  it("#3950: says a change with no answer may not have gone through, and a refusal in its own words", () => {
+    const line =
+      "No answer came, so this may not have gone through. Check the access shown here before trying again.";
+    const lost = Object.assign(new Error("Lost."), { name: "OutcomeUnknownError" });
+    expect(changeFailed(lost)).toBe(line);
+    // The browser's host passes only the words, and the desktop app puts Electron's before them.
+    for (const before of ["", "Error invoking remote method 'x': OutcomeUnknownError: "])
+      expect(changeFailed(new Error(`${before}The engine didn't confirm it.`))).toBe(line);
+    // The browser lost its own host first: the change may still have gone.
+    expect(changeFailed(new HostReplyLost())).toBe(line);
+    const refused = "The bot or account has changed.";
+    expect(changeFailed(new Error(refused))).toBe(refused);
   });
 
   it("says an attempt was allowed or refused, Ask among the refused", () => {

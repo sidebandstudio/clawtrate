@@ -27,6 +27,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  fchmodSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -38,6 +39,7 @@ import {
   type Stats,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import type { BotErrorCode } from "../wire/frames.ts";
@@ -50,11 +52,14 @@ export const asMessage = (sentence: string): string =>
 
 export class BotError extends Error {
   readonly code: BotErrorCode;
+  /** The name of the bot's file it is about, for a copy that fails to say which. */
+  readonly file: string | undefined;
 
-  constructor(code: BotErrorCode, message: string) {
+  constructor(code: BotErrorCode, message: string, file?: string) {
     super(message);
     this.name = "BotError";
     this.code = code;
+    this.file = file;
   }
 }
 
@@ -66,6 +71,16 @@ export const isDeviceName = (name: string): boolean => DEVICE_NAME.test(name);
 
 /** A plain name for a part of a path below a bot's own folders, such as a skill's. */
 export const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/**
+ * The longest plain name the engine gives, writes or makes, in bytes (one a character, as a plain
+ * name is ASCII): what it writes beside it first, `randomName`'s dot, dot, id and `.tmp`, 42 bytes
+ * more, still fits the 255 bytes most file systems allow a name. A longer name already there is
+ * still listed and read.
+ */
+export const PLAIN_NAME_MAX_BYTES = 200;
+/** A plain name short enough to be given, written or made (`PLAIN_NAME_MAX_BYTES`). */
+export const isNewPlainName = (name: string): boolean =>
+  PLAIN_NAME.test(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
 
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
@@ -110,7 +125,23 @@ function confirm(folders: readonly Folder[]): void {
 /** Throws unless every folder is still the real folder first seen at its path. */
 export const confirmFolders = (folders: readonly Folder[]): void => confirm(folders);
 
+/**
+ * Which write a file is from: every write here makes a new file, so a later write of the same text
+ * is another file, and an edit in place moves the time it last changed. Moving it into place moves
+ * neither.
+ */
+const writeOf = (file: BigIntStats): string => `${file.ino}:${file.mtimeNs}`;
+
+/** The write (`writeOf`) the plain file at `path` is from; undefined when none is there. */
+export function writeAt(path: string): string | undefined {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return entry?.isFile() === true ? writeOf(entry) : undefined;
+}
+
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
+/** Whether a name is one `randomName` gave: what a write or a make that was cut short left. */
+export const isUnfinishedName = (name: string): boolean =>
+  /^\..+\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/.test(name);
 
 /** Removes what this code made at its random name, only while that entry is still the one made. */
 function removeIfMade(path: string, made: Stats | undefined, remove: (path: string) => void) {
@@ -121,10 +152,17 @@ function removeIfMade(path: string, made: Stats | undefined, remove: (path: stri
   }
 }
 
-/** Flushes a folder's list of names, so a rename into it survives a power cut. */
+/**
+ * Flushes a folder's list of names, so a rename into it survives a power cut. Only the folder
+ * itself is opened, never through a link, and without waiting: a link (to a folder or anything
+ * else), a pipe, a file or anything else put in its place fails at once, unopened.
+ */
 export function flushFolder(path: string): void {
   if (process.platform === "win32") return;
-  const fd = openSync(path, constants.O_RDONLY);
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     fsyncSync(fd);
   } finally {
@@ -227,8 +265,8 @@ function readAt(fd: number, offset: number, length: number): Uint8Array {
 
 /**
  * As `readBytes`, all of the file, and checked once more after the read: when its size or the time
- * it last changed moved while it was read, the read fails as changed rather than give a file half
- * old and half new.
+ * it last changed moved while it was read, or its name no longer leads to it, the read fails as
+ * changed rather than give a file half old and half new, or one that was replaced or deleted.
  */
 export function readSteadyBytes(
   folders: readonly Folder[],
@@ -239,8 +277,9 @@ export function readSteadyBytes(
     if (opened.size > max) throw new BotError("too-large", "the file is too large");
     const bytes = readAt(fd, 0, opened.size);
     const after = fstatSync(fd);
-    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
-      throw new BotError("changed", "the file changed while it was read");
+    const there = same(opened, entryAt(join(lastOf(folders).path, name)));
+    if (!there || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+      throw new BotError("changed", "the file changed while it was read", name);
     }
     return bytes;
   });
@@ -315,14 +354,16 @@ export function readFile(
 
 /**
  * Replaces the file `name` in the last of `folders` with `data`: a new file beside it, flushed,
- * renamed over it, then the folder flushed. `beforeRename` runs just before the rename and can
- * refuse by throwing. Something there that is not a plain file is refused.
+ * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
+ * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
+ * a plain file is refused. `mode`: the new file's permission bits, the system's own without it.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
-  beforeRename?: () => void,
+  beforeRename?: (write: string) => void,
+  mode?: number,
 ): void {
   const parent = lastOf(folders).path;
   const target = join(parent, name);
@@ -330,6 +371,7 @@ export function writeFile(
   if (entry !== undefined && !entry.isFile()) throw new BotError("invalid", "not a plain file");
   const temp = join(parent, randomName(name));
   let made: Stats | undefined;
+  let write: string;
   try {
     const fd = openSync(
       temp,
@@ -341,11 +383,13 @@ export function writeFile(
       confirm(folders);
       if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
       writeFileSync(fd, data);
+      if (mode !== undefined) fchmodSync(fd, mode);
       fsyncSync(fd);
+      write = writeOf(fstatSync(fd, { bigint: true }));
     } finally {
       closeSync(fd);
     }
-    beforeRename?.();
+    beforeRename?.(write);
     confirm(folders);
     try {
       renameSync(temp, target);
@@ -359,7 +403,13 @@ export function writeFile(
     removeIfMade(temp, made, unlinkSync);
     throw error;
   }
-  flushFolder(parent);
+  // The file is in place: a folder that can't be flushed leaves only its surviving a power cut
+  // unsure, so the write still stands.
+  try {
+    flushFolder(parent);
+  } catch {
+    // Nothing to undo.
+  }
 }
 
 /** Writes a new file in a folder only this code knows yet, flushed. */
@@ -374,6 +424,15 @@ export function writeNewFile(folder: string, name: string, data: string | Uint8A
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+/** Does `steps` one in each turn of the event loop, so other work goes on between them. */
+export async function inTurns<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
 

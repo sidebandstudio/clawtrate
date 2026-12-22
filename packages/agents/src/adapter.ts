@@ -2,6 +2,7 @@
 // never asks which agent it is.
 
 import type { Blocked, BotRules } from "./rules.ts";
+import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
@@ -70,9 +71,12 @@ export interface OpenSessionInput {
   readonly permissionMode?: PermissionMode;
   /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
-   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them.
+   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the
+   * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
+  /** A working computer's own settings, checked before a request is shortened for display. */
+  readonly workSettings?: OwnSettings;
   /**
    * The folder of the files handed to this task's turns, which the agent reads without asking in
    * every mode: a plain file below it, reached with no link on the way. Nothing wider.
@@ -91,6 +95,22 @@ export interface OpenSessionInput {
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
    */
   readonly engineToolCard?: EngineToolCard;
+  /** With `toolServer`: the calls of its tools the engine asks the person about itself. */
+  readonly engineAsks?: EngineAsks;
+}
+
+/**
+ * The calls the engine asks the person about itself, as each comes to it, so the adapter lets them
+ * through. The adapter asks about any other as without this.
+ */
+export interface EngineAsks {
+  /** The engine's own tools it does this for, each by its whole name. */
+  readonly tools: readonly string[];
+  /**
+   * Whether the server the session's program has under the engine's server's name is the engine's
+   * own, as known now. Read at each call: while it isn't, its tools are any other server's.
+   */
+  readonly own: () => boolean;
 }
 
 /** A card's words for a call of one of the engine's tools, given its name and input, or none. */
@@ -228,6 +248,8 @@ export interface DeviceSignIn {
   readonly ended: Promise<"completed" | "expired" | "failed">;
   /** Cancels the login while it is pending, then ends the program by its own handle. */
   stop(): Promise<void>;
+  /** Settles once the program itself has exited. */
+  readonly exited: Promise<void>;
 }
 
 export type DeviceSignInStart =
@@ -459,6 +481,11 @@ export interface WorkItemEvent {
    * is changing, a kind not known yet given as `changed`.
    */
   readonly changes?: readonly ChangedFile[];
+  /**
+   * The files the item reads, by the paths its program named, and only those it says are read: once
+   * the item is completed, it read them. A program need not report every read.
+   */
+  readonly reads?: readonly string[];
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
   /**
@@ -509,6 +536,19 @@ export interface RequestEvent {
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
   readonly action?: RequestAction;
+  /**
+   * The work item an approval is for, by the id its `work_item` events carry, when the program
+   * names it: Codex's command or file change, Claude Code's tool call.
+   */
+  readonly itemId?: string;
+  /**
+   * The whole of the text the prompt shows only the first words of, exactly as the call gives it,
+   * up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer.
+   */
+  readonly text?: string;
+  readonly textCut?: true;
+  /** An approval of one of the engine's tools that only the engine's owner may allow. */
+  readonly ownerOnly?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */
@@ -561,11 +601,14 @@ export interface CommandsEvent {
 /**
  * The tools a session of the program has, by the program's own names (`Bash`, `mcp__mail__send`,
  * and `mcp__<server>` for each tool server it names), whole, when the session learns them; each
- * report replaces the one before. The engine's own tool server is left out.
+ * report replaces the one before. The engine's own tool server is left out, and so is each tool
+ * server of `unheld`: those the session has that a rule could not take away, as `mcp__<server>`.
  */
 export interface ToolsEvent {
   readonly type: "tools";
   readonly tools: readonly string[];
+  /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
+  readonly unheld?: readonly string[];
 }
 
 export type TurnFailure =
@@ -576,7 +619,21 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
       readonly message?: string;
     }
-  | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }
+  /**
+   * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
+   * kind of its own, so an engine from before it takes a machine's failure as it always did.
+   * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
+   * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
+   */
+  | {
+      readonly kind: "other";
+      readonly message?: string;
+      readonly requestLimit?: true;
+      readonly tooLong?: true;
+      readonly acted?: true;
+      readonly rulesNotHeld?: true;
+    }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
@@ -601,6 +658,45 @@ export type TurnEndedEvent =
     };
 
 /**
+ * Tokens by what they were: read new, those written to the prompt's cache included; read again
+ * from that cache; and written.
+ */
+export interface TokensUsed {
+  readonly read: number;
+  readonly reread: number;
+  readonly written: number;
+}
+
+/** What a program says was used: only the parts it gives. */
+export interface UsageCount {
+  readonly tokens?: TokensUsed;
+  /** Its own reckoning of the cost, in a currency's code or a unit of its own. */
+  readonly cost?: { readonly amount: number; readonly unit: string };
+}
+
+/**
+ * What the program says was used so far, while a turn runs and before its `turn_ended`: each
+ * report replaces the one before. A program that says nothing has none.
+ */
+export interface UsageEvent {
+  readonly type: "usage";
+  readonly turnId: string;
+  /** `turn`: this turn's own. `conversation`: the program's running total, earlier turns included. */
+  readonly of: "turn" | "conversation";
+  readonly count: UsageCount;
+  /**
+   * With a conversation's total, what of it this turn is known to have used at least: a total that
+   * grew by less was begun again from nothing.
+   */
+  readonly atLeast?: TokensUsed;
+  /**
+   * `whole`: a call cut short is counted too. `part`: some of the turn's work isn't in it, such as
+   * a helper's. Not there: every call that had come back.
+   */
+  readonly covers?: "whole" | "part";
+}
+
+/**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
  * tool server of the session did not start, or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
@@ -618,6 +714,12 @@ export interface NoticeEvent {
 /** At most this many notices are kept for a session's first listener. */
 export const UNHEARD_NOTICES = 16;
 
+/**
+ * How long a Stop waits for the program to say that the helpers and commands it was asked to end
+ * have ended. Past it, the session's program is ended, and they with it.
+ */
+export const STOP_TASKS_WAIT_MS = 15_000;
+
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
@@ -625,6 +727,7 @@ export type AgentEvent =
   | WorkItemEvent
   | RequestEvent
   | TurnEndedEvent
+  | UsageEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

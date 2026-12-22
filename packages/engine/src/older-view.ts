@@ -13,8 +13,9 @@
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
 import { withQuotes } from "./turns/quotes.ts";
+import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
-import type { Message, Turn } from "./wire/frames.ts";
+import type { AgentRequest, Message, RequestAction, Turn } from "./wire/frames.ts";
 
 /** A turn as such a connection is sent it: a retry's own names its own id as its message. */
 export function olderTurn(turn: Turn): Turn {
@@ -54,6 +55,31 @@ export interface View {
   retries: boolean;
   recovery: boolean;
   quotes: boolean;
+  /** An email a bot asks to send, with its exact content (`RequestAction.mail`). */
+  mail: boolean;
+}
+
+/** What an app that doesn't read emails is told of one, in place of the bot's request. */
+export const olderMailPrompt = (from: string): string =>
+  `A bot wants to send an email from ${from}. Update Clawtrate to see the email and decide.`;
+
+/**
+ * A request, or its `request.changed` payload, as an app that doesn't read emails is sent it: no
+ * email, and only Don't send, which it draws as a Deny. Such an app can't show what would go, so it
+ * is never offered Send. Any other request is as kept.
+ */
+function withoutMail<T extends { prompt?: unknown; options?: unknown; action?: unknown }>(
+  request: T,
+): T {
+  const action = request.action as RequestAction | undefined;
+  if (action?.mail === undefined) return request;
+  const { mail, ...rest } = action;
+  return {
+    ...request,
+    prompt: olderMailPrompt(mail.from),
+    options: [{ id: "decline", label: "Don't send" }],
+    action: rest,
+  };
 }
 
 /**
@@ -88,17 +114,31 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
 }
 
 /** An event as a connection with `view` is sent it. */
-export function viewEvent(event: StoredEvent, view: View): StoredEvent {
-  const retried = view.retries ? event : olderEvent(event);
+export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+  // Who said it is the engine's own record (`turns/speaker.ts`): no client is sent it.
+  const { speaker: _speaker, ...payload } = given.payload;
+  const event = "speaker" in given.payload ? { ...given, payload } : given;
+  const kept = withoutUsed(event);
+  const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
-  return view.quotes || recovered.kind !== "message.sent"
-    ? recovered
-    : { ...recovered, payload: withoutQuotes(recovered.payload) };
+  const mailed =
+    view.mail || recovered.kind !== "request.changed"
+      ? recovered
+      : { ...recovered, payload: withoutMail(recovered.payload) };
+  return view.quotes || mailed.kind !== "message.sent"
+    ? mailed
+    : { ...mailed, payload: withoutQuotes(mailed.payload) };
 }
 
 /** A snapshot or a page of history as a connection with `view` is sent it. */
-export function viewHeld<T extends { turns: Turn[]; messages: Message[] }>(held: T, view: View): T {
-  const retried = view.retries ? held : olderTurns(held);
+export function viewHeld<
+  T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
+>(held: T, view: View): T {
+  const asked =
+    view.mail || held.requests === undefined
+      ? held
+      : { ...held, requests: held.requests.map(withoutMail) };
+  const retried = view.retries ? asked : olderTurns(asked);
   const quoted = view.quotes
     ? retried
     : { ...retried, messages: retried.messages.map(withoutQuotes) };

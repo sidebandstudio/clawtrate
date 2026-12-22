@@ -646,6 +646,7 @@
 
 .peer-line-first {
   min-width: 0;
+  unicode-bidi: isolate;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -732,10 +733,10 @@
   }
 }
 
-/* Opened: the exchange, under the line. */
+/* Opened: the exchange, centred under the line. The box around it is as wide as its longest text. */
 .peer-line > .peer-line-body {
   width: min(100%, 480px);
-  margin-top: 6px;
+  margin: 6px auto 0;
   padding: 12px 14px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -753,6 +754,7 @@
 }
 
 .peer-line-body > .card-actions {
+  row-gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
@@ -1833,4 +1835,51 @@ button.draft-head {
   :is(.draft-card, .draft-folded)[data-moved] {
     animation: none;
   }
+}
+
+/* An email a bot asks to send (MailCard.tsx): the exact email, whole. */
+.card .mail-line {
+  color: var(--text-muted);
+}
+
+.card .mail-letter {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+.card .mail-letter .fields {
+  margin-bottom: 10px;
+}
+
+/* Each label on its value's line: the value is centred in a 24px row. */
+.card .mail-letter .fields dt {
+  line-height: 24px;
+}
+
+/* A value too long for one line beside its label goes under it, left-aligned (rule 6). */
+.card .mail-letter .fields-row[data-under] > dd {
+  grid-column: 1 / -1;
+}
+
+.card .mail-subject {
+  margin: 0 0 6px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.card .mail-body {
+  max-height: 24em;
+  margin: 0;
+  overflow: auto;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }

@@ -18,6 +18,8 @@ const endpoints = {
 };
 
 export class Revoked extends Error {}
+/** Consent came back with no permission a bot could use: nothing was kept. */
+export class NothingGranted extends Error {}
 
 function credential(value: unknown): value is string {
   return typeof value === "string" && /^[\x21-\x7e]{1,4096}$/.test(value);
@@ -118,7 +120,7 @@ export function googleProvider(clientId: string, testOrigin?: string) {
         requested,
         signal,
       );
-      if (!scopes.length) throw new Error();
+      if (!scopes.length) throw new NothingGranted();
       const { address, subjectKey } = await googleIdentity(idToken, clientId, nonce, () =>
         request("keys", signal, {}),
       ).catch(() => {
@@ -144,17 +146,21 @@ export function googleProvider(clientId: string, testOrigin?: string) {
       );
       return { scopes: granted, value: { ...value, address: previous.address } };
     },
+    /**
+     * True once Google ends the account's access. False if this sign-in was already invalid, which
+     * says nothing of the access: it can stop working by itself, or a newer one can hold it.
+     */
     async revoke(value: GoogleToken, signal: AbortSignal) {
       const response = await request("revoke", signal, {
         method: "POST",
         body: new URLSearchParams({ token: value.refresh }),
       });
-      if (response.status === 200) return;
+      if (response.status === 200) return true;
       if (
         response.status === 400 &&
         ((await response.json()) as { error?: unknown }).error === "invalid_token"
       )
-        return;
+        return false;
       throw new Error();
     },
   };

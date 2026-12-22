@@ -10,7 +10,7 @@ import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -252,12 +252,15 @@ vi.mock("electron", () => {
     },
     dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
     powerMonitor: app,
-    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
+    // them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
+      subscribeNotification: () => 0,
+      unsubscribeNotification() {},
     },
     autoUpdater: app,
     ipcMain: {
@@ -439,6 +442,99 @@ async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]
   await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
   return [...recorded.calls];
 }
+
+it("connects to other computers only through the check, which looks in the launch's own folder", async () => {
+  const same = vi.spyOn(await import("../src/host/same-computer.ts"), "dialSameComputer");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const asked = vi.spyOn((await import("electron")).app, "getPath");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(computers).toHaveBeenCalledOnce());
+  expect(same).toHaveBeenCalledOnce();
+  expect(computers.mock.calls[0]![0].open).toBe(same.mock.results[0]!.value);
+  expect(basename(same.mock.calls[0]![0].home)).toBe("background-engine");
+  expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
+});
+
+describe("this Mac's background engine as the app starts", () => {
+  /** A start with the look switched on; `person`: as a person's own launch, which alone looks. */
+  async function switchedOn(packaged: boolean, person = false, joined = false) {
+    const { startHostRuntime } = await import("../src/host/runtime.ts");
+    const runtime = await (startHostRuntime as unknown as () => Promise<object>)();
+    const stop = vi.fn(async () => {});
+    const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
+      status: () => ({ engine: { state: "open" }, joined, offer: null }),
+      shown: () => ({ state: "open", app: joined ? "on" : "beside" }),
+      engineId: "engine",
+      follow: () => {},
+      engine: joined
+        ? {
+            started: Promise.resolve(
+              Object.assign(runtime, { joined: { engineId: "engine", device: () => "device" } }),
+            ),
+            stop,
+          }
+        : null,
+      store: { ...(store as object) },
+      left: () => {},
+      attach: () => {},
+    }));
+    vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
+    vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({
+      ...(await importOriginal<object>()),
+      JOINS_THIS_MAC: true,
+      ...(person && { joinsThisMac: (on: boolean) => on }),
+    }));
+    onTestFinished(() => {
+      vi.doUnmock("../src/host/this-mac.ts");
+      vi.doUnmock("../src/engine/mode.ts");
+      vi.restoreAllMocks();
+    });
+    const { app } = await import("electron");
+    const asked = vi.spyOn(app, "getPath");
+    const engine = vi.spyOn(await import("../src/engine/process.ts"), "startDesktopEngine");
+    await startUp("darwin", packaged);
+    return { openThisMac, asked: () => asked.mock.calls.map(([name]) => name), engine, stop };
+  }
+
+  it.each([true, false])(
+    "#4124: a start under the test runner never looks for it, even switched on (packaged: %s)",
+    async (packaged) => {
+      const { openThisMac, asked, engine } = await switchedOn(packaged);
+      expect(openThisMac).not.toHaveBeenCalled();
+      expect(asked()).not.toContain("home");
+      expect(engine).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("#4124: the look comes before the app's own engine starts, which it then does with none to join", async () => {
+    const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+    const { openThisMac, engine } = await switchedOn(true, true);
+    expect(openThisMac).toHaveBeenCalledOnce();
+    const [{ home, own }] = openThisMac.mock.calls[0]!;
+    // Still this run's own folder: only a person's own launch is given the real one.
+    expect(basename(home)).toBe("background-engine");
+    expect(engine).toHaveBeenCalledOnce();
+    expect(engine.mock.calls[0]![0]).toMatchObject({ home: own });
+    expect(openThisMac).toHaveBeenCalledBefore(engine);
+    // The other computers keep to its list, and tell it of each one removed.
+    const { store, left } = await openThisMac.mock.results[0]!.value;
+    expect(computers.mock.calls[0]![0].store).toBe(store);
+    expect(computers.mock.calls[0]![0].left).toBe(left);
+  });
+
+  it("#4124: with one joined the app's own engine isn't started, and quitting asks nothing of its bots", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    const { engine, stop } = await switchedOn(true, true, true);
+    expect(engine).not.toHaveBeenCalled();
+    expect(recorded.tray).toBeNull();
+    emit("before-quit", { preventDefault() {} });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
 
 it("#3837: the update handlers are there as the page loads, and an early ask waits for the updater", async () => {
   Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
@@ -1820,6 +1916,105 @@ describe("quitting with bots on this Mac", () => {
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
     expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe("the notifications a quit leaves on a Mac", () => {
+  it("#3938: the notification that opened the app and its own engine reach the notifications, which stop as a quit begins, before the computers go, and not when it is cancelled", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    let listening!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (listening = resolve));
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const opening = startWith("darwin", []);
+    await vi.waitFor(() => expect(recorded.events.has("ready")).toBe(true));
+    emit("ready", {}, { identifier: "the one clicked" });
+    listening();
+    await opening;
+    const [options] = start.mock.calls[0]!;
+    expect(options).toMatchObject({ openedWith: "the one clicked" });
+    expect(options).toHaveProperty("ownEngine");
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(stop).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+
+  /** The app started on `os`, with one question's notification to leave, and what it holds at a quit. */
+  async function leavingOne(os: NodeJS.Platform, packaged = true) {
+    const held = vi.fn();
+    const load = vi
+      .spyOn(await import("../src/main/notices.ts"), "loadNotices")
+      .mockReturnValue(held);
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => {
+      for (const spy of [load, start, updating]) spy.mockRestore();
+    });
+    await startWith(os, [], packaged);
+    const notifications = start.mock.results[0]!.value as { stop(): string[] };
+    vi.spyOn(notifications, "stop").mockReturnValue(["the question's"]);
+    const updates = (await updating.mock.results[0]!.value) as { readonly handedOff: boolean };
+    return { held, load, updates };
+  }
+
+  it("#3938: what a quit leaves is held once, at the quit's end, and not as it begins or when it is cancelled", async () => {
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const { held } = await leavingOne("darwin");
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    emit("quit");
+    expect(held).toHaveBeenCalledExactlyOnceWith(["the question's"]);
+  });
+
+  it("#3938: a quit that restarts the app for an update holds nothing", async () => {
+    const { held, updates } = await leavingOne("darwin");
+    Object.defineProperty(updates, "handedOff", { value: true });
+    emit("before-quit-for-update");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    emit("quit");
+    expect(held).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a development build", "darwin", false],
+    ["Windows", "win32", true],
+  ] as const)(
+    "#3938: %s never loads the module that holds notifications",
+    async (_name, os, packaged) => {
+      const { held, load } = await leavingOne(os, packaged);
+      emit("quit");
+      expect(load).not.toHaveBeenCalled();
+      expect(held).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#3938: on Windows the notifications stop at the quit's end, as before", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    await startWith("win32", []);
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(stop).not.toHaveBeenCalled();
+    emit("quit");
+    expect(stop).toHaveBeenCalledOnce();
   });
 });
 

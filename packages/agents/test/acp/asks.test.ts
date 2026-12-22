@@ -3,12 +3,12 @@
 // dropped. Scripted only.
 
 import { describe, expect, it } from "vitest";
-import type { RequestAnswer } from "../../src/index.ts";
+import { OwnSettings, type RequestAnswer } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { openCodeQuestions, OPENCODE } from "../../src/acp/opencode.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
-async function turn(beforeActing = () => {}) {
+async function turn(beforeActing = () => {}, workSettings?: OwnSettings) {
   const acp = new ScriptedAcp();
   const adapter = new AcpAdapter({
     agent: OPENCODE,
@@ -18,6 +18,7 @@ async function turn(beforeActing = () => {}) {
   });
   const session = await adapter.openSession({
     beforeActing,
+    ...(workSettings && { workSettings }),
     cwd: "/work",
     instructions: "",
     env: {},
@@ -39,6 +40,17 @@ const PERMISSION = {
 };
 
 describe("a permission request", () => {
+  it("#4484: a remote permission naming only a title cannot grant access to the computer", async () => {
+    const { acp, session, heard } = await turn(undefined, new OwnSettings("/work"));
+    const reply = await acp.ask("session/request_permission", PERMISSION, 7);
+    expect(reply.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(heard.of("request")).toEqual([]);
+    expect(heard.of("notice")).toMatchObject([
+      { notice: { kind: "warning", text: expect.stringContaining("couldn't check") } },
+    ]);
+    await session.close();
+  });
+
   it("#2531: ACP sends no approval after switch-off", async () => {
     let off = false;
     const { acp, session } = await turn(() => {
@@ -70,6 +82,7 @@ describe("a permission request", () => {
           { id: "reject", label: "Reject" },
         ],
         status: "open",
+        itemId: "t1:tool:c1",
       },
     ]);
     expect(acp.answered(7)).toBe(false);
@@ -80,6 +93,43 @@ describe("a permission request", () => {
       result: { outcome: { outcome: "selected", optionId: "once" } },
     });
     expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
+  });
+
+  it("#4259 #4455: names the tool call it waits to run by that call's work item, and no item when it names no call", async () => {
+    const { acp, heard } = await turn();
+    acp.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Run rm -rf build",
+      kind: "execute",
+      status: "pending",
+    });
+    void acp.ask("session/request_permission", PERMISSION, 7);
+    const { toolCallId: _, ...unnamed } = PERMISSION.toolCall;
+    void acp.ask("session/request_permission", { ...PERMISSION, toolCall: unnamed }, 8);
+    await flush();
+    const [call] = heard.of("work_item");
+    expect(call).toMatchObject({ kind: "command", status: "running" });
+    const [named, other] = heard.of("request");
+    expect(named).toMatchObject({ id: "acp:7", itemId: call!.id });
+    expect(other).toMatchObject({ id: "acp:8" });
+    expect(other).not.toHaveProperty("itemId");
+  });
+
+  it("#4315: OpenCode's own Always allow is not offered, and is no answer", async () => {
+    const { acp, session, heard } = await turn();
+    const always = { optionId: "always", name: "Always allow", kind: "allow_always" };
+    const options = [PERMISSION.options[0], always, PERMISSION.options[1]];
+    void acp.ask("session/request_permission", { ...PERMISSION, options }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { options: [{ id: "once" }, { id: "reject" }], status: "open" },
+    ]);
+    await expect(
+      session.respond({ requestId: "acp:7", answer: { optionId: "always" } }),
+    ).rejects.toThrow("does not take that answer");
+    expect(acp.answered(7)).toBe(false);
+    await session.close();
   });
 
   it("refused: the call fails, the turn goes on and finishes", async () => {

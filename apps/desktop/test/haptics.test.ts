@@ -5,7 +5,7 @@
 
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildHaptics } from "../packaging/haptics.ts";
+import { buildModules } from "../packaging/haptics.ts";
 import { HAPTIC_GAP_MS, HAPTICS_FILE, hapticGate, loadHaptics } from "../src/main/haptics.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -192,7 +192,7 @@ describe.runIf(process.platform === "darwin")(
   () => {
     it("loads through Node-API and asks for nothing outside an app with a key window", () => {
       const helpers = tempDir("haptics-");
-      buildHaptics(helpers);
+      buildModules(helpers);
       const loaded = {
         exports: {} as { perform?: (pattern: unknown) => unknown; forceClick?: unknown },
       };

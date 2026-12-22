@@ -564,6 +564,19 @@
   min-width: 0;
   border: 0;
 }
+/* A page not drawn in its time goes on starting under the note that says so, at the size it has. */
+.interactive-content > iframe,
+.interactive-content > iframe + .handed-note {
+  grid-area: 1 / 1;
+}
+.interactive-content > iframe + .handed-note {
+  place-content: center;
+  background: var(--bg);
+}
+/* One still starting where nothing reaches it, under its note or the version drawn in its place. */
+.interactive-content > iframe[inert] {
+  opacity: 0;
+}
 .interactive-wait {
   place-self: center;
   color: var(--text-muted);
@@ -584,8 +597,8 @@
 }
 
 /* Marking edits on a page (#3866): an outline around the part under the pointer, a numbered pin
-   by each marked part, the note field by the part just pointed at, and the list under the page.
-   Drawn over the frame, never inside it. */
+   by each marked part, and the note field, the list and Apply under the page. Drawn over the
+   frame, never inside it. */
 .interactive-content {
   position: relative;
 }
@@ -596,6 +609,8 @@
 .page-marks {
   position: absolute;
   inset: 0;
+  /* A page says where its parts are: nothing drawn for one leaves the page. */
+  overflow: hidden;
   pointer-events: none;
 }
 /* Clear of the part's words, as the search ring sits around a message. */
@@ -625,6 +640,8 @@
 }
 .page-pin {
   position: absolute;
+  /* Two digits fit the same room, clear of the words beside it. */
+  padding: 0;
   box-shadow: 0 0 0 2px var(--bg);
   animation: page-pin-in var(--dur-quick) var(--ease-out);
 }
@@ -634,19 +651,28 @@
     transform: scale(0.6);
   }
 }
+/* Under the page, and over its foot while that is out of sight: above "Jump to latest" in the
+   conversation. It stays within the page and its own row, whatever the page draws. */
 .page-note {
-  position: absolute;
-  z-index: 2;
+  position: sticky;
+  bottom: 52px;
+  z-index: 1;
   display: grid;
   gap: 6px;
-  width: min(360px, calc(100% - 8px));
+  width: min(480px, 100%);
+  margin-top: 8px;
   padding: 8px;
-  pointer-events: auto;
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
   animation: page-note-in var(--dur-quick) var(--ease-out);
+}
+[data-input="touch"] .page-note {
+  bottom: calc(16px + var(--tap-min));
+}
+.interactive-sheet:modal .page-note {
+  bottom: 12px;
 }
 @keyframes page-note-in {
   from {
@@ -696,6 +722,10 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
 }
+.page-edits-full {
+  margin: 0 0 6px;
+  font-size: var(--text-sm);
+}
 .page-edits-list ol {
   display: grid;
   margin: 0;
@@ -723,9 +753,63 @@
   justify-self: start;
   color: var(--danger);
 }
+.page-revised-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
 @media (prefers-reduced-motion: reduce) {
   .page-pin,
   .page-note {
     animation: none;
   }
+}
+
+/* Under an answer that names a row or a page of the file its question quoted: one button that
+   opens the file there, or the line that says the file is no longer here (#3880). */
+.cited-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cited-place .button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Under an answer, the files the person gave the bot that it read (#3867), in the same row. It keeps
+   a button's height, so nothing below it moves once the engine says which are there to open. */
+.answer-files {
+  max-width: 640px;
+}
+
+.answer-files .cited-place {
+  flex-wrap: wrap;
+  min-height: 30px;
+  overflow-wrap: anywhere;
+}
+
+.answer-files[data-pending] {
+  visibility: hidden;
+}
+
+.answer-file {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.answer-files .button {
+  min-width: 0;
+}
+
+.answer-files .button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

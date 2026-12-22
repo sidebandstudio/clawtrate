@@ -10,7 +10,7 @@ import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixtu
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const BASE = `scene=main&${OTTO_DISK}&search=on&routines=on`;
+const BASE = `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=on`;
 
 const palette = (page: Page) => page.getByTestId("search-palette");
 const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
@@ -31,7 +31,9 @@ const sent = (page: Page, type: string) =>
     (type) =>
       (
         window as unknown as {
-          clawtrateFixture: { sent: Array<{ type: string; botId?: string; offset?: number }> };
+          clawtrateFixture: {
+            sent: Array<{ type: string; key?: string; botId?: string; offset?: number }>;
+          };
         }
       ).clawtrateFixture.sent.filter((each) => each.type === type),
     type,
@@ -296,7 +298,11 @@ test("F-033: a bot or task list that couldn't be read is said with nothing match
     "Couldn't load the gateway's bots. Searched the bots loaded before.",
     "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   ];
-  await search(page, "kayak", `scene=discovery-error&${OTTO_DISK}&search=on&routines=on`);
+  await search(
+    page,
+    "kayak",
+    `gateway=on&scene=discovery-error&${OTTO_DISK}&search=on&routines=on`,
+  );
   await expect(lines()).toHaveText(["No results for “kayak”.", ...STALE]);
   await expect(announcer(page)).toHaveText(["No results for “kayak”.", ...STALE].join(" "));
   await expect(group(page, "bots")).toHaveCount(0);
@@ -877,7 +883,7 @@ test.describe("at drawer width", () => {
 test("F-033: a routine past the ones this device keeps opens its page, read with its bot's routines", async ({
   page,
 }) => {
-  await search(page, "trail", `scene=main&${OTTO_DISK}&search=on&routines=truncated`);
+  await search(page, "trail", `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=truncated`);
   const routine = options(page, "routines").first();
   await expect(routine).toHaveAccessibleName("Routine Trail conditions, Pip, on. Opens routine.");
   await routine.click();
@@ -1052,7 +1058,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
 test("F-033: offline, one line says the gateway's sources were not searched and the device's own still filter", async ({
   page,
 }) => {
-  await search(page, "otto", `scene=offline&${OTTO_DISK}&search=on`);
+  await search(page, "otto", `gateway=on&scene=offline&${OTTO_DISK}&search=on`);
   const offline = "Messages, files and routines weren't searched: 127.0.0.1:18789 isn't connected.";
   await expect(palette(page).getByTestId("search-status")).toHaveText(offline);
   for (const id of ["messages", "files", "routines"]) await expect(group(page, id)).toHaveCount(0);
@@ -1129,4 +1135,38 @@ test("F-033: after Search each bot for more, a bot still indexing keeps its line
   ]);
   await expect(group(page, "messages")).not.toContainText("Marlow");
   await expect(announcer(page)).toContainText(`Pip · ${indexing}`);
+});
+
+test("#4069: a routine's run shown in the chat a result was opened from leaves that chat open for the way back", async ({
+  page,
+}) => {
+  const left = "agent:pip:week";
+  await search(
+    page,
+    "clear the transcode",
+    `scene=main&bot=pip&task=${left}&search=on&routines=on`,
+  );
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(page.getByTestId("way-back")).toHaveCount(1);
+  const closed = async () => (await sent(page, "closeSession")).filter((each) => each.key === left);
+  const view = page.getByTestId("routines-view");
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await view.getByTestId("routine-row").filter({ hasText: "Plan the week" }).click();
+  // The row opens the routine's editor; its runs are one press on.
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
+  await view.getByTestId("run-row").first().click();
+  await expect(view.getByTestId("run-view")).toBeVisible();
+  await view.getByRole("button", { name: "Back to Plan the week, all runs" }).click();
+  await expect(view.getByTestId("run-row").first()).toBeVisible();
+  expect(await closed()).toEqual([]);
+  // Another chat ends the way back, and that closes it.
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  await expect(page.getByTestId("way-back")).toHaveCount(0);
+  await expect.poll(async () => (await closed()).length).toBe(1);
 });

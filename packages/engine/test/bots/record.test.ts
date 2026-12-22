@@ -420,6 +420,7 @@ describe("bots in the record", () => {
       "pictureRev",
       "previousName",
       "renameId",
+      "runsADay",
       "status",
       "subscription",
       "usesProfile",
@@ -1359,6 +1360,27 @@ describe("a bot's picture count", () => {
     expect(await rev(e)).toBe(5);
   });
 
+  it("#4144: a bot made again under a purged bot's id counts its instructions on from the last count, as its picture does", async () => {
+    const e = await engine();
+    await e.ready({ ...NOTES, picture: png(1) });
+    const counts = () => {
+      const { picture_rev, instructions_rev } = e.row("notes") as Record<string, number>;
+      return { picture_rev, instructions_rev };
+    };
+    expect(counts()).toEqual({ picture_rev: 1, instructions_rev: 0 });
+    // Four changes of its own job or instructions, as the record counts them.
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET instructions_rev = 4 WHERE id = 'notes'");
+    db.close();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    expect(await e.settle("notes")).toBeUndefined();
+    await e.ready(NOTES);
+    // On past both: a view that read either count before reads again.
+    expect(counts()).toEqual({ picture_rev: 5, instructions_rev: 5 });
+  });
+
   it("opens a record from before with 1 for a bot with a picture and 0 for one without", () => {
     const path = recordPath();
     testRecord(path).close();
@@ -1878,6 +1900,12 @@ describe("a copy of a bot", () => {
       const bot = record.shell().bots.find((each) => each.id === id);
       return bot && [bot.status, bot.failure];
     };
+    const whys = new Map<string, unknown>();
+    record.subscribe((event) => {
+      if (event.kind === "bot.purged") whys.set(String(event.payload.botId), event.payload.copy);
+    });
+    /** Why the copy `id` failed, once no bot is left of it. */
+    const failed = (id: string) => (status(id) === undefined ? whys.get(id) : status(id));
     /** A ready bot `notes`, its folder's path. */
     const source = async (payload: Frame = NOTES) => {
       commit(record, "bot.create", payload, "c-source");
@@ -1886,7 +1914,7 @@ describe("a copy of a bot", () => {
     };
     let n = 0;
     const duplicate = (payload: Frame) => commit(record, "bot.duplicate", payload, `dup-${++n}`);
-    return { root, path, record, worker, hook, status, source, duplicate };
+    return { root, path, record, worker, hook, status, failed, source, duplicate };
   }
 
   const write = (folder: string, path: string, text: string | Uint8Array) => {
@@ -2126,10 +2154,10 @@ describe("a copy of a bot", () => {
       const name = `Copy ${++n}`;
       w.duplicate({ botId: "notes", name });
       await w.worker.drain();
-      return w.status(`copy-${n}`);
+      return w.failed(`copy-${n}`);
     };
     const left = async () => {
-      expect(await tried()).toEqual(["failed", "too-large"]);
+      expect(await tried()).toEqual({ failure: "too-large" });
       expect(readdirSync(w.root).sort()).toEqual(folders.sort());
     };
     // Files and folders: `skills`, `skills/many` and what it holds.
@@ -2185,7 +2213,7 @@ describe("a copy of a bot", () => {
     mkdirSync(join(from, `skills/deep/${chain(BOT_COPY_DEPTH_MAX + 1)}`));
     w.duplicate({ botId: "notes", name: "Past" });
     await w.worker.drain();
-    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(w.failed("past")).toEqual({ failure: "too-large" });
     expect(readdirSync(w.root).sort()).toEqual(folders);
   });
 

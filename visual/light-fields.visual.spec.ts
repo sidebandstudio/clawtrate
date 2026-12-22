@@ -17,9 +17,9 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const GENERAL = "scene=main&notify=quiet";
 // The gateway's Usage, a bar a window; the engine's Your plan draws the same bar, one a plan.
-const USAGE = "scene=main&plimit=words";
+const USAGE = "gateway=on&scene=main&plimit=words";
 const BUDGET =
-  "scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
+  "gateway=on&scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
 
 async function openGeneral(page: Page, theme: "light" | "dark") {
   await openFixture(page, GENERAL, theme);
@@ -179,7 +179,7 @@ test.describe("light mode fields and usage meter tracks (#2920)", () => {
       expect(track.trackBg, `${track.label} track fill differs from card`).not.toBe(track.cardBg);
     }
     // Gateway Usage also renders 0-token bars in By bot; each empty track stays visible on its card.
-    await openUsage(page, "light", "scene=main&access=write&plimit=words");
+    await openUsage(page, "light", "gateway=on&scene=main&access=write&plimit=words");
     const allTracks = await measureMeterTracks(page);
     const zeroBars = allTracks.filter((track) => track.label.includes("0 tokens"));
     expect(zeroBars.length).toBeGreaterThanOrEqual(1);

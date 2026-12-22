@@ -14,7 +14,7 @@ import {
   BRIEF_TITLE,
 } from "../apps/desktop/src/engine/scripted-agents.ts";
 import type { Routine } from "../packages/core/src/index.ts";
-import { openTask } from "./handed.ts";
+import { openTask, withCommands } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
 import { schedule, seedBot, seedCommand, seedTask } from "./seed.ts";
 
@@ -84,6 +84,10 @@ test("#3510: a finished run's brief is drawn from history as the brief, not its 
   // Its stored words are not drawn beside it: one heading of its title, the brief's own.
   await expect(transcript.getByRole("heading", { name: BRIEF_TITLE })).toHaveCount(1);
   await expect(transcript.getByText("Read nothing.")).toHaveCount(1);
+  // The run's rows show only with Show commands on (#3888): the brief stands without them.
+  await expect(transcript.getByTestId("tool-call")).toHaveCount(0);
+  await openTask(page, withCommands(url()), "Nightjar", "Nightjar brief");
+  await drawn(transcript.getByRole("article", { name: BRIEF_TITLE }), "Nightjar");
   // #3571: the run called only publish_brief, so it shows only that row's words.
   const call = transcript.getByTestId("tool-call");
   await expect(call).toHaveCount(1);

@@ -1,5 +1,21 @@
+- banner: Clawtrate
 - status
-- main:
-  - heading "Clawtrate" [level=1]
-  - paragraph: Your agents, orchestrated.
-  - status: Starting Clawtrate on this PC…
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: Loading bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Loading" [level=1]
+  - status
+- status

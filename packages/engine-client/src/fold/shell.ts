@@ -1,5 +1,6 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
+import { MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
   ClawtrateState,
@@ -12,14 +13,16 @@ import type {
   TaskAskingAction,
   TaskFast,
   TaskStatus,
+  WorkMachine,
 } from "@clawtrate/core";
-import { plainPreview } from "@clawtrate/core";
+import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
   type Shell,
   type ShellAgent,
   type ShellBot,
+  type ShellMachine,
   type ShellTask,
 } from "@clawtrate/engine/wire";
 import { cardId } from "./cards.ts";
@@ -58,6 +61,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
+    ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
     ...(bot.rules !== undefined &&
       bot.ruleStatus !== undefined && {
         rules: {
@@ -67,8 +71,13 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
         },
       }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
+    ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
+    ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
+    ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
+    ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -162,6 +171,29 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(words(action.tool) ? { tool: action.tool } : {}),
           },
         }),
+    ...(asking.ownerOnly === true && { ownerOnly: true }),
+    ...(asking.live === true && { live: true }),
+    ...(asking.stopAsking === true && { stopAsking: true }),
+  };
+}
+
+/**
+ * The ids of a task's open requests, each as `askingOf` names one: only a list the engine gave in
+ * full and of the shape this app knows, never cut. Else none, and any request may still be open.
+ */
+function openRequestsOf(task: ShellTask): Pick<Task, "openRequests"> {
+  const open: unknown = task.openRequests;
+  if (
+    !Array.isArray(open) ||
+    open.length > MAX_OPEN_REQUEST_IDS ||
+    !open.every(
+      (each) =>
+        typeof each === "object" && each !== null && words(each.requestId) && words(each.turnId),
+    )
+  )
+    return {};
+  return {
+    openRequests: open.map((each) => cardId({ turnId: each.turnId, id: each.requestId })),
   };
 }
 
@@ -185,9 +217,12 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...(asking === undefined ? {} : { asking }),
+    ...openRequestsOf(task),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
   };
 }
 
@@ -237,6 +272,20 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
   lookedAt: agent.lookedAt,
+});
+
+/** A machine bots work on, with only the agents this app knows that the engine offers. */
+const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+  id: machine.id,
+  name: machine.name,
+  connected: machine.connected,
+  lastSeenAt: machine.lastSeenAt,
+  ...(machine.agents && {
+    agents: machine.agents
+      .filter(({ agent }) => offers(agent))
+      .map(({ agent, state }) => ({ agent, state })),
+  }),
+  ...(machine.bringing === true && { bringing: true }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -301,8 +350,16 @@ export function foldShell(
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
+  // To a connection that manages the engine alone; none otherwise.
+  const workMachines = shell.machines
+    ?.slice(0, MAX_WORK_MACHINES)
+    .map((machine) => machineOf(machine, offers));
+  const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
+  // Whether this computer joined another engine, and its last move there.
+  const work = shell.work;
+  const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it
   // doesn't and the port it keeps there. Its addresses stay with the engine, and the pin is never
   // in a shell.
@@ -322,22 +379,26 @@ export function foldShell(
     sameLimit &&
     sameAgents &&
     sameImport &&
-    sameLan
+    sameLan &&
+    sameMachines &&
+    sameWork
   )
     return state;
-  // An import that ended leaves the state.
-  const { connections: _accounts, ...base } = state;
-  const { engineImport: _ended, ...rest } = base;
+  // An import that ended leaves the state, and so does work an engine no longer sends.
+  const { connections: _accounts, workMachines: _machines, ...base } = state;
+  const { engineImport: _ended, engineWork: _work, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
-    ...(sameImport ? base : rest),
+    ...rest,
     ...(connections && { connections }),
+    ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
-    ...(sameImport || running === undefined ? {} : { engineImport: running }),
+    ...(running && { engineImport: sameImport ? state.engineImport! : running }),
+    ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
   };
 }

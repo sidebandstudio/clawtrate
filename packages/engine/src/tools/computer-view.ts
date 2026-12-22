@@ -9,15 +9,18 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import type { DirectCall } from "../server.ts";
+import { MAC_OWN_WINDOW } from "../wire/frames.ts";
 import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
 import type { computerActivity } from "./computer-activity.ts";
 import { viewerAction } from "./computer-actions.ts";
+import { computerWords } from "./computer-words.ts";
 
 // An input must reach the driver while the picture is current. A stalled viewer hands back
 // even if its socket is still open (for example, after a renderer crash).
 const IDLE_MS = 4000;
 const refused = { refused: "This view has ended." };
+const unavailable = { refused: "This view is unavailable." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
 const ended = { value: { status: "failed", control: false, working: false } };
 type View = { taskId: string; view: string };
@@ -41,11 +44,18 @@ type Capture = {
 const matches = (which: View, payload: Payload) =>
   which.taskId === payload.taskId && which.view === payload.view;
 
+/** The view of an engine with no screen to show: said to the owner, and nothing is looked at. */
+export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
+  "computer.view": async () => unavailable,
+};
+
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
   pause: () => Promise<ComputerResult> | undefined,
   activity?: ReturnType<typeof computerActivity>,
+  /** What a sentence calls the engine's computer now. */
+  name?: () => string | undefined,
 ) {
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -176,8 +186,8 @@ export function computerView(
         typeof full !== "boolean" ||
         socket.aborted
       )
-        return { refused: "This view is unavailable." };
-      if (!local(taskId)) return { refused: "This task isn't on this machine." };
+        return unavailable;
+      if (!local(taskId)) return { refused: computerWords(name?.()).otherTask };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
       // Starting a view must never wake a missing app or retire a waiting Allow card.
@@ -284,6 +294,8 @@ export function computerView(
       const signal = AbortSignal.any([remote.stop.signal, AbortSignal.timeout(remaining)]);
       try {
         const result = await remote.session.perform(action, signal, now + remaining);
+        // Nothing was sent. The device keeps control and can use another window.
+        if (held === active && result.status === "own-window") return { refused: MAC_OWN_WINDOW };
         if (
           held !== active ||
           signal.aborted ||

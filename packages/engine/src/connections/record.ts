@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Decider, Payload, Projector } from "../types.ts";
+import { readMeta, writeMeta } from "../schema.ts";
+import type { Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import type {
+  AgentRequest,
   ConnectionCapability,
   ConnectionGrant,
   ConnectionScope,
+  GoogleGroup,
+  MailSend,
+  MailState,
   ShellConnection,
 } from "../wire/frames.ts";
 
@@ -20,6 +25,10 @@ const supportedScopes = new Set(Object.values(required));
 
 export const isCapability = (value: unknown): value is ConnectionCapability =>
   typeof value === "string" && Object.hasOwn(required, value);
+
+/** The sign-in group a capability's permission comes from. Calendar changes have no scope yet. */
+const groupOf = (capability: ConnectionCapability): GoogleGroup =>
+  capability === "calendar-read" || capability === "calendar-change" ? "calendar" : "mail";
 
 /** Receipt identity survives event pruning. Keep no copy of a refused payload. */
 export function connectionHash(kind: string, payload: Payload): string | null {
@@ -50,6 +59,17 @@ export function mailbox(address: unknown): address is string {
   );
 }
 
+/** Direct approval with the original owner's credential. Paired devices need a separate check. */
+export const connectedAccounts = (scopes: readonly string[], deviceId: string | undefined) =>
+  scopes.includes("owner") && deviceId === undefined;
+
+/**
+ * Why anyone else's Send for an email from `address` is refused: where it can be sent from, the
+ * engine's computer by its name, `machine`, or by what it is when its name isn't known.
+ */
+export const mailNotYours = (address: string, machine: string | undefined) =>
+  `Only Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
+
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {
   readonly #id = randomUUID();
@@ -62,6 +82,26 @@ export class ConnectionPerson {
 /** Reserve the keychain entry before publishing the first connected report. */
 export class NewConnection extends ConnectionPerson {
   readonly connectionId = randomUUID();
+  readonly localOwner: boolean;
+
+  constructor(localOwner = false) {
+    super();
+    this.localOwner = localOwner;
+  }
+}
+
+export const LOCAL_PERSON = "local_person";
+
+/**
+ * Created in the first transaction that needs it: a local sign-in, or the owner's first message.
+ * The reference never enters an event.
+ */
+export function localPerson(db: DatabaseSync): string {
+  const existing = readMeta(db, LOCAL_PERSON);
+  if (existing) return existing;
+  const id = randomUUID();
+  writeMeta(db, LOCAL_PERSON, id);
+  return id;
 }
 
 /** Why a bot may not use a capability on an account now, or "allow" when it may. */
@@ -75,7 +115,18 @@ export type GrantUse =
   | "missing-scope";
 
 export interface ConnectionView {
+  connectedHere(connectionId: string): boolean;
+  /**
+   * The person who connected the account, when that is a person this engine knows: for now only
+   * the original owner. Null for anyone else, and for no such account.
+   */
+  connector(connectionId: string): string | null;
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
+  /**
+   * Whether the owner reviewed the account as it is: no report or grant edit on it since
+   * `reviewed`, and `reviewed` no later than the record. Other tasks' events change nothing.
+   */
+  connectionCurrent(connectionId: string, reviewed: number): boolean;
   /** Read at the moment of use. A sign-in alone is never a grant. */
   grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
   /**
@@ -104,6 +155,7 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       connectedAt: Number(row.connected_at),
       // Said either way: the wire format of an engine from before this didn't carry confirmation.
       confirmed: row.subject_key !== null,
+      ...(row.revoke_pending === 1 && { revokePending: true as const }),
       grants: [],
     });
   }
@@ -127,6 +179,18 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
 }
 
 export const connectionView = (db: DatabaseSync): ConnectionView => ({
+  connectedHere: (id) =>
+    db
+      .prepare(`SELECT 1 FROM connections WHERE id = ? AND subject_key IS NOT NULL
+      AND connected_by = (SELECT value FROM meta WHERE key = ?)`)
+      .get(id, LOCAL_PERSON) !== undefined,
+  connector: (id) => {
+    const row = db
+      .prepare(`SELECT connected_by FROM connections WHERE id = ?
+      AND connected_by = (SELECT value FROM meta WHERE key = ?)`)
+      .get(id, LOCAL_PERSON);
+    return typeof row?.connected_by === "string" ? row.connected_by : null;
+  },
   // Unrelated task events can advance the shell without invalidating the owner's choice.
   grantCurrent: (connectionId, botId, reviewed) =>
     db
@@ -134,6 +198,11 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       WHERE c.id = ? AND b.id = ? AND ? BETWEEN MAX(c.revision, b.bot_sequence, b.grant_since)
       AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
       .get(connectionId, botId, reviewed) !== undefined,
+  connectionCurrent: (connectionId, reviewed) =>
+    db
+      .prepare(`SELECT 1 FROM connections WHERE id = ?
+      AND ? BETWEEN revision AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
+      .get(connectionId, reviewed) !== undefined,
   // The bot's half of the owner's window: a grant set before the bot's last relevant change is
   // stale. The account's revision moves with every grant edit on it, so it cannot judge one grant.
   grantUse: (connectionId, botId, capability) => {
@@ -188,18 +257,76 @@ export function bindConnectionSubject(db: DatabaseSync, payload: Payload) {
 
 const unavailable = { refused: "group-unavailable", refusedKind: "group-unavailable" } as const;
 
+/** What an email's state may become from each state. Every other change is refused. */
+const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
+  waiting: ["sending", "voided", "declined", "refused"],
+  // Approved: checked once more before it goes, then Gmail's answer.
+  sending: ["sent", "not-sent", "unconfirmed", "voided", "refused"],
+};
+
+/** The event that records what became of an email: its request, with the email's new state. */
+export function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
+  return {
+    kind: "request.changed",
+    taskId: request.taskId,
+    payload: {
+      turnId: request.turnId,
+      requestId: request.id,
+      kind: request.kind,
+      prompt: request.prompt,
+      options: request.options,
+      // Still open while nobody answered: the card closes with this, its answer kept.
+      status: request.status === "open" ? "dismissed" : "answered",
+      action: {
+        ...request.action,
+        mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
+      },
+    },
+  };
+}
+
+/**
+ * Each email the bot has waiting on the account ends refused as its permission to send goes: no
+ * Send is taken from here, whatever is granted later. One already approved is left to its own last
+ * check, and one already with Gmail to Gmail's answer.
+ */
+function closedMail(state: StateView, connectionId: string, botId: string, at: number): NewEvent[] {
+  return state
+    .waitingMail(connectionId)
+    .filter((request) => state.task(request.taskId)?.botId === botId)
+    .map((request) => mailChanged(request, request.action!.mail!, "refused", at));
+}
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // Keep a refusal receipt even when sign-in stopped before there was an account.
   "connection.unavailable": () => unavailable,
 
   // The engine's own report of the scopes actually held, never a client command.
-  "connection.record"(state, { payload }, newId) {
+  "connection.record"(state, { payload, at }, newId) {
     const { id, provider, address, state: status, scopes, connectedAt } = payload;
     const connectedBy = ConnectionPerson.idOf(payload.connectedBy);
     const loss = "scopeLoss" in payload ? payload.scopeLoss : [];
-    const { subjectKey } = payload;
-    const extra = ("scopeLoss" in payload ? 1 : 0) + (subjectKey === undefined ? 0 : 1);
+    const { subjectKey, revokePending, closes = [] } = payload;
+    const extra =
+      ("scopeLoss" in payload ? 1 : 0) +
+      (subjectKey === undefined ? 0 : 1) +
+      ("revokePending" in payload ? 1 : 0) +
+      ("closes" in payload ? 1 : 0);
     if (
+      // A pending revocation is recorded only as the account stops: needing a reconnect, with the
+      // emails still waiting on it to close in the same transaction.
+      ("revokePending" in payload &&
+        (revokePending !== true || status !== "needs-reconnect" || id === undefined)) ||
+      ("closes" in payload && revokePending !== true) ||
+      // The engine supplies the whole set of waiting cards. Its size must never block removal.
+      !Array.isArray(closes) ||
+      closes.some(
+        (item) =>
+          !item ||
+          Object.keys(item).length !== 2 ||
+          typeof item.turnId !== "string" ||
+          typeof item.requestId !== "string",
+      ) ||
       Object.keys(payload).length !== (id === undefined ? 6 : 7) + extra ||
       (subjectKey !== undefined &&
         (typeof subjectKey !== "string" || !/^[a-f0-9]{64}$/.test(subjectKey))) ||
@@ -240,6 +367,16 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     }
     if ((id === undefined ? undefined : state.connectionReport(id)) !== payload.ifChange)
       return { refused: "The account does not match." };
+    // Each email still waiting on the account ends refused with it: no Send is taken from here.
+    const closed = (closes as { turnId: string; requestId: string }[]).flatMap(
+      ({ turnId, requestId }) => {
+        const request = state.request(turnId, requestId);
+        const mail = request?.action?.mail;
+        return request?.status === "open" && mail?.state === "waiting"
+          ? [mailChanged(request, mail, "refused", at)]
+          : [];
+      },
+    );
     return {
       events: [
         {
@@ -251,20 +388,74 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
                 ? payload.connectedBy.connectionId
                 : newId()),
             ...(loss.length && { scopeLoss: loss.map(({ scope, reason }) => ({ scope, reason })) }),
-            ...(connectedBy && { connectedBy }),
+            ...(payload.connectedBy instanceof NewConnection &&
+            payload.connectedBy.localOwner &&
+            subjectKey !== undefined
+              ? { connectedHere: true }
+              : connectedBy && { connectedBy }),
             provider,
             address: address.toLowerCase(),
             state: status,
             scopes: status === "disconnected" ? [] : [...scopes],
             connectedAt,
+            ...(revokePending === true && { revokePending: true }),
           },
         },
+        ...closed,
       ],
       effects: [],
     };
   },
 
-  "grant.set"(state, { payload }) {
+  /**
+   * The engine's own record of what became of an email a bot asked to send; never a client's
+   * command. `sent` needs Gmail's receipt, the sent message's id, which the record does not keep.
+   */
+  "mail.state"(state, { payload, at }) {
+    const { turnId, requestId, state: next, receipt } = payload;
+    const request =
+      typeof turnId === "string" && typeof requestId === "string"
+        ? state.request(turnId, requestId)
+        : undefined;
+    const mail = request?.action?.mail;
+    if (
+      !request ||
+      !mail ||
+      !(MAIL_NEXT[mail.state] ?? []).includes(next as MailState) ||
+      (next === "sent") !== (typeof receipt === "string" && receipt !== "")
+    )
+      return { refused: "That email can't change that way." };
+    return { events: [mailChanged(request, mail, next as MailState, at)], effects: [] };
+  },
+
+  /**
+   * The engine's own mark that a draft's request goes to Gmail now, or of what Gmail said to it;
+   * never a client's command. Its receipt alone keeps it, under the id the tool gave it.
+   */
+  "draft.state"(_state, { payload }) {
+    const { state } = payload;
+    if (state !== "saving" && state !== "saved" && state !== "refused")
+      return { refused: "A draft has no such state." };
+    return { events: [], effects: [], made: [state] };
+  },
+
+  /**
+   * At start, before any app is let in: an email the record holds as sending had its call end with
+   * the process before Gmail's answer was recorded. It may have gone, so it is never sent again:
+   * it ends as not confirmed. A card still waiting lost its call with the process, so nothing is
+   * left to send it: it closes unanswered, as when its call ends, and takes no Send.
+   */
+  "mail.restarted"(state, { at }) {
+    const events = state.sendingMail().map((request) => {
+      const mail = request.action!.mail!;
+      return mailChanged(request, mail, "unconfirmed", at);
+    });
+    for (const request of state.unansweredMail())
+      events.push(mailChanged(request, request.action!.mail!, "waiting", at));
+    return { events, effects: [] };
+  },
+
+  "grant.set"(state, { payload, at }) {
     const { connectionId, botId, capability, mode, reviewed } = payload;
     if (
       Object.keys(payload).length !== 5 ||
@@ -290,16 +481,21 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     if (mode !== "off" && !account.scopes.includes(required[capability])) return unavailable;
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
+    // Draft's Off turns Send off with it.
+    const stopsSend = mode === "off" && (capability === "send" || capability === "draft");
     // Even an explicit Off with no grant row supersedes earlier choices.
     return {
-      events: [{ kind: "grant.changed", payload: { connectionId, botId, capability, mode } }],
+      events: [
+        { kind: "grant.changed", payload: { connectionId, botId, capability, mode } },
+        ...(stopsSend ? closedMail(state, connectionId, botId, at) : []),
+      ],
       effects: [],
     };
   },
 
   // Remove: every grant the bot holds on the account, whatever its value, in one command that
   // names no rows. Each goes as an Off, and the answer is what was taken away, by capability.
-  "grant.remove"(state, { payload }) {
+  "grant.remove"(state, { payload, at }) {
     const { connectionId, botId, reviewed } = payload;
     if (
       Object.keys(payload).length !== 3 ||
@@ -316,16 +512,43 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     const held = account.grants
       .filter((grant) => grant.botId === botId)
       .map((grant) => grant.capability);
+    // As with an explicit Off, one that finds nothing supersedes earlier choices too.
+    const off: ConnectionCapability[] = held.length > 0 ? held : ["draft"];
     return {
-      events: held.map((capability) => ({
-        kind: "grant.changed",
-        payload: { connectionId, botId, capability, mode: "off" },
-      })),
+      events: [
+        ...off.map((capability) => ({
+          kind: "grant.changed",
+          payload: { connectionId, botId, capability, mode: "off" },
+        })),
+        ...closedMail(state, connectionId, botId, at),
+      ],
       effects: [],
       made: held,
     };
   },
 };
+
+/**
+ * `grant.set` as an engine runs it, with the groups its build offers for sign-in. Off always goes.
+ * A new grant also needs its group offered now, whatever scopes the account still holds from an
+ * earlier build, a confirmed identity, and no disconnect under way (`stopping`).
+ */
+export function grantSet(
+  groups: readonly GoogleGroup[],
+  stopping: (connectionId: string) => boolean,
+): Decider {
+  const decide = CONNECTION_DECIDERS["grant.set"]!;
+  return (state, command, newId) => {
+    const decision = decide(state, command, newId);
+    const { connectionId, capability, mode } = command.payload;
+    if ("refused" in decision || mode === "off") return decision;
+    if (!groups.includes(groupOf(capability as ConnectionCapability))) return unavailable;
+    const id = connectionId as string;
+    if (state.connection(id)?.confirmed !== true || stopping(id))
+      return { refused: "The account lacks this permission." };
+    return decision;
+  };
+}
 
 export const CONNECTION_PROJECTORS: Record<string, Projector> = {
   "connection.recorded"(db, { payload, sequence }) {
@@ -341,13 +564,15 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
       sequence,
       sequence,
     ];
-    if (connectedBy) {
+    const person = payload.connectedHere === true ? localPerson(db) : connectedBy;
+    if (person) {
       db.prepare(`INSERT INTO connections
         (id, provider, address, connected_by, state, scopes_json, scope_loss_json, connected_at, revision, reported)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, person, ...report);
     } else {
-      db.prepare(`UPDATE connections SET address = ?, state = ?, scopes_json = ?, scope_loss_json = ?, connected_at = ?, revision = ?, reported = ?
-        WHERE id = ?`).run(address, ...report, id);
+      // Every later report ends a pending revocation: a disconnect done or a new sign-in.
+      db.prepare(`UPDATE connections SET address = ?, state = ?, scopes_json = ?, scope_loss_json = ?, connected_at = ?, revision = ?, reported = ?, revoke_pending = ?
+        WHERE id = ?`).run(address, ...report, payload.revokePending === true ? 1 : 0, id);
     }
     const drop = db.prepare(
       "DELETE FROM connection_grants WHERE connection_id = ? AND capability = ?",

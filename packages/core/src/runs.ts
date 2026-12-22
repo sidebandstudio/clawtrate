@@ -22,6 +22,7 @@ import {
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
+import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
@@ -231,18 +232,28 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
-   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
-   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
-   * recipient's run, when the engine named it. `raw` stays the engine's record.
+   * On the engine, a `message_bot` call to another bot: that bot, and once the call started a task
+   * of it that task, which draw the call as its Messaged card (`selectMessageCards`), and that
+   * task's first turn, the recipient's run, when the engine named it. `raw` stays the engine's
+   * record. `botId` is absent only when the call named a bot the list does not hold.
    */
   messaged?: {
-    botId: string;
-    taskId: string;
+    botId?: string;
+    taskId?: string;
     turnId?: string;
     unavailable?: "archived" | "gone" | "unlisted";
+    /** What the call asked, word for word; `askedCut` when only its start is here. */
+    asked?: string;
+    askedCut?: true;
     /**
-     * The other bot's reply came back to this task: a message here names that task as the one it
-     * came from (the record's `fromTask`). The reply is its own "Message from" line.
+     * `waiting` while the call runs; `refused` when the engine sent the message to no bot. Once the
+     * bot was given it: its run `failed` or was `stopped`, or the call failed (`timed-out`) or was
+     * ended with its run (`cut-off`) before a reply came. Absent once it is sent with no more said.
+     */
+    outcome?: "waiting" | "refused" | "failed" | "stopped" | "timed-out" | "cut-off";
+    /**
+     * The other bot replied: to the call that waited for it, or in a message here that names that
+     * task as the one it came from (the record's `fromTask`), its own "Message from" line.
      */
     replied?: true;
   };
@@ -413,7 +424,11 @@ export type RunError = {
    * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
-  /** On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any. */
+  /**
+   * On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any.
+   * For an `other` run it is there only when `message` is the engine's own line, which says what to
+   * do instead of sending the same again.
+   */
   detail?: string;
 };
 
@@ -722,6 +737,12 @@ export type Run = {
    */
   handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
+   * On the engine, the files the person gave the bot that this run read, each once, in the order
+   * first read: only those its agent's program said it read (#3867). Absent when none, or when the
+   * program said nothing of it.
+   */
+  filesRead?: ReferenceRead[];
+  /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (F-101). 0 once that stop failed (the gateway refused it): the run goes
    * on, it is not stopped for its timeouts again, and a later Stop is not put down to them.
@@ -865,12 +886,22 @@ export type OutgoingMessage = {
   attachments: OutgoingAttachmentInfo[];
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
+  /**
+   * On the engine, a waiting reply: the id of the command that sent it, which its row had as its
+   * own `id` while it was on its way (`TranscriptItem.idempotencyKey` once it is no longer waiting).
+   */
+  idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
    * waits for the turn before it. Absent on every other message.
    */
   callId?: string;
+  /**
+   * On the engine, a queued message bound to a machine bots work on (`WorkMachine.id`): its turn
+   * runs there or nowhere, and waits while that machine isn't connected.
+   */
+  waitsFor?: string;
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the

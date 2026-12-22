@@ -38,7 +38,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -74,11 +74,12 @@
       - heading "Instructions" [level=3]
       - term: What it's for
       - definition:
-        - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
+        - 'button "What it''s for: Keeps my reading list and tells me what to read next. Change"': Keeps my reading list and tells me what to read next.
       - button "How it works"
       - button "Personality"
     - region "Memory":
       - button "Memory"
+      - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
       - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
@@ -91,7 +92,14 @@
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]
-    - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
+    - text: Messages from other bots Any of your other bots can message Marlow.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

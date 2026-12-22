@@ -38,7 +38,8 @@ export type ChatLinkDelivery =
   | { id: number; status: "invalid" }
   /**
    * Another computer's setup link (`clawtrate://pair?…`), read and written again by the host: it
-   * opens Connect to another computer with it filled in, and connects nothing by itself.
+   * opens Connect to another computer with it filled in, and connects nothing by itself. Of one for
+   * a newer Clawtrate, its start alone: that sheet says to update.
    */
   | { id: number; status: "pair"; link: string };
 

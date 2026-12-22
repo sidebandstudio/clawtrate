@@ -7,9 +7,50 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No device kept where it runs, nor the record that one ever connected, before migration 92. */
+export const BEFORE_JOINED = `
+  ALTER TABLE devices DROP COLUMN here; DELETE FROM meta WHERE key = 'joined';`;
+/** No bot dropped in a move kept the join it went to before migration 91. */
+export const BEFORE_ARRIVAL_JOINS = `${BEFORE_JOINED} ALTER TABLE bots DROP COLUMN arrival_join;`;
+/**
+ * No bot had a limit on its runs before its migration. The check-in tables keep the run statuses they
+ * allow: nothing before it wrote the new one.
+ */
+export const BEFORE_RUN_LIMIT = `${BEFORE_ARRIVAL_JOINS}
+  DROP INDEX messages_runs_used; ALTER TABLE messages DROP COLUMN runs_used;
+  DROP INDEX turns_by_start; DROP TABLE deleted_runs;
+  ALTER TABLE bots DROP COLUMN runs_a_day; ALTER TABLE check_ins DROP COLUMN asked_for;`;
+/** No bot kept when each of its allowed actions was allowed before migration 89. */
+export const BEFORE_ALLOWED_AT = `${BEFORE_RUN_LIMIT}
+  ALTER TABLE bots DROP COLUMN allowed_at_json; ALTER TABLE bots DROP COLUMN kept_always_json;`;
+/** No bot was kept as arrived from a machine's move before migration 88. */
+export const BEFORE_ARRIVED = `${BEFORE_ALLOWED_AT} ALTER TABLE bots DROP COLUMN arrived;`;
+/** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */
+export const BEFORE_MOVE_ARRIVALS = `${BEFORE_ARRIVED} ALTER TABLE bots DROP COLUMN arrival_unconfirmed;`;
+/** No item said which of the files a person gave the bot it read before migration 86. */
+export const BEFORE_FILES_READ = `${BEFORE_MOVE_ARRIVALS} ALTER TABLE items DROP COLUMN files_read_json;`;
+/** Before migration 85, no message or routine kept who it was from. */
+export const BEFORE_SPEAKERS = `${BEFORE_FILES_READ} ALTER TABLE messages DROP COLUMN person_id; ALTER TABLE messages DROP COLUMN allowed;
+  ALTER TABLE check_ins DROP COLUMN person_id; ALTER TABLE check_ins DROP COLUMN allowed;`;
+/** No file given to a bot said that it came with an import before migration 84. */
+export const BEFORE_IMPORTED_FILES = `${BEFORE_SPEAKERS} ALTER TABLE bot_references DROP COLUMN imported;`;
+/** Nothing of what a run used was kept before migration 83. */
+export const BEFORE_USAGE = `${BEFORE_IMPORTED_FILES}
+  DROP TABLE turn_usage; DROP TABLE conversation_usage; DELETE FROM meta WHERE key = 'usage_counted_from';`;
+/** No request named the work item it is for before migration 82. */
+export const BEFORE_REQUEST_ITEMS = `${BEFORE_USAGE} ALTER TABLE requests DROP COLUMN item_id;`;
+/** Before a disconnect could wait for Google, no account carried a pending removal. */
+export const BEFORE_PENDING_REMOVAL = `${BEFORE_REQUEST_ITEMS} ALTER TABLE connections DROP COLUMN revoke_pending;`;
+/** Before personal devices, the record did not say which pairings belonged to the owner. */
+export const BEFORE_OWNER_DEVICES = `${BEFORE_PENDING_REMOVAL} ALTER TABLE devices DROP COLUMN owner_device;`;
+/** No routine kept what a bot's own change to it replaced before migration 78. */
+export const BEFORE_ROUTINE_UNDO = `${BEFORE_OWNER_DEVICES} ALTER TABLE check_ins DROP COLUMN undo_json;`;
+/** No change a bot made to its own settings from its chat was kept before migration 77. */
+export const BEFORE_SETTING_CHANGES = `${BEFORE_ROUTINE_UNDO} DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;`;
+/** No record said which files in a bot's references/ a person gave before migration 76. */
+export const BEFORE_BOT_REFERENCES = `${BEFORE_SETTING_CHANGES} DROP TABLE bot_references;`;
 /** No task or routine kept the chain of starts above it before migration 75. */
-export const BEFORE_TASK_CHAINS =
-  "ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;";
+export const BEFORE_TASK_CHAINS = `${BEFORE_BOT_REFERENCES} ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;`;
 /** No task kept when a person marked it unread before migration 74. */
 export const BEFORE_MARKED_UNREAD = `${BEFORE_TASK_CHAINS} ALTER TABLE tasks DROP COLUMN marked_unread_at;`;
 /** A make kept no line to say once its bot settles before migration 73. */
@@ -33,8 +74,8 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration (74): undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_TASK_CHAINS;
+/** A record with only the latest migration undone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_JOINED;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -283,16 +324,18 @@ function migratedSchema(): Buffer {
  * put back with the columns that schema has. Never made by undoing a newer schema, so a migration
  * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
  * when a column or a table that schema doesn't have holds any value, so a check that imitates an
- * older engine sets every value that engine wrote itself. `raw` is the closed record, opened alone.
+ * older engine sets every value that engine wrote itself. A column at its own default holds none:
+ * nothing wrote it. `raw` is the closed record, opened alone.
  */
 export function recordAt(raw: DatabaseSync, version: number): void {
   const target = new DatabaseSync(":memory:");
   try {
     migrateTo(target, version);
     const at = (db: DatabaseSync, table: string) =>
-      (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(
-        ({ name }) => name,
-      );
+      db.prepare(`PRAGMA table_info("${table}")`).all() as {
+        name: string;
+        dflt_value: string | null;
+      }[];
     const kept = new Set(
       (
         target
@@ -310,9 +353,18 @@ export function recordAt(raw: DatabaseSync, version: number): void {
           throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
         continue;
       }
-      const has = new Set(at(target, table));
-      for (const column of at(raw, table).filter((name) => !has.has(name)))
-        if (raw.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL LIMIT 1`).get())
+      const has = new Set(at(target, table).map(({ name }) => name));
+      for (const { name: column, dflt_value: unset } of at(raw, table).filter(
+        ({ name }) => !has.has(name),
+      ))
+        if (
+          raw
+            .prepare(
+              `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
+                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+            )
+            .get()
+        )
           throw new Error(
             `${table}.${column} holds a value a record at schema ${version} can't keep.`,
           );
@@ -356,9 +408,11 @@ export function recordAt(raw: DatabaseSync, version: number): void {
     const list = both.map((name) => `"${name}"`).join(", ");
     raw.exec(`INSERT INTO main."${table}" (${list}) SELECT ${list} FROM kept."${table}"`);
   }
-  // The record's own facts, as it kept them, at this schema.
+  // The record's own facts, as it kept them, at this schema: when it began counting what runs use
+  // only where that schema counts it.
   raw.exec(`INSERT OR REPLACE INTO main.meta (key, value) SELECT key, value FROM kept.meta
-    WHERE key != 'schema_version'`);
+    WHERE key != 'schema_version' AND (key != 'usage_counted_from'
+      OR EXISTS (SELECT 1 FROM main.meta WHERE key = 'usage_counted_from'))`);
   raw
     .prepare("UPDATE main.meta SET value = ? WHERE key = 'opened_for_schema'")
     .run(String(version));

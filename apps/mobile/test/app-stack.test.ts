@@ -11,6 +11,7 @@ import { selectionAsync } from "expo-haptics";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
+import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
@@ -485,7 +486,7 @@ async function engineHome() {
       engine: true,
       status: "connected",
       gatewayId: "garden",
-      canWrite: true,
+      canOperate: true,
     },
     discovery: { ...initialState.discovery, status: "ready" },
     bots: [bot],
@@ -666,7 +667,7 @@ it("F-707: waiting work stays followed through opening a chat and Back, then rel
   const renderer = await engineHome();
   const root = renderer.root;
   const home = shown(root, "Home").props.work;
-  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key);
+  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key, true);
   await act(async () => home.open(home.all.find((row: Task) => row.key === first.key)));
   expect(shown(root, "Chat").props.name).toBe(first.key);
   expect(work.unfollow).not.toHaveBeenCalled();
@@ -677,7 +678,7 @@ it("F-707: waiting work stays followed through opening a chat and Back, then rel
     client.store.update((state) => ({ ...state, tasksByBot: { [bot.id]: [first, second] } }));
     renderer.update(createElement(App, {}));
   });
-  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key);
+  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key, true);
 });
 
 it("F-708: typing a new task does not rebuild Home, and Back picks up its draft", async () => {
@@ -897,6 +898,36 @@ describe("F-207: a tapped notification", () => {
       });
     });
 
+  it("#4509: two computers joined over Tailscale are called by their names, not Machine 1 and Machine 2", () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const paired = (name: string, host: string) => {
+      const connection = welcomed(
+        initialState.connection,
+        {
+          t: "welcome",
+          protocol: 1,
+          engineId: name,
+          startId: "s",
+          version: "0.0.0",
+          scopes: ["read", "operate", "manage"],
+          computer: { host: name, os: "macOS 26.1", arch: "arm64" },
+        },
+        1,
+      );
+      return {
+        machines,
+        client: { state: { ...initialState, connection } },
+        engineSession: { host, computer: connection.computer },
+        redact: (text: string) => text,
+      } as unknown as Runtime;
+    };
+    machines.set([
+      paired("studio.local", "studio.example.ts.net"),
+      paired("mini.local", "mini.example.ts.net"),
+    ]);
+    expect(machines.get().map(machineLabel)).toEqual(["studio.local", "mini.local"]);
+  });
+
   it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
     const machines = createStore<readonly Runtime[]>([]);
     const pair = (generation: number) => {
@@ -910,7 +941,7 @@ describe("F-207: a tapped notification", () => {
           engine: true,
           status: "connected" as const,
           computer: "Forge",
-          canWrite: true,
+          canOperate: true,
         },
         discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
         bots: [bot],
@@ -1196,8 +1227,8 @@ it("F-005: unfolding keeps the first bot form in Home beside the empty chat", as
       ...stamp,
       engine: true,
       status: "connected",
-      canWrite: true,
-      canAdmin: true,
+      canOperate: true,
+      canManage: true,
     },
     discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
   });

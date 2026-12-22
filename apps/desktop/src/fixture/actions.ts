@@ -4,7 +4,9 @@
 // recorded them (docs/decisions.md, "What each kind of tool call looks like")
 // and as the design's samples give them, and goes through the engine itself
 // (`mapHistory`, `runsFromHistory`, `applyAgentEvent`), so the fixture draws
-// what a gateway's events would. Invented content only.
+// what a gateway's events would. The scenes an engine records with the same
+// words (`engineScene`) are its events instead, folded by the engine client as
+// the app folds them. Invented content only.
 
 import {
   applyAgentEvent,
@@ -12,7 +14,6 @@ import {
   applyQuestionResolved,
   askUserQuestionId,
   emptyActivity,
-  INTERACTIVE_SCOPES,
   mapHistory,
   RawTable,
   retainActivity,
@@ -23,7 +24,10 @@ import {
   type TaskActivity,
   type Transcript,
 } from "@clawtrate/core";
+import type { Task as EngineTask } from "@clawtrate/engine/wire";
+import { applyEvents, fromSnapshot, transcriptOf } from "@clawtrate/engine-client/fold";
 import { OPEN_TASK } from "./data.ts";
+import { interactive } from "./engine-connection.ts";
 
 export const ACTION_SCENES = [
   "actions-short",
@@ -141,6 +145,25 @@ const LOG = [
 ].join("\n");
 
 const REPEATED = "Booked: the survey is on Tuesday, December 2, between 9 and 11 AM.";
+
+const HEAT_PUMP = {
+  user: "Is a heat pump worth it in a cold, damp town?",
+  thinking:
+    "The user asks whether a heat pump is worth it in a cold, damp town. I know the general answer: it depends on insulation and the size of the unit.\n\nThe honest reply is a short yes-if, with the two things to check first.",
+  reply:
+    "Usually yes, if two things are true: the house holds its heat, and the unit is sized for your coldest week, not an average one. Damp air makes the unit defrost more often, which costs a little efficiency, not a lot.",
+};
+
+const ERRANDS = {
+  user: "Plan Saturday's errands around the backup window.",
+  log: "logs/backup-2026-11-15.log",
+  refused: "questions must contain at least one question",
+  notes: "notes/errands.md",
+  list: "Hardware store\nLibrary returns\nPost office",
+  question: "Which route on Saturday?",
+  options: ["Lake loop", "Town centre"],
+  reply: "Lake loop it is: hardware store first, then the library and the post office.",
+};
 
 /** The runs of each scene, each with the person's message that started it. */
 type Turn = {
@@ -271,22 +294,6 @@ function scene(name: ActionScene): Turn[] {
               },
             },
             { text: REPEATED },
-          ],
-        },
-      ];
-    case "actions-thought":
-      return [
-        {
-          user: "Is a heat pump worth it in a cold, damp town?",
-          parts: [
-            {
-              thinking:
-                "The user asks whether a heat pump is worth it in a cold, damp town. I know the general answer: it depends on insulation and the size of the unit.\n\nThe honest reply is a short yes-if, with the two things to check first.",
-              took: 8,
-            },
-            {
-              text: "Usually yes, if two things are true: the house holds its heat, and the unit is sized for your coldest week, not an average one. Damp air makes the unit defrost more often, which costs a little efficiency, not a lot.",
-            },
           ],
         },
       ];
@@ -1032,19 +1039,19 @@ function scene(name: ActionScene): Turn[] {
       // A question the gateway refused before registering it, a read, then the question it asked.
       return [
         {
-          user: "Plan Saturday's errands around the backup window.",
+          user: ERRANDS.user,
           parts: [
-            { call: read("logs/backup-2026-11-15.log", LOG, 0.2) },
+            { call: read(ERRANDS.log, LOG, 0.2) },
             {
               call: {
                 name: "ask_user",
                 args: { questions: [] },
-                text: "questions must contain at least one question",
+                text: ERRANDS.refused,
                 isError: true,
                 took: 0.1,
               },
             },
-            { call: read("notes/errands.md", "Hardware store\nLibrary returns\nPost office", 0.2) },
+            { call: read(ERRANDS.notes, ERRANDS.list, 0.2) },
             {
               call: {
                 name: "ask_user",
@@ -1053,8 +1060,8 @@ function scene(name: ActionScene): Turn[] {
                     {
                       questionId: "route",
                       header: "Route",
-                      question: "Which route on Saturday?",
-                      options: [{ label: "Lake loop" }, { label: "Town centre" }],
+                      question: ERRANDS.question,
+                      options: ERRANDS.options.map((label) => ({ label })),
                     },
                   ],
                 },
@@ -1063,9 +1070,7 @@ function scene(name: ActionScene): Turn[] {
                 took: 30,
               },
             },
-            {
-              text: "Lake loop it is: hardware store first, then the library and the post office.",
-            },
+            { text: ERRANDS.reply },
           ],
         },
       ];
@@ -1084,8 +1089,8 @@ function sceneQuestions(now: number): Pick<TaskActivity, "questions"> {
       {
         questionId: "route",
         header: "Route",
-        question: "Which route on Saturday?",
-        options: [{ label: "Lake loop" }, { label: "Town centre" }],
+        question: ERRANDS.question,
+        options: ERRANDS.options.map((label) => ({ label })),
       },
     ],
     agentId: "otto",
@@ -1177,6 +1182,143 @@ function fromHistory(turns: Turn[], now: number): Pick<Transcript, "items" | "ru
   const rows = historyRows(turns, now - 30 * 60 * SECOND);
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   return { items: mapHistory(rows), runs: runsFromHistory(rows, null, ctx) };
+}
+
+// Engine --------------------------------------------------------------------------------
+
+/** An event of the open task's record, `at` seconds after its first message. */
+type EngineEvent = [kind: string, payload: Rec, at: number];
+
+/**
+ * The open task's record, made of the events the engine keeps, as the engine client folds a
+ * followed task (`client.ts`, `show`): the same words as the scene's gateway history.
+ */
+function fromEngine(state: ClawtrateState, events: EngineEvent[], now: number): Transcript {
+  const start = now - 30 * 60 * SECOND;
+  const task: EngineTask = {
+    id: OPEN_TASK,
+    botId: "otto",
+    title: "Disk almost full on the media box",
+    status: "done",
+    waitingFor: null,
+    agentSessionId: null,
+    agentSubscription: null,
+    titleSource: "first-message",
+    pinned: false,
+    unread: false,
+    archivedAt: null,
+    startedBy: null,
+    isMain: false,
+    model: null,
+    effort: null,
+    fast: null,
+    fastUnavailable: false,
+    createdAt: start,
+    updatedAt: start,
+    lastSequence: events.length,
+  };
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    taskId: OPEN_TASK,
+    sequence: 0,
+    task,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  });
+  const record = applyEvents(
+    empty,
+    events.map(([kind, payload, at], i) => ({
+      sequence: i + 1,
+      eventId: `e${i + 1}`,
+      commandId: `c${i + 1}`,
+      taskId: OPEN_TASK,
+      kind,
+      occurredAt: start + at * SECOND,
+      payload,
+    })),
+  );
+  const { computer } = state.connection;
+  return { ...transcriptOf(OPEN_TASK, record, now), ...(computer && { runsOn: computer }) };
+}
+
+const TURN = "run-1";
+const asked = (text: string): EngineEvent[] => [
+  ["message.sent", { messageId: "m1", role: "person", text, ordinal: 1, startsTurn: TURN }, 0],
+  ["turn.began", { turnId: TURN, canSteer: false, model: "scripted/dev-1" }, 2],
+];
+const done = (itemId: string, kind: string, title: string, at: number, more: Rec = {}) =>
+  [
+    "item.changed",
+    { turnId: TURN, itemId, kind, status: "completed", title, ...more },
+    at,
+  ] as EngineEvent;
+const replied = (text: string, ordinal: number, callsBefore: number, at: number): EngineEvent[] => [
+  [
+    "bot.message",
+    { messageId: "b1", turnId: TURN, text, status: "whole", ordinal, callsBefore },
+    at,
+  ],
+  ["turn.ended", { turnId: TURN, status: "finished" }, at],
+];
+/** The engine's own `ask_question` call, as its record keeps it. */
+const ask = (itemId: string, status: string, at: number, detail?: string): EngineEvent =>
+  done(itemId, "tool_call", "clawtrate: ask_question", at, {
+    status,
+    engineTool: "ask_question",
+    ...(detail === undefined ? {} : { detail }),
+  });
+
+/** The scenes the engine records with the words of their gateway history. */
+function engineScene(name: "actions-thought" | "actions-question"): EngineEvent[] {
+  if (name === "actions-thought")
+    return [
+      ...asked(HEAT_PUMP.user),
+      done("r1", "thinking", "Thinking", 10, { detail: HEAT_PUMP.thinking }),
+      ...replied(HEAT_PUMP.reply, 2, 0, 10),
+    ];
+  return [
+    ...asked(ERRANDS.user),
+    done("i1", "command", `cat ${ERRANDS.log}`, 2.2, { detail: LOG }),
+    ask("i2", "failed", 2.3, ERRANDS.refused),
+    done("i3", "command", `cat ${ERRANDS.notes}`, 2.5, { detail: ERRANDS.list }),
+    ask("i4", "running", 2.5),
+    [
+      "request.changed",
+      {
+        turnId: TURN,
+        requestId: "route",
+        kind: "question",
+        prompt: ERRANDS.question,
+        options: ERRANDS.options.map((label, i) => ({ id: `option-${i + 1}`, label })),
+        status: "open",
+      },
+      2.5,
+    ],
+    [
+      "request.answered",
+      { turnId: TURN, requestId: "route", answer: { optionId: "option-1" } },
+      32,
+    ],
+    [
+      "message.sent",
+      {
+        messageId: "a1",
+        role: "person",
+        text: ERRANDS.options[0],
+        ordinal: 2,
+        turnId: TURN,
+        byClient: true,
+        callsBefore: 4,
+        answers: { turnId: TURN, requestId: "route" },
+      },
+      32,
+    ],
+    ask("i4", "completed", 32.5),
+    ...replied(ERRANDS.reply, 3, 4, 32.5),
+  ];
 }
 
 // Live ----------------------------------------------------------------------------------
@@ -1618,18 +1760,6 @@ const withOpenTask = (
   transcripts: { ...state.transcripts, [OPEN_TASK]: change(state.transcripts[OPEN_TASK]!) },
 });
 
-const interactive = (state: ClawtrateState): ClawtrateState => ({
-  ...state,
-  connection: {
-    ...state.connection,
-    scopes: [...INTERACTIVE_SCOPES],
-    requestedScopes: [...INTERACTIVE_SCOPES],
-    canWrite: true,
-    canAnswer: true,
-    canApprove: true,
-  },
-});
-
 export function isActionScene(value: string | null): value is ActionScene {
   return value !== null && (ACTION_SCENES as readonly string[]).includes(value);
 }
@@ -1681,6 +1811,12 @@ export function actionScene(
       ],
     };
   }
+  // The engine's record of these scenes; `gateway=on` keeps the question the gateway's own.
+  if (name === "actions-thought" || (name === "actions-question" && base.connection.engine))
+    return {
+      initial: withOpenTask(base, (t) => ({ ...t, ...fromEngine(base, engineScene(name), now) })),
+      steps: [],
+    };
   const history =
     name === "actions-retained-history"
       ? retainedHistory(now)

@@ -93,6 +93,7 @@ import {
   zoneCity,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
+import { allTimeZones } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
@@ -147,20 +148,6 @@ function pickerDate(date: string): Date | undefined {
 const dateOf = (picked: Date) =>
   `${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`;
 
-function allTimeZones(): string[] {
-  const intl = Intl as typeof Intl & {
-    supportedValuesOf?: (key: string) => string[];
-  };
-  if (typeof intl.supportedValuesOf === "function") {
-    try {
-      return intl.supportedValuesOf("timeZone");
-    } catch {
-      return [viewerZone()];
-    }
-  }
-  return [viewerZone()];
-}
-
 /** A system text field showing `value`; remount it with a new key to put new words in it. */
 function Field({
   value,
@@ -211,7 +198,7 @@ export function RoutineEditor({
   const { client, send, redact } = useRuntime();
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const on = redact(machineName(connection));
   const who = atStart(on);
   const [now] = useState(() => openedNow ?? Date.now());

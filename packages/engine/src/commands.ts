@@ -1,10 +1,13 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
+import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
+import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
+import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
@@ -13,9 +16,11 @@ import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
 import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
+import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
+import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
@@ -106,13 +111,14 @@ const BUILT_IN: Record<string, Decider> = {
       whyNotRunnable(state, { botId, model: null }) ??
       whyCommandRefused(state, botId, payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const sent = firstMessage(state, taskId, title, payload, newId);
+    const sent = firstMessage(state, botId, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
     return { events: [created, ...sent.events], effects: sent.effects };
   },
 
   ...TURN_DECIDERS,
   ...RETRY_DECIDERS,
+  ...RUN_LIMIT_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {
@@ -130,15 +136,20 @@ const BUILT_IN: Record<string, Decider> = {
   ...BOT_DECIDERS,
   ...MAKE_DECIDERS,
   ...LEARNED_DECIDERS,
+  ...OWN_SETTING_DECIDERS,
+  ...RUN_SETTING_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
+  ...MOVE_DECIDERS,
   ...TOOL_DECIDERS,
   ...BRIEF_DECIDERS,
   ...PROPOSE_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
+  ...BOT_CHANGE_DECIDERS,
+  ...LINE_UNDO_DECIDERS,
   ...CALL_DECIDERS,
   ...subscriptionDeciders(),
   ...CONNECTION_DECIDERS,

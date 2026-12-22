@@ -179,9 +179,11 @@ Use the command preparation printed. It publishes only what was prepared, and:
 2. asks GitHub whether the commit is on `sidebandstudio/clawtrate`'s `main`, whatever this checkout's `origin` is, and refuses if it is not or GitHub cannot say; then requires the tag to be unused and the version to be newer than every tag, and refuses a dated version staged before the switch once a three-numbered beta is tagged;
 3. reads the team from every earlier beta on GitHub, drafts included, and refuses another team or one it cannot read. Only a listing with no earlier beta counts as the first;
 4. reads both Beta feed addresses once and refuses, with nothing published, unless each already serves a Beta feed: `https://clawtrate.dev/updates/channel/beta/feed.json` any beta's, and the legacy `https://clawtrate.dev/updates/beta/feed.json` the same beta's, or the pinned beta's while `LEGACY_BETA_PIN` names one, as it names `0.1.1-beta.20261211.6`, the last dated beta. Before the first beta neither needs to. A beta built with this tooling reads only the first address, so the site must serve it before the beta is public. If it refuses, run `gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main`, wait for the run to finish, and publish again;
-5. creates the release `v<version>` as a draft prerelease titled "Clawtrate <version> Beta" with the zips, `feed.json`, `latest-mac.json`, the engine's files and, as text, the notes it checked. It requires the draft to hold exactly those files, fully uploaded, each with GitHub's SHA-256 digest of the prepared bytes, and those notes, and only then publishes it. It reads the release back afterwards: it goes on only once GitHub lists it as public, and says so when the command failed but the release is public, or that the state is unconfirmed when it cannot read it;
+5. creates the release `v<version>` as a draft prerelease titled "Clawtrate <version> Beta" with the zips, `feed.json`, `latest-mac.json`, the engine's files and, as text, the notes it checked. It requires the draft to hold exactly those files, fully uploaded, each with GitHub's SHA-256 digest of the prepared bytes, and those notes, and only then publishes it. A read of the draft that fails is made again, four reads in all, five seconds apart; nothing else is repeated, and a draft that doesn't match is refused the first time it is read. It reads the release back afterwards: it goes on only once GitHub lists it as public, and says so when the command failed but the release is public, or that the state is unconfirmed when it cannot read it;
 6. downloads every file back through its public address and compares its size and SHA-512 with the record;
 7. starts the Site workflow on `main` (`gh workflow run site.yml --ref main`), only once GitHub lists the release as public and every public file matches, and waits up to 15 minutes for `https://clawtrate.dev/updates/channel/beta/feed.json`, the address builds read, to serve the new feed, then up to 15 more for the legacy address `https://clawtrate.dev/updates/beta/feed.json`, which betas built before that folder read, to serve the same feed, or the pinned beta's while `LEGACY_BETA_PIN` names one. Pages can cache the old feed for up to ten minutes. If the workflow cannot be started, or the wait ends, the script says so: look at the Site workflow's run on `main`, start it there by hand if needed, and check the feed.
+
+If GitHub refuses to start the workflow because the account's requests for the hour are used up, step 7 waits until GitHub takes requests again and repeats nothing else.
 
 If the wait in step 7 ends, the release is public and the site is behind. Don't run `--publish` again: the tag exists, so it refuses. Look at the Site workflow's run on `main`. If it failed or didn't start, run `gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main` and wait for it to finish. Then check that both addresses serve the new beta's feed, or the pinned beta's at the legacy address while it is pinned. If the Site workflow refuses the release, withdraw it (below).
 
@@ -200,6 +202,61 @@ Withdrawing the only published beta leaves the site as it was: with no beta to f
 ### The engine's update feed
 
 The site also serves the engine's update feed at `https://clawtrate.dev/updates/engine/feed.json`, with its signature beside it at `feed.json.sig`. The Site workflow takes them from the newest published beta that carries `engine-feed.json`, `engine-feed.json.sig` and the four engine tarballs. It refuses to deploy unless the signature over the feed's exact bytes verifies against a key in `packages/engine/src/update-keys.ts`, the feed is that release's version, and each tarball's address, size and SHA-256 are that release's, as GitHub lists them. It writes both files byte for byte. With no beta that carries the engine, the site has no engine feed and deploys as before. The deploy job checks that beta is still published, as it does the Beta feeds' betas.
+
+### The Windows feed
+
+A Windows beta build reads its feed at `https://clawtrate.dev/updates/channel/beta/windows/feed.json`, with its signature beside it at `feed.json.sig`. The feed names one x64 installer, with its product, platform, track, version, address, length and SHA-512. The signature is one base64 Ed25519 signature over the feed's exact bytes, by a key in `packages/engine/src/update-keys.ts`, the same scheme as the engine's feed. A beta that ships for Windows carries three more files: the installer `Clawtrate-<version>-win-x64.exe`, `windows-feed.json` and `windows-feed.json.sig`. `apps/desktop/packaging/windows-feed.ts` writes the feed for an installer, signs it with a key file, and checks a feed and its signature as the app would:
+
+```sh
+node apps/desktop/packaging/windows-feed.ts write Clawtrate-0.3.0-win-x64.exe 0.3.0 > windows-feed.json
+node apps/desktop/packaging/windows-feed.ts check windows-feed.json windows-feed.json.sig --version 0.3.0 --installer Clawtrate-0.3.0-win-x64.exe
+```
+
+Only the release keys sign a feed the site serves, and only away from the hosted Windows build. The Site workflow serves the Windows files of the newest published beta whose three files all check out: GitHub's digest of each, the signature, the feed for that release's version, and the installer's release address, size and SHA-512 against the bytes it serves. A beta whose Windows files are missing or fail a check is passed over for the one before it. The Windows feed never stops a deploy and never moves because of a partial upload. With no such beta the site has no Windows feed. The deploy job checks that beta is still published, as it does the other feeds' betas.
+
+### The Windows beta build
+
+`.github/workflows/windows-beta.yml` builds the unsigned Windows x64 installer of a beta that is already published for the Mac. It runs only by hand, on GitHub-hosted runners, and publishes nothing:
+
+```sh
+gh workflow run windows-beta.yml -f tag=v0.3.0
+```
+
+The first job checks that the tag is a three-number beta tag before anything asks GitHub about it. It then reads the commit from the tag ref itself, `git/ref/tags/<tag>`, peeled through any tag object, so a branch of the same name never answers. `apps/desktop/packaging/windows-beta.ts select` checks the rest. The tag must be a published prerelease, released from that commit. Its `feed.json` and `latest-mac.json` must check out as the site checks them, its engine feed must be signed by a release key, and each file must match GitHub's digest. The release's display title is cosmetic and never read.
+
+The build job checks out that commit on `windows-2025`. It builds with the Mac beta's release date, the engine's version, team and feed, and the Windows Beta feed as the only feed (`CLAWTRATE_NIGHTLY_UPDATE_FEED_URL`, with `CLAWTRATE_UPDATE_FEED_URL` unset). It checks the installer is unsigned and that the build's receipt names that commit and that feed alone. The build job runs the beta's own code, so it holds no permission to attest anything.
+
+The next job downloads the installer by its artifact ID onto a runner of its own, checks its size and SHA-256 against the build's, and installs it for the current user. It starts the installed app with a data folder of its own (`e2e-packaged/windows-beta/installed.ts`). The app must say it runs that version on Beta, reading the Windows Beta feed's host alone, with its engine at the same version. Only then does a separate job download the installer by its ID again, check its bytes, and record build provenance for the `.exe` itself with `actions/attest-build-provenance`. That job runs no code from the repository.
+
+Each attempt names its artifacts after itself (`windows-installer-<version>-<attempt>`) and leaves its own result record, the `windows-beta-result-<attempt>` artifact. The record holds the candidate and predecessor versions, the tag and its commit, and the run and attempt. Each job appears with its ID and the attempt that produced its result, so a rerun of the record job alone still names the earlier attempt's build. Each artifact appears with its ID, its digest and the job and attempt that uploaded it, checked against GitHub's own row for that ID. The record also holds what the installed app said, the installer's name, size and SHA-256, the attestation, and the five upgrade outcomes. Its outcomes stay `not-run`, so its `verdict` is `incomplete` when every job succeeded and `failed` otherwise. The upgrade trial gives the outcomes, in a record of its own.
+
+### The Windows upgrade trial
+
+`.github/workflows/windows-beta-trial.yml` tries a candidate that a Windows beta run built, installed, checked and attested before any Windows beta goes public. It runs only by hand, on GitHub-hosted runners, and publishes nothing. It takes the build run and attempt, the predecessor's tag, and the staging feeds:
+
+```sh
+node apps/desktop/packaging/windows-trial.ts feeds signed --candidate Clawtrate-0.3.1-win-x64.exe --candidate-version 0.3.1 \
+  --predecessor Clawtrate-0.3.0-win-x64.exe --predecessor-version 0.3.0 --release-date 2026-12-21T00:00:00.000Z
+# The release service signs each of signed/candidate.json, changed-installer.json and older-version.json
+# into <name>.json.sig with windows-feed.ts sign and the release key, away from GitHub.
+gh workflow run windows-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> -f predecessor=v0.3.0 \
+  -f feeds="$(node apps/desktop/packaging/windows-trial.ts bundle signed)"
+```
+
+The trial runs the real public bytes. The app gets no test key, no trial address and no switch. On each disposable runner, the hosts file sends the Windows Beta feed's host name to a local HTTPS server. A throwaway root in the machine's trusted roots signs that server's certificate. The app reads its compiled feed address, trusts the system's store as Windows builds do for a signed feed (`docs/decisions.md`, "What the download checks"), and checks each feed against its release keys. Each staging feed names its installer in a folder of its own under `/windows-trial/` on the feed's host, which the live site never serves.
+
+The first job checks the inputs before any request names them. It takes the candidate from the build run's record, which must be a run of `windows-beta.yml` on `main` whose installed app checked out. It downloads the installer by its artifact ID and checks it against the record's digests and GitHub's. It verifies the installer's provenance with `gh attestation verify`, requiring this workflow on `main` and a GitHub-hosted runner. The predecessor must be a published beta. Its installer comes from its release, or for a private predecessor from its own build run, checked the same way. The staging feeds must be signed by a release key, readable by the app from the feed's address, and must name their staging folders, their versions and those installers' sizes and SHA-512s. A candidate that is not newer than its predecessor is refused.
+
+Five jobs then each run one case on a runner of their own with `e2e-packaged/windows-beta/trial.ts`. The app is started with a data folder of the trial's own and a debugging port, so its engine runs the scripted agent and no agent program runs. Each case makes a bot with its main task and a second task, each with a message answered.
+
+- `idle-upgrade` and `busy-upgrade`: the installed predecessor is offered the candidate, downloads and checks it, and restarts into it from the window's own Restart, the busy one with a run going. The candidate must then run from the same folder, on Beta at its version with its engine at the same version, with the same data folder, bot, tasks and messages. The busy run's final state must be one the engine gives it.
+- `changed-installer-refused`: the candidate's signed feed is served with an installer of the same size and one byte changed. It must be refused for its digest before anything installs.
+- `bad-signature-refused`: the candidate's feed is served with a byte its signature does not cover. It must be refused before any installer is fetched.
+- `older-version-refused`: the installed candidate is offered the predecessor and must offer nothing.
+
+After each refusal, the installed version must be unchanged and the app must start again with its data and answer a message. Each case leaves its own artifact, `windows-trial-<case>-<attempt>`. The last job writes `windows-beta-trial-result-<attempt>`. It names the candidate's build run, record, installer and artifact, the predecessor and its source, the staging feeds' digests, and each case's outcome from its newest attempt with the job and artifact that gave it. Its `verdict` is `passed` only when the builds and feeds checked out and all five cases passed.
+
+The first Windows beta has no public predecessor. Its trial starts from a private build of an earlier published beta, made by `windows-beta.yml` like any other and never attached to a release. Both builds must come from tags that already carry the Windows updater's signed-feed install and its trust in the system's store for signed answers.
 
 ### What's new on the download page
 

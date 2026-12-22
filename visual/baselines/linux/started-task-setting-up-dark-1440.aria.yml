@@ -63,7 +63,6 @@
       - paragraph: I started a task for it under Marlow.
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 1 action
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

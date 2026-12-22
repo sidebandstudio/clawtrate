@@ -5,7 +5,9 @@
 // opened, with the folder each was given (a named subscription's own; none for the default), and
 // says one line a turn. Their programs are files on the engine's PATH that nothing runs. Claude
 // Code's sign-in by code is a stand-in that prints a made-up address and takes what is written to
-// it; Codex's device way answers a made-up page and code. Nothing here is real or reaches outside.
+// it; Codex's device way answers a made-up page and code. A sign-in on this computer opens nothing:
+// where a check allows one (`signInHere`), a stand-in is kept until the check ends it. Nothing here
+// is real or reaches outside.
 // The engine holds its record alone while it runs: `record` reads it once `close` has stopped it.
 // A check can have a turn play a script of its own, by its text (`plays`), such as a call of one
 // of the engine's tools over the tool server it gave the session; every other turn says `REPLY`.
@@ -20,8 +22,10 @@ import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
+  CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
+  CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
   programOnPath,
   ScriptedAgent,
@@ -37,6 +41,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
+import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 import { lookingAgents } from "./machine-box.ts";
 
@@ -61,16 +66,38 @@ export type SignInAsked = { agent: string; home: string | undefined; away: boole
 export type SessionGiven = { agent: string; cwd: string; instructions: string };
 /** A turn as the agent was given it: the person's words and the engine's note ahead of them. */
 export type TurnGiven = { agent: string; text: string; context: string | undefined };
+/** A sign-in on this computer: what it was started with, and how the check ends it. */
+export type SignInHere = {
+  command: string;
+  args: readonly string[];
+  /** The engine ended it, as Stop does. */
+  stopped: boolean;
+  /** The person signs in to `agent` (or the named subscription it was for) on its page, and its program ends. */
+  finish(agent: Agent): void;
+};
 /** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
 export type Play = (text: string) => ScriptStep[] | undefined;
 
 /**
- * `models`: what each agent's look lists, for a check that chooses a model; none lists any
- * otherwise, and each agent runs on its default.
+ * `models` lets a check list models for each agent. Each agent uses its default otherwise.
+ * `google` supplies the engine's stand-in for Google sign-in and Gmail. `signInHere` lets a
+ * sign-in on this computer start, by a stand-in; without it, one that tries to throws.
+ * `namedSignedIn`: whether a named subscription's folder is found signed in before the check signs
+ * it in; it is unless false.
  */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
-  { models = {} }: { models?: Partial<Record<Agent, readonly AgentModel[]>> } = {},
+  {
+    models = {},
+    google,
+    signInHere = false,
+    namedSignedIn = true,
+  }: {
+    models?: Partial<Record<Agent, readonly AgentModel[]>>;
+    google?: GoogleOptions;
+    signInHere?: boolean;
+    namedSignedIn?: boolean;
+  } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
   const home = join(dir, "engine");
@@ -81,11 +108,15 @@ export async function startAccountsEngine(
     chmodSync(join(path, program), 0o755);
   }
   const signed = { ...signedIn };
+  /** The named subscriptions' folders the check has signed in. */
+  const namedIn = new Set<string>();
   const opened: Opened[] = [];
   const asked: SignInAsked[] = [];
   const sessions: SessionGiven[] = [];
   const turns: TurnGiven[] = [];
   const plays: Play[] = [];
+  /** Each sign-in started on this computer, in order. */
+  const here: SignInHere[] = [];
   /** What was written to each of Claude Code's sign-ins by code, in order. */
   const written: string[] = [];
   /** Whether Claude Code's sign-in takes the code it is given, or refuses it. */
@@ -95,22 +126,29 @@ export async function startAccountsEngine(
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
-    // A named subscription's folder is signed in; the default is as the check says.
+    // A named subscription's folder is signed in, unless `namedSignedIn` is false until the check
+    // signs it in; the default is as the check says.
     look: async (input) => ({
       found: true,
-      signedIn: input.home !== undefined || signed[kind as Agent] === true,
+      signedIn:
+        input.home !== undefined
+          ? namedSignedIn || namedIn.has(input.home)
+          : signed[kind as Agent] === true,
       ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
     }),
     async signInLaunch(input) {
       asked.push({ agent: kind, home: input.home, away: input.away === true });
       const command = await programOnPath(kind, input.env);
       if (command === undefined) return undefined;
+      // A named subscription's folder, as the agents' own launches give it.
+      const variable = kind === "claude" ? CLAUDE_HOME_VARIABLE : CODEX_HOME_VARIABLE;
+      const env = { ...input.env, ...(input.home !== undefined && { [variable]: input.home }) };
       if (input.away !== true) {
         const args = kind === "claude" ? CLAUDE_SIGN_IN : CODEX_SIGN_IN;
-        return { command, args, cwd: input.cwd, env: { ...input.env } };
+        return { command, args, cwd: input.cwd, env };
       }
-      const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
-      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
+      const away = { ...env, BROWSER: SIGN_IN_BROWSER };
+      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env: away };
     },
     // Codex signs in from another computer the device way.
     ...(kind === "codex"
@@ -121,7 +159,8 @@ export async function startAccountsEngine(
               (resolve) => (device = resolve),
             );
             const stop = async () => device?.("failed");
-            return { started: { url: DEVICE_PAGE, code: SHORT_CODE, ended, stop } };
+            const exited = ended.then(() => {});
+            return { started: { url: DEVICE_PAGE, code: SHORT_CODE, ended, stop, exited } };
           },
         }
       : {}),
@@ -170,6 +209,33 @@ export async function startAccountsEngine(
     };
   };
 
+  /** A sign-in on this computer: nothing opens, and it ends when the check or the engine says. */
+  const startHere = ({ command, args }: { command: string; args: readonly string[] }) => {
+    if (!signInHere) throw new Error("nothing is installed or signed in here");
+    // The folder its launch was asked for, just before it starts: a named one's, or none.
+    const folder = asked.at(-1)?.home;
+    let ended!: (end: SetUpEnd) => void;
+    const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
+    const kept: SignInHere = {
+      command,
+      args,
+      stopped: false,
+      finish(agent) {
+        if (folder === undefined) signed[agent] = true;
+        else namedIn.add(folder);
+        ended({ code: 0, signal: null, started: true });
+      },
+    };
+    here.push(kept);
+    return {
+      exited,
+      end: async () => {
+        kept.stopped = true;
+        ended({ code: null, signal: "SIGTERM", started: true });
+      },
+    };
+  };
+
   const stops: (() => Promise<unknown>)[] = [];
   let closed: Promise<void> | null = null;
   const close = () =>
@@ -182,25 +248,37 @@ export async function startAccountsEngine(
   };
 
   try {
-    const engine = await startEngine({
+    const started = {
       home,
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
+      ...(google && { google }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
-        // Only a sign-in by code is started here, by its stand-in.
-        start: () => {
-          throw new Error("nothing is installed or signed in here");
-        },
+        start: startHere,
         startAway,
         platform: "darwin",
         home: join(dir, "person"),
         canRun: () => true,
       },
-    });
+    } satisfies Parameters<typeof startEngine>[0];
+    let engine = await startEngine(started);
     stops.push(() => engine.close());
-    const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+    // The apps opened as the owner: like the desktop's, their host never dials a restarted engine
+    // by itself.
+    const owned: EngineHostRuntime[] = [];
+    // The last shell the owner was sent: its sequence is what the owner has reviewed.
+    let shellSequence = 0;
+    const open = (url: string) => {
+      const socket = new WebSocket(url);
+      socket.addEventListener("message", ({ data }) => {
+        const frame = JSON.parse(String(data)) as { t?: unknown; sequence?: unknown };
+        if (frame.t === "shell" && typeof frame.sequence === "number")
+          shellSequence = frame.sequence;
+      });
+      return socket as unknown as EngineSocket;
+    };
     const owner = createEngineClient({ credential: SECRET, open });
     stops.unshift(async () => owner.stop());
     await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
@@ -244,6 +322,8 @@ export async function startAccountsEngine(
     return {
       home,
       owner: owner as EngineClient,
+      /** The sequence of the last shell the owner was sent, as a grant's `reviewed`. */
+      shellSequence: () => shellSequence,
       signed,
       opened,
       asked,
@@ -255,6 +335,7 @@ export async function startAccountsEngine(
       plays,
       written,
       paste,
+      here,
       /** Ends Codex's device-way sign-in as its program says it ended. */
       endDevice(end: "completed" | "expired" | "failed") {
         if (end === "completed") signed.codex = true;
@@ -274,6 +355,7 @@ export async function startAccountsEngine(
         })) as EngineHostRuntime;
         ownerHost = runtime;
         stops.unshift(() => runtime.stop());
+        owned.push(runtime);
         return serve(page, runtime);
       },
 
@@ -287,6 +369,11 @@ export async function startAccountsEngine(
         if (!ownerHost) throw new Error("no owner's host to reconnect");
         ownerHost.detach();
         await ownerHost.reattach(to);
+      },
+      /** Drops the owner's host's connection to this engine, and leaves it down until `redial`. */
+      drop() {
+        if (!ownerHost) throw new Error("no owner's host to drop");
+        (ownerHost.client as EngineClient).pause();
       },
       /**
        * Drops the owner's host's connection to this engine and dials it again, as a client that
@@ -340,6 +427,18 @@ export async function startAccountsEngine(
 
       close,
       remove,
+      /**
+       * Stops the engine alone, while the apps on it stay open, and starts it again on the same
+       * home and port. The owner's apps are then brought back to it, as the desktop app does when
+       * its engine's process listens again.
+       */
+      async restart() {
+        await engine.close();
+        engine = await startEngine({ ...started, port: engine.port });
+        const { port, engineId } = engine;
+        for (const runtime of owned)
+          await runtime.reattach({ port, ownerSecret: SECRET, engineId });
+      },
       /** Rows of the engine's record, read once `close` has stopped it. */
       record(sql: string, ...params: (string | number | null)[]) {
         const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });

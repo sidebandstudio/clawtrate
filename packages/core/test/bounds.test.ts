@@ -223,6 +223,104 @@ describe("a record's title as a tool row shows it", () => {
   });
 });
 
+it("#4093: a line about what a bot runs on keeps its 80-character names and its 100-character effort whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const name = each.repeat(80);
+    const effort = (each === "👍" ? "e" : each).repeat(100);
+    const side = {
+      agent: "codex",
+      subscriptionId: "work",
+      subscription: name,
+      modelId: "gpt",
+      model: name,
+      effort,
+    };
+    const engineLine = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "change",
+      bot: name,
+      from: side,
+      to: side,
+      undone: false,
+    };
+    const checked = {
+      kind: "subscription-checked",
+      check: "models",
+      agent: "codex",
+      subscription: name,
+      models: 1,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: checked }] });
+    expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, checked]);
+  }
+});
+
+it("#4119: a line of a bot's added subscription keeps its 60-character name and its ids whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const engineLine = {
+      kind: "subscription-added",
+      subscriptionId: "f3b1c2d4-0000-4000-8000-000000000001",
+      addId: "effect:tool:f3b1c2d4-0000-4000-8000-000000000002",
+      agent: "codex",
+      name: each.repeat(60),
+      undone: false,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
+it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, whatever they are", () => {
+  for (const each of ["👍", '"', "\\", "\ud83c"]) {
+    const engineLine = {
+      kind: "bot-setting-changed",
+      botId: "ada",
+      changeId: "change",
+      setting: "job",
+      job: each.repeat(300),
+      jobCut: false,
+      undone: false,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
+it("#4144: the line of Ask before changes turned off keeps an 80-character device name whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const by = { by: "device", device: each.repeat(80) };
+    const engineLine = { kind: "asking-turned-off", botId: "ada", ...by };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
+it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {
+  for (const each of ["e", '"', "\\"]) {
+    const level = each.repeat(100);
+    const effort = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "change",
+      setting: "effort",
+      from: level,
+      to: level,
+      back: level,
+      undone: false,
+    };
+    const fast = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "change-2",
+      setting: "fast",
+      undone: true,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine: effort }, { engineLine: fast }] });
+    expect(kept.items.map((item) => item.engineLine)).toEqual([effort, fast]);
+  }
+});
+
 it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
   const name = "👍🏽".repeat(80);
   const missedRun = {
@@ -235,4 +333,9 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
   };
   const kept = enforce(TRANSCRIPT, { items: [{ missedRun }] });
   expect(kept.items[0]?.missedRun.name).toBe(name);
+});
+
+it("#4319: the runs a chat's line says are used stay with it", () => {
+  const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
+  expect(kept.items[0]?.runsUsed).toBe(20);
 });

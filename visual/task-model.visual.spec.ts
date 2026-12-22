@@ -66,7 +66,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     });
 
     test(`F-045: a change waits for the running turn, ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${RUNNING}&taskmodel=held`);
+      await openFixture(page, `gateway=on&${RUNNING}&taskmodel=held`);
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-model-line")).toHaveText("Held until Otto's turn ends.");
       await expect(page.getByTestId("task-model-select")).toBeDisabled();
@@ -162,7 +162,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     });
 
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${DETAILS}&taskmodel=refused`);
+      await openFixture(page, `gateway=on&${DETAILS}&taskmodel=refused`);
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-model-line")).toHaveText(
         'Couldn\'t change the model: thinkingLevel "high" is not supported for scripted/dev-1 (use off|low|medium)',
@@ -201,7 +201,7 @@ test.describe("task model keyboard", () => {
   test("F-045: the pane's Tab order is its head, its tabs, then the Model group in reading order, and nothing of it takes focus by itself", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&taskmodel=set`);
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=write&taskmodel=set`);
     await page.getByRole("button", { name: "Show work panel" }).click();
     const work = page.getByTestId("work-panel");
     await work.getByRole("tab", { name: "Details" }).click();

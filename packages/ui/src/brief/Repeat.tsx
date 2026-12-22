@@ -2,7 +2,6 @@
 // already here. The engine's record says when it runs, whether it is paused and why it missed
 // a brief. Only the create's own answer or receipt can settle a Turn on whose reply was lost.
 import {
-  BRIEF_READS,
   gatewayStamp,
   randomId,
   sameStamp,
@@ -36,28 +35,32 @@ import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
 import { CloseIcon, RepeatIcon } from "../icons.tsx";
 import { RailNoticeLine, useActionRunner, type RailNotice } from "../RailActions.tsx";
-import {
-  draftOf,
-  newDraft,
-  nextRuns,
-  scheduleOf,
-  usualZone,
-  zoneOf,
-  type Draft,
-} from "../routines/draft.ts";
+import { nextRuns, usualZone, zoneOf } from "../routines/draft.ts";
 import { useKeyedRead } from "../routines/read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
-import { useNewProposalStands } from "./proposals.ts";
+import {
+  briefHere,
+  CHANGED_SINCE,
+  changesFrom,
+  choiceOf,
+  draftFor,
+  errorText,
+  newRoutine,
+  useHourClock,
+  useNewProposalStands,
+  WEEKDAYS,
+  writeNote,
+  type Choice,
+} from "./proposals.ts";
 import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
 export const FollowingContext = createContext<(() => boolean) | null>(null);
 const DAY = 86_400_000;
-const WEEKDAYS = [1, 2, 3, 4, 5];
 /** The days as the card shows them, Monday first; 0 is Sunday. */
 const WEEK: Array<[number, string, string]> = [
   [1, "M", "Monday"],
@@ -70,9 +73,6 @@ const WEEK: Array<[number, string, string]> = [
 ];
 /** How long the messages under a closing card take to rise into its room. */
 const RISE_MS = 200;
-
-/** What the card chooses: the days, the time and zone, and whether the phone is told. */
-export type Choice = { botId: string; days: number[]; time: string; tz: string; phone: boolean };
 
 /** The routine as it was when Edit opened, on the engine that listed it. */
 type Editor = { routine: Routine; stamp: GatewayStamp };
@@ -116,13 +116,6 @@ export const repeats = (routine: Routine) =>
   (routine.schedule.kind === "cron" || routine.schedule.kind === "every") &&
   !routine.deleteAfterRun;
 
-/**
- * The brief routines whose briefs come to this chat, by the record: the one named (a brief's own,
- * or the one a proposal changes), or one kept here.
- */
-export const briefHere = (routine: Routine, routineId: string | null, taskKey: string) =>
-  routine.purpose === "brief" && (routine.id === routineId || routine.sharedSessionKey === taskKey);
-
 export const pausedLine = (name: string) => `${name}'s brief is paused.`;
 
 /** "HH:MM" of `ms` on the wall clock in `tz`. */
@@ -133,41 +126,6 @@ function wallTime(ms: number, tz: string): string {
     minute: "2-digit",
     hourCycle: "h23",
   }).format(ms);
-}
-
-/** The draft the Routines page would hold for this choice, so its schedule is written the same way. */
-function draftFor(choice: Choice, now: number): Draft {
-  const sorted = [...choice.days].sort((a, b) => a - b);
-  const when =
-    sorted.length === 7 ? "daily" : sorted.join() === WEEKDAYS.join() ? "weekdays" : "days";
-  return {
-    ...newDraft(choice.botId, [], now),
-    when,
-    days: sorted,
-    time: choice.time,
-    tz: choice.tz,
-    tzChosen: true,
-  };
-}
-
-/** A routine's choice as the card would hold it: its schedule as the editor reads it. */
-export function choiceOf(routine: Routine, now: number): Choice | null {
-  const draft = draftOf(routine, now);
-  if (draft.locked || draft.cron || !["daily", "weekdays", "weekly", "days"].includes(draft.when))
-    return null;
-  const days =
-    draft.when === "daily"
-      ? [0, 1, 2, 3, 4, 5, 6]
-      : draft.when === "weekdays"
-        ? WEEKDAYS
-        : draft.days;
-  return {
-    botId: routine.botId,
-    days,
-    time: draft.time,
-    tz: draft.tz,
-    phone: routine.deliver?.phone ?? false,
-  };
 }
 
 /** "today", "yesterday", else the weekday's name ("Saturday"), of a past `ms` in `tz`. */
@@ -213,28 +171,6 @@ function onLine(routine: Routine, bot: string, now: number): { lead: string; res
   };
 }
 
-const CHANGED_SINCE = "the routine has changed since.";
-
-/** What a write that wasn't saved says. */
-export function writeNote(word: string, result: RoutineWrite): string | null {
-  switch (result.status) {
-    case "saved":
-      return null;
-    case "refused":
-      if (word === "save" && result.error === CHANGED_SINCE)
-        return "Couldn't save: it changed meanwhile.";
-      return `Couldn't ${word}: ${result.error}`;
-    case "unknown":
-      return `Not confirmed. ${result.error}`;
-    case "not-sent":
-      return `Couldn't ${word}: ${notSentNote(result.reason)}`;
-    case "deleted":
-      return `Couldn't ${word}: it was deleted.`;
-    case "conflict":
-      return `Couldn't ${word}: ${word === "undo" ? CHANGED_SINCE : "it changed meanwhile."}`;
-  }
-}
-
 /**
  * What a Turn on that wasn't saved says under the line, in the app's own words: never the engine's,
  * since Edit and Routines are right there. Said only while the record doesn't show it on.
@@ -258,48 +194,11 @@ const NOT_SAVED = {
  */
 type Asked = { botId: string; choice?: Choice | undefined; id?: string | undefined };
 
-export const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
-/** The input a Turn on writes: this brief's choice, its reads all the engine records. */
-export function newRoutine(
-  choice: Choice,
-  botName: string,
-  taskKey: string | null,
-  now: number,
-): NewBriefRoutine {
-  return {
-    botId: choice.botId,
-    name: `${botName}'s brief`,
-    text: "Write my brief.",
-    schedule: scheduleOf(draftFor(choice, now)),
-    target: "other",
-    reads: BRIEF_READS.map((kind) => ({ kind })),
-    deliver: { chat: true, phone: choice.phone },
-    ...(taskKey === null ? {} : { taskId: taskKey }),
-  };
-}
-
 /** The brief routine already going to the chat a Turn on names, as the engine would refuse. */
 const goesThere = (routines: Routine[], input: NewBriefRoutine) =>
   input.taskId === undefined
     ? undefined
     : routines.find((each) => each.purpose === "brief" && each.sharedSessionKey === input.taskId);
-
-/** Only what differs between the card's choice and a routine's: its schedule, its phone, or both. */
-export function changesFrom(routine: Routine, choice: Choice, now: number): BriefRoutineEdit {
-  const was = choiceOf(routine, now);
-  const sameDays = was !== null && [...was.days].sort().join() === [...choice.days].sort().join();
-  const sameSchedule =
-    was !== null &&
-    sameDays &&
-    was.time === choice.time &&
-    was.tz === zoneOf(draftFor(choice, now));
-  return {
-    ...(sameSchedule ? {} : { schedule: scheduleOf(draftFor(choice, now)) }),
-    ...(was?.phone === choice.phone ? {} : { deliver: { chat: true, phone: choice.phone } }),
-  };
-}
 
 /**
  * What a Turn on's reads and answers showed of this chat's routine: a read names its bot and where
@@ -480,19 +379,6 @@ async function createBrief(
     asked: choice,
     retry: keep,
   };
-}
-
-/**
- * The time, an hour at a time: what the line and the card say changes with the day, and a chat open
- * for hours redraws them a few times, not every half minute.
- */
-export function useHourClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 3_600_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 /** Reduced motion, from the system or from the app's own setting. */
@@ -1125,7 +1011,7 @@ function RepeatHere({
       });
   }, [known, current, routine, listedHere, revision, missing, unverified]);
 
-  const admin = env.connection.canAdmin;
+  const admin = env.connection.canManage;
   const away = !env.connected;
   // Only an engine whose brief routines name their chat and honour the phone is offered the card.
   const offered = env.connection.briefRoutines === true;

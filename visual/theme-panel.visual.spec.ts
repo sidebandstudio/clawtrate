@@ -191,7 +191,7 @@ for (const [size, theme] of [
     });
 
     test(`#3384: the pill leaves Request access clear in ${theme}`, async ({ page }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+      await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, theme);
       await shortcut(page);
       await minimize(page);
       await checkPill(page, page.getByRole("button", { name: "Request access" }), !!size.phone);

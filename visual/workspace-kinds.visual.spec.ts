@@ -333,7 +333,7 @@ test.describe("workspace kinds behaviour", () => {
   test("F-637: loading, a failed read and the gateway's limit are as for any file opened from Files", async ({
     page,
   }) => {
-    await openData(page, "dark", "&fileload=failed");
+    await openData(page, "dark", "&gateway=on&fileload=failed");
     // The first opening fails; Try again draws the table.
     await filesPanel(page).locator(".file-row", { hasText: "disk-by-folder.csv" }).click();
     await expect(reader(page).getByTestId("reader-failed")).toContainText(

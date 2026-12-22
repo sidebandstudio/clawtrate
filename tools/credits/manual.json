@@ -373,12 +373,17 @@
       "version": "tag rust-v0.171.0",
       "license": "Apache-2.0",
       "copyright": "Copyright 2025 OpenAI",
-      "note": "packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.",
+      "note": "packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. packages/agents/src/codex/background-terminals.ts holds the types of two experimental requests Codex leaves out of what it generates, written by hand from its Rust types at the same tag. They are types only: nothing of them is in a built app.",
       "shipsIn": [],
       "files": [
         {
           "repoPath": "packages/agents/src/codex/protocol",
           "upstream": "codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/src/codex/background-terminals.ts",
+          "upstream": "codex-rs/app-server-protocol/src/protocol/v2/thread.rs (tag rust-v0.171.0, the background terminal types, written in TypeScript)",
           "shipsIn": []
         }
       ]

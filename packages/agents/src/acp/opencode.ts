@@ -137,6 +137,7 @@ export const OPENCODE_AGENTS: readonly string[] = [
 export function openCodeBinding(
   model: string,
   permissionMode?: PermissionMode,
+  engineAsks: readonly string[] = [],
 ): Record<string, string> | undefined {
   // OpenCode reads `{env:…}` and `{file:…}` in its configuration, this one included: an id is
   // untrusted text, and one with a brace (or a character that is not one line) is not bound.
@@ -144,9 +145,14 @@ export function openCodeBinding(
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) return undefined;
   const provider = model.slice(0, slash);
-  const permission =
-    permissionMode === undefined ? undefined : OPENCODE_PERMISSIONS[permissionMode];
-  if (permissionMode !== undefined && permission === undefined) return undefined;
+  const offered = permissionMode === undefined ? undefined : OPENCODE_PERMISSIONS[permissionMode];
+  if (permissionMode !== undefined && offered === undefined) return undefined;
+  // The engine asks about these tools of its own itself, as the call comes to it: each by its whole
+  // name, so another server's tool whose name begins the same way still asks. The server under the
+  // engine's name is always the engine's: as a session opens, OpenCode puts the one it is given in
+  // place of any it has by that name, and when it can't reach it, it has no tools of that name.
+  const own = engineAsks.map((tool) => [`${TOOL_SERVER_NAME}_${tool}`, "allow"]);
+  const permission = offered && { ...offered, ...Object.fromEntries(own) };
   const held = { model, ...(permission === undefined ? {} : { permission }) };
   const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, held]));
   // OpenCode merges an older `mode` table into its agents after this binding: its own primary
@@ -210,6 +216,8 @@ export const OPENCODE_PERMISSIONS: Partial<Record<PermissionMode, Record<string,
     // The engine's own tools that reach only the person or the bot itself, as OpenCode names a
     // tool server's tools; any other of its tools asks.
     ...Object.fromEntries([...OWN_TOOLS].map((tool) => [`${TOOL_SERVER_NAME}_${tool}`, "allow"])),
+    // The engine asks once itself before the first use of the computer (`runsWithNoCard`).
+    [`${TOOL_SERVER_NAME}_computer`]: "allow",
   },
   "full-access": {
     "*": "allow",
@@ -315,6 +323,9 @@ export const OPENCODE: AcpAgent = {
   majors: [1],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
+  // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that
+  // here: only the one-time choices are offered.
+  permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },

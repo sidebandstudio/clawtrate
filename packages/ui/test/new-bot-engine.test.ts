@@ -15,6 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -90,8 +91,8 @@ const connectionOf = (engine: boolean, more: Partial<ConnectionState> = {}): Con
   gatewayId: READ.gatewayId,
   target: READ.target,
   connectedAt: READ.connectedAt,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
   ...more,
 });
@@ -117,7 +118,7 @@ function draw(
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
-    remember("first-bot", {
+    remember(firstDraft(READ.gatewayId), {
       target: READ.target,
       url: "ws://127.0.0.1:1/ws",
       gatewayId: READ.gatewayId,
@@ -198,7 +199,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   remember("new-bot", null);
-  remember("first-bot", null);
+  remember(firstDraft(READ.gatewayId), null);
 });
 
 describe("New bot on the engine", () => {
@@ -355,7 +356,7 @@ describe("New bot on the engine", () => {
     ];
     const cases = [
       { accounts: { status: "error" as const } },
-      { connection: { canAdmin: false } },
+      { connection: { canManage: false } },
       { connection: { gatewayId: null } },
     ];
     const said = (more: (typeof cases)[number]) =>
@@ -366,7 +367,7 @@ describe("New bot on the engine", () => {
   it("says on the waiting line why a bot can't be made here: no manage, or reconnecting", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true }, undefined, more));
-    expect(said({ connection: { canAdmin: false } })).toBe(
+    expect(said({ connection: { canManage: false } })).toBe(
       "This Mac can't make bots on this Mac. To change that, add it again there with a new setup code.",
     );
     expect(said({ connection: { gatewayId: null } })).toBe(
@@ -440,7 +441,7 @@ describe("first-bot setup on the engine", () => {
     expect(field?.[2]).toBe("");
     expect(create(html)).not.toContain("disabled");
     // What was typed is kept with the name until a bot is made.
-    remember("first-bot", {
+    remember(firstDraft(READ.gatewayId), {
       target: READ.target,
       url: "ws://127.0.0.1:1/ws",
       gatewayId: READ.gatewayId,
@@ -490,7 +491,7 @@ describe("first-bot setup on the engine", () => {
     const cases = [
       { accounts: { status: "loading" as const } },
       { accounts: { status: "error" as const } },
-      { connection: { canAdmin: false } },
+      { connection: { canManage: false } },
     ];
     for (const more of cases) {
       const html = draw({ engine: true, first: true }, undefined, more);
@@ -502,7 +503,7 @@ describe("first-bot setup on the engine", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true, first: true }, undefined, more));
     expect(said({ accounts: { status: "loading" } })).toBe("Looking for your agents…");
-    expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
+    expect(said({ connection: { canManage: false, computer: "studio" } })).toBe(
       "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
     );
     expect(said({ connection: { status: "reconnecting" } })).toBe(

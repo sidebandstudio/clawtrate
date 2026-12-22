@@ -114,7 +114,7 @@ export function UsedUp({
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
-  const live = connection.status === "connected" && connection.canAdmin;
+  const live = connection.status === "connected" && connection.canManage;
   // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
   const canRetry = live && retry !== null && movedTo !== undefined;
   const other =
@@ -142,7 +142,7 @@ export function UsedUp({
   };
   const line =
     movedTo !== undefined
-      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts))
+      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts, "inside"))
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
@@ -180,7 +180,7 @@ export function UsedUp({
                 disabled={moving}
                 onClick={() => void move()}
               >
-                {W.moveTo(subscriptionName(other, accounts.accounts))}
+                {W.moveTo(subscriptionName(other, accounts.accounts, "inside"))}
               </button>
             )
           )}

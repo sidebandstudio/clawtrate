@@ -134,9 +134,27 @@ describe("the engine's own tool rows", () => {
     ["start_task", "start a task", "Starting a task", "Started a task"],
     ["message_bot", "message a bot", "Messaging a bot", "Messaged a bot"],
     ["read_task", "read a task", "Reading a task", "Read a task"],
+    ["list_tasks", "list tasks", "Listing tasks", "Listed tasks"],
+    ["message_task", "message a task", "Messaging a task", "Messaged a task"],
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    [
+      "list_subscriptions",
+      "list the subscriptions",
+      "Listing the subscriptions",
+      "Listed the subscriptions",
+    ],
+    ["set_bot_model", "change a bot's model", "Changing a bot's model", "Changed a bot's model"],
+    [
+      "refresh_models",
+      "read the models again",
+      "Reading the models again",
+      "Read the models again",
+    ],
+    ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
+    ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
+    ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
   it.each(tools)(
@@ -253,6 +271,60 @@ describe("the engine's own tool rows", () => {
     ]);
     expect(label("preview_page", titled)).toEqual(["Previewed a page"]);
     expect(label("start_task", titled)).toEqual(["Started a task"]);
+  });
+
+  it("#4127: a sign-in's row names the agent in every state, and says the reason when it didn't finish", () => {
+    const row = (change: Partial<ActionCall>) =>
+      drawn({ ...own("t", "sign_in_agent"), engineTitle: "Codex", ...change }, engine);
+    const label = (change: Partial<ActionCall>) =>
+      classed(row(change), "action-object")[0]!.children;
+    expect(label({ status: "running", text: null })).toEqual([
+      "Waiting for you to sign in to Codex",
+    ]);
+    expect(label({})).toEqual(["Signed in to Codex"]);
+    expect(label({ status: "stopped" })).toEqual(["Stopped waiting for you to sign in to Codex"]);
+    const failed = { isError: true, text: "The Codex sign-in ran out of time." };
+    expect(label(failed)).toEqual(["Couldn't sign in to Codex"]);
+    const summary = row(failed).findAll((node) => node.type === "summary")[0]!;
+    expect(summary.props["aria-description"]).toBe("The Codex sign-in ran out of time.");
+    // The name is the engine's, never the call's own word for it.
+    const unnamed = { ...own("t", "sign_in_agent"), args: { agent: "someone@example.com" } };
+    const said = classed(drawn(unnamed, engine), "action-object")[0]!.children;
+    expect(said).toEqual(["Signed in to an agent"]);
+  });
+
+  it("#4471: a saved draft's row says who the engine recorded it is to, never whom the call named", () => {
+    const label = (change: Partial<ActionCall>) =>
+      classed(drawn({ ...own("t", "save_gmail_draft"), ...change }, engine), "action-object")[0]!
+        .children;
+    expect(label({ engineTitle: "ferry@example.com" })).toEqual([
+      "Saved a draft to ferry@example.com",
+    ]);
+    expect(label({ engineTitle: "ferry@example.com and 2 others" })).toEqual([
+      "Saved a draft to ferry@example.com and 2 others",
+    ]);
+    const args = { to: ["ferry@example.com"] };
+    expect(label({ args })).toEqual(["Saved a draft"]);
+    expect(label({ args, isError: true })).toEqual(["Couldn't save a draft"]);
+  });
+
+  it("#4471: a draft whose answer was lost says the bot tried to save it, with the reason, and one Gmail refused that it couldn't", () => {
+    const said = (change: Partial<ActionCall>) => {
+      const row = drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine);
+      const summary = row.findAll((node) => node.type === "summary")[0]!;
+      return [
+        classed(row, "action-object")[0]!.children[0],
+        summary.props["aria-description"] as unknown,
+      ];
+    };
+    const reason = "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.";
+    const text = `${reason}\nDon't save it again unless the person asks.`;
+    expect(said({ engineTitle: "ferry@example.com and 2 others", text })).toEqual([
+      "Tried to save a draft to ferry@example.com and 2 others",
+      reason,
+    ]);
+    const no = "Google refused the request on desk@example.com.";
+    expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {

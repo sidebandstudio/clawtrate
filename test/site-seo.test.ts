@@ -42,6 +42,7 @@ describe("clawtrate.dev technical SEO metadata", () => {
     ["privacy/index.html", "https://clawtrate.dev/privacy/"],
     ["docs/index.html", "https://clawtrate.dev/docs/"],
     ["download/mac/index.html", "https://clawtrate.dev/download/mac/"],
+    ["download/windows/index.html", "https://clawtrate.dev/download/windows/"],
   ] as const;
 
   it.each(PAGES)(
@@ -115,6 +116,7 @@ describe("clawtrate.dev technical SEO metadata", () => {
       "https://clawtrate.dev/",
       "https://clawtrate.dev/docs/",
       "https://clawtrate.dev/download/mac/",
+      "https://clawtrate.dev/download/windows/",
       "https://clawtrate.dev/integrations/",
       "https://clawtrate.dev/pricing/",
       "https://clawtrate.dev/privacy/",

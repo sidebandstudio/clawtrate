@@ -41,7 +41,7 @@ async function taskMenu(page: Page, title: string) {
 test("F-012 F-054: on a writing connection each bot has a New task button, and the bots' + adds a bot; New task creates an empty task, selects it and focuses its composer", async ({
   page,
 }) => {
-  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await openFixture(page, `gateway=on&scene=rail-write&${OTTO}`, "light");
   const create = page.getByRole("button", { name: "New task with Otto" });
   await expect(create).toHaveAttribute("title", "New task with Otto");
   const [c, r] = await Promise.all([create.boundingBox(), rail(page).boundingBox()]);
@@ -1241,7 +1241,7 @@ test("F-022: Mark as unread and Mark as read in a task's menu, sent to the host;
 test("F-014 F-016: Pin and Move to change the gateway's arrangement; sections are small grey words; Remove from takes a bot out", async ({
   page,
 }) => {
-  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await openFixture(page, `gateway=on&scene=rail-write&${OTTO}`, "light");
   await bot(page, "Juniper").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin" }).click();
   await expect(page.getByRole("list", { name: "Pinned bots" }).locator(".bot")).toHaveCount(1);
@@ -1376,7 +1376,7 @@ test("F-021 F-057: a waiting creature asks with a question beside it, with no wo
 
 test("on a read-only connection the rail offers none of the task actions", async ({ page }) => {
   for (const scene of ["main", "rail-read"]) {
-    await openFixture(page, `scene=${scene}&${OTTO}`, "light");
+    await openFixture(page, `scene=${scene}&${OTTO}&access=read`, "light");
     await settle(page);
     await expect(page.getByTestId("plus")).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
@@ -1490,7 +1490,7 @@ test.describe("on a phone", () => {
 test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
   page,
 }) => {
-  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await openFixture(page, `gateway=on&scene=rail-write&${OTTO}`, "light");
   // Another tool's task: Rename, and no Regenerate.
   await taskMenu(page, "Certificate renewal");
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();

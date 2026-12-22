@@ -15,6 +15,7 @@ import {
   type ReactNode,
   type SVGProps,
 } from "react";
+import { shownExactly } from "@clawtrate/core";
 import { selectContents } from "../clipboard.ts";
 import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
 import { useShowCommands } from "../preferences.ts";
@@ -23,6 +24,7 @@ import type { RawContent } from "./raw.ts";
 import {
   CLIP_LINES,
   copiedWords,
+  copyWhat,
   countLines,
   formatJson,
   moreWords,
@@ -268,7 +270,7 @@ export function CodeBlock({
 }: {
   label: string;
   text: string;
-  /** What the copy button names; the label in lower case by default. */
+  /** What the copy button names; by default the label, its first letter lowered. */
   copy?: string;
   tone?: "danger";
   /** The gateway cut it: "text" gives the size received, "structured" does not. */
@@ -283,7 +285,7 @@ export function CodeBlock({
       <div className="code-head">
         <p className="code-label">{label}</p>
         <CopyButton
-          what={copy ?? label.toLowerCase()}
+          what={copy ?? copyWhat(label)}
           text={text}
           selectTarget={() => block.current}
           {...(truncated ? { note: "what was received" } : {})}
@@ -340,7 +342,15 @@ export function Fields({ rows }: { rows: Row[] }) {
 
 // Raw -------------------------------------------------------------------------------
 
-/** What the gateway sent, as it sent it. Nothing is invented to fill a part. */
+/** A block of Raw: a character that would not show is written, and copied, as its code. */
+function RawBlock(props: Parameters<typeof CodeBlock>[0]) {
+  return <CodeBlock {...props} text={shownExactly(props.text)} />;
+}
+
+/**
+ * What the gateway sent, as it sent it, with each character that would not show written as its code.
+ * Nothing is invented to fill a part.
+ */
 export function RawView({ raw }: { raw: RawContent }) {
   const place = rawPlace(useEngineMachine());
   if (raw.state === "loading") {
@@ -383,22 +393,22 @@ export function RawView({ raw }: { raw: RawContent }) {
           <div className="fields-row">
             <dt>{RAW_WORDS.tool}</dt>
             <dd>
-              <span className="tool-name">{raw.tool}</span>
-              <CopyButton what="tool name" text={raw.tool} />
+              <span className="tool-name">{shownExactly(raw.tool)}</span>
+              <CopyButton what="tool name" text={shownExactly(raw.tool)} />
             </dd>
           </div>
         </dl>
       )}
       {missing("Arguments")}
       {raw.args !== undefined && (
-        <CodeBlock
+        <RawBlock
           label={raw.argsLabel ?? RAW_WORDS.arguments}
           text={formatJson(raw.args)}
           copy="arguments"
         />
       )}
       {raw.error ? (
-        <CodeBlock
+        <RawBlock
           label={raw.resultLabel ?? RAW_WORDS.error}
           text={raw.error}
           copy="error"
@@ -406,7 +416,7 @@ export function RawView({ raw }: { raw: RawContent }) {
           {...(raw.truncated ? { truncated: "structured" as const } : {})}
         />
       ) : raw.result !== undefined && raw.result !== null ? (
-        <CodeBlock
+        <RawBlock
           label={raw.resultLabel ?? RAW_WORDS.result}
           text={formatJson(raw.result)}
           copy="result"
@@ -417,7 +427,7 @@ export function RawView({ raw }: { raw: RawContent }) {
       ) : null}
       {missing("Result")}
       {(raw.events ?? []).map(([label, value]) => (
-        <CodeBlock key={label} label={label} text={formatJson(value)} copy={label.toLowerCase()} />
+        <RawBlock key={label} label={label} text={formatJson(value)} />
       ))}
       {raw.timing && raw.timing.length > 0 && (
         <>
@@ -438,17 +448,20 @@ export function RawView({ raw }: { raw: RawContent }) {
 function CopyRows({ rows, suffix }: { rows: Row[]; suffix: string }) {
   return (
     <dl className="fields">
-      {rows.map((row) => (
-        <div className="fields-row" key={row.label}>
-          <dt>{row.label}</dt>
-          <dd>
-            <span className="mono">{row.value}</span>
-            {row.value !== RAW_WORDS.notReported && (
-              <CopyButton what={`${row.label.toLowerCase()} ${suffix}`} text={row.value} />
-            )}
-          </dd>
-        </div>
-      ))}
+      {rows.map((row) => {
+        const value = shownExactly(row.value);
+        return (
+          <div className="fields-row" key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>
+              <span className="mono">{value}</span>
+              {value !== RAW_WORDS.notReported && (
+                <CopyButton what={`${copyWhat(row.label)} ${suffix}`} text={value} />
+              )}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }

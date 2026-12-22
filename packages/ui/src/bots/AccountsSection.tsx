@@ -81,7 +81,7 @@ export function useAccountsSection({
   const [busy, setBusy] = useState(false);
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const engine = connection.engine === true;
   const computer = engine ? (connection.computer ?? "this computer") : undefined;
   useFindAccounts(connection, shown);

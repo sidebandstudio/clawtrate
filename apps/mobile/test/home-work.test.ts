@@ -48,7 +48,7 @@ const state: ClawtrateState = {
     engine: true,
     status: "connected",
     gatewayId: "garden",
-    canWrite: true,
+    canOperate: true,
   },
   discovery: { ...initialState.discovery, status: "ready" },
   bots: [pip, otto],
@@ -206,6 +206,65 @@ describe("F-707: work across bots", () => {
     ).toEqual([
       ["Hike", "Which trail today?", "Your answer lets Pip go on.", 4],
       ["Beds", "Water the beds", "Allowing changes beds.md.", 6],
+    ]);
+  });
+  it("#4445: a request to use the Mac names the computer the engine says, or the computer it runs on", () => {
+    const mac = { kind: "access" as const, computer: "consent" as const };
+    const asking = {
+      requestId: "turn:a1",
+      kind: "approval" as const,
+      prompt: "Otto wants to use this Mac",
+      createdAt: 6,
+      action: mac,
+    };
+    const on = (computer: string | undefined, loaded: boolean) =>
+      homeWork(
+        {
+          ...state,
+          connection: { ...state.connection, ...(computer === undefined ? {} : { computer }) },
+          tasksByBot: { Pip: [], Otto: [{ ...beds, asking }] },
+          transcripts: loaded
+            ? {
+                Beds: {
+                  ...transcript(beds),
+                  approvals: [
+                    approvalCard(
+                      {
+                        ...request("a1", 6),
+                        kind: "approval",
+                        taskId: "Beds",
+                        prompt: asking.prompt,
+                        action: mac,
+                      },
+                      otto.id,
+                    ),
+                  ],
+                },
+              }
+            : {},
+        },
+        {},
+        new Map(),
+      ).needs.map((row) => [row.preview, row.call, row.change]);
+    expect(on("Studio", false)).toEqual([
+      ["Otto wants to use Studio", undefined, "Allowing lets Otto use Studio."],
+    ]);
+    expect(on(undefined, false)).toEqual([
+      [
+        "Otto wants to use the computer it runs on",
+        undefined,
+        "Allowing lets Otto use the computer it runs on.",
+      ],
+    ]);
+    expect(on("Studio", true)).toEqual([
+      ["Get more access", "Otto wants to use Studio", "Allowing lets Otto use Studio."],
+    ]);
+    expect(on(undefined, true)).toEqual([
+      [
+        "Get more access",
+        "Otto wants to use the computer it runs on",
+        "Allowing lets Otto use the computer it runs on.",
+      ],
     ]);
   });
   it("#3783: of a task's loaded cards, only the one it waits on says what answering changes", () => {

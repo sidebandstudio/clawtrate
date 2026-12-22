@@ -15,6 +15,8 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "main",
     rows: "F-456",
+    // A device that reads; this Mac's engine lets its owner write.
+    query: "&access=read",
     ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Read-only."),
   },
   {
@@ -62,16 +64,19 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-stopped-timeouts",
+    query: "&gateway=on",
     rows: "F-101",
     ready: (page) => expect(page.getByTestId("stop-note")).toContainText("got no answer"),
   },
   {
     scene: "run-stopped-with",
+    query: "&gateway=on",
     rows: "F-298 F-296 F-297",
     ready: (page) => expect(page.getByTestId("stopped-with")).toBeVisible(),
   },
   {
     scene: "run-stopped-follow-up",
+    query: "&gateway=on",
     rows: "F-296 F-298",
     ready: (page) =>
       expect(page.getByTestId("stop-note").last()).toContainText(
@@ -117,6 +122,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-quiet",
+    query: "&gateway=on",
     rows: "F-642",
     // Opened while its run goes on: counted from the newest time its history read gives (F-642).
     ready: (page) =>
@@ -130,7 +136,8 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-question",
     rows: "F-468",
-    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Held until you answer"),
+    // On the engine a message sent while the question waits goes into the turn at once.
+    ready: (page) => expect(page.getByTestId("steer-waiting")).toBeVisible(),
   },
   {
     scene: "run-queued",
@@ -149,22 +156,26 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-stopped-elsewhere",
+    query: "&gateway=on",
     rows: "F-097",
     ready: (page) =>
       expect(page.getByTestId("stop-note")).toContainText("with no local Stop confirmed."),
   },
   {
     scene: "run-finished-before-stop",
+    query: "&gateway=on",
     rows: "F-419",
     ready: (page) => expect(page.getByTestId("stop-note")).toContainText("Finished before Stop"),
   },
   {
     scene: "not-run-api-key",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) => expect(page.getByTestId("turn-error")).toContainText("Change account"),
   },
   {
     scene: "not-run-other",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
@@ -173,6 +184,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-run-setting-up",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
@@ -245,6 +257,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-started",
+    query: "&gateway=on",
     rows: "",
     ready: (page) => expect(page.getByTestId("turn-error")).toContainText("didn't start a run"),
   },
@@ -254,39 +267,52 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("turn-error")).toBeVisible(),
   },
   {
+    scene: "run-too-long",
+    rows: "#4332",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText("This conversation got too long for"),
+  },
+  {
     scene: "run-turn-limit",
     rows: "F-100",
-    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("50 minute limit"),
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText("turn reached the time limit"),
   },
   {
     scene: "stop-failed",
+    query: "&gateway=on",
     rows: "F-103",
     ready: (page) => expect(page.getByRole("alert")).toContainText("Couldn't stop Otto."),
   },
   {
     scene: "send-failed",
+    query: "&gateway=on",
     rows: "F-075",
     ready: (page) => expect(page.getByTestId("outgoing")).toContainText("Failed to send"),
   },
   {
     scene: "stopped-not-sent",
+    query: "&gateway=on",
     rows: "F-468",
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
   },
   {
     scene: "not-sent-stopped-before-it-ran",
+    query: "&gateway=on",
     rows: "F-468",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText("Stopped before it reached the bot."),
   },
   {
     scene: "not-sent-another-gateway",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText("It was written for another gateway"),
   },
   {
     scene: "not-sent-files-unavailable",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText(
@@ -295,6 +321,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "queued-refused",
+    query: "&gateway=on",
     rows: "F-061",
     // The one refused start on the shelf, and the frame final around it.
     ready: async (page) => {
@@ -305,6 +332,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "send-unknown",
+    query: "&gateway=on",
     rows: "F-075",
     ready: (page) =>
       expect(page.getByTestId("outgoing")).toContainText(
@@ -313,6 +341,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "offline-send",
+    query: "&gateway=on",
     rows: "F-287 F-104",
     ready: (page) =>
       expect(page.getByTestId("outgoing").last()).toContainText("Sends when reconnected"),

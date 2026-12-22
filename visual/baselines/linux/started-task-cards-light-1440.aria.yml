@@ -81,7 +81,6 @@
       - paragraph: "Clear old downloads finished: 18 GB freed."
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 4 actions 1 failed
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

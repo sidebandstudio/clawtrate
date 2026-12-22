@@ -1,5 +1,6 @@
 // Devices: one-time codes, device sessions, revoking them and turning sharing off.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -17,6 +18,7 @@ import {
 import {
   BEFORE_MESSAGE_FILES,
   createTask,
+  recordAt,
   recordPath,
   sendMessage,
   taskIdOf,
@@ -26,6 +28,7 @@ import {
 import { computerView } from "../src/tools/computer-view.ts";
 import { virtualScreen } from "../src/tools/virtual-screen.ts";
 import { ConnectionItem } from "../src/connections/log.ts";
+import { createDevices } from "../src/devices/devices.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -164,7 +167,7 @@ describe("one-time codes", () => {
     await ask(phone, "call", "device.rename", { deviceId: id, name: "Kitchen" });
     const listed = await ask(phone, "read", "devices.list");
     expect(listed).toEqual({
-      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true }],
+      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
     });
     const again = await hello(port, token);
     await ask(again.peer, "call", "device.revoke", { deviceId: id });
@@ -598,6 +601,24 @@ describe("device sessions", () => {
     expect((await hello(restarted.port, kept.token)).frame).toMatchObject({ t: "welcome" });
   });
 
+  it("#4317: are listed with when each last sent anything but a ping", async () => {
+    const { port, me, clock } = await setUp();
+    const { id, token } = await paired(port, (await makeCode(me)).code);
+    const activeAt = async () =>
+      ((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.activeAt;
+    expect(await activeAt()).toBeUndefined();
+    const { peer: phone } = await hello(port, token);
+    const said = clock.now();
+    clock.advance(60_000);
+    phone.send({ t: "ping" });
+    expect(await phone.next()).toEqual({ t: "pong" });
+    expect(await activeAt()).toBe(said);
+    clock.advance(60_000);
+    await ask(phone, "read", "devices.list");
+    expect(await activeAt()).toBe(clock.now());
+    expect(((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.id).toBe(id);
+  });
+
   it("are listed with no token or hash, and renamed by a caller with manage", async () => {
     const { port, me } = await setUp();
     // Its pairing socket is still open.
@@ -678,6 +699,215 @@ describe("a code's host", () => {
         refused: "The host is not a name or address with a port.",
       });
     }
+  });
+});
+
+const markDevice = (peer: Peer, deviceId: string, ownerDevice: boolean) =>
+  ask(peer, "call", "device.owner.set", { deviceId, ownerDevice });
+
+describe("the owner's devices", () => {
+  it("#4146: an Owner role alone, a read-only phone and an expired pairing cannot approve mail", () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate", "owner"]);
+    narrowSession(record, ["read"]);
+    const rows = record.deviceRows();
+    const read = rows.all().find((row) => !row.scopes.includes("operate"))!.id;
+    const other = rows.all().find((row) => row.id !== read)!.id;
+    const clock = manualClock();
+    const devices = createDevices({ rows, clock, ended: () => {}, sharingChanged: () => {} });
+    onTestFinished(() => devices.close());
+    expect(devices.ownerApproval(other)()).toBe(false);
+    expect(devices.setOwnerDevice(read, true)).toBe(true);
+    expect(devices.ownerApproval(read)()).toBe(false);
+    expect(devices.setOwnerDevice(other, true)).toBe(true);
+    const current = devices.ownerApproval(other);
+    expect(current()).toBe(true);
+    clock.jump(DEVICE_SESSION_TTL_MS + 1);
+    expect(current()).toBe(false);
+  });
+
+  it("#3617: an existing pairing keeps its token and scopes through the upgrade and starts unmarked", async () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const token = narrowSession(before, ["read", "operate"]);
+    const id = before.deviceRows().all()[0]!.id;
+    before.close();
+    const raw = new DatabaseSync(path);
+    try {
+      recordAt(raw, 79);
+      expect(
+        raw
+          .prepare("PRAGMA table_info(devices)")
+          .all()
+          .map((column) => column.name),
+      ).not.toContain("owner_device");
+    } finally {
+      raw.close();
+    }
+    const { port, me, record } = await setUp(testRecord(path));
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
+    expect(await ask(me, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+    });
+    const { peer, frame } = await hello(port, token);
+    expect(frame).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    expect(await markDevice(me, id, true)).toEqual({ value: null });
+    expect(await ask(peer, "read", "devices.list")).toEqual({ refused: "not allowed" });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect((await hello(port, token)).frame).toMatchObject({ scopes: ["read", "operate"] });
+  });
+
+  it("#3617: only the local owner can see or change the mark, even after a rename and restart", async () => {
+    const record = testRecord();
+    const clock = manualClock();
+    const first = await serve(record, { clock });
+    const me = await owner(first.port);
+    const phone = await paired(first.port, (await makeCode(me)).code, { name: "Phone" });
+    const device = (await hello(first.port, phone.token)).peer;
+    expect(await markDevice(device, phone.id, true)).toEqual({ refused: "not allowed" });
+    expect(
+      await ask(device, "call", "device.owner.set", {
+        deviceId: phone.id,
+        ownerDevice: true,
+        localOwner: true,
+      }),
+    ).toEqual({ refused: "not allowed" });
+    expect(await markDevice(me, phone.id, true)).toEqual({ value: null });
+    expect(
+      await ask(device, "call", "device.rename", { deviceId: phone.id, name: "Renamed" }),
+    ).toEqual({ value: null });
+    const shown = {
+      id: phone.id,
+      name: "Renamed",
+      createdAt: 0,
+      lastSeenAt: 0,
+      connected: true,
+      activeAt: 0,
+    };
+    expect(await ask(device, "read", "devices.list", { localOwner: true })).toEqual({
+      value: [shown],
+    });
+    expect(await ask(me, "read", "devices.list")).toEqual({
+      value: [{ ...shown, ownerDevice: true }],
+    });
+    expect(await markDevice(device, phone.id, false)).toEqual({ refused: "not allowed" });
+    expect(await ask(device, "call", "sharing.off")).toEqual({ refused: "not allowed" });
+    await first.close();
+
+    const next = await serve(record, { clock });
+    const again = await owner(next.port);
+    expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
+    expect(await ask(again, "read", "devices.list")).toEqual({
+      value: [{ ...shown, ownerDevice: true }],
+    });
+    expect(await markDevice(again, phone.id, false)).toEqual({ value: null });
+    expect(record.deviceRows().all()).toMatchObject([{ id: phone.id, ownerDevice: false }]);
+    expect(await ask(again, "read", "devices.list")).toEqual({ value: [shown] });
+    expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
+  });
+
+  it("#3617: an owner credential through a custom host cannot set or read the mark", async () => {
+    const record = testRecord();
+    const token = narrowSession(record, ["read"]);
+    const id = record.deviceRows().all()[0]!.id;
+    const first = await serve(record, { clock: manualClock() });
+    expect(await markDevice(await owner(first.port), id, true)).toEqual({ value: null });
+    await first.close();
+    const host = "engine.example.com";
+    const { port } = await serve(record, { clock: manualClock(), allowedHosts: [host] });
+    const { peer, frame } = await hello(port, SECRET, host);
+    expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect((await hello(port, token, host)).frame).toMatchObject({ scopes: ["read"] });
+    expect(await ask(peer, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
+    });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a listener on all addresses cannot mark a phone even with a loopback host", async () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate"]);
+    const id = record.deviceRows().all()[0]!.id;
+    const first = await serve(record, { clock: manualClock() });
+    expect(await markDevice(await owner(first.port), id, true)).toEqual({ value: null });
+    await first.close();
+    const ownerSecret = SECRET + randomBytes(32).toString("base64url");
+    const server = await serve(record, { clock: manualClock(), host: "0.0.0.0", ownerSecret });
+    const { peer, frame } = await hello(server.port, ownerSecret);
+    expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect(await ask(peer, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+    });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a second hello cannot turn a paired socket into the owner", async () => {
+    const { port, me, record } = await setUp();
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    const { id } = (frame as { device: { id: string } }).device;
+    expect(await markDevice(me, id, true)).toEqual({ value: null });
+    // A read already on the socket is answered before the refusal, without the mark.
+    const stream = (peer.socket as unknown as { _socket: Socket })._socket;
+    stream.cork();
+    peer.send({ t: "read", id: "list", kind: "devices.list", payload: {} });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    stream.uncork();
+    const list = await peer.next();
+    expect(list).toMatchObject({ t: "answer", id: "list", ok: true, value: [{ id }] });
+    expect((list.value as Frame[])[0]).not.toHaveProperty("ownerDevice");
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    await peer.closed;
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a mark needs a live device, an explicit choice and no extra claims", async () => {
+    const record = testRecord();
+    narrowSession(record, ["work"]);
+    const machine = record.deviceRows().all()[0]!;
+    const { port, me } = await setUp(record);
+    expect(await markDevice(me, machine.id, true)).toEqual({ refused: "No such device." });
+    const { id } = await paired(port, (await makeCode(me)).code);
+    expect(await markDevice(me, "missing", true)).toEqual({ refused: "No such device." });
+    for (const fields of [
+      {},
+      { ownerDevice: 1 },
+      { ownerDevice: "true" },
+      { ownerDevice: true, scopes: ["owner"] },
+    ]) {
+      expect(await ask(me, "call", "device.owner.set", { deviceId: id, ...fields })).toHaveProperty(
+        "refused",
+      );
+    }
+    expect(
+      record
+        .deviceRows()
+        .all()
+        .every((row) => !row.ownerDevice),
+    ).toBe(true);
+  });
+
+  it("#3617: revocation, expiry and sharing off erase the mark and pairing again never inherits it", async () => {
+    const { record, me, clock, port } = await setUp();
+    const add = async () => {
+      const { id } = await paired(port, (await makeCode(me)).code, { name: "Phone" });
+      expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
+      expect(await markDevice(me, id, true)).toEqual({ value: null });
+      return id;
+    };
+    const revoked = await add();
+    await ask(me, "call", "device.revoke", { deviceId: revoked });
+    expect(record.deviceRows().all()).toEqual([]);
+    const expired = await add();
+    expect(expired).not.toBe(revoked);
+    // The owner's choice does not claim the session or count as the phone's use.
+    clock.jump(UNCLAIMED_SESSION_MS + 1);
+    expect(await markDevice(me, expired, true)).toEqual({ refused: "No such device." });
+    expect(record.deviceRows().all()).toEqual([]);
+    await add();
+    await ask(me, "call", "sharing.off");
+    expect(record.deviceRows().all()).toEqual([]);
   });
 });
 

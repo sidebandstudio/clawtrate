@@ -4,7 +4,14 @@
 // any message, under no row. Messages typed during a call carry no call and stay where they are.
 // What the row says comes from the call's record only, never from the words of a message, except
 // a call with no subject yet, which shows its first words as the engine would name it meanwhile.
-import type { ConnectionState, Run, TaskActivity, TaskCall, TranscriptItem } from "@clawtrate/core";
+import {
+  isActive,
+  type ConnectionState,
+  type Run,
+  type TaskActivity,
+  type TaskCall,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import type { CallPhase } from "./call-session.ts";
 
 /** Where each held call's row goes, and which messages fold under one. */
@@ -185,7 +192,16 @@ export const CALL_SCREEN_WORDS = {
   mutedLine: (bot: string) => `You're muted · ${bot} waits for you`,
   /** Muted while the bot works on its reply or reads it: it still answers. */
   mutedAnswering: (bot: string) => `You're muted · ${bot} can still answer`,
+  /** While the microphone is on its way: at the start, after Unmute and after a card. */
+  moment: "One moment…",
+  turningOn: "Turning the microphone on…",
   hears: (bot: string) => `Mic on · only ${bot} hears you`,
+  /** While the bot works or its reply is read aloud. */
+  answering: (bot: string) => `Not listening · ${bot} is answering`,
+  /** While a question or an approval is open: it is never answered by voice. */
+  onCard: "Not listening · answer on the card",
+  waiting: "Waiting for you",
+  stopReading: "Stop reading",
   strip: (bot: string) => `Call with ${bot}`,
   transcript: "Transcript",
   mute: "Mute",
@@ -197,6 +213,41 @@ export const CALL_SCREEN_WORDS = {
   ended: "Call ended. The microphone is off.",
   failed: (reason: string) => `Call ended. ${reason}`,
 } as const;
+
+/**
+ * The reply each stopped or failed run left off in, by its id. A call reads aloud only what its bot
+ * finished saying. The record keeps such a reply as it keeps any other, so its run says it.
+ */
+export function cutReplies(transcript: {
+  items: readonly TranscriptItem[];
+  runs: readonly Pick<Run, "id" | "state">[];
+}): ReadonlySet<string> {
+  const cut = new Set<string>();
+  for (const run of transcript.runs) {
+    if (run.state !== "stopped" && run.state !== "failed" && run.state !== "cancelled") continue;
+    const last = transcript.items.findLast(
+      (item) => item.role === "assistant" && item.runId === run.id,
+    );
+    if (last?.messageId) cut.add(last.messageId);
+  }
+  return cut;
+}
+
+/**
+ * The replies of a run that goes on, by their ids. The engine marks a reply as a note on the way to
+ * the answer only once an action follows it, and never after the run. So a call reads them then.
+ */
+export function unfinishedReplies(transcript: {
+  items: readonly TranscriptItem[];
+  runs: readonly Pick<Run, "id" | "state">[];
+}): ReadonlySet<string> {
+  const going = new Set(transcript.runs.filter((run) => isActive(run.state)).map((run) => run.id));
+  return new Set(
+    transcript.items.flatMap((item) =>
+      item.messageId && item.runId && going.has(item.runId) ? [item.messageId] : [],
+    ),
+  );
+}
 
 /** Whether the task's record holds a question or an approval still open, whatever its run's state. */
 export const requestOpen = (activity: Pick<TaskActivity, "questions" | "approvals">): boolean =>
@@ -233,19 +284,19 @@ export type CallOffer =
 /**
  * Whether Call is offered, and why it can't be pressed when it can't. Only on the engine, to a
  * connection that may operate the task: the engine takes every call command on the `operate`
- * scope (`canWrite`). On an engine from before calls it shows disabled with the update it needs;
+ * scope (`canOperate`). On an engine from before calls it shows disabled with the update it needs;
  * offline, disabled with no words; while the task is on a call this window didn't make (another
  * window's), disabled with that.
  */
 export function callOffer(
-  connection: Pick<ConnectionState, "engine" | "calls" | "canWrite" | "status"> & {
+  connection: Pick<ConnectionState, "engine" | "calls" | "canOperate" | "status"> & {
     computer?: string | null;
   },
   { interactive, elsewhere }: { interactive: boolean; elsewhere: boolean },
 ): CallOffer {
   if (connection.engine !== true || !interactive) return { shown: false };
   if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
-  if (!connection.canWrite) return { shown: false };
+  if (!connection.canOperate) return { shown: false };
   if (connection.calls !== true)
     return {
       shown: true,

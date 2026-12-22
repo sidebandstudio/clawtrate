@@ -182,7 +182,7 @@ export function useInstructionsEditor({
         : null,
     [opened],
   );
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const canEdit = online && admin && stamp !== null;
   // Below admin the reason is given; with no read of the live connection's bot list, none is.
   const needsAdmin = online && !admin && stamp !== null;
@@ -194,6 +194,8 @@ export function useInstructionsEditor({
   const [drafts, setDrafts] = useState<Drafts>(() => keptOf(key) ?? {});
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
+  // Read again when the bot changes its job or instructions from a chat, or that is undone.
+  const instructionsRev = state.bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -202,21 +204,38 @@ export function useInstructionsEditor({
       live.current = false;
     };
   }, []);
+  // Saves written so far: a read that began before the last one may hold the text it replaced, so
+  // the files are read again.
+  const saves = useRef(0);
   useEffect(() => {
     if (!online || !visible || !stamp || missing) return;
     let active = true;
+    const began = saves.current;
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
       .then((files) => {
         if (!active) return;
+        if (saves.current !== began) return setRevision((n) => n + 1);
         setReads(files);
         setReadError(null);
+        // A file shows what was read now, unless text typed in it waits to be saved: that stays,
+        // held to the read it was typed on.
+        setDrafts((current) => {
+          const typed = Object.entries(current).filter(
+            ([, draft]) => draft.text !== draft.base.text,
+          );
+          return typed.length === Object.keys(current).length ? current : Object.fromEntries(typed);
+        });
       })
-      .catch((error: unknown) => active && setReadError(errorText(error)));
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (saves.current !== began) setRevision((n) => n + 1);
+        else setReadError(errorText(error));
+      });
     return () => {
       active = false;
     };
-  }, [bridge, botId, stamp, online, visible, revision, missing]);
+  }, [bridge, botId, stamp, online, visible, revision, missing, instructionsRev]);
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
@@ -284,7 +303,11 @@ export function useInstructionsEditor({
     }
     if (!live.current) return false;
     if (result.outcome === "written") {
-      setDraft(file, { text: result.file.text, base: result.file });
+      saves.current += 1;
+      const saved = result.file;
+      // The file as it is now, which Cancel puts back.
+      setReads((current) => current && current.map((each) => (each.name === file ? saved : each)));
+      setDraft(file, { text: saved.text, base: saved });
       setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
       return true;
     }

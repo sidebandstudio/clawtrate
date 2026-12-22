@@ -170,6 +170,7 @@ export const MACOS_PATHS = [
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
+  "packages/engine/test/lan-certificate.test.ts",
 ];
 
 // Windows diagnostics load the launch configuration and its setup. Only
@@ -233,6 +234,7 @@ export const ENGINE_PATHS = [
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
   "apps/desktop/src/main/haptics.ts",
+  "apps/desktop/src/main/notices.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",
@@ -278,12 +280,19 @@ export const MOBILE_PATHS = ["apps/mobile/**"];
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The Mac app shows a computer's name by the engine's own rule.
+  "packages/engine/src/computer-name.ts",
+  // Every screen names a subscription with the engine's own function.
+  "packages/engine/src/wire/subscription-name.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
   // The brief fixture works out a routine's next run as the engine does.
   "packages/engine/src/checkins/schedule.ts",
+  // Routines says a schedule in the words a routine's approval card has.
+  "packages/engine/src/checkins/schedule-words.ts",
+  "packages/agents/src/schedule-words.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
@@ -541,6 +550,9 @@ const CLIENT_TESTS = [
   "packages/engine-client/test/**/*.test.ts",
   "packages/engine/test/google.test.ts",
   "packages/engine/test/google-tools.test.ts",
+  "packages/engine/test/google-send.test.ts",
+  "packages/engine/test/retry-and-an-email.test.ts",
+  "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",

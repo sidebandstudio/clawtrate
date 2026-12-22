@@ -42,6 +42,71 @@ describe("parseBridgeCommand", () => {
     ).toThrow("invalid installation decision");
   });
 
+  it("#4244: a send setting names one bot and one account, Off or Ask, and nothing else gets through", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };
+    for (const mode of ["off", "ask"]) {
+      const command = { type: "setGoogleSend", ...at, mode };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    const ask = { type: "setGoogleSend", ...at, mode: "ask" };
+    for (const mode of ["allow", "ASK", "", null, true, undefined, ["ask"]])
+      expect(() => parseBridgeCommand({ ...ask, mode }), String(mode)).toThrow("invalid access");
+    for (const extra of [
+      { abilities: ["send"] },
+      { abilities: ["read", "send"] },
+      { capability: "read" },
+      { botIds: ["otto", "pip"] },
+    ])
+      expect(() => parseBridgeCommand({ ...ask, ...extra })).toThrow("invalid access");
+    expect(() => parseBridgeCommand({ ...ask, botId: ["otto", "pip"] })).toThrow();
+    // Nor does the other abilities' command name sending, or Ask, alone or mixed with others.
+    const access = { type: "setGoogleAccess", ...at };
+    for (const mode of ["allow", "ask", "off"])
+      for (const abilities of [["send"], ["read", "send"]])
+        expect(() => parseBridgeCommand({ ...access, abilities, mode })).toThrow("invalid access");
+    expect(() => parseBridgeCommand({ ...access, abilities: ["draft"], mode: "ask" })).toThrow(
+      "invalid access",
+    );
+    expect(parseBridgeCommand({ ...access, abilities: ["draft"], mode: "allow" })).toMatchObject({
+      abilities: ["draft"],
+      mode: "allow",
+    });
+    // The emails a bot asked to send are read apart from its other attempts.
+    const read = { type: "readGoogleSendActivity", connectionId: "desk", since: 5, stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
+  });
+
+  it("#4026: Remove names one bot and one account, and nothing that would narrow or widen it", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };
+    const remove = { type: "removeGoogleAccess", ...at };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const extra of [
+      { mode: "off" },
+      { mode: "allow" },
+      { abilities: ["read"] },
+      { abilities: [] },
+      { capability: "send" },
+      { botIds: ["otto", "pip"] },
+      { all: true },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...extra }), JSON.stringify(extra)).toThrow(
+        "invalid access",
+      );
+    for (const wrong of [
+      { botId: ["otto", "pip"] },
+      { botId: undefined },
+      { connectionId: ["desk", "club"] },
+      { connectionId: undefined },
+      { reviewed: undefined },
+      { reviewed: -1 },
+      { stamp: undefined },
+      { stamp: { gatewayId: "engine", target: 1 } },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...wrong }), JSON.stringify(wrong)).toThrow();
+  });
+
   it("#3348: Mac input carries only a bounded gesture with a task, a view and a frame", () => {
     const key = "agent:otto:disk-space";
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };
@@ -129,6 +194,22 @@ describe("parseBridgeCommand", () => {
         failed: "x".repeat(MAX_MESSAGE_LINE_CHARS + 1),
       }),
     ).toThrow("invalid error");
+  });
+});
+
+describe("parseBridgeCommand for a bot's daily run limit", () => {
+  const stamp = { gatewayId: "gw", target: 1 };
+  it("#4319: takes a whole number from 1 to 1,000 or none, and nothing else with it", () => {
+    for (const runsADay of [1, 20, 1000, null]) {
+      const command = { type: "setBotRunLimit", botId: "otto", runsADay, stamp };
+      expect(parseBridgeCommand({ ...command, more: 1 })).toEqual(command);
+    }
+    for (const runsADay of [0, 1001, 2.5, "20", undefined, NaN])
+      expect(() =>
+        parseBridgeCommand({ type: "setBotRunLimit", botId: "otto", runsADay, stamp }),
+      ).toThrow("invalid runs a day");
+    const read = { type: "readBotRuns", botId: "otto", stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
   });
 });
 

@@ -273,8 +273,8 @@ function cacheFor<K extends object, V>(
 }
 
 /**
- * A work item with `hide` over what its action shows: its title, its input, its output and the
- * title of the record the engine's own call acted on.
+ * A work item with `hide` over what its action shows: its title, its input, its output, the title of
+ * the record the engine's own call acted on, and what a call asked another bot.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -284,11 +284,15 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const detail = hiddenIn(item.detail, hide);
   const input = hiddenIn(item.input, hide);
   const engineTitle = item.engineTitle === undefined ? undefined : hide(item.engineTitle);
+  const asked = item.asked === undefined ? undefined : hide(item.asked);
+  const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const result =
     title === item.title &&
     detail === item.detail &&
     input === item.input &&
-    engineTitle === item.engineTitle
+    engineTitle === item.engineTitle &&
+    asked === item.asked &&
+    askedBot === item.askedBot
       ? item
       : {
           ...item,
@@ -296,6 +300,8 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           detail,
           ...(input === undefined ? {} : { input }),
           ...(engineTitle === undefined ? {} : { engineTitle }),
+          ...(asked === undefined ? {} : { asked }),
+          ...(askedBot === undefined ? {} : { askedBot }),
         };
   cache.set(item, result);
   return result;

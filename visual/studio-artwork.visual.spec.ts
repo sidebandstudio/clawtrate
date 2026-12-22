@@ -343,7 +343,9 @@ test("No names the model in the picker after switching programs", async ({ page 
   await expect(card.getByText("Only Codex Luna will design the theme.")).toBeVisible();
 });
 
-test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", async ({ page }) => {
+test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothing", async ({
+  page,
+}) => {
   await openFixture(page, SCENE + "&illustration=no-plan");
   const card = await designer(page);
   const yes = card.getByRole("button", { name: "Yes", exact: true });
@@ -353,14 +355,14 @@ test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", a
   await yes.click();
   await expect(no).toHaveAttribute("aria-pressed", "true");
   await expect(billing).toHaveText(
-    "GPT Image needs a ChatGPT plan. Connect one in Accounts, or continue without it.",
+    "GPT Image needs a ChatGPT plan. Connect one in Subscriptions, or continue without it.",
   );
   expect(await request(page)).toBeNull();
   await no.click();
   await expect(billing).toHaveText("Only Claude Code Sonnet will design the theme.");
   await yes.click();
-  await billing.getByRole("link", { name: "Accounts" }).click();
-  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Accounts");
+  await billing.getByRole("link", { name: "Subscriptions" }).click();
+  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Subscriptions");
 });
 
 test("a reference keeps the local wallpaper until a new Yes discloses both actions, and Undo restores it", async ({

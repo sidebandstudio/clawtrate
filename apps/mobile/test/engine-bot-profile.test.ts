@@ -8,8 +8,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
-import { createElement, Fragment, useState, useSyncExternalStore } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -77,9 +77,9 @@ const SKILLS = [
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
  * turn has run and the agent has said what it offers.
  */
-async function pip(options: { skills?: boolean } = {}) {
+async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine>[0] } = {}) {
   const started = await engine(
-    [
+    options.turns ?? [
       [
         { type: "commands", commands: [...SKILLS] },
         { type: "say", pieces: ["Done."] },
@@ -159,6 +159,7 @@ async function pip(options: { skills?: boolean } = {}) {
  */
 async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
   const { client, botId, stamp } = chosen;
+  const reader = createProfileReader();
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     const [deleting, setDeleting] = useState<{ bot: Bot; name: string } | null>(null);
@@ -173,7 +174,7 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
           state,
           stamp,
           left: 0,
-          reader: createProfileReader(),
+          reader,
           visible: true,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
@@ -216,23 +217,111 @@ const tree = (view: ReactTestRenderer) =>
   );
 
 describe("a bot's profile on the engine", () => {
+  it("#4479: the open profile follows the bot's job and instructions and Undo without losing a draft", async () => {
+    const changed = "Tends the orchard.";
+    const text = "Water before sunrise.";
+    const chosen = await pip({
+      turns: [
+        [{ type: "tool", id: "job", tool: "set_job", input: { job: changed } }],
+        [
+          { type: "tool", id: "again", tool: "set_job", input: { job: changed } },
+          { type: "tool", id: "instructions", tool: "set_instructions", input: { text } },
+        ],
+      ],
+    });
+    const { botId, session, stamp, engine } = chosen;
+    const view = await profile(chosen);
+    const row = (id: string) =>
+      view.root.findAll((node) => typeof node.type === "string" && node.props.testID === id)[0];
+    const job = () => row("bot-job-value")?.props.children;
+    await waitFor(() => job() === JOB);
+    const { key } = await act(() =>
+      session.apply({ type: "createTask", botId, text: "Look after the orchard", label: null }),
+    );
+    await act(() => session.apply({ type: "openSession", key }));
+    const change = (setting: string) =>
+      until(engine, (state) => {
+        for (const { engineLine: line } of state.transcripts[key]?.items ?? [])
+          if (line?.kind === "bot-setting-changed" && line.setting === setting)
+            return line.changeId;
+        return undefined;
+      });
+    const jobChange = await act(() => change("job"));
+    await waitFor(() => job() === changed);
+    await act(() => session.apply({ type: "undoBotSetting", botId, changeId: jobChange, stamp }));
+    await waitFor(() => job() === JOB);
+    await pressButton(view, "bot-job-change");
+    const draft = "Tends the garden and the orchard.";
+    await act(async () => row("bot-job-field")!.props.onChangeText(draft));
+    await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Water early",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
+    const instructions = await act(() => change("instructions"));
+    await waitFor(
+      () => ids(view).includes("profile-AGENTS.md") && row("bot-job-field")?.props.value === draft,
+    );
+    await act(async () =>
+      row("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
+    );
+    await waitFor(() => job() === changed);
+    await pressButton(view, "profile-AGENTS.md");
+    await waitFor(() => tree(view).includes(text));
+    await act(() =>
+      session.apply({ type: "undoBotSetting", botId, changeId: instructions, stamp }),
+    );
+    await waitFor(() => row("profile-document")?.props.children === "This file is empty.");
+  });
+
   it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
-    expect(toggle().props.value).toBe(true);
+    expect(toggle().props.isOn).toBe(true);
     for (const on of [false, true]) {
-      await act(async () => toggle().props.onValueChange(on));
+      await act(async () => toggle().props.onIsOnChange(on));
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
-      expect(toggle().props.value).toBe(on);
+      expect(toggle().props.isOn).toBe(on);
     }
     act(() => {
       chosen.engine.store.update((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: false },
+        connection: { ...state.connection, canManage: false },
       }));
     });
-    expect(toggle().props.disabled).toBe(true);
+    expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const usesProfile = () => chosen.client.state.bots[0]?.usesProfile !== false;
+    await waitFor(() => ids(view).includes("bot-uses-profile"));
+    const toggle = () => view.root.findByProps({ testID: "bot-uses-profile" });
+    // A React Native switch in a form row stopped taking presses once the form redrew around it.
+    expect(toggle().type).toBe("Toggle");
+    expect(modifierOf(toggle().props, "accessibilityLabel")).toBe("Uses your profile");
+    expect(toggle().props.isOn).toBe(true);
+    // As the Simulator check goes: its memory page opens and closes before the switch is pressed.
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-list"));
+    const backs = view.root.findAll((node) => (node.type as unknown) === "BackButton");
+    await act(async () => backs.at(-1)!.props.onPress({ nativeEvent: {} }));
+    await waitFor(() => !ids(view).includes("memory-list"));
+    for (const on of [false, true]) {
+      await act(async () => toggle().props.onIsOnChange(on));
+      await waitFor(() => usesProfile() === on);
+      expect(toggle().props.isOn).toBe(on);
+    }
+    expect(chosen.sent.filter((command) => command.type === "setBotUsesProfile")).toEqual([
+      expect.objectContaining({ botId: chosen.botId, on: false }),
+      expect.objectContaining({ botId: chosen.botId, on: true }),
+    ]);
   });
 
   it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {

@@ -43,6 +43,7 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { defaultWorkHome } from "./work.ts";
 export { TURN_LIMIT_REFUSED } from "./settings.ts";
 export {
   FILE_GONE,
@@ -60,11 +61,14 @@ export {
 export {
   DEVICE_SCOPES,
   DEVICE_SESSION_TTL_MS,
+  JOIN_WAIT_MS,
   LAST_SEEN_WRITE_MS,
   MAX_LIVE_CODES,
+  MAX_WAITING_JOINS,
   PAIR_CODE_TTL_MS,
   PUSH_ADDRESS_MAX_CHARS,
   UNCLAIMED_SESSION_MS,
+  type WaitForYes,
 } from "./devices/devices.ts";
 export {
   pushBody,
@@ -102,6 +106,8 @@ export {
 export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
+  EXCERPT_MESSAGE_CHARS,
+  EXCERPT_READ_CHARS,
   ITEM_DETAIL_MAX_BYTES,
   MAX_PAGE,
   PREVIEW_MAX_CHARS,
@@ -117,6 +123,7 @@ export {
   TURN_LIMIT_CHECK_MS,
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
+  tooLongLine,
   type BotSetup,
   type BotSkills,
   type ToolGrants,
@@ -190,9 +197,12 @@ export {
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
+  OPEN_REQUESTS_MAX,
   type ShellAsking,
+  type ShellOpenRequest,
   type WorkCountRow,
   type WorkCounts,
+  type WorkUseRow,
 } from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";
@@ -247,7 +257,6 @@ export {
 } from "./tunnel/tunnel.ts";
 export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
 export { ciaoBonjour } from "./lan/ciao.ts";
-export { findOpenssl } from "./lan/key.ts";
 export type { LanSetUp } from "./lan/lan.ts";
 export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";

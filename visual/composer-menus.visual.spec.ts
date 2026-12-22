@@ -8,7 +8,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } fro
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
 const open = (page: Page, theme: "light" | "dark" = "light") =>
-  openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, theme);
+  openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`, theme);
 const field = (page: Page) => page.getByTestId("composer-input");
 
 async function record(page: Page): Promise<void> {

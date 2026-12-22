@@ -1,9 +1,9 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
 // an approval request, but for a read of a file handed to the task, for a call of one of the
-// engine's own tools that reaches only the person or the bot (`OWN_TOOLS`), and for a write to one
-// of the bot's own settings files, which is refused without one. Every request can be declined.
-// Outside the asking mode tools just run.
+// engine's own tools that reaches only the person or the bot (`OWN_TOOLS`) or that the engine asks
+// about itself (`engineAsks`), and for a write to one of the bot's own settings files, which is
+// refused without one. Every request can be declined. Outside the asking mode tools just run.
 // The engine's tools are decided here, in the callback, not by an allowed-tools list: Claude Code
 // reaches the callback for any call no rule allows, and for one a rule says to ask about, so no
 // rule or mode of the person's puts a card in front of them; an allow rule only ever loses to a
@@ -29,9 +29,16 @@ import type {
 } from "../adapter.ts";
 import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
-import { type Blocked, type BotRules, refusalText } from "../rules.ts";
-import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
+import { type Blocked, type BotRules, refusalText, SOMETIMES_ONLINE } from "../rules.ts";
+import { OWN_SETTINGS_REFUSAL, WORK_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import {
+  cardDetails,
+  engineCard,
+  OWN_TASK_TOOLS,
+  ownServer,
+  runsWithNoCard,
+  type EngineServer,
+} from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -83,13 +90,19 @@ export class Asks {
   readonly #filesFolder: string | undefined;
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
+  readonly #working: boolean;
+  // Only the hook gives the folder. Keep it for the permission callback and its later answer.
+  readonly #toolFolders = new Map<string, string>();
   readonly #engine: EngineServer | undefined;
   readonly #rules: BotRules | undefined;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
-  /** The running turn's `start_task` calls, let through or asked; a new turn starts again. */
+  /**
+   * The running turn's `start_task` and `message_task` calls, let through or asked; a new turn
+   * starts again.
+   */
   #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
@@ -107,6 +120,7 @@ export class Asks {
     folder?: string,
     engine?: EngineServer,
     rules?: BotRules,
+    workSettings?: OwnSettings,
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -114,8 +128,12 @@ export class Asks {
     this.#folder = folder;
     this.#engine = engine;
     this.#rules = rules;
+    this.#working = workSettings !== undefined;
     this.#own =
-      (asking || rules !== undefined) && folder !== undefined ? new OwnSettings(folder) : undefined;
+      workSettings ??
+      ((asking || rules !== undefined) && folder !== undefined
+        ? new OwnSettings(folder)
+        : undefined);
   }
 
   /** What the bot's rules refused of the call `toolUseId`, and by which rule, once; none if nothing. */
@@ -178,11 +196,14 @@ export class Asks {
     } catch {
       found = "unchecked";
     }
-    if (found === "refused") {
+    if (found === "refused" || (found === "unchecked" && this.#working)) {
+      if (this.#working) return deny(OWN_SETTINGS_BLOCKED, WORK_SETTINGS_REFUSAL);
       return this.#asking
         ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
         : deny(OWN_SETTINGS_BLOCKED);
     }
+    if (this.#working && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
+      this.#toolFolders.set(input.tool_use_id, input.cwd);
     if (found === "unchecked" && event === "PreToolUse" && this.#asking) {
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
     }
@@ -223,17 +244,31 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if (!this.#asking || this.#readsHanded(toolName, input)) {
+    if ((!this.#asking && !this.#working) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    const found = this.#refusal(turnId, toolName, input);
-    if (found === "refused") {
-      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
+    const cwd = this.#toolFolders.get(toolUseID);
+    this.#toolFolders.delete(toolUseID);
+    const found = this.#refusal(turnId, toolName, input, cwd);
+    if (found === "refused" || (found === "unchecked" && this.#working)) {
+      return {
+        behavior: "deny",
+        message: this.#working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL,
+        toolUseID,
+      };
     }
+    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
-    const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
-    if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
+    const count =
+      engineTool !== undefined && OWN_TASK_TOOLS.has(engineTool)
+        ? this.#startedTask(turnId)
+        : undefined;
+    // The engine asks about the tools it named itself, as the call comes to it.
+    if (
+      engineTool !== undefined &&
+      (this.#engine?.asks?.tools.includes(engineTool) || runsWithNoCard(engineTool, count))
+    ) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
@@ -252,16 +287,20 @@ export class Asks {
             choices,
             {
               action: approvalAction(toolName, input, this.#folder, unchecked),
+              itemId: toolUseID,
             },
           )
         : request(
             turnId,
             toolUseID,
             "approval",
-            engineCard(this.#engine!, engineTool, input, count),
+            engineCard(this.#engine!, engineTool, input),
             choices,
+            { itemId: toolUseID, ...cardDetails(engineTool, input) },
           );
     const answer = await this.#wait(event, false, options.signal);
+    if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
+      return { behavior: "deny", message: WORK_SETTINGS_REFUSAL, toolUseID };
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
     if (choice === ALLOW_ONCE.id) {
       return {
@@ -293,14 +332,14 @@ export class Asks {
    * any other server, whatever it is called, is none.
    */
   #engineTool(toolName: string, options: ToolOptions): string | undefined {
-    const server = this.#engine?.name;
+    const server = ownServer(this.#engine)?.name;
     const prefix = `mcp__${server}__`;
     if (server === undefined || !toolName.startsWith(prefix)) return undefined;
     if (options.mcpServer !== undefined && options.mcpServer.name !== server) return undefined;
     return toolName.slice(prefix.length);
   }
 
-  /** Counts one more `start_task` call of the turn `turnId`; the count with it. */
+  /** Counts one more call of `OWN_TASK_TOOLS` in the turn `turnId`; the count with it. */
   #startedTask(turnId: string): number {
     if (this.#tasks?.turnId !== turnId) this.#tasks = { turnId, count: 0 };
     return ++this.#tasks.count;
@@ -338,12 +377,13 @@ export class Asks {
     if (own === undefined || folder === undefined) return undefined;
     if (turnId !== this.#ownTurn) {
       this.#ownTurn = turnId;
+      this.#toolFolders.clear();
       own.refresh();
     }
     const cwds = cwd === undefined || cwd === folder ? [folder] : [folder, cwd];
     const field = WRITE_TOOLS.get(toolName);
     const path = field === undefined ? undefined : input[field];
-    if (typeof path === "string" && cwds.some((at) => own.path(fromFolder(at, path)))) {
+    if (typeof path === "string" && cwds.some((at) => own.path(path, at))) {
       return "refused";
     }
     const { command } = input;
@@ -430,7 +470,7 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action"> = {},
+  extra: Pick<RequestEvent, "action" | "itemId" | "text" | "textCut" | "ownerOnly"> = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }
@@ -472,7 +512,7 @@ function approvalPrompt(
  * What the call does, for the app's plain words: the command it runs, with the description Claude
  * Code wrote for it, the file it writes, or the tool by its own name. `exact` where that tells the
  * call apart: not a command too much to look into (`unchecked`), nor a path cut short or outside
- * the bot's `folder`.
+ * the bot's `folder`, nor a call that goes online of a tool whose others don't.
  */
 function approvalAction(
   toolName: string,
@@ -495,7 +535,10 @@ function approvalAction(
     };
   }
   const field = WRITE_TOOLS.get(toolName);
-  if (field === undefined) return { kind: "tool", tool: toolName, ...exact };
+  if (field === undefined) {
+    const apart = !SOMETIMES_ONLINE.get(toolName)?.(input);
+    return { kind: "tool", tool: toolName, ...(apart ? exact : {}) };
+  }
   const path = shownPath(input[field]);
   if (path === undefined) return { kind: "file_change" };
   const whole = path === input[field] && folder !== undefined && isPathInside(folder, path);

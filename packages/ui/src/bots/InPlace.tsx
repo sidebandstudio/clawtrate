@@ -11,6 +11,7 @@ import {
   type Bot,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { sentence } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 /** Text as a save compares it: spaces collapsed and the ends trimmed. */
@@ -242,7 +243,7 @@ export function HeroText({
             type="button"
             className="work-name"
             data-hero="name"
-            aria-label={`${bot.name}. Rename`}
+            aria-label={`${sentence(bot.name)} Rename`}
             title="Rename"
             onClick={() => onOpen("name")}
           >

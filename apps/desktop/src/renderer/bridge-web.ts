@@ -31,7 +31,7 @@ function withScriptedCall(bridge: ClawtrateBridge): ClawtrateBridge {
   const speech = scriptedCallSpeech(scene === "refused" ? { refuse: "microphone" } : {});
   const voice = scriptedVoice();
   page.clawtrateScriptedCall = { speech, voice };
-  bridge.speech = speech;
+  bridge.speech = bridge.callSpeech = speech;
   bridge.voice = voice;
   return bridge;
 }

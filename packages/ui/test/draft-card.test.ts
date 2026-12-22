@@ -123,7 +123,7 @@ describe("the discard reaction's badge", () => {
         reactions: { m1: [{ emoji: DRAFT_DISCARD_EMOJI, count: 1, mine: true }] },
       } as unknown as Transcript,
       botName: "Otto",
-      canWrite: false,
+      canOperate: false,
       connected: true,
       openThread: () => {},
       announce: () => {},

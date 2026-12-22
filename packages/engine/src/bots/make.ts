@@ -175,6 +175,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
    * subscription its agent's new bots start on when the person chose one and the maker's
    * otherwise, and the job given, with a line in the maker's task. Only from the maker's main
    * task, in a turn a client's message started, one a turn, within the chain and the ceiling.
+   * `asks`: the run still asks after its maker's Ask before changes was turned off for the next one
+   * (`stop-asking.ts`), and so does what it makes.
    */
   "bot.make"(state, command, newId) {
     const { botId, taskId, name, job } = command.payload;
@@ -200,7 +202,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     }
     // Every setting is the maker's, so no default (permissions' "ask" among them) applies; only
     // a subscription the person chose for new bots comes before the maker's.
-    const { agent, model, effort, fast, permissions } = maker;
+    const { agent, model, effort, fast } = maker;
+    const permissions = command.payload.asks === true ? "ask" : maker.permissions;
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
     const create = BOT_DECIDERS["bot.create"] as Decider;
@@ -214,12 +217,13 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          // Its rules and its use of the profile are the maker's: a bot can't make one that may do
-          // more than it may.
+          // Its rules, its limit and its use of the profile are the maker's: a bot can't make one
+          // that may do more than it may.
           payload: {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
+            ...(maker.runsADay === null ? {} : { runsADay: maker.runsADay }),
             ...(maker.usesProfile ? {} : { usesProfile: false }),
           },
         },

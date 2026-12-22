@@ -8,6 +8,7 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   GatewayStamp,
+  HandedFilesSaveResult,
   HandedSaveResult,
   HapticKind,
   ClawtrateState,
@@ -37,6 +38,11 @@ export type DesktopHostApi = {
   onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /**
+   * Whether a composer holds words or a file not yet sent: no update installs by itself then. A
+   * Mac's only: absent on other systems.
+   */
+  setUnsent?(holds: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -61,9 +67,18 @@ export type DesktopHostApi = {
     name: string;
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
+  /** Save several of them into one folder the person chooses, by their ids; never over a file there. */
+  saveHandedFiles(files: {
+    taskId: string;
+    fileIds: string[];
+    stamp: GatewayStamp;
+  }): Promise<HandedFilesSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
-  /** A setup link the clipboard holds, as the main process writes it again; null for anything else. */
+  /**
+   * A setup link the clipboard holds, as the main process writes it again, or the start alone of
+   * one for a newer Clawtrate; null for anything else.
+   */
   pasteSetupLink(): Promise<string | null>;
   /** The folder chosen in the system's folder picker, or null when it was closed. */
   chooseFolder(): Promise<string | null>;
@@ -177,7 +192,7 @@ let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
-    ? { speech: desktopSpeech(ipcRenderer, dictatePress()) }
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
@@ -222,6 +237,7 @@ const api: DesktopHostApi = {
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
+    setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -244,6 +260,7 @@ const api: DesktopHostApi = {
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
+  saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
@@ -315,7 +332,10 @@ const api: DesktopHostApi = {
   },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
-    ? { haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind) }
+    ? {
+        haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+      }
     : {}),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
